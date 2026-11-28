@@ -67,6 +67,7 @@ from strata.notebook.annotations import (
     is_output_name,
     parse_annotations,
 )
+from strata.notebook.integrations import CALL_READERS
 from strata.notebook.models import CellLanguage, CellState, MountMode, MountSpec
 from strata.notebook.mounts import resolve_cell_mounts
 from strata.notebook.prompt_analyzer import analyze_prompt_cell
@@ -276,7 +277,7 @@ def _loop_effects(loop: Any) -> list[cg.Effect]:
     if loop.until_expr:
         # The condition runs in the cell's namespace: a name the body doesn't bind is
         # an input like any other.
-        names = analyze_cell(loop.until_expr).references
+        names = analyze_cell(loop.until_expr, call_readers=CALL_READERS).references
         effects.append(cg.Reads(names, even_if_defined=False))
     return effects
 

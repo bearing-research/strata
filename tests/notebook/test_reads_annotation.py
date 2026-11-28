@@ -1,7 +1,10 @@
-"""``# @reads``: names a cell reads where the analysis cannot see them (#1706)."""
+"""Names a cell reads only inside a string (#1706): pandas' literal ``query`` and ``eval``
+expressions, read by Strata's call reader, and ``# @reads`` for the rest.
+"""
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import sys
 from pathlib import Path
@@ -11,12 +14,15 @@ import pytest
 from strata.notebook.annotation_validation import validate_cell_annotations
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.executor import CellExecutor
+from strata.notebook.integrations.pandas.analysis import expression_reads
 from strata.notebook.parser import parse_notebook
 from strata.notebook.session import NotebookSession
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
 _SETUP = "import pandas as pd\nmu = 2\ndf = pd.DataFrame({'a': [1, 2, 3]})\n"
 _QUERY = 'out = df.query("a > @mu")["a"].tolist()\nprint(out)\n'
+# Built at run time: no reader sees the name.
+_BUILT_QUERY = 'expr = "a > @" + "mu"\nout = df.query(expr)["a"].tolist()\nprint(out)\n'
 _HINT = (
     "`mu` is defined by cell `c1` above, but this cell reads it where Strata cannot see it "
     "(inside a string, for example), so it was not loaded. Add `# @reads mu` at the top of "
@@ -70,7 +76,7 @@ def test_the_names_are_references(tmp_path):
 
 
 def test_a_declared_read_runs_and_follows_its_producer(tmp_path):
-    session = _session(tmp_path, [("c1", _SETUP), ("c2", "# @reads mu\n" + _QUERY)])
+    session = _session(tmp_path, [("c1", _SETUP), ("c2", "# @reads mu\n" + _BUILT_QUERY)])
 
     first = _run(session, "c2")
     assert first.success, first.error
@@ -86,7 +92,7 @@ def test_a_declared_read_runs_and_follows_its_producer(tmp_path):
 
 
 def test_an_undeclared_read_names_the_annotation(tmp_path):
-    session = _session(tmp_path, [("c1", _SETUP), ("c2", _QUERY)])
+    session = _session(tmp_path, [("c1", _SETUP), ("c2", _BUILT_QUERY)])
 
     result = _run(session, "c2")
 
@@ -203,3 +209,92 @@ def test_a_missing_query_column_names_no_annotation(tmp_path):
     assert not result.success
     assert "UndefinedVariableError" in result.error
     assert "@reads" not in result.error
+
+
+def _reads(code: str) -> list[str] | None:
+    call = ast.parse(code, mode="eval").body
+    assert isinstance(call, ast.Call)
+    return expression_reads(call)
+
+
+@pytest.mark.parametrize(
+    ("code", "names"),
+    [
+        ('df.query("a > @mu")', ["mu"]),
+        ('df.query(expr="(a > @mu - @sig) & (a < @mu)")', ["mu", "sig"]),
+        ('df.eval("c = a + @k", inplace=True)', ["k"]),
+        # Top-level eval refuses ``@`` and reads the bare names.
+        ('pd.eval("x + y * 2")', ["x", "y"]),
+        ('pandas.eval(expr="c = a + b", target=frame)', ["a", "b"]),
+        # Quoted text is a string in the expression, not a name.
+        ("df.query(\"name == '@home' and a > @mu\")", ["mu"]),
+        ('df.query("a > 1")', []),
+    ],
+)
+def test_a_literal_query_or_eval_expression_reads_its_at_names(code, names):
+    assert _reads(code) == names
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "df.query(expr)",  # the text is not in the code
+        'df.query(f"a > {lo} and b > @mu")',
+        'eval("@mu")',  # the builtin, not a method
+        'df.filter("@mu")',
+        "model.eval()",
+        # Another library's: pandas takes no job_config.
+        'client.query("SELECT * FROM t WHERE x = @thr", job_config=cfg)',
+        # The names come from the mapping.
+        'df.query("a > @lim", local_dict={"lim": 1})',
+        'df.query("a > @mu", **opts)',
+        'df.query("a > @mu", "b")',
+        'pd.eval("@x + 1")',
+    ],
+)
+def test_any_other_call_is_not_the_readers(code):
+    assert _reads(code) is None
+
+
+def test_a_literal_query_is_an_input_without_the_annotation(tmp_path):
+    session = _session(tmp_path, [("c1", _SETUP), ("c2", _QUERY)])
+
+    assert "mu" in session.analysis.cells["c2"].references
+    assert "mu" in session.dag.consumed_variables["c1"]
+    first = _run(session, "c2")
+    assert first.success, first.error
+    assert first.stdout.strip() == "[3]"
+
+    write_cell(session.path, "c1", _SETUP.replace("mu = 2", "mu = 0"))
+    session.reload()
+    again = _run(session, "c2")
+
+    assert again.success, again.error
+    assert again.cache_hit is False
+    assert again.stdout.strip() == "[1, 2, 3]"
+
+
+def test_a_query_in_a_function_body_is_read_where_it_is_called(tmp_path):
+    source = 'def above(frame):\n    return frame.query("a > @mu")\n'
+    session = _session(tmp_path, [("c1", _SETUP), ("c2", source)])
+
+    assert "mu" in session.analysis.cells["c2"].references
+
+
+def test_a_loop_until_query_reads_its_at_names(tmp_path):
+    source = '# @loop max_iter=3 carry=state\n# @loop_until df.query("a > @mu").empty\nstate = 0\n'
+    session = _session(tmp_path, [("c1", _SETUP), ("c2", source)])
+
+    assert "mu" in session.analysis.cells["c2"].references
+
+
+def test_a_shared_function_that_queries_gets_the_name_it_reads(tmp_path):
+    """The code export injects the name, so the function has it where it runs."""
+    source = 'def above(frame):\n    return frame.query("a > @mu")\n'
+    use = 'print(above(df)["a"].tolist())\n'
+    session = _session(tmp_path, [("c1", _SETUP), ("c2", source), ("c3", use)])
+
+    result = _run(session, "c3")
+
+    assert result.success, result.error
+    assert result.stdout.strip() == "[3]"
