@@ -898,6 +898,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A GeoDataFrame comes back as a GeoDataFrame.** Its geometry column fails Arrow
+  conversion before the check for a pandas subclass ran, so it was stored as a JSON
+  table and read back as a plain DataFrame with the geometry as strings
+  (`'DataFrame' object has no attribute 'to_crs'` in the next cell). A subclass is now
+  checked first and pickled, whether or not its columns convert. (#1754)
 - **Under `strata run`, a cell that uses the ambient `strata` client says why it
   failed.** No server serves the run, and the cell failed with a bare
   `URLError: Connection refused`. It now says that the client needs a running server,
