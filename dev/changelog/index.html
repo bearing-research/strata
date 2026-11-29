@@ -5410,6 +5410,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
 <li>
+<p><strong>A cell's Arrow input is no longer decoded as text first.</strong> The reader checked for
+  the JSON table fallback by reading the whole file as UTF-8 before it read the stream.
+  It now looks at the first byte, and a 160 MB pandas input loads in about a third of
+  the time. Part of #1718. (#1756)</p>
+</li>
+<li>
 <p><strong>The home page's animation shows a coding agent at work.</strong> Asked to plot CO₂ at Mauna
   Loa, the agent writes and runs cells through the <code>strata</code> CLI, reads a <code>KeyError</code>,
   fixes the one line and reruns only that cell, plots, and sums up from the numbers the
