@@ -904,7 +904,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   table the query names is now a view over its metadata file at the snapshot the
   cell's key took. The warehouse's catalog is named `strata`, so the block is
   `[catalogs.strata]` (the SQL guide says so). Any other catalog type fails naming
-  the types DuckDB reads, before a table is loaded. (#PRNUM)
+  the types DuckDB reads, before a table is loaded. (#1752)
 - **Approving a protected-alias change decides the request you read.** A request
   replaced after the reviewer listed it (`live -> model@v=3`, then `v=9`) was applied
   under the reviewer's name. The registry panel and `strata_client`'s
