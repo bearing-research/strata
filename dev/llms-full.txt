@@ -19481,8 +19481,8 @@ by that team store, after this server's own gate.
 | `DELETE` | `/v1/names/{name}/aliases/{alias}` | personal | Delete an alias; a protected alias answers `202` and queues |
 | `GET` | `/v1/registry/artifacts` | read | Ready artifacts carrying one tag (`tag_key`, optional `tag_value`) |
 | `GET` | `/v1/registry/pending` | read | Protected-alias changes awaiting approval |
-| `POST` | `/v1/registry/pending/approve` | `admin:registry` | Apply the pending change to `{"name", "alias"}`, with the approver as the audit actor. Service mode also needs `STRATA_SERVICE_WRITES_ENABLED`, but not `artifacts:write`. The requester approving their own change is a `403` unless they hold `admin:*`; no such change is a `404` |
-| `POST` | `/v1/registry/pending/reject` | `admin:registry` | Discard the pending change to `{"name", "alias"}`, audited, under the same gates as approve; no such change is a `404` |
+| `POST` | `/v1/registry/pending/approve` | `admin:registry` | Apply the pending change to `{"name", "alias"}`, with the approver as the audit actor. Service mode also needs `STRATA_SERVICE_WRITES_ENABLED`, but not `artifacts:write`. The requester approving their own change is a `403` unless they hold `admin:*`; no such change is a `404`. Send the row `GET /v1/registry/pending` listed as `reviewed` (`action`, `artifact_id`, `version`, `requested_by`, `requested_at`): a request that replaced it since is a `409`, and nothing is applied. Without `reviewed`, whatever is pending is applied |
+| `POST` | `/v1/registry/pending/reject` | `admin:registry` | Discard the pending change to `{"name", "alias"}`, audited, under the same gates as approve; no such change is a `404`, and one other than `reviewed` is a `409` |
 | `GET` | `/v1/cache/stats` | `admin:cache` | Disk cache statistics, with counts per table across tenants |
 | `GET` | `/v1/cache/evictions` | open | Eviction rate and pressure level; `include_events=true` adds recent events |
 | `POST` | `/v1/cache/warm` | table ACL | Warm the cache for some tables and wait until every row group is fetched |

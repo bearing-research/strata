@@ -7708,13 +7708,13 @@ by that team store, after this server's own gate.</p>
 <td><code>POST</code></td>
 <td><code>/v1/registry/pending/approve</code></td>
 <td><code>admin:registry</code></td>
-<td>Apply the pending change to <code>{"name", "alias"}</code>, with the approver as the audit actor. Service mode also needs <code>STRATA_SERVICE_WRITES_ENABLED</code>, but not <code>artifacts:write</code>. The requester approving their own change is a <code>403</code> unless they hold <code>admin:*</code>; no such change is a <code>404</code></td>
+<td>Apply the pending change to <code>{"name", "alias"}</code>, with the approver as the audit actor. Service mode also needs <code>STRATA_SERVICE_WRITES_ENABLED</code>, but not <code>artifacts:write</code>. The requester approving their own change is a <code>403</code> unless they hold <code>admin:*</code>; no such change is a <code>404</code>. Send the row <code>GET /v1/registry/pending</code> listed as <code>reviewed</code> (<code>action</code>, <code>artifact_id</code>, <code>version</code>, <code>requested_by</code>, <code>requested_at</code>): a request that replaced it since is a <code>409</code>, and nothing is applied. Without <code>reviewed</code>, whatever is pending is applied</td>
 </tr>
 <tr>
 <td><code>POST</code></td>
 <td><code>/v1/registry/pending/reject</code></td>
 <td><code>admin:registry</code></td>
-<td>Discard the pending change to <code>{"name", "alias"}</code>, audited, under the same gates as approve; no such change is a <code>404</code></td>
+<td>Discard the pending change to <code>{"name", "alias"}</code>, audited, under the same gates as approve; no such change is a <code>404</code>, and one other than <code>reviewed</code> is a <code>409</code></td>
 </tr>
 <tr>
 <td><code>GET</code></td>

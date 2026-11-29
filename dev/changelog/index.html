@@ -5879,6 +5879,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Approving a protected-alias change decides the request you read.</strong> A request
+  replaced after the reviewer listed it (<code>live -&gt; model@v=3</code>, then <code>v=9</code>) was applied
+  under the reviewer's name. The registry panel and <code>strata_client</code>'s
+  <code>approve_alias_change</code> / <code>reject_alias_change</code> (<code>reviewed=</code>) now send the listed row,
+  and a request that replaced it is a 409. (#1751)</li>
 <li><strong>Undoing an edit is a cache hit for a prompt or SQL cell too.</strong> Their cache check
   only took the latest version of the output, so after <code>x = 1</code> became <code>x = 2</code> and back,
   a prompt cell asked the model again (an answer that can change at any temperature
