@@ -802,6 +802,7 @@ class TestAmbientPromoteWiring:
         return SimpleNamespace(
             _lake_config=lambda: config,
             _harness_fields=lambda: {},
+            _unserved=lambda: "",
             session=SimpleNamespace(id="sess-1"),
         )
 
