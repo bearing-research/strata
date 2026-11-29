@@ -898,6 +898,21 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **An import whose upload another import of the same bytes used is uploaded again.**
+  A digest has one staged upload per tenant, which the first import to land releases,
+  so a second `strata artifact publish --to` or `promote` of the same bytes, uploaded
+  meanwhile, failed with HTTP 400 ("No bytes uploaded"). That refusal now carries an
+  `X-Strata-Nothing-Staged` header, and the client uploads again, up to three times.
+  (#1755)
+- **A GeoDataFrame comes back as a GeoDataFrame.** Its geometry column fails Arrow
+  conversion before the check for a pandas subclass ran, so it was stored as a JSON
+  table and read back as a plain DataFrame with the geometry as strings
+  (`'DataFrame' object has no attribute 'to_crs'` in the next cell). A subclass is now
+  checked first and pickled, whether or not its columns convert. (#1754)
+- **Under `strata run`, a cell that uses the ambient `strata` client says why it
+  failed.** No server serves the run, and the cell failed with a bare
+  `URLError: Connection refused`. It now says that the client needs a running server,
+  that `strata run` starts none, and how to run the cell against one. (#1753)
 - **A DuckDB SQL cell can read a local SQL catalog, the warehouse `@write_table`
   writes.** A connection's `catalog` attached only REST and Glue catalogs, so a
   `type = "sql"` catalog over the warehouse's `catalog.db` failed at the attach. Each
