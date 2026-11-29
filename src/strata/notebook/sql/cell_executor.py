@@ -27,6 +27,7 @@ from strata.notebook import runs
 from strata.notebook.annotations import CachePolicy, CellAnnotations, parse_annotations
 from strata.notebook.credentials import CredentialError, CredentialResolver, credential_identity
 from strata.notebook.keys import after_run
+from strata.notebook.local_runs import LocalRuns
 from strata.notebook.models import CellLanguage
 from strata.notebook.mounts import DIGESTS_FILE
 from strata.notebook.serializer import (
@@ -313,8 +314,14 @@ async def execute_sql_cell(
     if use_cache:
         cached = artifact_mgr.find_cached(var_provenance)
         if cached is not None:
-            canonical = artifact_mgr.artifact_store.get_latest_version(canonical_id)
-            if canonical is not None and canonical.provenance_hash == var_provenance:
+            canonical = await asyncio.to_thread(
+                LocalRuns(artifact_mgr).current_version,
+                cell_id=cell_id,
+                computation_key=provenance_hash,
+                artifact_id=canonical_id,
+                provenance_hash=var_provenance,
+            )
+            if canonical is not None:
                 hit = _cache_hit_result(
                     artifact_mgr,
                     canonical,

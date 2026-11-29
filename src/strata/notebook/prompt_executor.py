@@ -32,6 +32,7 @@ from strata.notebook.llm import (
     infer_provider_name,
     render_prompt_template,
 )
+from strata.notebook.local_runs import LocalRuns
 from strata.notebook.models import CellLanguage
 from strata.notebook.prompt_analyzer import analyze_prompt_cell
 from strata.notebook.prompt_template import Placeholder, PromptTemplateError, parse_template
@@ -265,8 +266,14 @@ async def execute_prompt_cell(
     if use_cache:
         cached = artifact_mgr.find_cached(var_provenance)
         if cached is not None:
-            canonical = artifact_mgr.artifact_store.get_latest_version(canonical_id)
-            if canonical is not None and canonical.provenance_hash == var_provenance:
+            canonical = await asyncio.to_thread(
+                LocalRuns(artifact_mgr).current_version,
+                cell_id=cell_id,
+                computation_key=provenance_hash,
+                artifact_id=canonical_id,
+                provenance_hash=var_provenance,
+            )
+            if canonical is not None:
                 duration_ms = (time.time() - start_time) * 1000
                 blob = artifact_mgr.load_artifact_data(canonical.id, canonical.version)
                 content_type = canonical.params.get("content_type", "json/object")
