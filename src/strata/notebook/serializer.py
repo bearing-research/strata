@@ -495,22 +495,31 @@ def _serialize_arrow_with_fallback(
     try:
         return _serialize_arrow(value, output_dir, variable_name)
     except _NotRebuildableFromArrow as exc:
-        if _is_display_variable_name(variable_name):
-            # A display is only rendered from its table, never read back as a value.
-            return _write_arrow(exc.table, output_dir, variable_name)
-        # Pickle gives back the type the cell made; Arrow would hand over another one.
-        try:
-            return _serialize_pickle(value, output_dir, variable_name)
-        except (pickle.PicklingError, TypeError, AttributeError) as pickle_exc:
+        # A display is only rendered from its table, never read back as a value.
+        if not _is_display_variable_name(variable_name):
+            # Pickle gives back the type the cell made; Arrow would hand over another one.
+            try:
+                return _serialize_pickle(value, output_dir, variable_name)
+            except (pickle.PicklingError, TypeError, AttributeError) as pickle_exc:
+                logger.warning(
+                    "'%s' (%s) would not read back from Arrow as its own type (%s) and "
+                    "cannot be pickled (%s); storing it as a table, read back as pandas.",
+                    variable_name,
+                    type(value).__name__,
+                    exc,
+                    pickle_exc,
+                )
+        table = exc.table if exc.table is not None else _subclass_table(value)
+        if table is None:
             logger.warning(
-                "'%s' (%s) would not read back from Arrow as its own type (%s) and "
-                "cannot be pickled (%s); storing it as Arrow, read back as pandas.",
+                "'%s' (%s) has columns Arrow cannot convert; storing it as "
+                "JSON-tagged-arrow. Direct-Arrow consumers (DuckDB/Polars) won't be "
+                "able to read this artifact.",
                 variable_name,
                 type(value).__name__,
-                exc,
-                pickle_exc,
             )
-            return _write_arrow(exc.table, output_dir, variable_name)
+            return _serialize_dataframe_json(value, output_dir, variable_name)
+        return _write_arrow(table, output_dir, variable_name)
     except Exception as exc:
         if _is_pandas_value(value) and _should_fallback_from_arrow_error(exc):
             logger.warning(
@@ -710,9 +719,13 @@ def _matches_pandas(value: Any) -> bool:
 
 
 class _NotRebuildableFromArrow(Exception):
-    """The value encodes as *table*, but the reader could not give back its type."""
+    """The reader could not give back the value's type from Arrow.
 
-    def __init__(self, reason: str, table: Any) -> None:
+    *table* is its encoding when already made; None for a pandas subclass, converted
+    only if pickle cannot have it (``_subclass_table``).
+    """
+
+    def __init__(self, reason: str, table: Any = None) -> None:
         super().__init__(reason)
         self.table = table
 
@@ -720,12 +733,11 @@ class _NotRebuildableFromArrow(Exception):
 def _table_from_pandas(value: Any) -> Any:
     import pandas as pd
 
-    table = _pandas_table(value)
-    # A subclass (geopandas' GeoDataFrame) would come back as a plain pandas value.
+    # A subclass (geopandas' GeoDataFrame) would come back as a plain pandas value, so it
+    # is checked before converting: its own columns may not convert at all.
     if type(value) not in (pd.DataFrame, pd.Series):
-        raise _NotRebuildableFromArrow(
-            f"{type(value).__module__}.{type(value).__qualname__}", table
-        )
+        raise _NotRebuildableFromArrow(f"{type(value).__module__}.{type(value).__qualname__}")
+    table = _pandas_table(value)
     # Conversion fails on the schema (``pd.cut``'s interval categories), so an empty
     # slice finds it without copying the rows.
     try:
@@ -733,6 +745,16 @@ def _table_from_pandas(value: Any) -> Any:
     except Exception as exc:
         raise _NotRebuildableFromArrow(f"{type(exc).__name__}: {exc}", table) from exc
     return table
+
+
+def _subclass_table(value: Any) -> Any:
+    """A pandas subclass's Arrow table, or None when its columns do not convert."""
+    try:
+        return _pandas_table(value)
+    except Exception as exc:
+        if _should_fallback_from_arrow_error(exc):
+            return None
+        raise
 
 
 def _pandas_table(value: Any) -> Any:

@@ -170,6 +170,15 @@ class _HandleFrame(pd.DataFrame):
         return _HandleFrame
 
 
+class _Unconvertible:
+    """A cell value Arrow has no type for, as a shapely geometry."""
+
+    def __eq__(self, other):
+        return isinstance(other, _Unconvertible)
+
+    __hash__ = object.__hash__
+
+
 class TestArrowSerialization:
     def test_serialize_dataframe(self):
         df = pd.DataFrame({"a": [1, 2, 3], "b": [4.0, 5.0, 6.0]})
@@ -382,6 +391,49 @@ class TestArrowSerialization:
 
         assert meta["content_type"] == "arrow/ipc"
         pd.testing.assert_frame_equal(back, pd.DataFrame({"a": [1, 2]}))
+
+    def test_a_subclass_whose_columns_do_not_convert_is_still_pickled(self, tmp_path):
+        """A GeoDataFrame's geometry fails Arrow conversion before any subclass check (#1722)."""
+        value = _TaggedFrame({"a": [1], "geometry": [_Unconvertible()]})
+
+        meta = serialize_value(value, tmp_path, "sub")
+        back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+
+        assert meta["content_type"] == "pickle/object"
+        assert type(back) is _TaggedFrame
+        assert isinstance(back["geometry"].iloc[0], _Unconvertible)
+
+    def test_a_display_of_one_is_still_a_table(self, tmp_path):
+        value = _TaggedFrame({"a": [1], "geometry": [_Unconvertible()]})
+
+        shown = serializer_module.serialize_display_value(value, tmp_path, 0, written=[])
+
+        assert shown["content_type"] == "arrow/ipc"
+        assert shown["columns"] == ["a", "geometry"]
+
+    def test_one_that_cannot_be_pickled_either_is_still_stored(self, tmp_path):
+        """With no Arrow form to keep, it is stored as the JSON-tagged table."""
+        value = _HandleFrame({"a": [1], "geometry": [_Unconvertible()]})
+        value.handle = threading.Lock()
+
+        meta = serialize_value(value, tmp_path, "sub")
+        back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+
+        assert meta["content_type"] == "arrow/ipc"
+        assert list(back.columns) == ["a", "geometry"]
+
+    def test_a_real_geodataframe_keeps_its_type_crs_and_geometry(self, tmp_path):
+        gpd = pytest.importorskip("geopandas")
+        from shapely.geometry import Point
+
+        value = gpd.GeoDataFrame({"a": [1]}, geometry=[Point(0, 0)], crs="EPSG:4326")
+
+        meta = serialize_value(value, tmp_path, "gdf")
+        back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+
+        assert type(back) is gpd.GeoDataFrame
+        assert back.crs == value.crs
+        assert isinstance(back["geometry"].iloc[0], Point)
 
     def test_arrow_json_fallback_roundtrips_dataframe_after_pyarrow_error(self, monkeypatch):
         df = pd.DataFrame(
