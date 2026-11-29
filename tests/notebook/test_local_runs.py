@@ -11,6 +11,8 @@ import contextlib
 import json
 import os
 import signal
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -26,6 +28,7 @@ from vestigo.provenance import (
 )
 from vestigo.releases import ReleaseRejected
 
+from strata.notebook import local_runs
 from strata.notebook.executor import CellExecutor
 from strata.notebook.local_runs import LocalRun, LocalRuns, RunFenced, RunRefused, lease_owner
 from strata.notebook.parser import parse_notebook
@@ -1083,6 +1086,92 @@ class TestTwoProcessesWithOneHostAndPid:
         build = runs.builds.get_build(run.build_id)
         assert build.attempt == run.attempt
         assert build.lease_expires_at <= time.time() + 1.0, "the close dropped that lease"
+
+
+@pytest.mark.skipif(local_runs._BOOT is None, reason="no boot identity: nothing is taken over")
+class TestARunWhoseProcessDied:
+    """A crashed run's lease ends at once when its process on this machine is gone (#1724).
+
+    Its run cannot renew the lease, so waiting out the minute protects nothing.
+    """
+
+    # Above every platform's pid range, so no process can have it.
+    NO_PROCESS = 2**22 + 1
+
+    @staticmethod
+    def _open(runs):
+        return runs.open(
+            cell_id="train",
+            computation_key="k",
+            variant=None,
+            input_versions={},
+            timeout_seconds=60.0,
+            resume=True,
+        )
+
+    def _opened_by(self, runs, monkeypatch, process: str, checkpoint: bool, tmp_path: Path):
+        with monkeypatch.context() as mp:
+            mp.setattr(local_runs, "_process", lambda: process)
+            # Long past the test: a takeover can only be the early lapse.
+            mp.setattr(local_runs, "LEASE_SECONDS", 3600.0)
+            run = self._open(runs)
+            if checkpoint:
+                runs.handle(run, {"event": "checkpoint", "sequence": 1, "parts": {}}, tmp_path)
+        return run
+
+    def _here(self, pid: int, boot: str | None = None) -> str:
+        return f"{socket.gethostname()}:{pid}@{boot or local_runs._BOOT}"
+
+    def test_a_checkpointed_run_resumes_at_once(self, tmp_path: Path, monkeypatch):
+        session, _ = _notebook(tmp_path)
+        runs = LocalRuns(session.get_artifact_manager())
+        dead = self._here(self.NO_PROCESS)
+        crashed = self._opened_by(runs, monkeypatch, dead, checkpoint=True, tmp_path=tmp_path)
+
+        # A scratchpad cell's check before its run does not refuse it either.
+        runs.refuse_if_running("train", "k")
+        resumed = self._open(runs)
+
+        assert resumed.build_id == crashed.build_id
+        assert resumed.attempt != crashed.attempt
+        assert resumed.resumed_from is not None
+
+    def test_a_run_without_a_checkpoint_starts_again(self, tmp_path: Path, monkeypatch):
+        session, _ = _notebook(tmp_path)
+        runs = LocalRuns(session.get_artifact_manager())
+        dead = self._here(self.NO_PROCESS)
+        crashed = self._opened_by(runs, monkeypatch, dead, checkpoint=False, tmp_path=tmp_path)
+
+        fresh = self._open(runs)
+
+        assert fresh.build_id != crashed.build_id
+        assert runs.builds.get_build(crashed.build_id).state == "failed"
+
+    def test_a_live_process_on_this_machine_still_holds_it(self, tmp_path: Path, monkeypatch):
+        session, _ = _notebook(tmp_path)
+        runs = LocalRuns(session.get_artifact_manager())
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            alive = self._here(child.pid)
+            self._opened_by(runs, monkeypatch, alive, checkpoint=True, tmp_path=tmp_path)
+            with pytest.raises(
+                RunRefused,
+                match=rf"pid {child.pid} on this machine holds it; .* or at once for the next run",
+            ):
+                self._open(runs)
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_another_machine_with_this_hostname_still_holds_it(self, tmp_path: Path, monkeypatch):
+        """Hostnames repeat: its pid means nothing here, so the refusal says when it lapses."""
+        session, _ = _notebook(tmp_path)
+        runs = LocalRuns(session.get_artifact_manager())
+        elsewhere = self._here(self.NO_PROCESS, boot="0" * 12)
+        self._opened_by(runs, monkeypatch, elsewhere, checkpoint=True, tmp_path=tmp_path)
+
+        with pytest.raises(RunRefused, match=r"holds it; its lease lapses in \d+ s if it stops\.$"):
+            self._open(runs)
 
 
 class TestAbandonedRuns:

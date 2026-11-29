@@ -261,6 +261,8 @@ class NotebookArtifactManager:
                     "abandoned: not resumed within a week of its interruption",
                     lease_owner=build.lease_owner,
                     lease_expires_at=build.lease_expires_at,
+                    # An early lapse clears the owner, which then pins nothing.
+                    attempt=build.attempt,
                 )
                 for build in stale
             )

@@ -114,7 +114,10 @@ while epoch < 20:
   from as `{name: value}`, or `None` when it starts from nothing. A run that
   died after a checkpoint (a crash, a cancel, a server restart) continues from
   its latest checkpoint on the next ordinary run; the sequence numbers carry
-  on from there. A rerun (`↻`, `--rerun`) starts fresh and never restores.
+  on from there. Until its one-minute lease lapses, the next run is refused as
+  "already running", unless the process that ran it is gone and ran on this
+  machine, in the same container (macOS or Linux): then the next run takes
+  over at once. A rerun (`↻`, `--rerun`) starts fresh and never restores.
   Only a run of the same computation continues it: after an edit to the cell
   or an upstream, the cell starts fresh, and the interrupted run continues
   only if the edit is undone. It stays resumable for a week after it was
