@@ -5879,6 +5879,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Three papercuts from the dogfood run.</strong> (#1749)</li>
+<li><code>strata artifact list --artifact-dir &lt;nb&gt;/.strata/artifacts</code> no longer lists a
+    "failed" run placeholder for every cell run; the notebook's own store page already
+    left them out.</li>
+<li>A prompt cell whose <code>[ai] base_url</code> is on this machine (Ollama, LM Studio) runs
+    without a key, outside service mode; it asked for <code>api_key = "anything"</code> in
+    <code>notebook.toml</code>.</li>
+<li>A failed cell test's message opens with <code>cell = &lt;cell: features, trips&gt;</code>, not the
+    repr of every value in the cell.</li>
 <li><strong><code>strata status</code>, <code>validate</code>, <code>cell list</code> and <code>dag</code> no longer import the server.</strong>
   They imported it only to ask whether they were the server, and building its routes
   was most of their time: <code>strata status</code> on a small notebook took 2.9 s and now takes
