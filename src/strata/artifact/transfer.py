@@ -28,6 +28,8 @@ from vestigo.store import (
 from strata.artifact.retention import requirements
 
 if TYPE_CHECKING:
+    import httpx
+
     from strata.types import ArtifactLineageResponse, LineageNode
 
 # What another store needs to rebuild an artifact version: everything but the tenant, which the
@@ -130,21 +132,9 @@ class RemoteStore:
         else:
             digest = _sha256_of(blob)
             metadata["content_sha256"] = digest
-            if isinstance(blob, Path):
-                with open(blob, "rb") as body:
-                    staged = httpx.put(
-                        f"{self.base_url}/v1/artifacts/import/blobs/{digest}",
-                        content=_chunks(body),
-                        headers=self._headers,
-                        timeout=REMOTE_TIMEOUT_SECONDS,
-                    )
-            else:
-                staged = httpx.put(
-                    f"{self.base_url}/v1/artifacts/import/blobs/{digest}",
-                    content=blob,
-                    headers=self._headers,
-                    timeout=REMOTE_TIMEOUT_SECONDS,
-                )
+            staged = _put_staged(
+                f"{self.base_url}/v1/artifacts/import/blobs/{digest}", blob, self._headers
+            )
             if staged.status_code >= 400:
                 raise RuntimeError(
                     f"Upload of {record.id}@v={record.version}'s bytes was refused with "
@@ -302,6 +292,43 @@ class RemoteStore:
             content_sha256=body.get("content_sha256"),
             revoked_at=body.get("revoked_at"),
         )
+
+
+# The staging route answers 503 with Retry-After when a drop took this upload's staging
+# row while its bytes uploaded; the same upload again lands. A proxy's 503 may ask for
+# longer, or give a date: past the cap, or unreadable, the 503 is the answer.
+_STAGING_TRIES = 3
+_STAGING_RETRY_CAP_SECONDS = 30.0
+
+
+def _put_staged(url: str, blob: bytes | Path, headers: dict[str, str]) -> httpx.Response:
+    import httpx
+
+    attempt = 1
+    while True:
+        if isinstance(blob, Path):
+            with open(blob, "rb") as body:
+                staged = httpx.put(
+                    url, content=_chunks(body), headers=headers, timeout=REMOTE_TIMEOUT_SECONDS
+                )
+        else:
+            staged = httpx.put(url, content=blob, headers=headers, timeout=REMOTE_TIMEOUT_SECONDS)
+        wait = _retry_after_seconds(staged)
+        if wait is None or attempt == _STAGING_TRIES:
+            return staged
+        time.sleep(wait)
+        attempt += 1
+
+
+def _retry_after_seconds(response: httpx.Response) -> float | None:
+    """The wait a 503 asks for, when it is a number of seconds within the cap."""
+    if response.status_code != 503:
+        return None
+    try:
+        wait = float(response.headers.get("Retry-After", ""))
+    except ValueError:
+        return None
+    return wait if 0 <= wait <= _STAGING_RETRY_CAP_SECONDS else None
 
 
 def _chunks(handle) -> Iterator[bytes]:
