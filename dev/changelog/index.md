@@ -893,6 +893,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A run after a crash is no longer refused for a minute.** When the process that held
+  a cell's run is gone and ran on this machine, in the same container (a killed `strata
+  run`, a crashed server; macOS and Linux), the next run takes the build over at once and
+  continues from its checkpoint; it was refused as "already running" until the lease
+  lapsed. A run held elsewhere is still
+  refused, and the message now says which process holds it and when its lease lapses.
+  (#1746)
 - **`strata artifact publish --to` uploads again when the store loses its staging.**
   The store answers 503 with `Retry-After` when a drop took an upload's staging row
   while its bytes uploaded, and the same upload then lands; the command stopped there
