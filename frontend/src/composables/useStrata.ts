@@ -643,25 +643,35 @@ async function getPendingChanges(): Promise<PendingChangesResponse> {
   return readJson<PendingChangesResponse>(resp)
 }
 
-async function approvePending(name: string, alias: string): Promise<void> {
+/** The decision on the change the panel listed: one that replaced it since is a 409. */
+function pendingDecision(change: PendingChange): string {
+  const { name, alias, action, artifact_id, version, requested_by, requested_at } = change
+  return JSON.stringify({
+    name,
+    alias,
+    reviewed: { action, artifact_id, version, requested_by, requested_at },
+  })
+}
+
+async function approvePending(change: PendingChange): Promise<void> {
   const resp = await fetchWithTimeout(`${STRATA_BASE}/v1/registry/pending/approve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, alias }),
+    body: pendingDecision(change),
   })
   if (!resp.ok) {
-    await throwApiError(resp, `Failed to approve ${name}@${alias}`)
+    await throwApiError(resp, `Failed to approve ${change.name}@${change.alias}`)
   }
 }
 
-async function rejectPending(name: string, alias: string): Promise<void> {
+async function rejectPending(change: PendingChange): Promise<void> {
   const resp = await fetchWithTimeout(`${STRATA_BASE}/v1/registry/pending/reject`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, alias }),
+    body: pendingDecision(change),
   })
   if (!resp.ok) {
-    await throwApiError(resp, `Failed to reject ${name}@${alias}`)
+    await throwApiError(resp, `Failed to reject ${change.name}@${change.alias}`)
   }
 }
 

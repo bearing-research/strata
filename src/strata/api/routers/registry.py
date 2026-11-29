@@ -9,7 +9,7 @@ notebook's names actually live.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, cast
 
 import anyio.to_thread
 from fastapi import APIRouter, HTTPException, Query
@@ -18,6 +18,9 @@ from pydantic import BaseModel
 from strata.api.dependencies import CurrentPrincipal, ReadStore, RegistryDecisionContext
 from strata.api.remote_registry import forward, remote_registry
 from strata.services.registry import registry_service
+
+if TYPE_CHECKING:
+    from vestigo.store import AliasChange
 
 router = APIRouter(tags=["registry"])
 
@@ -123,9 +126,41 @@ async def registry_artifacts_by_tag(
     return await anyio.to_thread.run_sync(local)
 
 
+class ReviewedChange(BaseModel):
+    """The pending change a client listed (``GET /v1/registry/pending``) and decided on."""
+
+    # Required, None included: one left out would be compared as None and never match.
+    action: str
+    artifact_id: str | None
+    version: int | None
+    requested_by: str | None
+    requested_at: float | None = None
+
+
 class PendingDecisionRequest(BaseModel):
     name: str
     alias: str
+    # Without it, whatever is pending when the call lands is decided (#1738).
+    reviewed: ReviewedChange | None = None
+
+    def reviewed_change(self) -> AliasChange | None:
+        if self.reviewed is None:
+            return None
+        change = {"name": self.name, "alias": self.alias, **self.reviewed.model_dump()}
+        if change["requested_at"] is None:
+            del change["requested_at"]
+        return cast("AliasChange", change)
+
+
+def _refused(exc: ValueError) -> HTTPException:
+    """A decision vestigo refused, as the status that says why."""
+    msg = str(exc)
+    if msg.startswith("Separation of duty"):
+        return HTTPException(status_code=403, detail=msg)
+    if "no longer the one reviewed" in msg:
+        # The request was replaced after the reviewer listed it: list again.
+        return HTTPException(status_code=409, detail=msg)
+    return HTTPException(status_code=404, detail=msg)
 
 
 @router.get("/v1/registry/pending")
@@ -156,7 +191,7 @@ async def approve_pending(request: PendingDecisionRequest, decision: RegistryDec
             target,
             "POST",
             "/v1/registry/pending/approve",
-            json_body={"name": request.name, "alias": request.alias},
+            json_body=request.model_dump(),
         )
 
     def local():
@@ -172,11 +207,10 @@ async def approve_pending(request: PendingDecisionRequest, decision: RegistryDec
                 tenant=tenant_id,
                 actor=actor,
                 require_distinct_approver=not is_superadmin,
+                reviewed=request.reviewed_change(),
             )
         except ValueError as e:
-            msg = str(e)
-            status = 403 if msg.startswith("Separation of duty") else 404
-            raise HTTPException(status_code=status, detail=msg)
+            raise _refused(e) from e
         if applied.get("action") == "set":
             from strata.api.routers.names import _follow_alias_in_table
 
@@ -198,7 +232,7 @@ async def reject_pending(request: PendingDecisionRequest, decision: RegistryDeci
             target,
             "POST",
             "/v1/registry/pending/reject",
-            json_body={"name": request.name, "alias": request.alias},
+            json_body=request.model_dump(),
         )
 
     def local():
@@ -208,10 +242,14 @@ async def reject_pending(request: PendingDecisionRequest, decision: RegistryDeci
 
         try:
             rejected = store.reject_alias_change(
-                request.name, request.alias, tenant=tenant_id, actor=actor
+                request.name,
+                request.alias,
+                tenant=tenant_id,
+                actor=actor,
+                reviewed=request.reviewed_change(),
             )
         except ValueError as e:
-            raise HTTPException(status_code=404, detail=str(e))
+            raise _refused(e) from e
         return {"status": "rejected", "rejected": rejected}
 
     return await anyio.to_thread.run_sync(local)

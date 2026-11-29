@@ -2,7 +2,7 @@
 import { ChevronDown, ChevronRight, GitFork, Hourglass, Star } from '@lucide/vue'
 import { computed, onMounted, ref } from 'vue'
 import { useNotebook } from '../stores/notebook'
-import type { RegistryName } from '../composables/useStrata'
+import type { PendingChange, RegistryName } from '../composables/useStrata'
 import { mergeReaders, readerLabel, type DatasetReader } from '../utils/datasetReaders'
 
 const {
@@ -53,10 +53,11 @@ async function promote(
   }
 }
 
-async function approve(name: string, alias: string) {
+async function approve(change: PendingChange) {
+  const { name, alias } = change
   busy.value = `pending:${name}:${alias}`
   try {
-    await approvePendingAction(name, alias)
+    await approvePendingAction(change)
     pushToast(`approved ${name}@${alias}`, 'success')
   } catch (err) {
     pushToast(err instanceof Error ? err.message : 'Approve failed', 'error')
@@ -65,10 +66,11 @@ async function approve(name: string, alias: string) {
   }
 }
 
-async function reject(name: string, alias: string) {
+async function reject(change: PendingChange) {
+  const { name, alias } = change
   busy.value = `pending:${name}:${alias}`
   try {
-    await rejectPendingAction(name, alias)
+    await rejectPendingAction(change)
     pushToast(`rejected ${name}@${alias}`, 'info')
   } catch (err) {
     pushToast(err instanceof Error ? err.message : 'Reject failed', 'error')
@@ -116,14 +118,14 @@ function tagList(tags: Record<string, string>): string {
           <button
             class="btn approve"
             :disabled="busy === `pending:${p.name}:${p.alias}`"
-            @click="approve(p.name, p.alias)"
+            @click="approve(p)"
           >
             Approve
           </button>
           <button
             class="btn reject"
             :disabled="busy === `pending:${p.name}:${p.alias}`"
-            @click="reject(p.name, p.alias)"
+            @click="reject(p)"
           >
             Reject
           </button>
