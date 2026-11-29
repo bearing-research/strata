@@ -277,7 +277,7 @@ jobs:
       - name: Run unit tests and record (diffcone, main)
         id: record
         if: github.event_name == 'push'
-        uses: bearing-research/diffcone/actions/record@cf9dedcf82d4c4da4af7755a3f0a73cd30cbe6dc  # v0.6.0
+        uses: bearing-research/diffcone/actions/record@054fbdea343868c9610b36741ac5bdb8acce73f5  # v0.7.0
         with:
           key-prefix: diffcone-unit-${{ matrix.os }}-py${{ matrix.python-version }}-${{ steps.args.outputs.key }}
           command: uv run pytest
@@ -288,7 +288,7 @@ jobs:
 
       - name: Run the affected unit tests (diffcone, pull request)
         if: github.event_name == 'pull_request'
-        uses: bearing-research/diffcone/actions/run@cf9dedcf82d4c4da4af7755a3f0a73cd30cbe6dc  # v0.6.0
+        uses: bearing-research/diffcone/actions/run@054fbdea343868c9610b36741ac5bdb8acce73f5  # v0.7.0
         with:
           key-prefix: diffcone-unit-${{ matrix.os }}-py${{ matrix.python-version }}-${{ steps.args.outputs.key }}
           command: uv run pytest
@@ -366,7 +366,7 @@ jobs:
       - name: Run E2E tests and record (diffcone, main)
         id: record
         if: github.event_name == 'push'
-        uses: bearing-research/diffcone/actions/record@cf9dedcf82d4c4da4af7755a3f0a73cd30cbe6dc  # v0.6.0
+        uses: bearing-research/diffcone/actions/record@054fbdea343868c9610b36741ac5bdb8acce73f5  # v0.7.0
         with:
           key-prefix: diffcone-e2e-${{ steps.args.outputs.key }}
           command: uv run pytest
@@ -377,7 +377,7 @@ jobs:
 
       - name: Run the affected E2E tests (diffcone, pull request)
         if: github.event_name == 'pull_request'
-        uses: bearing-research/diffcone/actions/run@cf9dedcf82d4c4da4af7755a3f0a73cd30cbe6dc  # v0.6.0
+        uses: bearing-research/diffcone/actions/run@054fbdea343868c9610b36741ac5bdb8acce73f5  # v0.7.0
         with:
           key-prefix: diffcone-e2e-${{ steps.args.outputs.key }}
           command: uv run pytest
@@ -479,7 +479,7 @@ jobs:
       - name: Run R tests and record (diffcone, main)
         id: record
         if: github.event_name == 'push'
-        uses: bearing-research/diffcone/actions/record@cf9dedcf82d4c4da4af7755a3f0a73cd30cbe6dc  # v0.6.0
+        uses: bearing-research/diffcone/actions/record@054fbdea343868c9610b36741ac5bdb8acce73f5  # v0.7.0
         with:
           key-prefix: diffcone-r-${{ matrix.os }}-${{ matrix.r }}-${{ steps.args.outputs.key }}
           command: uv run pytest
@@ -491,7 +491,7 @@ jobs:
 
       - name: Run the affected R tests (diffcone, pull request)
         if: github.event_name == 'pull_request'
-        uses: bearing-research/diffcone/actions/run@cf9dedcf82d4c4da4af7755a3f0a73cd30cbe6dc  # v0.6.0
+        uses: bearing-research/diffcone/actions/run@054fbdea343868c9610b36741ac5bdb8acce73f5  # v0.7.0
         with:
           key-prefix: diffcone-r-${{ matrix.os }}-${{ matrix.r }}-${{ steps.args.outputs.key }}
           command: uv run pytest
