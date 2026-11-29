@@ -551,15 +551,21 @@ or a later `# @nocache` settles it.
 ## @reads
 
 Names the cell reads where Strata's analysis cannot see them, because they appear only
-inside a string:
+inside a string the cell builds as it runs:
 
 ```python
 # @reads mu sig
-births.query("(births > @mu - 5 * @sig) & (births < @mu + 5 * @sig)")
+bounds = "(births > @mu - 5 * @sig) & (births < @mu + 5 * @sig)"
+births.query(bounds)
 ```
 
-Strata finds a cell's inputs by reading its code, and a name inside a string (a pandas
-`query` or `eval` expression, `eval("mu")`, `globals()["mu"]`) is not in the code it reads.
+Strata finds a cell's inputs by reading its code. It reads the `@name`s of a pandas
+`query` or `eval` expression written in the call (`births.query("births > @mu")`,
+`df.eval(expr="...")`), on any receiver, and the names of a top-level `pd.eval("x + 1")`,
+so those need no annotation. A call that passes `local_dict`, `global_dict` or
+`resolvers`, or a keyword pandas does not take, is not read. A name in any other string
+(an expression held in a variable or built with an f-string, `eval("mu")`,
+`globals()["mu"]`) is not in the code it reads.
 Without the annotation the name is not loaded, so the cell fails, alone or in a run-all.
 With the annotation the names are references like any other: the cell gets
 them from the cells that define them, its cache key includes them, and it is stale when

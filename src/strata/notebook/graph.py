@@ -15,6 +15,7 @@ import cellgraph as cg
 
 from strata.notebook import vocabulary
 from strata.notebook.annotations import parse_annotations
+from strata.notebook.integrations import CALL_READERS
 from strata.notebook.models import CellLanguage, CellState, MountSpec, NotebookState
 
 
@@ -37,9 +38,12 @@ class _RunsWithSyntaxErrors:
         return self._inner.normalize(body)
 
 
+_PYTHON = cg.PythonAnalyzer(call_readers=CALL_READERS)
+
+
 def _analyzers() -> dict[str, cg.LanguageAnalyzer]:
     table = {lang.value: cg.get_language_analyzer(lang.value) for lang in CellLanguage}
-    table["python"] = _RunsWithSyntaxErrors(table["python"])
+    table["python"] = _RunsWithSyntaxErrors(_PYTHON)
     return table
 
 
@@ -93,9 +97,7 @@ def mounts_of(state: NotebookState, cell: CellState, source: str) -> list[MountS
             return list(cell.mounts)
         names |= words
     elif cell.language == CellLanguage.PYTHON:
-        analyzed = cg.get_language_analyzer("python").analyze(
-            cg.Cell(id=cell.id, source=source, language="python", meta={})
-        )
+        analyzed = _PYTHON.analyze(cg.Cell(id=cell.id, source=source, language="python", meta={}))
         names |= {*analyzed.references, *analyzed.builtin_references}
         if names & _DYNAMIC_LOOKUPS:
             return list(cell.mounts)

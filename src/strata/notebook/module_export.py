@@ -26,6 +26,8 @@ import symtable
 from dataclasses import dataclass, field
 from typing import TypedDict
 
+from strata.notebook.integrations import with_call_reads
+
 
 class ModuleExportEntry(TypedDict):
     """Wire shape for one entry in a cell's ``module_exports`` list."""
@@ -174,7 +176,8 @@ def build_module_export_plan(
     )
     if has_def_or_class:
         try:
-            module_table = symtable.symtable(slice_source, "<slice>", "exec")
+            # What a call reads that its code does not show (``frame.query("@mu")``).
+            module_table = symtable.symtable(with_call_reads(slice_source), "<slice>", "exec")
         except SyntaxError as exc:
             # If ``ast.unparse`` ever yields unparseable text, surface it rather than
             # exporting broken source.

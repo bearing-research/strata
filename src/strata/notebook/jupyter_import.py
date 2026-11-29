@@ -28,6 +28,7 @@ import tomli_w
 from cellgraph.python import UNPARSEABLE, analyze_cell
 from packaging.requirements import InvalidRequirement, Requirement
 
+from strata.notebook.integrations import CALL_READERS
 from strata.notebook.models import CellLanguage
 from strata.notebook.writer import (
     add_cell_to_notebook,
@@ -290,7 +291,7 @@ def _check_openable(notebook_dir: Path, result: ImportResult) -> None:
     for cell in nb_state.cells:
         if cell.language != CellLanguage.PYTHON:
             continue
-        cell_analysis = analyze_cell(cell.source)
+        cell_analysis = analyze_cell(cell.source, call_readers=CALL_READERS)
         if cell_analysis.too_deep:
             result.warnings.append(
                 f"cell {cell.id[:8]} nests deeper than the analyzer can walk; "
