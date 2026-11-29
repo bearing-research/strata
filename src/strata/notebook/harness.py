@@ -247,6 +247,7 @@ def inject_client(manifest: dict, namespace: dict) -> Any:
         headers=headers,
         promote_url=manifest.get("strata_promote_url") or None,
         inputs=input_uris,
+        unserved=manifest.get("strata_unserved") or None,
         # The executor's pipe, when it opened one: ``strata.checkpoint`` publishes over it.
         channel=_channel.from_pipe(
             manifest, serialize=_ser.serialize_value, deserialize=_ser.deserialize_value

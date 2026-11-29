@@ -2558,6 +2558,26 @@ class CellExecutor:
         ) as token:
             yield token
 
+    def _unserved(self) -> str:
+        """Why a cell's ambient client may find no server, or ``""`` when this one serves it.
+
+        ``strata run``, a local ``strata cell run`` and the scratchpad execute in a process
+        with no server, so the client's URL is the configured one, which nothing may answer.
+        """
+        try:
+            from strata.server import get_state
+
+            get_state()
+        except RuntimeError:
+            return (
+                "This cell uses the ambient `strata` client, which needs a running Strata "
+                "server, and none serves this run (`strata run`, `strata cell run` without "
+                "--server and the scratchpad start none). Run the notebook in "
+                "strata-notebook, or the cell against a server with "
+                "`strata cell run --server URL --session ID`"
+            )
+        return ""
+
     def _cell_strata_url(self) -> str:
         """Where a cell's ambient client points: this server, never the team store.
 
@@ -2799,6 +2819,7 @@ class CellExecutor:
             # What the run stores, so only those are checked for sharing an object.
             **({} if stored_vars is None else {"stored_vars": list(stored_vars)}),
             "strata_url": self._cell_strata_url(),
+            "strata_unserved": self._unserved(),
             "strata_cell_id": cell_id,
             "strata_promote_url": self._ambient_promote_url(),
             **self._harness_fields(),

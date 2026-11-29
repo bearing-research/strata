@@ -2786,6 +2786,7 @@ async def _run_partition_batch(
                 # Same url as single-cell; not ``_ambient_strata_url()``,
                 # which may be the team store.
                 "strata_url": executor._cell_strata_url(),
+                "strata_unserved": executor._unserved(),
                 # Needed for ``strata.promote(...)`` inside Run All.
                 "strata_promote_url": executor._ambient_promote_url(),
                 "source_hash": "",

@@ -896,6 +896,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **Under `strata run`, a cell that uses the ambient `strata` client says why it
+  failed.** No server serves the run, and the cell failed with a bare
+  `URLError: Connection refused`. It now says that the client needs a running server,
+  that `strata run` starts none, and how to run the cell against one. (#1753)
 - **A DuckDB SQL cell can read a local SQL catalog, the warehouse `@write_table`
   writes.** A connection's `catalog` attached only REST and Glue catalogs, so a
   `type = "sql"` catalog over the warehouse's `catalog.db` failed at the attach. Each
