@@ -1508,3 +1508,183 @@ def test_a_mount_that_cannot_be_listed_again_is_not_blamed_for_changing(monkeypa
     # Unlisted when the key was taken: that key is one no later run makes.
     lake.mounts = [(raw, f"raw:unresolved:{nonce.unresolved_nonce()}")]
     assert moved_mount(lake) is None
+
+
+class TestASqlCatalog:
+    """A local SQL catalog, as ``@write_table`` creates for a warehouse URI (#1728).
+
+    DuckDB cannot attach one, so each table is a view over its metadata file at the
+    snapshot the cell's key took.
+    """
+
+    @pytest.fixture
+    def catalog(self, tmp_path: Path):
+        """The warehouse, and its table ``taxi.zm`` with one snapshot (k = 1, 2)."""
+        from pyiceberg.catalog.sql import SqlCatalog
+
+        lake = tmp_path / "lake"
+        lake.mkdir()
+        catalog = SqlCatalog(
+            "strata", uri=f"sqlite:///{lake / 'catalog.db'}", warehouse=lake.as_uri()
+        )
+        catalog.create_namespace("taxi")
+        table = catalog.create_table("taxi.zm", schema=pa.schema([("k", pa.int64())]))
+        table.append(pa.table({"k": [1, 2]}))
+        yield lake, table
+        catalog.close()
+
+    @staticmethod
+    def _notebook(tmp_path: Path, lake: Path, kind: str | None = "sql") -> Path:
+        nb_dir = _notebook(
+            tmp_path,
+            {"c1": "-- @sql connection=lake\nSELECT sum(k) AS s FROM strata.taxi.zm\n"},
+            'driver = "duckdb"\npath = ":memory:"\ncatalog = "strata"',
+        )
+        toml = nb_dir / "notebook.toml"
+        toml.write_text(
+            toml.read_text()
+            + "\n[catalogs.strata]\n"
+            + (f'type = "{kind}"\n' if kind is not None else "")
+            + f'uri = "sqlite:///{lake / "catalog.db"}"\nwarehouse = "{lake.as_uri()}"\n'
+        )
+        return nb_dir
+
+    @pytest.mark.asyncio
+    async def test_its_tables_are_read_at_their_snapshot(self, tmp_path, catalog):
+        lake, table = catalog
+        nb_dir = self._notebook(tmp_path, lake)
+        session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+
+        first = await _run(nb_dir, session, "c1")
+        assert first.success, first.error
+        assert _rows(session, first.artifact_uri) == [{"s": 3}]
+
+        table.append(pa.table({"k": [4]}))
+        assert session.compute_staleness()["c1"].status == CellStatus.STALE
+        second = await _run(nb_dir, session, "c1")
+
+        assert second.success, second.error
+        assert second.cache_hit is False
+        assert _rows(session, second.artifact_uri) == [{"s": 7}]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kind", ["sql", None], ids=["typed", "inferred-from-uri"])
+    async def test_an_unchanged_table_is_a_cache_hit(self, tmp_path, catalog, kind):
+        """Its probes leave out the views, which exist only once the cache misses."""
+        lake, _ = catalog
+        nb_dir = self._notebook(tmp_path, lake, kind=kind)
+        session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+
+        first = await _run(nb_dir, session, "c1")
+        assert first.success, first.error
+        assert _rows(session, first.artifact_uri) == [{"s": 3}]
+        again = await _run(nb_dir, session, "c1")
+
+        assert again.success, again.error
+        assert again.cache_hit is True
+
+    @pytest.mark.asyncio
+    async def test_a_pinned_snapshot_is_read_after_the_table_moves_on(
+        self, tmp_path, monkeypatch, catalog
+    ):
+        """The view, not the current metadata, decides what is read."""
+        from strata.notebook.sql import lake as lake_module
+
+        lake, table = catalog
+        pinned = table.current_snapshot().snapshot_id
+        table.append(pa.table({"k": [4]}))
+        nb_dir = self._notebook(tmp_path, lake)
+        session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+        resolve = lake_module.resolve_lake
+
+        def at_the_first_snapshot(*args, **kwargs):
+            return resolve(*args, **{**kwargs, "pinned": {("taxi", "zm"): pinned}})
+
+        monkeypatch.setattr("strata.notebook.sql.cell_executor.resolve_lake", at_the_first_snapshot)
+        result = await _run(nb_dir, session, "c1")
+
+        assert result.success, result.error
+        assert _rows(session, result.artifact_uri) == [{"s": 3}]
+
+    def test_its_s3_keys_read_only_its_tables_and_warehouse(self):
+        """Not a mount's prefix or another bucket: scoped as a REST catalog's are."""
+        from strata.notebook.sql.drivers.duckdb import _attach_catalog
+
+        conn, answering = _which_secret()
+        properties = {
+            "type": "sql",
+            "uri": "sqlite:////lake/catalog.db",
+            "warehouse": "s3://lake/wh",
+            "s3.access-key-id": "AK",
+            "s3.secret-access-key": "SK",
+        }
+        scans = [
+            {
+                "namespace": "taxi",
+                "name": "zm",
+                "metadata": "s3://other/zm/metadata/1.json",
+                "location": "s3://other/zm/",
+                "snapshot": None,
+            },
+        ]
+        recorder = _Recorder()
+        _attach_catalog(recorder, "strata", properties, None, scans)
+        conn.execute(recorder.statements[0])
+
+        secret = "strata_catalog_strata_s3"
+        assert answering("s3://lake/wh/taxi/t/data/a.parquet") == secret
+        assert answering("s3://other/zm/data/a.parquet") == secret
+        assert answering("s3://other/zm2/data/a.parquet") is None
+        assert answering("s3://raw/a.parquet") is None
+        assert recorder.statements[1:] == [
+            "ATTACH ':memory:' AS \"strata\"",
+            'CREATE SCHEMA IF NOT EXISTS "strata"."taxi"',
+            'CREATE VIEW "strata"."taxi"."zm" AS SELECT * FROM '
+            "iceberg_scan('s3://other/zm/metadata/1.json')",
+        ]
+
+    def test_a_table_duckdb_has_no_keys_for_is_refused_naming_it(self, tmp_path, monkeypatch):
+        """A gs:// or az:// table would fail in DuckDB without its credentials."""
+        from strata.iceberg import catalog as iceberg_catalog
+        from strata.notebook.models import TableSpec
+        from strata.notebook.sql.lake import LakeError, _scanned_table
+
+        class Table:
+            metadata_location = "gs://lake/zm/metadata/1.json"
+
+            def location(self):
+                return "gs://lake/zm"
+
+        class Catalog:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return None
+
+            def load_table(self, uri):
+                return Table()
+
+        monkeypatch.setattr(iceberg_catalog, "PyIcebergCatalog", Catalog)
+
+        with pytest.raises(LakeError, match="local files or S3, and this one is at gs://"):
+            _scanned_table(
+                TableSpec(name="t", uri="strata:taxi.zm"), StrataConfig(), {}, notebook=tmp_path
+            )
+
+    @pytest.mark.asyncio
+    async def test_a_catalog_duckdb_cannot_read_fails_naming_the_limit(self, tmp_path, catalog):
+        """Not with the catalog's own error from loading a table first."""
+        lake, _ = catalog
+        nb_dir = self._notebook(tmp_path, lake, kind="hive")
+        session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+
+        result = await _run(nb_dir, session, "c1")
+
+        assert result.success is False
+        assert "DuckDB reads REST, Glue and SQL catalogs; catalog 'strata' is 'hive'" in (
+            result.error
+        )

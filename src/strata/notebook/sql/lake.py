@@ -43,6 +43,9 @@ if TYPE_CHECKING:
 PARAM_SNAPSHOT_IDS = "sql_snapshot_ids"
 
 
+_READABLE_CATALOGS = frozenset({"rest", "glue", "sql"})
+
+
 class LakeError(ValueError):
     """The connection's catalog or a mount cannot be resolved."""
 
@@ -66,6 +69,9 @@ class Lake:
     # ones): found by locate_tables only once the cache misses, so a cache hit needs no
     # catalog.
     unlocated: list[TableSpec] = field(default_factory=list)
+    # A SQL catalog's tables, which DuckDB cannot attach: each becomes a view over its
+    # metadata file, found by locate_tables once the cache misses.
+    scanned: list[TableSpec] = field(default_factory=list)
     # Each mount the query reads, with the fingerprint its key took, to check after the
     # query (:func:`moved_mount`): it reads the live folder or prefix.
     mounts: list[tuple[MountSpec, str]] = field(default_factory=list)
@@ -197,6 +203,14 @@ def resolve_lake(
             )
         except CredentialError as exc:
             raise LakeError(f"catalog {catalog!r}: {exc}") from exc
+        from strata.notebook.sql.drivers.duckdb import catalog_kind
+
+        kind = catalog_kind(update["catalog_properties"])
+        if kind not in _READABLE_CATALOGS:
+            # Before any table is loaded, so this is the error the cell shows.
+            raise LakeError(
+                f"DuckDB reads REST, Glue and SQL catalogs; catalog {catalog!r} is {kind!r}"
+            )
         from strata.notebook.sql.drivers.duckdb import catalog_endpoint, secret_scoped_to_tables
         from strata.notebook.table_index import table_read
         from strata.notebook.tables import (
@@ -214,6 +228,8 @@ def resolve_lake(
         )
         pinned = pinned or {}
         specs = {_table_key(spec): spec for spec in _catalog_tables(catalog, tables)}
+        if kind == "sql":
+            lake.scanned = list(specs.values())
         # Where each table these loads found lives, so none is loaded again to locate it.
         loaded: dict[str, str] = {}
         _, snapshots = fingerprint_tables(
@@ -276,18 +292,35 @@ def resolve_lake(
 
 
 def locate_tables(session: ExecutorHost, lake: Lake, spec: ConnectionSpec) -> ConnectionSpec:
-    """*spec* with the locations of the tables ``resolve_lake`` left unlocated.
+    """*spec* with the locations of the tables ``resolve_lake`` left unlocated, and the
+    metadata file each scanned table is read from.
 
     For just before the query runs, once the cache has missed. In service mode they
-    join ``lake.locations`` too, so confine the connection after this.
+    join ``lake.locations`` too, so confine the connection after this. Blocking.
 
     Raises:
         LakeError: the catalog could not load one.
     """
-    if not lake.unlocated:
-        return spec
     config = with_notebook_catalogs(session.lake_config(), session.notebook_state)
     env = dict(session.notebook_state.env)
+    if lake.scanned:
+        scans = []
+        for table in lake.scanned:
+            namespace, name = _table_key(table)
+            metadata, location = _scanned_table(table, config, env, notebook=session.path)
+            scans.append(
+                {
+                    "namespace": namespace,
+                    "name": name,
+                    "metadata": metadata,
+                    "location": location,
+                    "snapshot": lake.snapshots.get((namespace, name)),
+                }
+            )
+        lake.scanned = []
+        spec = spec.model_copy(update={"catalog_scans": scans})
+    if not lake.unlocated:
+        return spec
     found = [_table_location(t, config, env, notebook=session.path) for t in lake.unlocated]
     lake.unlocated = []
     if getattr(config, "deployment_mode", "personal") == "service":
@@ -346,6 +379,33 @@ def _table_location(
     except Exception as exc:  # the catalog's own error types vary by backend
         raise LakeError(f"table {table_spec.uri}: {exc}") from exc
     return _directory(location)
+
+
+def _scanned_table(
+    table_spec: TableSpec, config: Any, env: dict[str, str], *, notebook: Path
+) -> tuple[str, str]:
+    """The metadata file a scanned table is read from, and where its files live.
+
+    Its current metadata file, which holds every snapshot it still keeps, the pinned one
+    included.
+
+    Raises:
+        LakeError: it cannot be loaded, or lives where DuckDB has no credentials for it.
+    """
+    from strata.iceberg.catalog import PyIcebergCatalog
+
+    try:
+        with PyIcebergCatalog(config, env, notebook=notebook) as catalog:
+            table = catalog.load_table(table_spec.uri)
+            metadata, location = table.metadata_location, _directory(table.location())
+    except Exception as exc:  # the catalog's own error types vary by backend
+        raise LakeError(f"table {table_spec.uri}: {exc}") from exc
+    if not metadata.startswith(("file:", "s3://", "/")):
+        raise LakeError(
+            f"table {table_spec.uri}: DuckDB reads a SQL catalog's tables from local "
+            f"files or S3, and this one is at {metadata}"
+        )
+    return metadata, location
 
 
 def _directory(location: str) -> str:
@@ -515,8 +575,31 @@ def moved_mount(lake: Lake) -> str | None:
     return None
 
 
+def scanned_catalog(spec: ConnectionSpec) -> str | None:
+    """The connection's catalog when it is a SQL one, whose tables are views."""
+    catalog, _ = lake_options(spec)
+    properties = getattr(spec, "catalog_properties", None)
+    if catalog is None or not properties:
+        return None
+    from strata.notebook.sql.drivers.duckdb import catalog_kind
+
+    return catalog if catalog_kind(properties) == "sql" else None
+
+
+def probed_tables(tables: list[QualifiedTable], lake: Lake | None) -> list[QualifiedTable]:
+    """The tables a connection's probes read: a SQL catalog's are views only once located,
+    and their snapshots key the cell already."""
+    catalog = scanned_catalog(lake.spec) if lake is not None else None
+    if catalog is None:
+        return tables
+    return [t for t in tables if catalog_table(catalog, t) is None]
+
+
 def pin_snapshots(sql: str, catalog: str, snapshots: dict[tuple[str, str], int]) -> str:
-    """*sql* with each catalog table read at its resolved snapshot."""
+    """*sql* with each catalog table read at its resolved snapshot.
+
+    Not for a SQL catalog: its tables are views, each over its pinned snapshot.
+    """
     if not snapshots:
         return sql
     tree = sqlglot.parse_one(sql, read="duckdb")

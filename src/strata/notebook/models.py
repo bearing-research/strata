@@ -153,7 +153,7 @@ class DatasetSpec(BaseModel):
 
 # Set by the SQL executor on a connection's runtime copy, never read from input.
 _INTERNAL_CONNECTION_KEYS = frozenset(
-    {"catalog_locations", "catalog_properties", "confine_to", "mount_sources"}
+    {"catalog_locations", "catalog_properties", "catalog_scans", "confine_to", "mount_sources"}
 )
 
 

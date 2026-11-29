@@ -896,6 +896,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A DuckDB SQL cell can read a local SQL catalog, the warehouse `@write_table`
+  writes.** A connection's `catalog` attached only REST and Glue catalogs, so a
+  `type = "sql"` catalog over the warehouse's `catalog.db` failed at the attach. Each
+  table the query names is now a view over its metadata file at the snapshot the
+  cell's key took. The warehouse's catalog is named `strata`, so the block is
+  `[catalogs.strata]` (the SQL guide says so). Any other catalog type fails naming
+  the types DuckDB reads, before a table is loaded. (#PRNUM)
 - **Approving a protected-alias change decides the request you read.** A request
   replaced after the reviewer listed it (`live -> model@v=3`, then `v=9`) was applied
   under the reviewer's name. The registry panel and `strata_client`'s

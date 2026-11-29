@@ -122,6 +122,7 @@ class DuckDBAdapter:
                 mounts or [],
                 confine,
                 getattr(spec, "catalog_locations", None),
+                getattr(spec, "catalog_scans", None),
             )
         is_memory = path == ":memory:"
         # ``read_only=True`` needs an existing file and fails for memory connections;
@@ -146,14 +147,15 @@ class DuckDBAdapter:
         mounts: list[dict[str, Any]],
         confine: list[str] | None = None,
         catalog_locations: list[str] | None = None,
+        catalog_scans: list[dict[str, Any]] | None = None,
     ) -> Any:
         """A read-only handle with the catalog attached and each mount a view.
 
         Views must exist before the read-only transaction starts and a read-only file
         cannot hold them, so the handle is an in-memory database with the file attached
         as default; views live in ``memory`` and resolve after the file's own tables.
-        The executor resolves ``catalog_properties``, ``catalog_locations`` and
-        ``mount_sources``.
+        The executor resolves ``catalog_properties``, ``catalog_locations``,
+        ``catalog_scans`` and ``mount_sources``.
         """
         conn = self._invoke_connect(":memory:", read_only=False)
         setup: list[str] = []
@@ -171,7 +173,7 @@ class DuckDBAdapter:
         if catalog:
             assert catalog_name is not None
             conn.execute("INSTALL iceberg; LOAD iceberg")
-            _attach_catalog(conn, catalog_name, catalog, catalog_locations)
+            _attach_catalog(conn, catalog_name, catalog, catalog_locations, catalog_scans)
         filesystems: dict[str, tuple[str, dict[str, Any]]] = {}
         for mount in mounts:
             _create_mount_view(conn, mount, filesystems)
@@ -495,6 +497,18 @@ def _vends_credentials(properties: dict[str, str]) -> bool:
     return True
 
 
+def catalog_kind(properties: dict[str, str]) -> str:
+    """A catalog's type: its ``type``, or inferred from its ``uri`` as pyiceberg does."""
+    if properties.get("type"):
+        return str(properties["type"]).lower()
+    uri = str(properties.get("uri", ""))
+    if uri.startswith("thrift"):
+        return "hive"
+    if uri.startswith(("sqlite", "postgresql")):
+        return "sql"
+    return "rest"
+
+
 def secret_scoped_to_tables(properties: dict[str, str]) -> bool:
     """Whether a catalog's S3 secret is scoped to the tables a query reads.
 
@@ -502,7 +516,7 @@ def secret_scoped_to_tables(properties: dict[str, str]) -> bool:
     scope to. The executor locates those tables (``catalog_locations``).
     """
     return (
-        properties.get("type", "rest") == "rest"
+        catalog_kind(properties) == "rest"
         and not _vends_credentials(properties)
         and not properties.get("warehouse", "").startswith("s3://")
     )
@@ -522,26 +536,39 @@ def catalog_endpoint(properties: dict[str, str]) -> str | None:
 
     ``None`` when the properties name none, which attaching reports.
     """
-    if properties.get("type") == "glue":
+    if catalog_kind(properties) == "glue":
         region = _glue_region(properties)
         return f"https://{_glue_endpoint(region)}/" if region else None
+    if catalog_kind(properties) == "sql":
+        # Its database is read by the server, never by DuckDB.
+        return None
     uri = properties.get("uri")
     return f"{uri.rstrip('/')}/" if uri else None
 
 
 def _attach_catalog(
-    conn: Any, name: str, properties: dict[str, str], locations: list[str] | None = None
+    conn: Any,
+    name: str,
+    properties: dict[str, str],
+    locations: list[str] | None = None,
+    scans: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Attach an Iceberg REST or AWS Glue catalog, from its pyiceberg properties, as *name*.
+    """Attach an Iceberg REST, AWS Glue or SQL catalog, from its pyiceberg properties, as *name*.
 
-    *locations* are where the tables the query reads live, for ``secret_scoped_to_tables``.
+    *locations* are where the tables the query reads live, for ``secret_scoped_to_tables``;
+    *scans* are a SQL catalog's tables (``lake.locate_tables``).
     """
-    kind = properties.get("type", "rest")
+    kind = catalog_kind(properties)
     if kind == "glue":
         _attach_glue(conn, name, properties)
         return
+    if kind == "sql":
+        _attach_scans(conn, name, properties, scans or [])
+        return
     if kind != "rest":
-        raise RuntimeError(f"DuckDB attaches REST and Glue catalogs; catalog {name!r} is {kind!r}")
+        raise RuntimeError(
+            f"DuckDB reads REST, Glue and SQL catalogs; catalog {name!r} is {kind!r}"
+        )
     uri = properties.get("uri")
     if not uri:
         raise RuntimeError(f"catalog {name!r} has no uri")
@@ -582,6 +609,32 @@ def _attach_catalog(
         f"ATTACH {_literal(warehouse)} AS {_ident(name)} "
         f"(TYPE iceberg, ENDPOINT {_literal(uri)}, {auth}{delegation}, READ_ONLY)"
     )
+
+
+def _attach_scans(
+    conn: Any, name: str, properties: dict[str, str], scans: list[dict[str, Any]]
+) -> None:
+    """A SQL catalog as a database of views, one ``iceberg_scan`` per table the query reads.
+
+    DuckDB cannot attach such a catalog. Each view reads its table's metadata file at
+    the snapshot the cell's key took, so the query needs no ``AT`` clause.
+    """
+    warehouse = properties.get("warehouse", "")
+    scope = {scan["location"] for scan in scans if scan["location"].startswith("s3://")}
+    if warehouse.startswith("s3://"):
+        scope.add(warehouse.rstrip("/") + "/")
+    s3 = _s3_secret(f"strata_catalog_{name}_s3", properties, sorted(scope)) if scope else None
+    if s3:
+        conn.execute(s3)
+    conn.execute(f"ATTACH ':memory:' AS {_ident(name)}")
+    for scan in scans:
+        schema = f"{_ident(name)}.{_ident(scan['namespace'])}"
+        conn.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        at = f", snapshot_from_id = {int(scan['snapshot'])}" if scan["snapshot"] is not None else ""
+        conn.execute(
+            f"CREATE VIEW {schema}.{_ident(scan['name'])} AS "
+            f"SELECT * FROM iceberg_scan({_literal(scan['metadata'])}{at})"
+        )
 
 
 def _attach_glue(conn: Any, name: str, properties: dict[str, str]) -> None:
