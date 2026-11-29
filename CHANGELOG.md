@@ -896,6 +896,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **An import whose upload another import of the same bytes used is uploaded again.**
+  A digest has one staged upload per tenant, which the first import to land releases,
+  so a second `strata artifact publish --to` or `promote` of the same bytes, uploaded
+  meanwhile, failed with HTTP 400 ("No bytes uploaded"). That refusal now carries an
+  `X-Strata-Nothing-Staged` header, and the client uploads again, up to three times.
+  (#PRNUM)
 - **A GeoDataFrame comes back as a GeoDataFrame.** Its geometry column fails Arrow
   conversion before the check for a pandas subclass ran, so it was stored as a JSON
   table and read back as a plain DataFrame with the geometry as strings

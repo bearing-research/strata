@@ -59,6 +59,9 @@ def record_metadata(record: ArtifactVersion) -> dict[str, Any]:
 # alternative to waiting is a half-copied chain.
 REMOTE_TIMEOUT_SECONDS = 300.0
 
+# The header the import route sets on its 400 for a staged import with no bytes staged.
+NOTHING_STAGED_HEADER = "X-Strata-Nothing-Staged"
+
 
 class PublicationTarget(Protocol):
     """Where a chain is copied to and a grant is minted: ``ArtifactStore`` or ``RemoteStore``."""
@@ -132,21 +135,27 @@ class RemoteStore:
         else:
             digest = _sha256_of(blob)
             metadata["content_sha256"] = digest
-            staged = _put_staged(
-                f"{self.base_url}/v1/artifacts/import/blobs/{digest}", blob, self._headers
-            )
-            if staged.status_code >= 400:
-                raise RuntimeError(
-                    f"Upload of {record.id}@v={record.version}'s bytes was refused with "
-                    f"HTTP {staged.status_code}: {detail_of(staged)}"
+            for _ in range(_STAGING_TRIES):
+                staged = _put_staged(
+                    f"{self.base_url}/v1/artifacts/import/blobs/{digest}", blob, self._headers
                 )
-            response = httpx.post(
-                f"{self.base_url}/v1/artifacts/import",
-                json=metadata,
-                params=params,
-                headers=self._headers,
-                timeout=REMOTE_TIMEOUT_SECONDS,
-            )
+                if staged.status_code >= 400:
+                    raise RuntimeError(
+                        f"Upload of {record.id}@v={record.version}'s bytes was refused with "
+                        f"HTTP {staged.status_code}: {detail_of(staged)}"
+                    )
+                response = httpx.post(
+                    f"{self.base_url}/v1/artifacts/import",
+                    json=metadata,
+                    params=params,
+                    headers=self._headers,
+                    timeout=REMOTE_TIMEOUT_SECONDS,
+                )
+                # A digest has one staging per tenant, and another import of the same bytes
+                # may have used and released it since the upload (#1745); uploading again
+                # stages anew.
+                if NOTHING_STAGED_HEADER not in response.headers:
+                    break
         if response.status_code >= 400:
             raise RuntimeError(
                 f"Import of {record.id}@v={record.version} was refused with "
@@ -296,7 +305,8 @@ class RemoteStore:
 
 # The staging route answers 503 with Retry-After when a drop took this upload's staging
 # row while its bytes uploaded; the same upload again lands. A proxy's 503 may ask for
-# longer, or give a date: past the cap, or unreadable, the 503 is the answer.
+# longer, or give a date: past the cap, or unreadable, the 503 is the answer. An import
+# that finds its staging released by another is tried as many times.
 _STAGING_TRIES = 3
 _STAGING_RETRY_CAP_SECONDS = 30.0
 

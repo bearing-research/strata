@@ -100,7 +100,24 @@ class TestRefusals:
         response = _import(base, _record())
         assert response.status_code == 400
         assert f"/v1/artifacts/import/blobs/{DIGEST}" in response.json()["detail"]
+        # What the client uploads again on (#1745).
+        assert response.headers["X-Strata-Nothing-Staged"] == "1"
         assert ArtifactStore(artifact_dir).get_artifact("fig", 1) is None
+
+    def test_a_staging_read_cut_short_is_nothing_staged(self, tmp_path):
+        """Another import's release ends the read, and what it read is not the digest's."""
+        import contextlib
+        import io
+
+        from strata.api.routers.artifacts import _copy_staged_blob
+
+        class _Store:
+            def open_staged_import(self, tenant, digest):
+                return contextlib.nullcontext(io.BytesIO(BLOB[:5]))
+
+        dest = tmp_path / "blob"
+        assert not _copy_staged_blob(_Store(), None, DIGEST, dest)  # type: ignore[arg-type]
+        assert not dest.exists()
 
     def test_a_record_without_its_creation_time_is_a_400(self, served):
         """The column is NOT NULL, so this must be a 400, not a database 500."""
