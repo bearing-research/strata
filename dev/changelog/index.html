@@ -5879,6 +5879,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>The import report's mounts and <code>uv add --editable</code> paths resolve from the notebook.</strong>
+  <code>strata import src/n.ipynb --out strata/n</code> suggested <code># @mount data src/data ro</code>, a path
+  relative to the shell, which the notebook could not find. A folder in or beside the
+  notebook is still written relative to it; one further away is now absolute. (#1748)</li>
 <li><strong>A run after a crash is no longer refused for a minute.</strong> When the process that held
   a cell's run is gone and ran on this machine, in the same container (a killed <code>strata
   run</code>, a crashed server; macOS and Linux), the next run takes the build over at once and
