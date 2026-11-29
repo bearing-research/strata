@@ -53,7 +53,9 @@ from strata.notebook.sql.lake import (
     locate_tables,
     moved_mount,
     pin_snapshots,
+    probed_tables,
     resolve_lake,
+    scanned_catalog,
     snapshot_problem,
     snapshot_rows,
 )
@@ -281,7 +283,7 @@ async def execute_sql_cell(
                 _run_probes,
                 adapter,
                 runtime_spec,
-                analysis.tables,
+                probed_tables(analysis.tables, lake),
                 policy,
                 session.path / ".strata" / DIGESTS_FILE,
             )
@@ -338,7 +340,7 @@ async def execute_sql_cell(
     # ---- execute query ---------------------------------------------
     try:
         if lake is not None:
-            runtime_spec = locate_tables(session, lake, runtime_spec)
+            runtime_spec = await asyncio.to_thread(locate_tables, session, lake, runtime_spec)
         runtime_spec = _confined(session, runtime_spec, lake)
     except LakeError as exc:
         return _error_result(f"connection {spec.name!r}: {exc}", start_time)
@@ -367,7 +369,7 @@ async def execute_sql_cell(
             _moved_after_query,
             adapter,
             runtime_spec,
-            analysis.tables,
+            probed_tables(analysis.tables, lake),
             policy,
             session.path / ".strata" / DIGESTS_FILE,
             probes,
@@ -1627,7 +1629,7 @@ def _execute_query(
         rewritten = cast("TimeTravelAdapter", adapter).pin_query(rewritten, at)
     if lake is not None:
         catalog, _ = lake_options(lake.spec)
-        if catalog:
+        if catalog and scanned_catalog(lake.spec) is None:
             rewritten = pin_snapshots(rewritten, catalog, lake.snapshots)
     conn = adapter.open(spec, read_only=True)
     try:
