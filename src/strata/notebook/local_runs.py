@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import hashlib
 import json
 import logging
 import os
 import socket
+import sys
 import threading
 import uuid
 from collections.abc import Awaitable, Callable
@@ -53,14 +55,70 @@ EVENTS_DRAIN_SECONDS = 5.0
 WRITE_WINDOW_MARGIN_SECONDS = 300.0
 RESTORE_DIR = "restore"
 """Under the run directory: the parts ``strata.restore()`` returns."""
-_PROCESS = f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _this_boot() -> str | None:
+    """This machine's current boot, and on Linux the pid namespace, or None.
+
+    A pid is only checkable on the machine and in the namespace that gave it: hostnames
+    repeat (``localhost``, a cloned image, containers given one). None (Windows, or
+    nothing readable) means no lease is ever taken as a dead local process's.
+    """
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None)
+        size = ctypes.c_size_t(64)
+        buffer = ctypes.create_string_buffer(64)
+        if libc.sysctlbyname(b"kern.bootsessionuuid", buffer, ctypes.byref(size), None, 0):
+            return None
+        boot = buffer.value.decode()
+    else:
+        try:
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            boot += os.readlink("/proc/self/ns/pid")
+        except OSError:
+            return None
+    return hashlib.sha256(boot.encode()).hexdigest()[:12] if boot else None
+
+
+_BOOT = _this_boot()
+
+
+def _process() -> str:
+    # Read per lease, not at import: a process forked after it has its own pid.
+    return f"{socket.gethostname()}:{os.getpid()}" + (f"@{_BOOT}" if _BOOT else "")
 
 
 def lease_owner(attempt: str) -> str:
     """The lease owner of *attempt*: the attempt, so its renewal or close is refused once
     another attempt holds the build. The process alone repeats: two containers given one
     hostname both run as pid 1 (SYSTEMS LR-3)."""
-    return f"{_PROCESS}/{attempt}"
+    return f"{_process()}/{attempt}"
+
+
+def _process_of(owner: str | None) -> tuple[str, int | None]:
+    """A lease owner as ``host:pid``, and the pid when it is a process of this boot."""
+    process, _, boot = (owner or "").rpartition("/")[0].partition("@")
+    pid = process.rpartition(":")[2]
+    local = _BOOT is not None and boot == _BOOT and pid.isdigit() and int(pid) > 0
+    return process or owner or "another process", int(pid) if local else None
+
+
+def _owner_died(owner: str | None) -> bool:
+    """Whether a lease owner is a process of this boot that no longer exists.
+
+    What it ran went with it: a harness kills its process group when its spawner's
+    lifeline closes (``lifeline.py``).
+    """
+    pid = _process_of(owner)[1]
+    if pid is None or pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)  # Never on Windows: _BOOT is None there, and this would kill it.
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
 
 
 class RunRefused(RuntimeError):
@@ -163,6 +221,11 @@ class LocalRuns:
             claim = (open_build.build_id, open_build.lease_owner, open_build.lease_expires_at)
             if missed is not None and missed[0] == claim:
                 raise missed[1]
+            if self._owner_died_holding(open_build, now):
+                # Lapsed by this call or by another process's: either way, read again.
+                self._lapse(open_build)
+                now = self.builds.now()
+                continue
             self._refuse_if_live(cell_id, open_build, now)
             latest = self.releases.latest_accepted(open_build.build_id)
             if resume and latest is not None:
@@ -202,6 +265,8 @@ class LocalRuns:
                 else "interrupted before a checkpoint",
                 lease_owner=open_build.lease_owner,
                 lease_expires_at=open_build.lease_expires_at,
+                # An owner an early lapse cleared pins nothing; the attempt still does.
+                attempt=open_build.attempt,
             ):
                 continue
             missed = (claim, RuntimeError(f"build {open_build.build_id} could not be failed"))
@@ -282,15 +347,41 @@ class LocalRuns:
         """
         open_build = self.builds.find_open_build(computation_key, occurrence=None)
         if open_build is not None:
-            self._refuse_if_live(cell_id, open_build, self.builds.now())
+            now = self.builds.now()
+            # Not lapsed here, a check: the run's own open does that.
+            if not self._owner_died_holding(open_build, now):
+                self._refuse_if_live(cell_id, open_build, now)
 
     @staticmethod
     def _refuse_if_live(cell_id: str, open_build: Any, now: float) -> None:
-        if open_build.lease_expires_at is not None and open_build.lease_expires_at > now:
-            raise RunRefused(
-                f"Cell {cell_id} is already running (build {open_build.build_id}); "
-                "wait for it or cancel it before running it again."
-            )
+        expires = open_build.lease_expires_at
+        if expires is None or expires <= now:
+            return
+        process, pid = _process_of(open_build.lease_owner)
+        holder = f"pid {pid} on this machine" if pid is not None else process
+        raise RunRefused(
+            f"Cell {cell_id} is already running (build {open_build.build_id}); wait for it "
+            f"or cancel it before running it again. {holder} holds it; its lease lapses "
+            f"in {max(1, round(expires - now))} s if it stops"
+            + (", or at once for the next run." if pid is not None else ".")
+        )
+
+    @staticmethod
+    def _owner_died_holding(open_build: Any, now: float) -> bool:
+        """Whether *open_build*'s lease is live and its process on this machine is gone."""
+        expires = open_build.lease_expires_at
+        return expires is not None and expires > now and _owner_died(open_build.lease_owner)
+
+    def _lapse(self, open_build: Any) -> bool:
+        """End the lease of a build whose process is gone (#1724): it cannot renew it."""
+        logger.info(
+            "Build %s is held by %s, which is no longer running; its lease ends now",
+            open_build.build_id,
+            _process_of(open_build.lease_owner)[0],
+        )
+        return self.builds.lapse_lease(
+            open_build.build_id, open_build.lease_owner, attempt=open_build.attempt
+        )
 
     def promote(
         self,
