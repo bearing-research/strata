@@ -434,10 +434,10 @@ class TestNotebookStores:
     def _open(notebook: Path, monkeypatch, config) -> None:
         import threading
 
-        from strata.notebook import harness_user
+        from strata import serving
         from strata.notebook.session import SessionManager
 
-        monkeypatch.setattr(harness_user, "running_server_config", lambda: config)
+        monkeypatch.setattr(serving, "server_config", lambda: config)
         SessionManager().open_notebook(notebook, skip_initial_venv_sync=True)
         for thread in threading.enumerate():
             if thread.name == "notebook-artifact-prune":
@@ -466,14 +466,14 @@ class TestNotebookStores:
         import threading
         from types import SimpleNamespace
 
-        from strata.notebook import harness_user
+        from strata import serving
         from strata.notebook.session import SessionManager
 
         notebook, store = self._notebook_with_history(tmp_path)
         config = SimpleNamespace(
             notebook_keep_superseded_versions=2, artifact_gc_min_idle_seconds=0
         )
-        monkeypatch.setattr(harness_user, "running_server_config", lambda: config)
+        monkeypatch.setattr(serving, "server_config", lambda: config)
         monkeypatch.setattr("strata.notebook.session._uv_sync", lambda path, **kw: True)
         manager = SessionManager()
 
@@ -532,7 +532,7 @@ class TestNotebookStores:
         import threading
         from types import SimpleNamespace
 
-        from strata.notebook import harness_user
+        from strata import serving
         from strata.notebook.parser import parse_notebook
         from strata.notebook.session import SessionManager
         from strata.notebook.writer import add_cell_to_notebook, create_notebook
@@ -542,7 +542,7 @@ class TestNotebookStores:
         config = SimpleNamespace(
             notebook_keep_superseded_versions=2, artifact_gc_min_idle_seconds=0
         )
-        monkeypatch.setattr(harness_user, "running_server_config", lambda: config)
+        monkeypatch.setattr(serving, "server_config", lambda: config)
         monkeypatch.setattr("strata.notebook.session._uv_sync", lambda path, **kw: True)
         manager = SessionManager()
 
