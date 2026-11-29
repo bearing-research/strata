@@ -960,17 +960,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   lapsed. A run held elsewhere is still
   refused, and the message now says which process holds it and when its lease lapses.
   (#1746)
-- **`strata artifact publish --to` uploads again when the store loses its staging.**
-  The store answers 503 with `Retry-After` when a drop took an upload's staging row
-  while its bytes uploaded, and the same upload then lands; the command stopped there
-  with "refused with HTTP 503". It now waits the header's seconds and sends the bytes
-  again, up to three tries. (#1744)
 - **A local run's lease is timed by the ledger's clock.** A host whose clock ran
   behind the store's saw a run it shared the store with as lapsed and ran the cell a
   second time; the run's write window, a checkpoint's running or interrupted status and
   the week after which an abandoned run fails now all read the ledger's clock. (#1737)
-- **An import upload whose staging another upload dropped is a 503 to retry.** It was
-  a 500; it now carries `Retry-After`, and a retry lands. (#1737)
+- **An import upload whose staging another upload dropped is a 503 that says why.** It
+  was a 500. A staging is dropped only once it is a day old, so the bytes took longer
+  than that to store, and a second upload would likely take as long: the answer carries
+  no `Retry-After`, and `strata artifact publish --to` does not send the bytes again.
+  (#1737, #PRNUM)
 - **An annotation below a cell's code warns that it is not read.** Only the leading
   comment block is read, so `import os` then `# @mount raw ...` ran without the mount and
   failed with `NameError`, and `strata validate` called the notebook valid. Any known

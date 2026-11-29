@@ -303,42 +303,20 @@ class RemoteStore:
         )
 
 
-# The staging route answers 503 with Retry-After when a drop took this upload's staging
-# row while its bytes uploaded; the same upload again lands. A proxy's 503 may ask for
-# longer, or give a date: past the cap, or unreadable, the 503 is the answer. An import
-# that finds its staging released by another is tried as many times.
+# An import whose staging another import released uploads again, up to this many tries.
 _STAGING_TRIES = 3
-_STAGING_RETRY_CAP_SECONDS = 30.0
 
 
 def _put_staged(url: str, blob: bytes | Path, headers: dict[str, str]) -> httpx.Response:
     import httpx
 
-    attempt = 1
-    while True:
-        if isinstance(blob, Path):
-            with open(blob, "rb") as body:
-                staged = httpx.put(
-                    url, content=_chunks(body), headers=headers, timeout=REMOTE_TIMEOUT_SECONDS
-                )
-        else:
-            staged = httpx.put(url, content=blob, headers=headers, timeout=REMOTE_TIMEOUT_SECONDS)
-        wait = _retry_after_seconds(staged)
-        if wait is None or attempt == _STAGING_TRIES:
-            return staged
-        time.sleep(wait)
-        attempt += 1
-
-
-def _retry_after_seconds(response: httpx.Response) -> float | None:
-    """The wait a 503 asks for, when it is a number of seconds within the cap."""
-    if response.status_code != 503:
-        return None
-    try:
-        wait = float(response.headers.get("Retry-After", ""))
-    except ValueError:
-        return None
-    return wait if 0 <= wait <= _STAGING_RETRY_CAP_SECONDS else None
+    if isinstance(blob, Path):
+        # Opened for each upload: a generator is spent by the one before.
+        with open(blob, "rb") as body:
+            return httpx.put(
+                url, content=_chunks(body), headers=headers, timeout=REMOTE_TIMEOUT_SECONDS
+            )
+    return httpx.put(url, content=blob, headers=headers, timeout=REMOTE_TIMEOUT_SECONDS)
 
 
 def _chunks(handle) -> Iterator[bytes]:

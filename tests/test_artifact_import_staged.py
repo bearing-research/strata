@@ -173,7 +173,7 @@ class TestAbandonedUploads:
         assert not _is_staged(store, DIGEST)
         assert _is_staged(store, other)
 
-    def test_an_upload_a_drop_took_meanwhile_is_a_503_to_retry(self, served, tmp_path, monkeypatch):
+    def test_an_upload_held_past_the_ttl_is_a_503_saying_so(self, served, tmp_path, monkeypatch):
         """A day later by another upload's clock, its drop takes this one's row mid-upload."""
         base, artifact_dir = served
         source = tmp_path / "later"
@@ -197,7 +197,9 @@ class TestAbandonedUploads:
 
         lost = _stage(base)
         assert lost.status_code == 503, lost.text
-        assert lost.headers["Retry-After"].isdigit()
+        assert "took longer than the 24 h an upload is held" in lost.json()["detail"]
+        # Not a wait to retry after: the next upload would take as long.
+        assert "Retry-After" not in lost.headers
 
         assert _stage(base).status_code == 201
         assert _import(base, _record()).status_code == 200
