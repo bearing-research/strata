@@ -896,7 +896,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   a prompt cell asked the model again (an answer that can change at any temperature
   above 0) and a SQL read cell ran its query again. The kept version under the reverted
   key is now made current again, as a Python cell's is. A SQL write cell, and one under
-  `-- @cache snapshot`, still runs again. (#PRNUM)
+  `-- @cache snapshot`, still runs again. (#1750)
 - **Three papercuts from the dogfood run.** (#1749)
   - `strata artifact list --artifact-dir <nb>/.strata/artifacts` no longer lists a
     "failed" run placeholder for every cell run; the notebook's own store page already
