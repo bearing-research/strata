@@ -968,7 +968,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   was a 500. A staging is dropped only once it is a day old, so the bytes took longer
   than that to store, and a second upload would likely take as long: the answer carries
   no `Retry-After`, and `strata artifact publish --to` does not send the bytes again.
-  (#1737, #PRNUM)
+  (#1737, #1759)
 - **An annotation below a cell's code warns that it is not read.** Only the leading
   comment block is read, so `import os` then `# @mount raw ...` ran without the mount and
   failed with `NameError`, and `strata validate` called the notebook valid. Any known
