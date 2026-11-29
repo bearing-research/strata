@@ -113,10 +113,9 @@ class SessionPresence:
 
 def lock_window_seconds() -> float:
     """``notebook_cell_lock_seconds`` from the server's config."""
-    try:
-        from strata.server import get_state
+    from strata.serving import server_config
 
-        config = get_state().config
-    except RuntimeError:
+    config = server_config()
+    if config is None:
         return DEFAULT_LOCK_SECONDS
     return float(getattr(config, "notebook_cell_lock_seconds", DEFAULT_LOCK_SECONDS))

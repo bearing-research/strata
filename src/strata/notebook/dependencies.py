@@ -33,9 +33,9 @@ from strata.notebook.harness_user import (
     LocalExecutionRefused,
     identity_env,
     resolve_harness_user,
-    running_server_config,
     spawn_kwargs,
 )
+from strata.serving import server_config
 
 logger = logging.getLogger(__name__)
 _MAX_OPERATION_LOG_CHARS = 12_000
@@ -218,7 +218,7 @@ def uv_env(
         for name, value in (os.environ if base is None else base).items()
         if name not in _FOREIGN_ENVIRONMENT_VARS
     }
-    if getattr(running_server_config(), "deployment_mode", None) == "service":
+    if getattr(server_config(), "deployment_mode", None) == "service":
         env["UV_NO_BUILD"] = "1"
     env.update(extra or {})
     return env

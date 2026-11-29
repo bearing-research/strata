@@ -19,7 +19,6 @@ import anyio.to_thread
 import httpx
 
 from strata.notebook.models import NotebookState, WorkerBackendType, WorkerSpec
-from strata.notebook.remote_executor import NOTEBOOK_EXECUTOR_TRANSFORM_REF
 from strata.notebook.worker_store import NotebookWorkerStore, get_notebook_worker_store
 
 logger = logging.getLogger(__name__)
@@ -123,13 +122,10 @@ def _serialize_managed_worker_records(
 
 def _load_worker_policy(notebook_state: NotebookState) -> WorkerPolicy:
     """Load the effective notebook worker policy for the current deployment."""
-    from strata.server import get_state
+    from strata.serving import server_config
 
-    try:
-        config = get_state().config
-    except RuntimeError:
-        # No server (a CLI run): the notebook's own workers, nothing to restrict.
-        config = None
+    # No server (a CLI run): the notebook's own workers, nothing to restrict.
+    config = server_config()
     service_mode = config is not None and config.deployment_mode == "service"
     # Same accessor the admin routes use, so the catalogue and dispatch cannot disagree
     # (transforms_config would diverge from the persisted registry after a restart). A store
@@ -248,12 +244,13 @@ def prune_worker_health_cache(records: list[ManagedWorkerRecord]) -> int:
 
 def _configured_managed_worker_records() -> list[ManagedWorkerRecord]:
     """The configured ``notebook_workers`` table, in force until the registry is first set."""
-    try:
-        from strata.server import get_state
+    from strata.serving import server_config
 
-        return _parse_managed_worker_records(
-            get_state().config.transforms_config.get("notebook_workers", [])
-        )
+    config = server_config()
+    if config is None:
+        return []
+    try:
+        return _parse_managed_worker_records(config.transforms_config.get("notebook_workers", []))
     except Exception:
         return []
 
@@ -1038,6 +1035,9 @@ async def probe_worker_health(
         and now - cached.latest.checked_at < _HEALTH_CACHE_TTL_SECONDS
     ):
         return cached.latest
+
+    # Here, not at the top: the executor module builds a FastAPI app (#1730).
+    from strata.notebook.remote_executor import NOTEBOOK_EXECUTOR_TRANSFORM_REF
 
     try:
         started_at = time.perf_counter()

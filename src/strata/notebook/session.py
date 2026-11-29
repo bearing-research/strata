@@ -2817,14 +2817,10 @@ class NotebookSession:
 
     def lake_config(self):
         """Server config when running inside the server, else loaded fresh."""
-        try:
-            from strata.server import get_state
+        from strata.config import StrataConfig
+        from strata.serving import server_config
 
-            return get_state().config
-        except RuntimeError:
-            from strata.config import StrataConfig
-
-            return StrataConfig.load()
+        return server_config() or StrataConfig.load()
 
     def _collect_runtime_env(self, cell: Any) -> dict[str, str]:
         """Return the provenance-relevant runtime env for a cell.
@@ -3740,10 +3736,10 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
     at its own end (``cli._prune_store``), and a test leaves the store alone. Returns
     the thread, or ``None`` if none started.
     """
-    from strata.notebook.harness_user import running_server_config
+    from strata.serving import server_config
 
     # Read as harness_user reads it: a config without these fields prunes nothing.
-    config = running_server_config()
+    config = server_config()
     keep = getattr(config, "notebook_keep_superseded_versions", 0)
     if not keep:
         return None
@@ -3785,15 +3781,10 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
 def _session_setting(name: str) -> Any:
     """A ``notebook_*`` session setting from the server's config, or its default."""
     from strata.config import StrataConfig
+    from strata.serving import server_config
 
     default = StrataConfig.model_fields[name].default
-    try:
-        from strata.server import get_state
-
-        config = get_state().config
-    except RuntimeError:
-        return default
-    return getattr(config, name, default)
+    return getattr(server_config(), name, default)
 
 
 def available_memory_mb() -> int | None:

@@ -263,11 +263,7 @@ def shared_env_root(config: Any) -> Path:
 
 def _config() -> Any:
     """Server config when running inside the server, else loaded fresh."""
-    try:
-        from strata.server import get_state
+    from strata.config import StrataConfig
+    from strata.serving import server_config
 
-        return get_state().config
-    except RuntimeError:
-        from strata.config import StrataConfig
-
-        return StrataConfig.load()
+    return server_config() or StrataConfig.load()

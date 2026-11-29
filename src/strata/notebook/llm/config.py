@@ -237,14 +237,8 @@ def read_notebook_ai_config(session: ExecutorHost) -> dict | None:
 
 def llm_config_for_session(session: ExecutorHost) -> LlmConfig | None:
     """Resolve the LLM config a prompt cell in *session* runs with, if any is set."""
-    server_config = None
-    try:
-        from strata.server import get_state
-
-        server_config = get_state().config
-    except RuntimeError:
-        pass
+    from strata.serving import server_config
 
     notebook_env = getattr(session.notebook_state, "env", None) or {}
 
-    return resolve_llm_config(read_notebook_ai_config(session), server_config, notebook_env)
+    return resolve_llm_config(read_notebook_ai_config(session), server_config(), notebook_env)
