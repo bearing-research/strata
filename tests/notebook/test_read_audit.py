@@ -297,7 +297,8 @@ class TestTheRecord:
                 os.close(fd)
 
         assert _report(observed, run_dir=str(run_dir)) == {}
-        assert not observed.partial
+        # Unplaced, so the record may lack a read.
+        assert observed.partial
 
     def test_a_relative_os_open_of_a_file_in_the_cwd_is_its_read(self, data):
         with recording() as observed:
@@ -313,6 +314,30 @@ class TestTheRecord:
 
         assert _report(observed) == {}
         assert not observed.partial
+
+    def test_a_tree_rmtree_deletes_is_not_read(self, data):
+        # It opens the tree's folders (fd-based on Linux and macOS) or lists them (Windows).
+        (data / "tree" / "sub").mkdir(parents=True)
+        (data / "tree" / "sub" / "f.txt").write_text("f")
+        with recording() as observed:
+            shutil.rmtree(data / "tree")
+
+        assert _report(observed) == {}
+        assert not observed.partial
+        assert read_audit._is_wrapper(shutil.rmtree)
+        assert shutil.rmtree.avoids_symlink_attacks is shutil._use_fd_functions
+
+    def test_what_the_run_read_before_deleting_it_is_still_its_read(self, data):
+        (data / "tree").mkdir()
+        (data / "tree" / "f.txt").write_text("f")
+        with recording() as observed:
+            (data / "tree" / "f.txt").read_text()
+            shutil.rmtree(data / "tree")
+            (data / "a.txt").read_text()
+
+        assert _report(observed) == {
+            "undeclared_read": [str(data / "a.txt"), str(data / "tree" / "f.txt")]
+        }
 
     def test_a_listing_is_its_names(self, data, tmp_path):
         before = fingerprint(str(data))

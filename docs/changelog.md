@@ -898,6 +898,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A folder a cell deletes with `shutil.rmtree` is no longer a read of it.** rmtree
+  opens each folder of the tree (Linux, macOS) or lists it (Windows), which the read
+  audit took for the cell reading a folder no mount covers. rmtree now runs unrecorded,
+  as the audit's own work does; what the cell read before deleting it is still its read.
+  A relative `os.open` under another folder's descriptor (`os.fwalk`'s) marks the record
+  partial, as the audit cannot tell what it read. (#PRNUM)
 - **A cell that deletes a nested folder no longer reads as reading the work folder.**
   `shutil.rmtree` opens each subfolder by its name under its parent's descriptor, and
   the `open` audit event leaves the descriptor out, so the read audit placed the name
