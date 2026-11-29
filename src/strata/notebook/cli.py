@@ -469,7 +469,8 @@ async def _run_notebook(args: argparse.Namespace) -> int:
 def _prune_store(session: Any) -> None:
     """Drop each output's values past the configured few, as a server's open does
     (``session._prune_artifacts_in_background``): a notebook only ever run this way is
-    opened by no server, so without it its store only grows (#1712). A sweep that fails
+    opened by no server, so without it its store only grows (#1712). A local cell run
+    prunes too (``LocalNotebookOps.aclose``). A sweep that fails
     leaves the run's outcome alone, as the server's does."""
     from strata.config import StrataConfig
     from strata.notebook.session import _cell_ids_on_disk
@@ -1588,6 +1589,7 @@ async def _cell_add_run_async(args: argparse.Namespace, source: str) -> int:
     if ops is None:
         return 2
     is_remote = _is_remote(ops)
+    ran = False
     try:
         try:
             cell = ops.add_cell(source, after=args.after, language=args.language)
@@ -1603,27 +1605,29 @@ async def _cell_add_run_async(args: argparse.Namespace, source: str) -> int:
             cell = ops.get_cell(cell.id)
         except NotebookOpsError as exc:
             return _emit_op_error(exc, args.format)
+        ran = True
+        if args.format == "json":
+            payload = cell.model_dump(mode="json")
+            payload["run"] = result.model_dump(mode="json")
+            _emit_json(payload)
+        else:
+            print(f"added {cell.id}  {cell.name}")
+            timing = f"{result.execution_method}, {_format_ms(result.duration_ms)}"
+            print(f"{result.status}  {result.cell_id}  ({timing})")
+            if result.stdout:
+                print("--- stdout ---")
+                print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
+            _print_run_diagnostics(result.run_diagnostics)
+            if result.error:
+                print("--- error ---")
+                print(result.error)
+        # Out before the sweep, as for ``cell run``.
+        sys.stdout.flush()
     finally:
         if is_remote:
             _close_ops(ops)
         else:
-            await ops.aclose()
-
-    if args.format == "json":
-        payload = cell.model_dump(mode="json")
-        payload["run"] = result.model_dump(mode="json")
-        _emit_json(payload)
-    else:
-        print(f"added {cell.id}  {cell.name}")
-        timing = f"{result.execution_method}, {_format_ms(result.duration_ms)}"
-        print(f"{result.status}  {result.cell_id}  ({timing})")
-        if result.stdout:
-            print("--- stdout ---")
-            print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
-        _print_run_diagnostics(result.run_diagnostics)
-        if result.error:
-            print("--- error ---")
-            print(result.error)
+            await ops.aclose(prune=ran)
     return 0 if result.status == "ok" else 1
 
 
@@ -2117,6 +2121,7 @@ async def _cell_run_async(args: argparse.Namespace) -> int:
     is_remote = _is_remote(ops)
     from strata.notebook.ops import NotebookOpsError
 
+    ran = False
     try:
         # A remote server owns its own venv.
         if not is_remote:
@@ -2128,24 +2133,26 @@ async def _cell_run_async(args: argparse.Namespace) -> int:
             result = await ops.run_cell(args.cell_id, mode=mode, init=args.init)
         except NotebookOpsError as exc:
             return _emit_op_error(exc, args.format)
+        ran = True
+        if args.format == "json":
+            _emit_json(result.model_dump(mode="json"))
+        else:
+            timing = f"{result.execution_method}, {_format_ms(result.duration_ms)}"
+            print(f"{result.status}  {result.cell_id}  ({timing})")
+            if result.stdout:
+                print("--- stdout ---")
+                print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
+            _print_run_diagnostics(result.run_diagnostics)
+            if result.error:
+                print("--- error ---")
+                print(result.error)
+        # Out before the sweep, which can take a while on a large store.
+        sys.stdout.flush()
     finally:
         if is_remote:
             ops.close()
         else:
-            await ops.aclose()
-
-    if args.format == "json":
-        _emit_json(result.model_dump(mode="json"))
-    else:
-        timing = f"{result.execution_method}, {_format_ms(result.duration_ms)}"
-        print(f"{result.status}  {result.cell_id}  ({timing})")
-        if result.stdout:
-            print("--- stdout ---")
-            print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
-        _print_run_diagnostics(result.run_diagnostics)
-        if result.error:
-            print("--- error ---")
-            print(result.error)
+            await ops.aclose(prune=ran)
     return 0 if result.status == "ok" else 1
 
 

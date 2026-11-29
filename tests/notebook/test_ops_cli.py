@@ -417,7 +417,7 @@ def test_cli_cell_add_run_includes_post_run_outputs(chain_nb, monkeypatch, capsy
         def get_cell(self, cid):
             return post
 
-        async def aclose(self):
+        async def aclose(self, *, prune=False):
             pass
 
     monkeypatch.setattr(cli_mod, "_open_read_ops", lambda args: _FakeOps())
@@ -686,7 +686,7 @@ def test_cli_cell_runs_hold_back_info_logs(chain_nb, monkeypatch, argv):
                 stdout="",
             )
 
-        async def aclose(self):
+        async def aclose(self, *, prune=False):
             return None
 
     async def _no_env(ops, args):
@@ -906,3 +906,54 @@ class TestDepCommands:
         assert json.loads(capsys.readouterr().out) == {
             "error": "an environment job is already running"
         }
+
+
+@pytest.mark.parametrize(("keep", "versions"), [(1, [3, 4]), (0, [1, 2, 3, 4])])
+def test_a_local_cell_run_prunes_earlier_values_as_strata_run_does(
+    tmp_path, monkeypatch, capsys, keep, versions
+):
+    """No server opens a notebook only run this way either, so the run prunes (#1712)."""
+    from vestigo.store import ArtifactStore
+
+    from tests.notebook.test_cli import _mk_fake_venv
+
+    monkeypatch.setenv("STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS", str(keep))
+    monkeypatch.setenv("STRATA_ARTIFACT_GC_MIN_IDLE_SECONDS", "0")
+    nb = _build_notebook(tmp_path, cells=[("c1", "x = 0", None), ("c2", "y = x", "c1")])
+    _mk_fake_venv(nb)
+    for value in range(4):
+        (nb / "cells" / "c1.py").write_text(f"x = {value}\n")
+        assert main(["cell", "run", str(nb), "c1", "--no-sync"]) == 0, capsys.readouterr()
+
+    store = ArtifactStore(nb / ".strata" / "artifacts")
+    kept = [
+        a.version
+        for a in store.list_artifacts(limit=100)
+        if a.id.endswith("_cell_c1_var_x") and a.state == "ready"
+    ]
+    assert sorted(kept) == versions
+
+
+@pytest.mark.parametrize(
+    "argv", [["cell", "run", "{nb}", "c1"], ["cell", "add", "{nb}", "-c", "z = 1", "--run"]]
+)
+def test_a_local_cell_run_prunes_once_its_result_is_out(tmp_path, monkeypatch, capsys, argv):
+    """``cell add --run`` runs locally too; the sweep waits for the printed result."""
+    from strata.notebook.artifact_integration import NotebookArtifactManager
+    from tests.notebook.test_cli import _mk_fake_venv
+
+    monkeypatch.setenv("STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS", "2")
+    nb = _build_notebook(tmp_path, cells=[("c1", "x = 0", None), ("c2", "y = x", "c1")])
+    _mk_fake_venv(nb)
+    printed_before = []
+
+    def _prune(self, keep, *args, **kwargs):
+        printed_before.append((keep, capsys.readouterr().out))
+        return {"deleted_count": 0, "deleted_bytes": 0, "abandoned_runs": 0}
+
+    monkeypatch.setattr(NotebookArtifactManager, "prune", _prune)
+    assert main([part.format(nb=nb) for part in argv] + ["--no-sync"]) == 0
+
+    [(keep, out)] = printed_before
+    assert keep == 2
+    assert '"status": "ok"' in out
