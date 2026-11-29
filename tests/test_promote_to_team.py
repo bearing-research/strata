@@ -509,6 +509,67 @@ class TestALostStagingIsUploadedAgain:
         assert len(sent) == 1
 
 
+class TestTwoImportsOfTheSameBytes:
+    """A digest has one staging, which the first import to land releases (#1745)."""
+
+    def test_both_land_when_one_releases_the_staging_the_other_uploaded(
+        self, team_store, team_dir, chain
+    ):
+        from strata.artifact.transfer import RemoteStore
+
+        manager = NotebookArtifactManager("nb", artifact_dir=chain["dir"])
+        other = manager.store_cell_output(
+            cell_id="c3",
+            variable_name="copy",
+            blob_data=b"[1]",
+            content_type="json/object",
+            provenance_hash="c3" * 32,
+            input_versions={},
+            source="copy = [1]",
+        )
+        mine = chain["upstream"]
+        real_post = httpx.post
+        posts = []
+
+        def _post(url, **kwargs):
+            posts.append(kwargs.get("json", {}).get("id"))
+            if len(posts) == 1:
+                # Between this upload and its import, another import of the same bytes
+                # uploads, lands and releases the staging.
+                RemoteStore(team_store).import_artifact(other, b"[1]")
+            return real_post(url, **kwargs)
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(httpx, "post", _post)
+            landed = RemoteStore(team_store).import_artifact(mine, b"[1]")
+
+        assert posts == [mine.id, other.id, mine.id]
+        team = ArtifactStore(team_dir)
+        assert team.read_blob(landed.id, landed.version) == b"[1]"
+        assert team.read_blob(other.id, other.version) == b"[1]"
+
+    @pytest.mark.parametrize(("nothing_staged", "tries"), [(True, 3), (False, 1)])
+    def test_only_an_import_with_nothing_staged_is_tried_again(
+        self, team_store, chain, nothing_staged, tries
+    ):
+        """Up to three times, as a lost staging; any other 400 is the answer."""
+        from strata.artifact.transfer import NOTHING_STAGED_HEADER, RemoteStore
+
+        posts = []
+
+        def _post(url, **kwargs):
+            posts.append(url)
+            headers = {NOTHING_STAGED_HEADER: "1"} if nothing_staged else {}
+            return httpx.Response(400, headers=headers, json={"detail": "refused"})
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(httpx, "post", _post)
+            with pytest.raises(RuntimeError, match="HTTP 400"):
+                RemoteStore(team_store).import_artifact(chain["upstream"], b"[1]")
+
+        assert len(posts) == tries
+
+
 class TestRefusals:
     def test_an_unreachable_store_is_not_silently_a_success(self, chain):
         """It raises rather than returning 0, so nobody believes they shared something."""

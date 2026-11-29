@@ -48,7 +48,7 @@ from strata.api.dependencies import (
 from strata.api.remote_registry import quoted, relay, remote_registry
 from strata.api.served_bytes import BlobResponse, data_headers
 from strata.artifact.retention import requirements
-from strata.artifact.transfer import PROMOTION_TAG
+from strata.artifact.transfer import NOTHING_STAGED_HEADER, PROMOTION_TAG
 from strata.services.artifact import artifact_service
 from strata.types import (
     PROVENANCE_MISS_HEADER,
@@ -463,13 +463,22 @@ async def stage_import_blob_route(
 
 
 def _copy_staged_blob(store: ArtifactStore, tenant: str | None, digest: str, dest: Path) -> bool:
-    """Copy bytes the caller staged under *digest* to *dest*; False if none."""
+    """Copy bytes the caller staged under *digest* to *dest*; False if none.
+
+    Checked against *digest* again: another import's release of the staging ends this read,
+    and the bytes it cut short are as good as none.
+    """
     reader_cm = store.open_staged_import(tenant, digest)
     if reader_cm is None:
         return False
+    hasher = hashlib.sha256()
     with reader_cm as reader, open(dest, "wb") as out:
         while chunk := reader.read(BLOB_STREAM_CHUNK_BYTES):
+            hasher.update(chunk)
             out.write(chunk)
+    if hasher.hexdigest() != digest:
+        dest.unlink()
+        return False
     return True
 
 
@@ -706,6 +715,7 @@ def _land_import(
                     f"No bytes uploaded for content_sha256 {declared_digest[:12]}…; "
                     f"PUT them to /v1/artifacts/import/blobs/{declared_digest} first"
                 ),
+                headers={NOTHING_STAGED_HEADER: "1"},
             )
 
     try:
