@@ -895,7 +895,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   replaced after the reviewer listed it (`live -> model@v=3`, then `v=9`) was applied
   under the reviewer's name. The registry panel and `strata_client`'s
   `approve_alias_change` / `reject_alias_change` (`reviewed=`) now send the listed row,
-  and a request that replaced it is a 409. (#PRNUM)
+  and a request that replaced it is a 409. (#1751)
 - **Undoing an edit is a cache hit for a prompt or SQL cell too.** Their cache check
   only took the latest version of the output, so after `x = 1` became `x = 2` and back,
   a prompt cell asked the model again (an answer that can change at any temperature
