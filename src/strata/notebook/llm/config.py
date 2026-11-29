@@ -7,6 +7,7 @@ exported in the server's shell does not leak into every notebook.
 
 from __future__ import annotations
 
+import ipaddress
 import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -129,17 +130,30 @@ def resolve_llm_config(
         if notebook_base_url.rstrip("/") not in _trusted_base_urls(server_config):
             api_key = None
 
-    if not api_key:
+    if not api_key and not _keyless_local(base_url, server_config):
         return None
 
     return LlmConfig(
         base_url=base_url or "https://api.openai.com/v1",
-        api_key=api_key,
+        api_key=api_key or "",
         model=model or "gpt-5.4",
         max_output_tokens=max_output_tokens,
         timeout_seconds=timeout_seconds,
         guard_hosts=_base_url_guard(notebook_base_url, server_config),
     )
+
+
+def _keyless_local(base_url: str | None, server_config: Any) -> bool:
+    """A server on this machine (Ollama, LM Studio) needs no key, outside service mode."""
+    if not base_url or getattr(server_config, "deployment_mode", None) == "service":
+        return False
+    host = httpx.URL(base_url).host.rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _base_url_guard(notebook_base_url: str | None, server_config: Any) -> tuple[str, ...] | None:

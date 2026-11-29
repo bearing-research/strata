@@ -33,6 +33,67 @@ class _FakeServerConfig:
         self.ai_timeout_seconds = kwargs.get("ai_timeout_seconds")
 
 
+class TestALocalServerNeedsNoKey:
+    """Ollama and the like on this machine answer without a key (#1731)."""
+
+    @pytest.mark.parametrize(
+        "base_url",
+        [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:1234/v1",
+            "http://127.0.0.2:1234/v1",
+            "http://[::1]:8080",
+            "http://localhost.:11434/v1",
+        ],
+    )
+    def test_a_loopback_base_url_resolves_without_a_key(self, base_url):
+        config = resolve_llm_config({"base_url": base_url, "model": "qwen2.5:3b"})
+
+        assert config is not None
+        assert config.api_key == ""
+
+    def test_a_remote_base_url_still_needs_one(self):
+        assert resolve_llm_config({"base_url": "https://llm.example.com/v1"}) is None
+
+    def test_a_service_mode_server_still_needs_one(self):
+        server = _FakeServerConfig()
+        server.deployment_mode = "service"
+
+        assert resolve_llm_config({"base_url": "http://localhost:11434/v1"}, server) is None
+
+    @pytest.mark.asyncio
+    async def test_no_authorization_header_is_sent_without_a_key(self, monkeypatch):
+        import httpx
+
+        from strata.notebook.llm import LlmConfig
+
+        headers: list[httpx.Headers] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            headers.append(request.headers)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": "1"}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                    "model": "qwen2.5:3b",
+                },
+            )
+
+        original_client = httpx.AsyncClient
+
+        def patched_client(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return original_client(*args, **kwargs)
+
+        monkeypatch.setattr(httpx, "AsyncClient", patched_client)
+
+        config = LlmConfig(base_url="http://localhost:11434/v1", api_key="", model="qwen2.5:3b")
+        await chat_completion(config, [{"role": "user", "content": "hi"}])
+
+        assert "authorization" not in headers[0]
+
+
 class TestResolveLlmConfig:
     """``resolve_llm_config`` must not read process env vars.
 

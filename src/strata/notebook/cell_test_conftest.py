@@ -78,6 +78,16 @@ def _load_inputs() -> dict[str, object]:
     return inputs
 
 
+class _Cell(types.SimpleNamespace):
+    """The namespace, shown by its names: a failed test's message opens with the
+    fixture's repr, and its values' reprs (a whole table) buried the assertion."""
+
+    def __repr__(self) -> str:
+        names = list(vars(self))
+        more = f", ... ({len(names) - 10} more)" if len(names) > 10 else ""
+        return f"<cell: {', '.join(names[:10])}{more}>"
+
+
 @pytest.fixture(scope="session")
 def cell():
     """The cell's executed namespace, attribute-accessible.
@@ -104,7 +114,7 @@ def cell():
 
     # Hide exec machinery (__builtins__, dunders) from the cell namespace.
     public = {k: v for k, v in namespace.items() if not k.startswith("__")}
-    return types.SimpleNamespace(**public)
+    return _Cell(**public)
 
 
 # Per-test outcome accumulation: nodeid -> {phase: (outcome, longrepr_text)}.

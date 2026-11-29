@@ -36,6 +36,11 @@ from strata.url_safety import guarded_async_transport, url_safety_problem
 logger = logging.getLogger(__name__)
 
 
+def _bearer(config: LlmConfig) -> dict[str, str]:
+    # A local server that needs no key gets no header (``_keyless_local``).
+    return {"Authorization": f"Bearer {config.api_key}"} if config.api_key else {}
+
+
 @asynccontextmanager
 async def _provider_client(config: LlmConfig) -> AsyncGenerator[httpx.AsyncClient]:
     """An HTTP client for *config*'s provider.
@@ -157,7 +162,7 @@ async def _chat_completion_openai_compat(
         resp = await client.post(
             f"{config.base_url.rstrip('/')}/chat/completions",
             headers={
-                "Authorization": f"Bearer {config.api_key}",
+                **_bearer(config),
                 "Content-Type": "application/json",
             },
             json=body,
@@ -331,7 +336,7 @@ async def _stream_openai_compat(
             "POST",
             f"{config.base_url.rstrip('/')}/chat/completions",
             headers={
-                "Authorization": f"Bearer {config.api_key}",
+                **_bearer(config),
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream",
             },

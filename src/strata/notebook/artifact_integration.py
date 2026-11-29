@@ -73,6 +73,11 @@ class PruneResult(GcResult):
     abandoned_runs: int
 
 
+def run_placeholder_prefix(notebook_id: str) -> str:
+    """What the id of every run placeholder of *notebook_id* starts with."""
+    return f"nb_{notebook_id}_run_"
+
+
 class NotebookArtifactManager:
     """Notebook-specific operations over ``ArtifactStore`` and ``BlobStore``."""
 
@@ -298,7 +303,7 @@ class NotebookArtifactManager:
     @property
     def run_placeholder_prefix(self) -> str:
         """What every run placeholder's id starts with, and no output's does."""
-        return f"nb_{self.notebook_id}_run_"
+        return run_placeholder_prefix(self.notebook_id)
 
     def run_placeholder_id(self, cell_id: str, variant: str | None = None) -> str:
         """The version a local run's build targets until its outputs exist; failed after."""
