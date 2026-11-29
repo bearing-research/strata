@@ -195,6 +195,7 @@ def _inject_client(manifest: dict, namespace: dict[str, Any], protocol_stream: A
         headers=headers,
         promote_url=manifest.get("strata_promote_url") or None,
         inputs=input_uris,
+        unserved=manifest.get("strata_unserved") or None,
         channel=_channel.over_stream(
             manifest,
             protocol_stream,

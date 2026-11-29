@@ -156,8 +156,12 @@ class StrataClient:
         promote_url: str | None = None,
         inputs: dict[str, str] | None = None,
         channel: Any = None,
+        unserved: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        # Why no server answers at ``base_url`` (the run started none), raised in place of
+        # a bare socket error.
+        self._unserved = unserved
         self.timeout = timeout
         self._cell_id = cell_id
         # Sent on every request: the run's token, and the cell, so the server counts what
@@ -194,6 +198,16 @@ class StrataClient:
             return path
         return f"{self.base_url}/{path.lstrip('/')}"
 
+    def _open(self, req: urllib.request.Request) -> Any:
+        try:
+            return urllib.request.urlopen(req, timeout=self.timeout)
+        except urllib.error.HTTPError:
+            raise
+        except urllib.error.URLError as e:
+            if self._unserved is None:
+                raise
+            raise RuntimeError(f"{self._unserved} ({e.reason})") from None
+
     def _request(self, method: str, path: str, body: dict | None = None) -> dict:
         data = None
         headers = {**self._headers, "Accept": "application/json"}
@@ -202,7 +216,7 @@ class StrataClient:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(self._url(path), data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open(req) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")
@@ -212,7 +226,7 @@ class StrataClient:
     def _get_bytes(self, path: str) -> bytes:
         req = urllib.request.Request(self._url(path), method="GET", headers=dict(self._headers))
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open(req) as resp:
                 # Drain in chunks: one big blocking read on a large stream lets the server's send
                 # buffer fill, its ``is_disconnected()`` check trips, and the artifact finalizes as
                 # ``failed`` (client sees ``IncompleteRead``).
@@ -248,7 +262,7 @@ class StrataClient:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open(req) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")
