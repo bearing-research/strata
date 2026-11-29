@@ -8415,7 +8415,7 @@ Notes:
 
 ## DuckDB over the lake
 
-A DuckDB connection can read the organization's Iceberg catalog and the notebook's mounts. `catalog` names a REST or AWS Glue catalog the server configures (`[tool.strata.catalogs.<name>]`) or, on a personal server, one the notebook defines in [`[catalogs.<name>]`](https://bearingresearch.com/strata/dev/reference/notebook-toml/#notebook-catalogs). `mounts` names mounts declared for the cell, in `[[mounts]]` or with `-- @mount`:
+A DuckDB connection can read the organization's Iceberg catalog and the notebook's mounts. `catalog` names a REST, AWS Glue or SQL catalog the server configures (`[tool.strata.catalogs.<name>]`) or, on a personal server, one the notebook defines in [`[catalogs.<name>]`](https://bearingresearch.com/strata/dev/reference/notebook-toml/#notebook-catalogs). `mounts` names mounts declared for the cell, in `[[mounts]]` or with `-- @mount`:
 
 ```toml
 [connections.lake]
@@ -8431,6 +8431,22 @@ SELECT t.zone, count(*) AS trips
 FROM lake.taxi.trips t JOIN raw USING (zone)
 GROUP BY t.zone
 ```
+
+A SQL catalog (`type = "sql"`) is one PyIceberg keeps in a database, the one `@write_table` creates for a warehouse URI such as `file:///root/lake#taxi.zone_month` (`/root/lake/catalog.db`). DuckDB cannot attach one, so each table the query names is a view over its metadata file at the snapshot the cell's provenance folds. A query reads it as `<catalog>.<namespace>.<table>`, but an `AT (VERSION => ...)` or `AT (TIMESTAMP => ...)` of its own on such a table fails, since a view has no versions. Rows in the database are kept per catalog name, and `@write_table` names its warehouse's catalog `strata`, so the block that reads it is `[catalogs.strata]`. Under any other name, its tables do not exist:
+
+```toml
+[catalogs.strata]
+type = "sql"
+uri = "sqlite:////root/lake/catalog.db"
+warehouse = "file:///root/lake"
+
+[connections.lake]
+driver = "duckdb"
+path = ":memory:"
+catalog = "strata"
+```
+
+The catalog's `s3.*` keys read its tables under its `s3://` warehouse and the locations of the tables the query names. A table on GCS or Azure fails naming its location, since DuckDB has no credentials for it. A block with no `type` is typed from its `uri` as PyIceberg does (`sqlite` and `postgresql` are SQL). Any other catalog type fails naming the types DuckDB reads.
 
 Each mount is a view by its name over its Parquet, CSV or JSON files, read with the mount's storage options. `file`, `s3`, `gs` and `az` mounts work; GCS and Azure ones are read through the same fsspec filesystem (gcsfs, adlfs) a Python cell's mount uses, so a connection's mounts on one of those schemes must share their storage options. Every catalog table the query reads is an input the way an `@table` declaration is: the cell's provenance folds its current snapshot, the query reads that snapshot, and a new snapshot makes the cell idle (out of date) and the cells downstream of it stale. With [`-- @cache snapshot`](https://bearingresearch.com/strata/dev/reference/annotations/sql/#cache) the cell instead keeps reading the snapshots its first run read until it is rerun. Each mount's fingerprint is folded too, so a new file does the same. The catalog is attached read-only and the mounts are views; a `write` cell on the connection writes only its `path` database. A REST catalog's `s3.*` keys apply only under an `s3://` warehouse; otherwise its tables are read with the credentials the catalog vends. A catalog that vends nothing (its store has no STS) sets `header.X-Iceberg-Access-Delegation` to something other than `vended-credentials`, usually empty: DuckDB then asks it for no credentials, and its `s3.*` keys read the tables, under its `s3://` warehouse or, when the warehouse is a name, under the locations of the tables the query names. A table named only at run time is outside those, so its files are read without the keys. So are data files outside a table's location (added with `add_files` from another prefix, or a `write.data.path` elsewhere): in personal mode they are read without the keys and fail with the store's 403, and service mode refuses them already. A Glue catalog is attached through Glue's Iceberg REST endpoint in its `glue.region` for the account `glue.id`, both required; its `glue.*` keys (or `client.*`, or `s3.*`) sign the catalog's requests and read its tables' files, and without keys the AWS credential chain (environment, profile, instance role) does.
 
@@ -17209,7 +17225,7 @@ SQL cells reference these by name via `-- @sql connection=<name>`.
 | `credential` | string \| absent | Name of a server-defined credential ([Named credentials](#named-credentials)) whose fields become driver auth, underneath this block's own `auth`. |
 | `options` | table | Driver-specific runtime tunables that don't change which objects the connection sees (`application_name`, `connect_timeout`, etc.). |
 | (driver-specific top-level keys) | varies | `uri`, `host`, `account`, `database`, `role`, `path`, ... - interpreted by the driver adapter. |
-| `catalog` (DuckDB) | string \| absent | A REST or Glue catalog to attach under its name, from the server's catalogs or, in personal mode, this file's [`[catalogs.<name>]`](#notebook-catalogs); the query reads each of its tables at the snapshot the cell's provenance folds. See [DuckDB over the lake](https://bearingresearch.com/strata/dev/guides/cells/sql/#duckdb-over-the-lake). |
+| `catalog` (DuckDB) | string \| absent | A REST, Glue or SQL catalog to attach under its name, from the server's catalogs or, in personal mode, this file's [`[catalogs.<name>]`](#notebook-catalogs); the query reads each of its tables at the snapshot the cell's provenance folds. See [DuckDB over the lake](https://bearingresearch.com/strata/dev/guides/cells/sql/#duckdb-over-the-lake). |
 | `mounts` (DuckDB) | list of strings \| absent | Mounts declared for the cell (`file`, `s3`, `gs` or `az`) to expose as views by name over their Parquet, CSV or JSON files. |
 
 **Malformed connection preservation.** If a `[connections.<name>]` block fails validation (bad name, missing `driver`, etc.), its body is written back verbatim under the same `[connections.<name>]` table on save, so a typo doesn't get silently erased by an unrelated edit. The annotation-validation layer surfaces a user-visible diagnostic.
