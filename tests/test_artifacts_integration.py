@@ -1678,6 +1678,36 @@ class TestApprovalGates:
             with pytest.raises(httpx.HTTPStatusError):
                 client.resolve_alias("team/model", "champion")
 
+    def test_a_request_replaced_after_review_is_not_decided(self, gated_server):
+        """Approving or rejecting what was listed never decides the request that replaced it."""
+        base_url = gated_server["base_url"]
+        with StrataClient(base_url=base_url) as client:
+            first = self._make_model(client, gated_server["table_uri"])
+            queue_champion(base_url, first)
+            [reviewed] = client.list_pending_changes()
+            second = client.materialize(
+                inputs=[gated_server["table_uri"]],
+                transform={"executor": "scan@v1", "params": {}},
+                name="team/model",
+                refresh=True,
+            )
+            second.to_table()
+            queue_champion(base_url, second)
+
+            for decide in (client.approve_alias_change, client.reject_alias_change):
+                with pytest.raises(httpx.HTTPStatusError) as refused:
+                    decide("team/model", "champion", reviewed=reviewed)
+                assert refused.value.response.status_code == 409
+            [still] = client.list_pending_changes()
+            assert still["version"] == second.version
+
+            partial = {k: still[k] for k in ("action", "artifact_id", "version")}
+            with pytest.raises(httpx.HTTPStatusError) as unread:
+                client.approve_alias_change("team/model", "champion", reviewed=partial)
+            assert unread.value.response.status_code == 422
+            client.approve_alias_change("team/model", "champion", reviewed=still)
+            assert client.resolve_alias("team/model", "champion")["version"] == second.version
+
     def test_unprotected_alias_applies_immediately(self, gated_server):
         with StrataClient(base_url=gated_server["base_url"]) as client:
             artifact = self._make_model(client, gated_server["table_uri"])

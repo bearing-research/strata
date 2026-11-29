@@ -951,18 +951,22 @@ class StrataClient:
         response.raise_for_status()
         return response.json()["pending"]
 
-    def approve_alias_change(self, name: str, alias: str) -> dict:
-        """Apply a pending protected-alias change."""
+    def approve_alias_change(self, name: str, alias: str, reviewed: dict | None = None) -> dict:
+        """Apply a pending protected-alias change.
+
+        *reviewed* is the row :meth:`list_pending_changes` returned for it: a request
+        that replaced it since is refused (409) instead of applied in its place.
+        """
         response = self._client.post(
-            "/v1/registry/pending/approve", json={"name": name, "alias": alias}
+            "/v1/registry/pending/approve", json=_decision(name, alias, reviewed)
         )
         response.raise_for_status()
         return response.json()
 
-    def reject_alias_change(self, name: str, alias: str) -> dict:
-        """Discard a pending protected-alias change."""
+    def reject_alias_change(self, name: str, alias: str, reviewed: dict | None = None) -> dict:
+        """Discard a pending protected-alias change; *reviewed* as for approving."""
         response = self._client.post(
-            "/v1/registry/pending/reject", json={"name": name, "alias": alias}
+            "/v1/registry/pending/reject", json=_decision(name, alias, reviewed)
         )
         response.raise_for_status()
         return response.json()
@@ -1816,3 +1820,13 @@ def gt(column: str, value: FilterValue) -> Filter:
 def ge(column: str, value: FilterValue) -> Filter:
     """Create a greater-than-or-equal filter."""
     return Filter(column=column, op=FilterOp.GE, value=value)
+
+
+_REVIEWED_FIELDS = ("action", "artifact_id", "version", "requested_by", "requested_at")
+
+
+def _decision(name: str, alias: str, reviewed: dict | None) -> dict:
+    body: dict = {"name": name, "alias": alias}
+    if reviewed is not None:
+        body["reviewed"] = {k: reviewed[k] for k in _REVIEWED_FIELDS if k in reviewed}
+    return body

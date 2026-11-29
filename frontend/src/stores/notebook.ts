@@ -1793,14 +1793,21 @@ async function promoteToTeamAction(
   return result
 }
 
-async function approvePendingAction(name: string, alias: string) {
-  await useStrata().approvePending(name, alias)
-  await refreshRegistryAction()
+async function approvePendingAction(change: PendingChange) {
+  try {
+    await useStrata().approvePending(change)
+  } finally {
+    // Refused as replaced, the list shows the request that replaced it.
+    await refreshRegistryAction()
+  }
 }
 
-async function rejectPendingAction(name: string, alias: string) {
-  await useStrata().rejectPending(name, alias)
-  await refreshRegistryAction()
+async function rejectPendingAction(change: PendingChange) {
+  try {
+    await useStrata().rejectPending(change)
+  } finally {
+    await refreshRegistryAction()
+  }
 }
 
 function fetchLineageAction(artifactId: string, version: number) {

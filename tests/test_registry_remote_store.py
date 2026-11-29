@@ -150,6 +150,34 @@ class TestRegistryTab:
         assert result["status"] == "approved"
         assert ArtifactStore(team_dir).list_pending_changes() == []
 
+    def test_the_team_store_refuses_a_request_replaced_after_review(
+        self, tmp_path, team_dir, team_registry, pointed_at_team
+    ):
+        """The reviewed change goes with the decision, a delete's null target included."""
+        from strata.api.routers.registry import (
+            PendingDecisionRequest,
+            approve_pending,
+            registry_pending,
+        )
+
+        team_registry.request_alias_change("taxi/model", "champion", "delete", actor="alice")
+        [reviewed] = asyncio.run(registry_pending(_local_store(tmp_path), None))["pending"]
+        team_registry.request_alias_change(
+            "taxi/model", "champion", "set", artifact_id="shared-model", version=1, actor="bob"
+        )
+
+        def approve(row):
+            request = PendingDecisionRequest(name="taxi/model", alias="champion", reviewed=row)
+            return asyncio.run(approve_pending(request, (None, _local_store(tmp_path))))
+
+        with pytest.raises(HTTPException) as refused:
+            approve(reviewed)
+        assert refused.value.status_code == 409
+        [current] = ArtifactStore(team_dir).list_pending_changes()
+        assert current["requested_by"] == "bob"
+
+        assert approve(current)["status"] == "approved"
+
     def test_a_store_that_cannot_be_reached_is_a_bad_gateway(self, tmp_path, monkeypatch):
         """Not a 500, and not an empty registry that reads as "nothing published"."""
         import strata.api.routers.registry as registry_router
