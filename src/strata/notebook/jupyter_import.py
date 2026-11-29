@@ -229,8 +229,9 @@ def import_notebook(
             result.skipped_cells.append(str(cell_type))
 
     inferred_deps = _imports_to_deps(scanned_imports, local_modules)
+    # Resolved: a path as typed is the shell's, and a mount resolves from the notebook.
     result.beside_notebook = _beside_notebook(
-        beside, local_modules, ipynb_path.parent, notebook_dir
+        beside, local_modules, ipynb_path.resolve().parent, notebook_dir
     )
 
     # Explicit sources (siblings, %pip install) come first so their pins shadow

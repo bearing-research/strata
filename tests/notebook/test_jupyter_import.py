@@ -7,6 +7,7 @@ dependency capture, and the import report.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -1442,6 +1443,37 @@ def test_relative_reads_and_sibling_modules_are_reported(tmp_path: Path) -> None
     assert "make that a package and `uv add --editable` it" in helper
     assert "## Files and modules beside the notebook" in result.report_text
     assert "helpers_x" not in result.captured_deps
+
+
+def test_suggested_paths_resolve_from_the_notebook_when_imported_by_a_relative_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The .ipynb as typed is relative to the shell; a mount is the notebook's (#1727)."""
+    src = tmp_path / "src"
+    (src / "data").mkdir(parents=True)
+    (src / "data" / "births.csv").write_text("a\n1\n")
+    (src / "tables").mkdir()
+    (src / "helpers_y.py").write_text("def triple(x):\n    return 3 * x\n")
+    ipynb = _make_ipynb(
+        src,
+        [
+            _code_cell("import pandas as pd\ndf = pd.read_csv('data/births.csv')\n"),
+            _code_cell("import os\nnames = os.listdir('tables')\n"),
+            _code_cell("from helpers_y import triple\nprint(triple(1))\n"),
+        ],
+    )
+    monkeypatch.chdir(tmp_path)
+    notebook_dir = tmp_path / "strata" / "pivot"
+
+    result = import_notebook(ipynb.relative_to(tmp_path), Path("strata") / "pivot")
+
+    file_read, folder_read, helper = result.beside_notebook
+    (data,) = re.findall(r"`# @mount data (\S+) ro`", file_read)
+    (tables,) = re.findall(r"`# @mount tables (\S+) ro`", folder_read)
+    (package,) = re.findall(r"`uv add --editable (\S+)`", helper)
+    assert (notebook_dir / data).resolve() == (src / "data").resolve()
+    assert (notebook_dir / tables).resolve() == (src / "tables").resolve()
+    assert (notebook_dir / package).resolve() == src.resolve()
 
 
 def test_a_suggested_mount_takes_no_name_a_cell_binds(tmp_path: Path) -> None:
