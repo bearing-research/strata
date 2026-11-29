@@ -251,6 +251,28 @@ async def test_sql_cell_cache_hit_on_unchanged_inputs(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_undoing_an_edit_is_a_hit(tmp_path):
+    """The reverted query's result is kept; only the latest version was checked (#1723)."""
+    db_path = tmp_path / "events.db"
+    _seed_sqlite(db_path)
+    original = "-- @sql connection=db\n-- @cache forever\nSELECT * FROM events\n"
+    nb_dir = _build_notebook_with_sql_cell(tmp_path, db_path=db_path, cell_source=original)
+    session = _make_session(nb_dir)
+
+    from strata.notebook.sql.cell_executor import execute_sql_cell
+
+    first = await execute_sql_cell(session, "c1", original)
+    await execute_sql_cell(session, "c1", original.replace("SELECT *", "SELECT id"))
+    back = await execute_sql_cell(session, "c1", original)
+
+    assert back["success"], back.get("error")
+    assert back["cache_hit"] is True
+    table = _load_artifact_as_arrow(session, back["artifact_uri"])
+    assert set(table.schema.names) == {"id", "name", "value"}
+    assert back["artifact_uri"] != first["artifact_uri"], "made current again, as a new version"
+
+
+@pytest.mark.asyncio
 async def test_a_database_replaced_at_its_size_and_mtime_reruns(tmp_path):
     """A database is keyed by its contents: a copy built the same way, one value apart,
     has the same size, change counter and pragmas, and the copy kept the old mtime."""

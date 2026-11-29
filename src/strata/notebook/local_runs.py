@@ -413,6 +413,34 @@ class LocalRuns:
             stage=copies,
         )
 
+    def current_version(
+        self,
+        *,
+        cell_id: str,
+        computation_key: str,
+        artifact_id: str,
+        provenance_hash: str,
+    ) -> ArtifactVersion | None:
+        """*artifact_id*'s version under *provenance_hash*, or None for a miss.
+
+        A later version replaced it when an edit was undone (P1 -> P2 -> P1); that one
+        is made current again (:meth:`promote`), as a Python cell's revert hit is.
+        Blocking: it may copy the version's bytes.
+        """
+        latest = self.store.get_latest_version(artifact_id)
+        if latest is not None and latest.provenance_hash == provenance_hash:
+            return latest
+        older = self.store.find_version_by_provenance(artifact_id, provenance_hash)
+        if older is None or not self.store.blob_exists(artifact_id, older.version):
+            return None
+        promoted = self.promote(
+            cell_id=cell_id,
+            computation_key=computation_key,
+            variant=None,
+            sources=[(artifact_id, older.version)],
+        )
+        return promoted[0] if promoted else None
+
     def release(
         self,
         *,

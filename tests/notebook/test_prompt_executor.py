@@ -316,6 +316,37 @@ async def test_a_duplicated_prompt_cell_reads_its_own_answer_on_the_next_run(tmp
     assert json.loads(store.blob_store.read_blob(own.id, own.version)) == "two"
 
 
+@pytest.mark.asyncio
+async def test_undoing_an_edit_is_a_hit_and_does_not_ask_the_model_again(tmp_path):
+    """The answer is kept under the reverted prompt's key; only the latest was checked (#1723)."""
+    import json
+
+    from strata.notebook.llm import LlmConfig
+    from strata.notebook.parser import parse_notebook
+    from strata.notebook.prompt_executor import execute_prompt_cell
+    from strata.notebook.session import NotebookSession
+    from strata.notebook.writer import add_cell_to_notebook, create_notebook
+
+    nb_dir = create_notebook(tmp_path, "reverted_prompt")
+    add_cell_to_notebook(nb_dir, "p1", language="prompt")
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+    fake, calls = _fake_llm_returning("one", "two")
+    cfg = LlmConfig(base_url="https://api.openai.com/v1", api_key="sk", model="m")
+
+    with mock.patch("strata.notebook.prompt_executor.chat_completion", fake):
+        first = await execute_prompt_cell(session, "p1", "Reply with 1.", cfg)
+        await execute_prompt_cell(session, "p1", "Reply with 2.", cfg)
+        back = await execute_prompt_cell(session, "p1", "Reply with 1.", cfg)
+
+    assert back["cache_hit"] is True
+    assert len(calls) == 2
+    store = session.get_artifact_manager().artifact_store
+    latest = store.get_latest_version(f"nb_{session.notebook_state.id}_cell_p1_var_result")
+    assert json.loads(store.blob_store.read_blob(latest.id, latest.version)) == "one"
+    assert latest.provenance_hash == store.get_artifact(latest.id, 1).provenance_hash
+    assert first["cache_hit"] is False
+
+
 # Streaming: deltas via on_delta, retry frames, fallbacks
 
 
