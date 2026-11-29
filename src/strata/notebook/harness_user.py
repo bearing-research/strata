@@ -47,20 +47,6 @@ class HarnessUser:
     home: str
 
 
-def running_server_config() -> Any | None:
-    """The live server's config, or ``None`` outside a server.
-
-    Not ``StrataConfig.load()`` as a fallback: its default mode is service, and a
-    CLI run or test has no server credentials for a cell to read.
-    """
-    try:
-        from strata.server import get_state
-
-        return get_state().config
-    except RuntimeError:
-        return None
-
-
 def resolve_harness_user(config: Any | None = None) -> HarnessUser | None:
     """Who to start a cell subprocess as, ``None`` for "as this process".
 
@@ -69,7 +55,11 @@ def resolve_harness_user(config: Any | None = None) -> HarnessUser | None:
             configured user cannot be switched to here.
     """
     if config is None:
-        config = running_server_config()
+        from strata.serving import server_config
+
+        # Not StrataConfig.load(): its default mode is service, and a CLI run or test
+        # has no server credentials for a cell to read.
+        config = server_config()
     if config is None:
         return None
 

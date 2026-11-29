@@ -2492,16 +2492,16 @@ class CellExecutor:
 
         Several reads a cell: loading each one cost an ``@each`` item a fifth of its run.
         """
-        try:
-            from strata.server import get_state
+        from strata.serving import server_config
 
-            return get_state().config
-        except RuntimeError:
-            if self._loaded_config is None:
-                from strata.config import StrataConfig
+        config = server_config()
+        if config is not None:
+            return config
+        if self._loaded_config is None:
+            from strata.config import StrataConfig
 
-                self._loaded_config = StrataConfig.load()
-            return self._loaded_config
+            self._loaded_config = StrataConfig.load()
+        return self._loaded_config
 
     def _ambient_strata_url(self) -> str:
         """Server URL the harness binds the injected ``strata`` client to.

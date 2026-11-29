@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from strata.notebook.harness_user import running_server_config
 from strata.notebook.models import TableWriteSpec
+from strata.serving import server_config
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -45,7 +45,7 @@ class StagedOutput:
 
 def _request_scope() -> tuple[str | None, str | None]:
     """``(principal id, tenant)`` the write is for, as an export's; ``None`` without auth."""
-    config = running_server_config()
+    config = server_config()
     if config is None or not config.principal_auth_enabled:
         return None, None
     from fastapi import HTTPException
@@ -63,7 +63,7 @@ def _request_scope() -> tuple[str | None, str | None]:
 
 def _authorize_service_write() -> None:
     """Service mode's gates, as an export passes them: writes enabled, ``artifacts:write``."""
-    server = running_server_config()
+    server = server_config()
     if server is None or server.writes_enabled:
         return
     if not server.service_writes_enabled:
@@ -128,7 +128,7 @@ def authorize_table_writes(
 
 def _authorize(table: str, config: Any) -> None:
     """The table ACL, as an export checks it: a principal denied a table cannot write it."""
-    if running_server_config() is None:
+    if server_config() is None:
         return
     from fastapi import HTTPException
 

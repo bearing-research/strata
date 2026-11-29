@@ -1564,7 +1564,7 @@ class TestServiceModeInstallsWheelsOnly:
         from strata.notebook import dependencies
 
         monkeypatch.setattr(
-            dependencies, "running_server_config", lambda: SimpleNamespace(deployment_mode=mode)
+            dependencies, "server_config", lambda: SimpleNamespace(deployment_mode=mode)
         )
 
     def test_a_service_mode_sync_installs_wheels_only(self, tmp_path, recorded, monkeypatch):
@@ -1585,6 +1585,6 @@ class TestServiceModeInstallsWheelsOnly:
         """The CLI on a laptop has no server, and no reason to refuse a build."""
         from strata.notebook import dependencies
 
-        monkeypatch.setattr(dependencies, "running_server_config", lambda: None)
+        monkeypatch.setattr(dependencies, "server_config", lambda: None)
         dependencies._run_uv_command(tmp_path, ["sync"], timeout=30, display_name="uv sync")
         assert "UV_NO_BUILD" not in recorded()

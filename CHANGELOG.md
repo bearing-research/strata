@@ -891,6 +891,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **`strata status`, `validate`, `cell list` and `dag` no longer import the server.**
+  They imported it only to ask whether they were the server, and building its routes
+  was most of their time: `strata status` on a small notebook took 2.9 s and now takes
+  1.6 s here. A process that has not imported the server is not it
+  (`strata.serving.server_config`); the worker health check imports the remote executor
+  only when it runs. (#1747)
 - **The import report's mounts and `uv add --editable` paths resolve from the notebook.**
   `strata import src/n.ipynb --out strata/n` suggested `# @mount data src/data ro`, a path
   relative to the shell, which the notebook could not find. A folder in or beside the

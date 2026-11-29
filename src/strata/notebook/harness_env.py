@@ -126,12 +126,8 @@ def configured_allowlist() -> list[str]:
     The warm pool has no executor or session to read config through, so it
     reads the setting here rather than skip the filter.
     """
-    try:
-        from strata.server import get_state
+    from strata.config import StrataConfig
+    from strata.serving import server_config
 
-        config = get_state().config
-    except RuntimeError:
-        from strata.config import StrataConfig
-
-        config = StrataConfig.load()
+    config = server_config() or StrataConfig.load()
     return list(getattr(config, "notebook_harness_env_allowlist", []) or [])
