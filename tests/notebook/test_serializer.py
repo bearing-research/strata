@@ -550,6 +550,38 @@ class TestArrowSerialization:
             assert loaded.to_dict(orient="records") == [{"label": "a"}, {"label": "b"}]
 
 
+class TestReadingALargeInput:
+    """An input is never decoded whole as text to find out it is a stream (#1718)."""
+
+    def test_an_ipc_stream_is_not_read_as_text_first(self, tmp_path, monkeypatch):
+        meta = serialize_value(pd.DataFrame({"a": range(1000)}), tmp_path, "df")
+        read_text = Path.read_text
+        read = []
+
+        def _spy(self, *args, **kwargs):
+            read.append(self.name)
+            return read_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", _spy)
+        back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+
+        assert read == []
+        assert back["a"].tolist() == list(range(1000))
+
+    def test_the_json_fallback_is_still_read(self, tmp_path, monkeypatch):
+        frame = pd.DataFrame({"a": [1, 2]})
+        monkeypatch.setattr(
+            serializer_module, "_serialize_arrow", lambda *a: (_ for _ in ()).throw(ValueError())
+        )
+        meta = serialize_value(frame, tmp_path, "df")
+        monkeypatch.undo()
+        assert (tmp_path / meta["file"]).read_bytes()[:1] == b"{"
+
+        back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+
+        pd.testing.assert_frame_equal(back, frame)
+
+
 class TestJsonSerialization:
     def test_serialize_dict(self):
         data = {"x": 1, "y": "hello", "z": [1, 2, 3]}
