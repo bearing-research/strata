@@ -2078,6 +2078,11 @@ def _tensor_from_table(table: Any) -> Any:
 
 def _read_arrow_json_fallback(file_path: Path) -> dict[str, Any] | None:
     try:
+        # The fallback is a JSON object and an IPC stream starts with 0xff, so one byte
+        # tells them apart without reading a large stream whole.
+        with open(file_path, "rb") as f:
+            if f.read(1) != b"{":
+                return None
         payload = json.loads(file_path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, OSError):
         return None
