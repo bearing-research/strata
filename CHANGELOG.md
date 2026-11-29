@@ -896,6 +896,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A local `strata cell run` prunes the notebook's earlier results.** So does
+  `strata cell add --run`. Like `strata run` since #1721, each keeps every output's
+  current value and `STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS` earlier ones, after the
+  result is printed, so a notebook only ever run one cell at a time no longer keeps
+  every version. Part of #1712. (#1757)
 - **An import whose upload another import of the same bytes used is uploaded again.**
   A digest has one staged upload per tenant, which the first import to land releases,
   so a second `strata artifact publish --to` or `promote` of the same bytes, uploaded

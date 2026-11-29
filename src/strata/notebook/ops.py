@@ -609,14 +609,20 @@ class LocalNotebookOps:
         cell.test_source = test_source
         return _cell_view(cell)
 
-    async def aclose(self) -> None:
-        """:meth:`close`, draining the warm pools rather than killing them."""
-        from strata.notebook.cli import _drain_warm_pool
+    async def aclose(self, *, prune: bool = False) -> None:
+        """:meth:`close`, draining the warm pools rather than killing them.
+
+        *prune* then sweeps the store as ``strata run`` does at its end: no server opens a
+        notebook only run offline, so nothing else prunes it (#1712).
+        """
+        from strata.notebook.cli import _drain_warm_pool, _prune_store
 
         if not self._owns_session:
             return
         try:
             await _drain_warm_pool(self._session)
+            if prune:
+                _prune_store(self._session)
         finally:
             self.close()
 
