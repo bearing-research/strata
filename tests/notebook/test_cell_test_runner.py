@@ -39,6 +39,23 @@ def test_pass_and_fail_totals(tmp_path):
     assert res["errored"] == 0
 
 
+def test_a_failed_tests_message_names_the_cell_not_its_values(tmp_path):
+    """The fixture's repr opened the message, with every value's repr (#1731)."""
+    res = run_cell_tests_in_dir(
+        rundir=tmp_path / "run",
+        venv_python=_PY,
+        cell_source="table = list(range(1000))\nlimit = 1\n",
+        test_source="def test_max(cell):\n    assert max(cell.table) < cell.limit\n",
+        inputs={},
+        input_dir=tmp_path,
+    )
+
+    (test,) = res["tests"]
+    assert "<cell: table, limit>" in test["message"]
+    assert "999, " not in test["message"]
+    assert "assert 999 < 1" in test["message"]
+
+
 def test_inputs_are_injected(tmp_path):
     # `factor` is an upstream input, not cell-defined; the test process deserializes it.
     spec = serialize_value(10, tmp_path / "inputs", "factor")

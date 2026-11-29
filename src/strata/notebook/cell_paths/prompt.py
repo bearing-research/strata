@@ -45,7 +45,8 @@ async def run_prompt_cell(
                 "LLM not configured. Set ANTHROPIC_API_KEY, OPENAI_API_KEY, or "
                 "STRATA_AI_API_KEY in the notebook's environment (the Runtime panel, "
                 "or [env] in notebook.toml), or STRATA_AI_API_KEY where the server starts. "
-                "The server's key is not sent to an [ai] base_url of the notebook's own."
+                "The server's key is not sent to an [ai] base_url of the notebook's own. "
+                "A server on this machine (an http://localhost base_url) needs none."
             ),
             cache_hit=False,
             duration_ms=int((time.time() - start_time) * 1000),

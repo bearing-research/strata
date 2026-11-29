@@ -96,6 +96,40 @@ class TestList:
     def test_missing_dir_exits_two(self, tmp_path):
         assert cmd_list(_args(artifact_dir=str(tmp_path / "nope"), state=None, limit=5)) == 2
 
+    def test_a_notebook_store_leaves_out_its_run_placeholders(self, tmp_path, capsys):
+        """A run's placeholder is its build's bookkeeping, failed even when it succeeds (#1731)."""
+        notebook_dir = tmp_path / "nb"
+        artifact_dir = notebook_dir / ".strata" / "artifacts"
+        artifact_dir.mkdir(parents=True)
+        (notebook_dir / "notebook.toml").write_text('notebook_id = "n1"\n')
+        store = ArtifactStore(artifact_dir)
+        for artifact_id, provenance in (("nb_n1_run_c1", "p-run"), ("nb_n1_cell_c1_var_x", "p")):
+            spec = TransformSpec(executor="local@v1", params={}, inputs=[])
+            store.create_artifact(artifact_id, provenance, transform_spec=spec)
+        reset_artifact_store()
+
+        rc = cmd_list(_args(artifact_dir=str(artifact_dir), state=None, limit=50))
+
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "nb_n1_cell_c1_var_x" in out
+        assert "nb_n1_run_c1" not in out
+
+    def test_a_default_notebook_store_leaves_them_out_too(self, tmp_path, capsys):
+        artifact_dir = tmp_path / "notebook_artifacts" / "n1"
+        artifact_dir.mkdir(parents=True)
+        store = ArtifactStore(artifact_dir)
+        spec = TransformSpec(executor="local@v1", params={}, inputs=[])
+        store.create_artifact("nb_n1_run_c1", "p-run", transform_spec=spec)
+        reset_artifact_store()
+
+        assert cmd_list(_args(artifact_dir=str(artifact_dir), state=None, limit=50)) == 0
+        assert "nb_n1_run_c1" not in capsys.readouterr().out
+
+        # Asked for by state, a stuck run's placeholder is listed.
+        assert cmd_list(_args(artifact_dir=str(artifact_dir), state="building", limit=50)) == 0
+        assert "nb_n1_run_c1" in capsys.readouterr().out
+
 
 class TestShow:
     def test_show_by_name(self, chain_store, capsys):

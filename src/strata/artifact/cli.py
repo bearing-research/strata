@@ -11,6 +11,7 @@ import os
 import shlex
 import sys
 import time
+import tomllib
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -233,12 +234,40 @@ def _artifact_payload(store: ArtifactStore, artifact: ArtifactVersion) -> dict:
 # --- list ---
 
 
+def _run_placeholders_of(artifact_dir_arg: str | None) -> str | None:
+    """The run placeholders' id prefix when *artifact_dir_arg* is a notebook's own store.
+
+    A local run's build targets one until its outputs exist, then fails it: bookkeeping,
+    which the notebook's own store listing leaves out too. The store is a notebook's
+    ``.strata/artifacts``, or ``notebook_artifacts/<notebook id>`` when none was given.
+    """
+    if not artifact_dir_arg:
+        return None
+    from strata.notebook.artifact_integration import run_placeholder_prefix
+
+    # As typed, not resolved: a linked .strata still sits in its notebook.
+    artifact_dir = Path(artifact_dir_arg).absolute()
+    if artifact_dir.parent.name == "notebook_artifacts":
+        return run_placeholder_prefix(artifact_dir.name)
+    try:
+        notebook = tomllib.loads((artifact_dir.parent.parent / "notebook.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    notebook_id = notebook.get("notebook_id")
+    return run_placeholder_prefix(notebook_id) if isinstance(notebook_id, str) else None
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     store = _open_store(args.artifact_dir, read_only=True)
     if store is None:
         return 2
 
-    artifacts = store.list_artifacts(limit=args.limit, state=args.state)
+    artifacts = store.list_artifacts(
+        limit=args.limit,
+        state=args.state,
+        # Asked for by state (a stuck run's failed placeholder), they are listed.
+        exclude_id_prefix=None if args.state else _run_placeholders_of(args.artifact_dir),
+    )
     if args.format == "json":
         print(
             json.dumps(
