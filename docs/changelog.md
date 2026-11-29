@@ -893,6 +893,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **`strata artifact publish --to` uploads again when the store loses its staging.**
+  The store answers 503 with `Retry-After` when a drop took an upload's staging row
+  while its bytes uploaded, and the same upload then lands; the command stopped there
+  with "refused with HTTP 503". It now waits the header's seconds and sends the bytes
+  again, up to three tries. (#PRNUM)
 - **A local run's lease is timed by the ledger's clock.** A host whose clock ran
   behind the store's saw a run it shared the store with as lapsed and ran the cell a
   second time; the run's write window, a checkpoint's running or interrupted status and
