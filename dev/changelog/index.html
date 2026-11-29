@@ -5879,6 +5879,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Undoing an edit is a cache hit for a prompt or SQL cell too.</strong> Their cache check
+  only took the latest version of the output, so after <code>x = 1</code> became <code>x = 2</code> and back,
+  a prompt cell asked the model again (an answer that can change at any temperature
+  above 0) and a SQL read cell ran its query again. The kept version under the reverted
+  key is now made current again, as a Python cell's is. A SQL write cell, and one under
+  <code>-- @cache snapshot</code>, still runs again. (#1750)</li>
 <li><strong>Three papercuts from the dogfood run.</strong> (#1749)</li>
 <li><code>strata artifact list --artifact-dir &lt;nb&gt;/.strata/artifacts</code> no longer lists a
     "failed" run placeholder for every cell run; the notebook's own store page already
