@@ -147,11 +147,12 @@ def _keyless_local(base_url: str | None, server_config: Any) -> bool:
     """A server on this machine (Ollama, LM Studio) needs no key, outside service mode."""
     if not base_url or getattr(server_config, "deployment_mode", None) == "service":
         return False
-    host = httpx.URL(base_url).host.rstrip(".")
-    if host == "localhost" or host.endswith(".localhost"):
+    # Not ``host``: test_executor_host reads that name as the session.
+    hostname = httpx.URL(base_url).host.rstrip(".")
+    if hostname == "localhost" or hostname.endswith(".localhost"):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        return ipaddress.ip_address(hostname).is_loopback
     except ValueError:
         return False
 
