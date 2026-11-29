@@ -5879,6 +5879,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong><code>strata status</code>, <code>validate</code>, <code>cell list</code> and <code>dag</code> no longer import the server.</strong>
+  They imported it only to ask whether they were the server, and building its routes
+  was most of their time: <code>strata status</code> on a small notebook took 2.9 s and now takes
+  1.6 s here. A process that has not imported the server is not it
+  (<code>strata.serving.server_config</code>); the worker health check imports the remote executor
+  only when it runs. (#1747)</li>
 <li><strong>The import report's mounts and <code>uv add --editable</code> paths resolve from the notebook.</strong>
   <code>strata import src/n.ipynb --out strata/n</code> suggested <code># @mount data src/data ro</code>, a path
   relative to the shell, which the notebook could not find. A folder in or beside the
