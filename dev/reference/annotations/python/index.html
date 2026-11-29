@@ -5017,12 +5017,18 @@ annotation, the last line of each key is the one read, so <code># @stochastic of
 or a later <code># @nocache</code> settles it.</p>
 <h2 id="reads">@reads<a class="headerlink" href="#reads" title="Permanent link">&para;</a></h2>
 <p>Names the cell reads where Strata's analysis cannot see them, because they appear only
-inside a string:</p>
+inside a string the cell builds as it runs:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># @reads mu sig</span>
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">births</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">"(births &gt; @mu - 5 * @sig) &amp; (births &lt; @mu + 5 * @sig)"</span><span class="p">)</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">bounds</span> <span class="o">=</span> <span class="s2">"(births &gt; @mu - 5 * @sig) &amp; (births &lt; @mu + 5 * @sig)"</span>
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="n">births</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="n">bounds</span><span class="p">)</span>
 </code></pre></div>
-<p>Strata finds a cell's inputs by reading its code, and a name inside a string (a pandas
-<code>query</code> or <code>eval</code> expression, <code>eval("mu")</code>, <code>globals()["mu"]</code>) is not in the code it reads.
+<p>Strata finds a cell's inputs by reading its code. It reads the <code>@name</code>s of a pandas
+<code>query</code> or <code>eval</code> expression written in the call (<code>births.query("births &gt; @mu")</code>,
+<code>df.eval(expr="...")</code>), on any receiver, and the names of a top-level <code>pd.eval("x + 1")</code>,
+so those need no annotation. A call that passes <code>local_dict</code>, <code>global_dict</code> or
+<code>resolvers</code>, or a keyword pandas does not take, is not read. A name in any other string
+(an expression held in a variable or built with an f-string, <code>eval("mu")</code>,
+<code>globals()["mu"]</code>) is not in the code it reads.
 Without the annotation the name is not loaded, so the cell fails, alone or in a run-all.
 With the annotation the names are references like any other: the cell gets
 them from the cells that define them, its cache key includes them, and it is stale when

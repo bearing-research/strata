@@ -408,6 +408,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   references: the cell gets them from the cells that define them, and is stale when they
   change. A run that fails on such a name (`NameError`, or pandas'
   `UndefinedVariableError`) now says to add the line. (#1733)
+- **A pandas `query` or `eval` expression's names are the cell's inputs.** In
+  `df.query("a > @mu")` or `df.eval(...)` with the expression written in the call,
+  each `@name` is read as if the cell named it in code, as are the names of a top-level
+  `pd.eval("x + 1")`: the cell gets `mu` from the cell that defines it, its key
+  includes it, and it is stale when `mu` changes. A function that queries, shared with
+  a later cell, gets the name too. `# @reads` is left for an expression built as the
+  cell runs. A cell with such a query runs once more after the upgrade, since its key
+  now holds those names. This is the first entry of `strata.notebook.integrations`,
+  one package per library. (#1742)
 - **plotly, altair and other HTML outputs.** A value with `_repr_html_` or
   `_repr_mimebundle_` (plotly, altair, great_tables, a pandas Styler, an xarray
   Dataset, a scikit-learn pipeline) now shows its page, interactive, where it used to
