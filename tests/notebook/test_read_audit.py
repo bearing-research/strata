@@ -284,6 +284,36 @@ class TestTheRecord:
         # Its fingerprint lists it, which the hook must not take for the cell's.
         assert observed.listings == set()
 
+    @pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="no dir_fd here")
+    def test_a_name_opened_under_a_folders_fd_is_not_taken_for_the_cwds(self, data, tmp_path):
+        # As rmtree opens each subfolder; the cwd (work/) holds no "sub".
+        run_dir = tmp_path / "run"
+        (run_dir / "sub").mkdir(parents=True)
+        with recording() as observed:
+            fd = os.open(run_dir, os.O_RDONLY)
+            try:
+                os.close(os.open("sub", os.O_RDONLY, dir_fd=fd))
+            finally:
+                os.close(fd)
+
+        assert _report(observed, run_dir=str(run_dir)) == {}
+        assert not observed.partial
+
+    def test_a_relative_os_open_of_a_file_in_the_cwd_is_its_read(self, data):
+        with recording() as observed:
+            os.chdir(data)
+            os.close(os.open("a.txt", os.O_RDONLY))
+
+        assert _report(observed) == {"undeclared_read": [str(data / "a.txt")]}
+
+    def test_a_file_os_open_made_by_a_relative_name_is_the_runs_own(self, data):
+        with recording() as observed:
+            os.close(os.open("new.txt", os.O_WRONLY | os.O_CREAT))
+            Path("new.txt").read_text()
+
+        assert _report(observed) == {}
+        assert not observed.partial
+
     def test_a_listing_is_its_names(self, data, tmp_path):
         before = fingerprint(str(data))
         # An atomic save: a sibling written, then renamed over the file.
