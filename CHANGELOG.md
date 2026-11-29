@@ -433,7 +433,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A cell's Arrow input is no longer decoded as text first.** The reader checked for
   the JSON table fallback by reading the whole file as UTF-8 before it read the stream.
   It now looks at the first byte, and a 160 MB pandas input loads in about a third of
-  the time. Part of #1718. (#PRNUM)
+  the time. Part of #1718. (#1756)
 
 - **The home page's animation shows a coding agent at work.** Asked to plot CO₂ at Mauna
   Loa, the agent writes and runs cells through the `strata` CLI, reads a `KeyError`,
