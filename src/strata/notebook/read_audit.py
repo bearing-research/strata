@@ -138,7 +138,11 @@ _NATIVE_WRITERS: tuple[tuple[str, str, str], ...] = (
         for name in ("write_parquet", "to_parquet", "write_csv", "to_csv")
     ),
 )
-_NATIVE_MODULES = frozenset(module for module, *_ in _NATIVE_READERS + _NATIVE_WRITERS)
+# (module, attribute): what deletes a tree opens and lists it, which reads nothing of it.
+_NATIVE_REMOVERS: tuple[tuple[str, str], ...] = (("shutil", "rmtree"),)
+_NATIVE_MODULES = frozenset(
+    module for module, *_ in _NATIVE_READERS + _NATIVE_WRITERS + _NATIVE_REMOVERS
+)
 
 # What a dataset's discovery skips in a folder (pyarrow's ``ignore_prefixes``): ``_SUCCESS``,
 # ``.crc`` files are a writer's bookkeeping, not data read. A Delta table's log says which
@@ -209,8 +213,8 @@ class Observed:
         return getattr(self._hush, "on", False)
 
     @contextmanager
-    def hushed(self) -> Generator[None]:
-        was, self._hush.on = self.quiet, True
+    def hushed(self, on: bool = True) -> Generator[None]:
+        was, self._hush.on = self.quiet, on
         try:
             yield
         finally:
@@ -236,8 +240,9 @@ class Observed:
         if name is None:
             return
         if mode is None and not wrote and _relative(path) and not os.path.lexists(name):
-            # os.open's event leaves out its dir_fd (rmtree opens each subfolder by its
+            # os.open's event leaves out its dir_fd (os.fwalk opens each subfolder by its
             # name under its parent's fd): a name not in the cwd is under one, or fails.
+            self.partial = True
             return
         if changes:
             self.written.add(name)
@@ -470,8 +475,43 @@ def _path_argument(
     return arguments.get(param), how if isinstance(how, str) else "r", arguments.get("lazy") is True
 
 
+def _callbacks_heard(
+    signature: inspect.Signature | None,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    observed: Observed,
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    """*args* and *kwargs* with rmtree's error callbacks recorded, as the cell's own code."""
+    try:
+        bound = signature.bind(*args, **kwargs) if signature is not None else None
+    except TypeError:
+        bound = None  # the call itself raises
+    if bound is None:
+        return args, kwargs
+    for name in ("onerror", "onexc"):
+        callback = bound.arguments.get(name)
+        if callable(callback):
+            bound.arguments[name] = _heard(callback, observed)
+    return bound.args, bound.kwargs
+
+
+def _heard(callback: Callable[..., Any], observed: Observed) -> Callable[..., Any]:
+    @functools.wraps(callback)
+    def heard(*args: Any, **kwargs: Any) -> Any:
+        with observed.hushed(on=False):
+            return callback(*args, **kwargs)
+
+    return heard
+
+
 def _native(
-    fn: Callable[..., Any], param: str, mode: str | None, *, writes: bool, at: tuple[str, str]
+    fn: Callable[..., Any],
+    param: str,
+    mode: str | None,
+    *,
+    writes: bool,
+    at: tuple[str, str],
+    removes: bool = False,
 ) -> Callable[..., Any]:
     """*fn*, recording the path its *param* names: before the call for a reader, what it
     made or changed after it for a writer. *at* is the module and name it is set at."""
@@ -483,7 +523,14 @@ def _native(
     @functools.wraps(fn)
     def native(*args: Any, **kwargs: Any) -> Any:
         observed = _current
-        if observed is None or observed.quiet or getattr(_in_native, "call", False):
+        if observed is None or observed.quiet:
+            return fn(*args, **kwargs)
+        if removes:
+            # Even under another native call: its walk is no read, its callbacks' work is.
+            args, kwargs = _callbacks_heard(signature, args, kwargs, observed)
+            with observed.hushed():
+                return fn(*args, **kwargs)
+        if getattr(_in_native, "call", False):
             return fn(*args, **kwargs)
         _in_native.call = True
         named = before = None
@@ -517,9 +564,14 @@ def _native(
 def _wrap_natives(module_name: str) -> None:
     """Wrap *module_name*'s native readers and writers in place."""
     module = sys.modules.get(module_name)
-    entries = [(*reader, False) for reader in _NATIVE_READERS]
-    entries += [(name, attribute, param, None, True) for name, attribute, param in _NATIVE_WRITERS]
-    for name, attribute, param, mode, writes in entries:
+    entries = [(*reader, False, False) for reader in _NATIVE_READERS]
+    entries += [
+        (name, attribute, param, None, True, False) for name, attribute, param in _NATIVE_WRITERS
+    ]
+    entries += [
+        (name, attribute, "path", None, False, True) for name, attribute in _NATIVE_REMOVERS
+    ]
+    for name, attribute, param, mode, writes, removes in entries:
         if name != module_name or module is None:
             continue
         *path, last = attribute.split(".")
@@ -539,7 +591,9 @@ def _wrap_natives(module_name: str) -> None:
             continue
         while _is_wrapper(target):
             target = target.__wrapped__  # another copy's: wrapping it would nest them
-        wrapper = _native(target, param, mode, writes=writes, at=(module_name, qualname))
+        wrapper = _native(
+            target, param, mode, writes=writes, at=(module_name, qualname), removes=removes
+        )
         try:
             setattr(owner, last, wrapper)
         except (AttributeError, TypeError):

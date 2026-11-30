@@ -896,11 +896,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
-- **A cell that deletes a nested folder no longer reads as reading the work folder.**
-  `shutil.rmtree` opens each subfolder by its name under its parent's descriptor, and
-  the `open` audit event leaves the descriptor out, so the read audit placed the name
-  under the cell's cwd: a `work_dir_read` of a path that is not there. A relative
-  `os.open` read of a name the cwd does not hold is now left out. (#1758)
+- **A folder a cell deletes with `shutil.rmtree` is no longer a read of it.** rmtree
+  opens each folder of the tree by name under its parent's descriptor (Linux, macOS) or
+  lists it (Windows), and the `open` audit event leaves the descriptor out, so the read
+  audit took a nested delete for a `work_dir_read` of a path that is not there. rmtree
+  now runs unrecorded, as the audit's own work does; what the cell read before deleting
+  it, and what its `onexc` callback does, is still recorded. A relative `os.open` of a
+  name the cwd does not hold (`os.fwalk`'s, under another folder's descriptor, or one
+  that fails) marks the record partial, as the audit cannot tell what it read.
+  (#1758, #1765)
 - **A local `strata cell run` prunes the notebook's earlier results.** So does
   `strata cell add --run`. Like `strata run` since #1721, each keeps every output's
   current value and `STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS` earlier ones, after the
