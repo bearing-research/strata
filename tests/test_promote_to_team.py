@@ -442,71 +442,23 @@ class TestPromotionAfterAPartialFailure:
         assert tags["stage"] == "candidate"
 
 
-class TestALostStagingIsUploadedAgain:
-    """The staging route's 503 is sent again (#1739).
+class TestALostStaging:
+    def test_the_routes_503_is_the_answer(self, team_store, chain):
+        """Only a staging held past its TTL is lost: a second upload would take as long."""
+        from strata.artifact.transfer import RemoteStore
 
-    It means another upload's drop took this one's staging row; the same upload then lands.
-    """
-
-    @staticmethod
-    def _lose_staging(mp, times, retry_after="0"):
-        real = httpx.put
         sent = []
 
         def _put(url, *, content, **kwargs):
-            body = content if isinstance(content, bytes) else b"".join(content)
-            sent.append(body)
-            if len(sent) <= times:
-                headers = {"Retry-After": retry_after}
-                return httpx.Response(503, headers=headers, json={"detail": "lost"})
-            return real(url, content=body, **kwargs)
-
-        mp.setattr(httpx, "put", _put)
-        return sent
-
-    @pytest.mark.parametrize("from_file", [False, True])
-    def test_the_upload_lands_on_the_next_try(
-        self, team_store, team_dir, chain, tmp_path, from_file
-    ):
-        from strata.artifact.transfer import RemoteStore
-
-        upstream = chain["upstream"]
-        blob: bytes | Path = b"[1]"
-        if from_file:
-            blob = tmp_path / "rows.json"
-            blob.write_bytes(b"[1]")
+            sent.append(content)
+            return httpx.Response(503, headers={"Retry-After": "0"}, json={"detail": "lost"})
 
         with pytest.MonkeyPatch.context() as mp:
-            sent = self._lose_staging(mp, times=1)
-            landed = RemoteStore(team_store).import_artifact(upstream, blob)
-
-        # A file is opened again: the first try read it to the end.
-        assert sent == [b"[1]", b"[1]"]
-        assert ArtifactStore(team_dir).read_blob(landed.id, landed.version) == b"[1]"
-
-    def test_a_staging_lost_every_time_still_fails(self, team_store, chain):
-        from strata.artifact.transfer import RemoteStore
-
-        with pytest.MonkeyPatch.context() as mp:
-            sent = self._lose_staging(mp, times=3)
-            with pytest.raises(RuntimeError, match="HTTP 503"):
+            mp.setattr(httpx, "put", _put)
+            with pytest.raises(RuntimeError, match="HTTP 503: lost"):
                 RemoteStore(team_store).import_artifact(chain["upstream"], b"[1]")
 
-        assert len(sent) == 3
-
-    @pytest.mark.parametrize("retry_after", ["Wed, 21 Oct 2026 07:28:00 GMT", "3600", "-1"])
-    def test_a_wait_that_is_no_number_or_too_long_is_not_retried(
-        self, team_store, chain, retry_after
-    ):
-        """A proxy's 503 can ask for an hour, or give a date: the command fails at once."""
-        from strata.artifact.transfer import RemoteStore
-
-        with pytest.MonkeyPatch.context() as mp:
-            sent = self._lose_staging(mp, times=1, retry_after=retry_after)
-            with pytest.raises(RuntimeError, match="HTTP 503"):
-                RemoteStore(team_store).import_artifact(chain["upstream"], b"[1]")
-
-        assert len(sent) == 1
+        assert sent == [b"[1]"]
 
 
 class TestTwoImportsOfTheSameBytes:
@@ -548,13 +500,19 @@ class TestTwoImportsOfTheSameBytes:
         assert team.read_blob(landed.id, landed.version) == b"[1]"
         assert team.read_blob(other.id, other.version) == b"[1]"
 
+    @pytest.mark.parametrize("from_file", [False, True])
     @pytest.mark.parametrize(("nothing_staged", "tries"), [(True, 3), (False, 1)])
     def test_only_an_import_with_nothing_staged_is_tried_again(
-        self, team_store, chain, nothing_staged, tries
+        self, team_store, chain, tmp_path, nothing_staged, tries, from_file
     ):
-        """Up to three times, as a lost staging; any other 400 is the answer."""
+        """Up to three times; any other 400 is the answer. A file is read again for each
+        upload, which the real store checks against its digest."""
         from strata.artifact.transfer import NOTHING_STAGED_HEADER, RemoteStore
 
+        blob: bytes | Path = b"[1]"
+        if from_file:
+            blob = tmp_path / "rows.json"
+            blob.write_bytes(b"[1]")
         posts = []
 
         def _post(url, **kwargs):
@@ -565,7 +523,7 @@ class TestTwoImportsOfTheSameBytes:
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(httpx, "post", _post)
             with pytest.raises(RuntimeError, match="HTTP 400"):
-                RemoteStore(team_store).import_artifact(chain["upstream"], b"[1]")
+                RemoteStore(team_store).import_artifact(chain["upstream"], blob)
 
         assert len(posts) == tries
 

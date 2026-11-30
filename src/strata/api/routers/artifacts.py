@@ -28,6 +28,7 @@ from starlette.datastructures import UploadFile
 from starlette.types import Message
 from vestigo.blob_store import BLOB_STREAM_CHUNK_BYTES
 from vestigo.store import (
+    IMPORT_STAGING_TTL_SECONDS,
     ArtifactIdTaken,
     ArtifactImportConflict,
     ArtifactImportInProgress,
@@ -69,9 +70,6 @@ router = APIRouter(tags=["artifacts"])
 
 # Metadata is read whole, so it gets a limit of its own far below max_upload_bytes.
 _MAX_METADATA_BYTES = 16 * 1024 * 1024
-
-# What a 503 for a staging a drop took mid-upload asks the caller to wait.
-_STAGING_LOST_RETRY_AFTER_SECONDS = 1
 
 
 def _upload_too_large(limit: int, what: str = "max_upload_bytes") -> HTTPException:
@@ -453,11 +451,14 @@ async def stage_import_blob_route(
                 store.stage_import_blob, tenant_id, content_sha256, staged, byte_size
             )
         except ImportStagingLost as exc:
-            # A drop took the staging while its bytes uploaded; the same upload again lands.
+            # Only a staging older than the TTL is dropped: storing the bytes took that
+            # long, and a second upload would likely too.
             raise HTTPException(
                 status_code=503,
-                detail=f"{exc}; upload the bytes again",
-                headers={"Retry-After": str(_STAGING_LOST_RETRY_AFTER_SECONDS)},
+                detail=(
+                    f"{exc}: storing the bytes took longer than the "
+                    f"{IMPORT_STAGING_TTL_SECONDS / 3600:g} h an upload is held"
+                ),
             ) from exc
     return {"content_sha256": content_sha256, "byte_size": byte_size}
 
