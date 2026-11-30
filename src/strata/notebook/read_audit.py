@@ -226,15 +226,19 @@ class Observed:
         return os.path.normpath(name) if os.path.isabs(name) else os.path.abspath(name)
 
     def open(self, path: Any, mode: Any, flags: Any) -> None:
-        name = self._path(path)
-        if name is None:
-            return
         if isinstance(mode, str):
             wrote = any(c in mode for c in "wax")
             changes = wrote or "+" in mode
         else:
             wrote = isinstance(flags, int) and bool(flags & _WRITES)
             changes = wrote or (isinstance(flags, int) and bool(flags & os.O_RDWR))
+        name = self._path(path)
+        if name is None:
+            return
+        if mode is None and not wrote and _relative(path) and not os.path.lexists(name):
+            # os.open's event leaves out its dir_fd (rmtree opens each subfolder by its
+            # name under its parent's fd): a name not in the cwd is under one, or fails.
+            return
         if changes:
             self.written.add(name)
         if name in self.files:
@@ -322,6 +326,10 @@ class Observed:
         if isinstance(program, (str, bytes, os.PathLike)):
             text = os.fsdecode(program)
             self.programs.add(os.path.basename(text.split()[0]) if text.strip() else text)
+
+
+def _relative(path: Any) -> bool:
+    return isinstance(path, (str, bytes, os.PathLike)) and not os.path.isabs(os.fsdecode(path))
 
 
 def _native_paths(source: Any, *, globs: bool) -> list[str]:
