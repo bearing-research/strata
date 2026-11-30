@@ -5885,11 +5885,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
-<li><strong>A cell that deletes a nested folder no longer reads as reading the work folder.</strong>
-  <code>shutil.rmtree</code> opens each subfolder by its name under its parent's descriptor, and
-  the <code>open</code> audit event leaves the descriptor out, so the read audit placed the name
-  under the cell's cwd: a <code>work_dir_read</code> of a path that is not there. A relative
-  <code>os.open</code> read of a name the cwd does not hold is now left out. (#1758)</li>
+<li><strong>A folder a cell deletes with <code>shutil.rmtree</code> is no longer a read of it.</strong> rmtree
+  opens each folder of the tree by name under its parent's descriptor (Linux, macOS) or
+  lists it (Windows), and the <code>open</code> audit event leaves the descriptor out, so the read
+  audit took a nested delete for a <code>work_dir_read</code> of a path that is not there. rmtree
+  now runs unrecorded, as the audit's own work does; what the cell read before deleting
+  it, and what its <code>onexc</code> callback does, is still recorded. A relative <code>os.open</code> of a
+  name the cwd does not hold (<code>os.fwalk</code>'s, under another folder's descriptor, or one
+  that fails) marks the record partial, as the audit cannot tell what it read.
+  (#1758, #1765)</li>
 <li><strong>A local <code>strata cell run</code> prunes the notebook's earlier results.</strong> So does
   <code>strata cell add --run</code>. Like <code>strata run</code> since #1721, each keeps every output's
   current value and <code>STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS</code> earlier ones, after the
