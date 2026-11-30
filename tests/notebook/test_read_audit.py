@@ -339,6 +339,29 @@ class TestTheRecord:
             "undeclared_read": [str(data / "a.txt"), str(data / "tree" / "f.txt")]
         }
 
+    def test_what_rmtrees_error_callback_does_is_the_runs(self, data):
+        def log(function, path, exc):
+            (data / "log.txt").write_text(str(exc))
+            (data / "a.txt").read_text()
+
+        with recording() as observed:
+            shutil.rmtree(data / "missing", onexc=log)
+            (data / "log.txt").read_text()
+
+        assert _report(observed) == {"undeclared_read": [str(data / "a.txt")]}
+
+    def test_a_tree_rmtree_deletes_under_a_native_call_is_not_read(self, data):
+        def clean(path):
+            shutil.rmtree(path)
+
+        (data / "tree" / "sub").mkdir(parents=True)
+        cleaner = read_audit._native(clean, "path", None, writes=True, at=("t", "clean"))
+        with recording() as observed:
+            cleaner(data / "tree")
+
+        assert _report(observed) == {}
+        assert not observed.partial
+
     def test_a_listing_is_its_names(self, data, tmp_path):
         before = fingerprint(str(data))
         # An atomic save: a sibling written, then renamed over the file.

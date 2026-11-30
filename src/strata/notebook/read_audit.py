@@ -213,8 +213,8 @@ class Observed:
         return getattr(self._hush, "on", False)
 
     @contextmanager
-    def hushed(self) -> Generator[None]:
-        was, self._hush.on = self.quiet, True
+    def hushed(self, on: bool = True) -> Generator[None]:
+        was, self._hush.on = self.quiet, on
         try:
             yield
         finally:
@@ -475,6 +475,35 @@ def _path_argument(
     return arguments.get(param), how if isinstance(how, str) else "r", arguments.get("lazy") is True
 
 
+def _callbacks_heard(
+    signature: inspect.Signature | None,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    observed: Observed,
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    """*args* and *kwargs* with rmtree's error callbacks recorded, as the cell's own code."""
+    try:
+        bound = signature.bind(*args, **kwargs) if signature is not None else None
+    except TypeError:
+        bound = None  # the call itself raises
+    if bound is None:
+        return args, kwargs
+    for name in ("onerror", "onexc"):
+        callback = bound.arguments.get(name)
+        if callable(callback):
+            bound.arguments[name] = _heard(callback, observed)
+    return bound.args, bound.kwargs
+
+
+def _heard(callback: Callable[..., Any], observed: Observed) -> Callable[..., Any]:
+    @functools.wraps(callback)
+    def heard(*args: Any, **kwargs: Any) -> Any:
+        with observed.hushed(on=False):
+            return callback(*args, **kwargs)
+
+    return heard
+
+
 def _native(
     fn: Callable[..., Any],
     param: str,
@@ -494,12 +523,15 @@ def _native(
     @functools.wraps(fn)
     def native(*args: Any, **kwargs: Any) -> Any:
         observed = _current
-        if observed is None or observed.quiet or getattr(_in_native, "call", False):
+        if observed is None or observed.quiet:
             return fn(*args, **kwargs)
         if removes:
-            # Its onexc runs hushed too, so a read there is not seen.
+            # Even under another native call: its walk is no read, its callbacks' work is.
+            args, kwargs = _callbacks_heard(signature, args, kwargs, observed)
             with observed.hushed():
                 return fn(*args, **kwargs)
+        if getattr(_in_native, "call", False):
+            return fn(*args, **kwargs)
         _in_native.call = True
         named = before = None
         try:
