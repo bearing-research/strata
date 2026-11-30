@@ -904,7 +904,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   it, and what its `onexc` callback does, is still recorded. A relative `os.open` of a
   name the cwd does not hold (`os.fwalk`'s, under another folder's descriptor, or one
   that fails) marks the record partial, as the audit cannot tell what it read.
-  (#1758, #PRNUM)
+  (#1758, #1765)
 - **A local `strata cell run` prunes the notebook's earlier results.** So does
   `strata cell add --run`. Like `strata run` since #1721, each keeps every output's
   current value and `STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS` earlier ones, after the
