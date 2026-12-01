@@ -9,7 +9,6 @@ import pytest
 
 from strata.notebook import run_all
 from strata.notebook.cell_paths.batch import BatchCellResult, BatchExecutionResult
-from strata.notebook.models import CellStatus
 
 pytestmark = pytest.mark.asyncio
 
@@ -128,9 +127,8 @@ async def test_after_a_batch_fails_its_rest_run_alone_and_dependents_are_blocked
         ("one", "d"),
         ("blocked", "e"),
     ]
-    blocked = session.notebook_state.get_cell("e")
-    assert blocked.status == CellStatus.STALE
-    assert [r.value for r in blocked.staleness.reasons] == ["upstream"]
+    # Marking it is the steps' to do: the UI's mark it stale, ``strata run``'s leave it.
+    assert session.notebook_state.get_cell("e").status is None
 
 
 async def test_a_failure_stops_the_rest_without_continue_on_error(monkeypatch):

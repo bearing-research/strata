@@ -221,3 +221,14 @@ def test_run_all_skips_dependents_that_would_run_as_one_batch(tmp_path, monkeypa
     session = _session(tmp_path, {"c1": BLOCKED, "c2": "y = x + 1\n", "c3": "z = y + 1\n"})
 
     assert _run_all(session, monkeypatch) == ["c2", "c3"]
+
+
+def test_run_all_marks_a_blocked_cell_stale_for_its_upstream(tmp_path, monkeypatch):
+    """So the UI can say why it did not run (``strata run`` reports it as skipped)."""
+    session = _session(tmp_path, {"c1": BLOCKED, "c2": "y = x + 1\n"})
+
+    _run_all(session, monkeypatch)
+
+    cell = session.notebook_state.get_cell("c2")
+    assert cell.status == "stale"
+    assert [reason.value for reason in cell.staleness.reasons] == ["upstream"]

@@ -893,16 +893,17 @@ class TestAmbientPromoteWiring:
         assert manifest["strata_url"] == "http://nb.local", "a cell asks this server"
 
     def test_run_all_points_cells_at_the_same_place_a_single_run_does(self):
-        """Structural: the batch spec is built inline, and fakes of its executor internals drift.
+        """Structural: the batch spec is built in one place, and fakes of its executor internals
+        drift.
 
         With a team store configured the ambient and local URLs differ, so Run All must use the same
         one a single-cell run does.
         """
         import inspect
 
-        from strata.notebook import ws
+        from strata.notebook import run_all
 
-        source = inspect.getsource(ws._run_partition_batch)
+        source = inspect.getsource(run_all._batch_spec)
 
         assignments = [line.strip() for line in source.splitlines() if '"strata_url":' in line]
 
@@ -914,9 +915,9 @@ class TestAmbientPromoteWiring:
         """Structural, like the test above: the batch spec must carry the promote URL."""
         import inspect
 
-        from strata.notebook import ws
+        from strata.notebook import run_all
 
-        source = inspect.getsource(ws._run_partition_batch)
+        source = inspect.getsource(run_all._batch_spec)
 
         assignments = [
             line.strip() for line in source.splitlines() if '"strata_promote_url":' in line
@@ -934,9 +935,9 @@ class TestAmbientPromoteWiring:
         """
         import inspect
 
-        from strata.notebook import ws
+        from strata.notebook import run_all
 
-        source = inspect.getsource(ws._run_partition_batch)
+        source = inspect.getsource(run_all._batch_spec)
 
         assert "_mount_resolver.prepare_mounts(" not in source, (
             "run-all resolves mounts without a credential resolver"
