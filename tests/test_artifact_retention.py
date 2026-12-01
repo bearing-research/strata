@@ -685,7 +685,8 @@ class TestNotebookStores:
 
     def test_the_timed_sweep_passes_over_a_notebook_deleted_while_open(self, tmp_path, monkeypatch):
         manager, (session,), _ = self._open_session(tmp_path, monkeypatch)
-        session.path.rename(tmp_path / "moved")
+        # As if removed: Windows cannot move a directory whose store is open.
+        monkeypatch.setattr(session, "path", tmp_path / "removed")
 
         assert manager.prune_stores() is None
 
