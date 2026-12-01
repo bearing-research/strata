@@ -452,7 +452,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   notebook left open for days was pruned only when opened again; now every
   `STRATA_ARTIFACT_GC_INTERVAL_SECONDS` (hourly in personal mode) each open notebook's
   store gets the prune an open runs, once per notebook, skipped while a cell runs on it
-  or its last prune is still going. (#PRNUM)
+  or its last prune is still going. (#1773)
 - **A local cell's input is the store's file, not a copy of it.** Where cells run as the
   server's own user (no harness user), a run's directory beside the store holds a hard
   link to each input's file, so staging it moves no bytes. A prune meanwhile cannot take
