@@ -611,7 +611,9 @@ class TestPublishPolicy:
                 input_versions={},
             )
         else:
-            call = executor_module.CellExecutor._push_to_team_store(executor, cell_id="c1")
+            call = executor_module.CellExecutor._push_to_team_store(
+                executor, cell_id="c1", source="x = 1", records_key="a" * 64
+            )
         # The push swallows what a store raises, so the record is what tells.
         try:
             asyncio.run(call)

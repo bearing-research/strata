@@ -212,6 +212,7 @@ from strata.notebook.table_writes import (
     write_cell_tables,
 )
 from strata.notebook.team_store import (
+    CONSOLE,
     TeamPull,
     TeamStore,
     publish_cell_outputs,
@@ -1298,7 +1299,27 @@ class CellExecutor:
         """
         artifact_mgr = self.session.get_artifact_manager()
         if not consumed_vars:
-            return artifact_mgr.find_cached(provenance_hash), None
+            # A leaf's record is its console: pulled only if no run here left one, even an
+            # earlier one a revert promotes.
+            team_pull = None
+            console = artifact_mgr.artifact_store.find_version_by_provenance(
+                artifact_mgr.cell_artifact_id(cell_id, CONSOLE, variant=variant),
+                derive_subkey(provenance_hash, CONSOLE),
+            )
+            if console is None and (cell_id, provenance_hash) not in self.session.team_leaf_misses:
+                team_pull = await self._pull_from_team_store(
+                    cell_id=cell_id,
+                    provenance_hash=provenance_hash,
+                    consumed_vars=set(),
+                    source_hash=source_hash,
+                    source=source,
+                    env_hash=env_hash,
+                    input_versions=self._input_refs(cell_id, variant),
+                    variant=variant,
+                )
+                if team_pull is None:
+                    self.session.team_leaf_misses.add((cell_id, provenance_hash))
+            return artifact_mgr.find_cached(provenance_hash), team_pull
         first_key = derive_subkey(provenance_hash, sorted(consumed_vars)[0])
         cached = artifact_mgr.find_cached(first_key)
         team_pull: TeamPull | None = None
@@ -2623,8 +2644,8 @@ class CellExecutor:
         """Try to serve this cell from a colleague's result.
 
         Runs only after a local miss. ``None`` when the feature is off, no store
-        is configured, or the store lacks any consumed variable; the caller then
-        runs the cell. The client is per pull: setup is cheap next to the run.
+        is configured, or the store lacks any consumed variable (a leaf's console); the
+        caller then runs the cell. The client is per pull: setup is cheap next to the run.
         """
         config = self._lake_config()
         if not getattr(config, "notebook_team_cache_enabled", False):
@@ -2645,6 +2666,8 @@ class CellExecutor:
                 cell_id=cell_id,
                 provenance_hash=provenance_hash,
                 consumed_vars=consumed_vars,
+                # What a run here would keep beside them, so a pull leaves what it would.
+                kept_vars=self._stored_vars(cell_id, source, variant=variant, stochastic=False),
                 source_hash=source_hash,
                 source=source,
                 env_hash=env_hash,
@@ -2658,11 +2681,15 @@ class CellExecutor:
         self,
         *,
         cell_id: str,
+        source: str,
+        records_key: str | None,
         variant: str | None = None,
     ) -> None:
-        """Offer this cell's fresh outputs to the team store.
+        """Offer this cell's fresh outputs to the team store: what a run of *source*
+        stored, and with *records_key*, the key this run stored its console under, that
+        console and its displays.
 
-        Runs only after the cell succeeded and stored its artifacts. Failures
+        Runs only after the cell succeeded and stored its artifacts and records. Failures
         are swallowed: a shared-cache problem must not fail a finished cell.
         Gated on the same switch as the pull.
         """
@@ -2676,9 +2703,6 @@ class CellExecutor:
         if not base_url:
             return
         if self.session.dag is None:
-            return
-        consumed_vars = self.session.dag.consumed_variables.get(cell_id, set())
-        if not consumed_vars:
             return
 
         try:
@@ -2703,7 +2727,8 @@ class CellExecutor:
                     store,
                     self.session.get_artifact_manager(),
                     cell_id=cell_id,
-                    consumed_vars=consumed_vars,
+                    variables=self._stored_vars(cell_id, source, variant=variant, stochastic=False),
+                    records_key=records_key,
                     variant=variant,
                 )
             finally:

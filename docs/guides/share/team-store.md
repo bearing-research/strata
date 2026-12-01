@@ -94,6 +94,10 @@ exact computation, and on a hit it fetches the result instead of running the
 cell. After a cell does run, its outputs are offered back to the store so the
 next teammate hits.
 
+What travels is what a hit needs: the values the cell stores, and what its run
+printed and displayed. So a cell nothing else reads, often the last and most
+expensive one (the model fit), is shared too, and the hit shows the run's output.
+
 ```bash
 # On each researcher's notebook server, alongside the two settings above:
 STRATA_NOTEBOOK_TEAM_CACHE_ENABLED=true
@@ -187,7 +191,7 @@ What to know before switching it on:
 
 ## Sharing on purpose: `promoted` and `strata artifact promote`
 
-Offering every downstream-consumed variable of every successful cell is right
+Offering every stored value of every successful cell is right
 for a server whose whole purpose is a shared cache. It is wrong for a personal
 server: there, it means every intermediate a researcher ever computed lands in
 the team's store, whether or not they meant to share it.
@@ -197,7 +201,7 @@ the team's store, whether or not they meant to share it.
 
 | Value | Offers outward | Pulls |
 | --- | --- | --- |
-| `all` (default) | every consumed variable of every successful cell | yes |
+| `all` (default) | every stored value, console and display of every successful cell | yes |
 | `promoted` | nothing automatically | yes |
 | `off` | nothing | no |
 

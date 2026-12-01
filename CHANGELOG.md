@@ -924,6 +924,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **The team cache shares a cell nothing reads, with what it printed and displayed.**
+  The pull and the offer both started from a cell's downstream-consumed variables, so a
+  leaf cell, often the last and costliest (the model fit), was never shared: a teammate
+  got every upstream cell from the store and then ran it again. A cell now offers what it
+  stores, with its console and displays, and a leaf with no record here asks the store
+  for its console. A display or console record carries its description and display
+  count through `/v1/artifacts/by-provenance`, so a hit, batched or not, shows the run's
+  own output. R now offers a cell only after its displays and console are stored. (#1769)
 - **A folder a cell deletes with `shutil.rmtree` is no longer a read of it.** rmtree
   opens each folder of the tree by name under its parent's descriptor (Linux, macOS) or
   lists it (Windows), and the `open` audit event leaves the descriptor out, so the read

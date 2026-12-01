@@ -723,3 +723,56 @@ def test_the_environment_identity_round_trips(personal_server):
     ).json()
     assert found["env_hash"] == "e" * 64
     assert found["build_env"] == "cpython-3.13-linux-aarch64"
+
+
+def _put_with(base_url: str, provenance: str, metadata: dict) -> httpx.Response:
+    return httpx.put(
+        f"{base_url}/v1/artifacts/by-provenance/{provenance}",
+        files={
+            "metadata": ("metadata.json", json.dumps(metadata), "application/json"),
+            "data": ("data.bin", b"{}", "application/octet-stream"),
+        },
+        timeout=LIVE_SERVER_TIMEOUT,
+    )
+
+
+def test_a_display_records_description_and_count_round_trip(personal_server):
+    """A hit on a display or console record reads them; without them it shows nothing."""
+    base_url = personal_server["base_url"]
+    display = json.dumps({"content_type": "text/markdown", "markdown_text": "hi"})
+    stored = _put_with(
+        base_url,
+        "6" * 64,
+        {"content_type": "text/markdown", "display": display, "display_count": 2},
+    )
+    assert stored.status_code == 200, stored.text
+
+    found = httpx.get(
+        f"{base_url}/v1/artifacts/by-provenance/{'6' * 64}", timeout=LIVE_SERVER_TIMEOUT
+    ).json()
+    assert found["display"] == display
+    assert found["display_count"] == 2
+
+
+def test_a_result_with_no_display_count_reports_none(personal_server):
+    """None, not 0: a console that counted no displays is a different record."""
+    base_url = personal_server["base_url"]
+    assert _put_with(base_url, "7" * 64, {"content_type": "json/object"}).status_code == 200
+    zero = _put_with(base_url, "8" * 64, {"content_type": "json/object", "display_count": 0})
+    assert zero.status_code == 200
+
+    def count(provenance: str):
+        return httpx.get(
+            f"{base_url}/v1/artifacts/by-provenance/{provenance}", timeout=LIVE_SERVER_TIMEOUT
+        ).json()["display_count"]
+
+    assert count("7" * 64) is None
+    assert count("8" * 64) == 0
+
+
+@pytest.mark.parametrize("bad", ["2", -1, 1.5, True])
+def test_a_malformed_display_count_is_refused(personal_server, bad):
+    metadata = {"content_type": "json/object", "display_count": bad}
+    response = _put_with(personal_server["base_url"], "a1" * 32, metadata)
+    assert response.status_code == 400
+    assert "display_count" in response.text

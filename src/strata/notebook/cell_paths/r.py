@@ -248,6 +248,11 @@ async def run_r_cell(
                 source=source,
                 env_hash=env_hash,
             )
+        if team_pull is not None and cell is not None:
+            # The pull may have brought the run's displays.
+            cached_display_outputs = host.resolve_cached_display_outputs(
+                cell_id, provenance_hash, current_display_outputs
+            )
 
         notebook_id = host.notebook_state.id
         if use_cache and cached_artifact is not None and consumed_vars:
@@ -497,9 +502,7 @@ async def run_r_cell(
                         exec_result, store_error
                     ).apply_remote_metadata(**remote_metadata)
 
-                if stored_ok:
-                    await context.push_to_team_store(cell_id=cell_id)
-
+                console_kept = False
                 if exec_result.success:
                     context.store_result_displays(
                         exec_result,
@@ -512,12 +515,13 @@ async def run_r_cell(
                     )
                     # So a hit replays this run's. An R leaf with only a console isn't
                     # cached, and a record would read it as ready.
-                    if (
+                    console_kept = (
                         not prov.has_rw_mount
                         and not prov.annotations.nocache
                         and moved is None
-                        and (consumed_vars or exec_result.display_outputs)
-                    ):
+                        and bool(consumed_vars or exec_result.display_outputs)
+                    )
+                    if console_kept:
                         context.store_console_outputs(
                             cell_id,
                             provenance_hash,
@@ -530,6 +534,13 @@ async def run_r_cell(
                             display_count=len(exec_result.display_outputs),
                             duration_ms=exec_result.duration_ms,
                         )
+                if stored_ok:
+                    # After the displays and console, which go with the outputs.
+                    await context.push_to_team_store(
+                        cell_id=cell_id,
+                        source=source,
+                        records_key=provenance_hash if console_kept else None,
+                    )
 
                 # A worker syncs its own and reports what was written in its result.
                 mount_writes = _worker_mount_writes(result, mount_specs)

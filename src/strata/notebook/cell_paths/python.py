@@ -489,6 +489,14 @@ async def run_python_cell(
                 env_hash=env_hash,
                 variant=fanout_variant,
             )
+        if team_pull is not None and cell is not None:
+            # The pull may have brought the run's displays and console.
+            cached_display_outputs = host.resolve_cached_display_outputs(
+                cell_id, provenance_hash, current_display_outputs, fanout_variant
+            )
+            cached_console = host.resolve_cached_console(
+                cell_id, provenance_hash, variant=fanout_variant
+            )
 
         if use_cache and cached_artifact is not None and consumed_vars:
             cached_artifact, cached_display_outputs = context.validate_output_hit(
@@ -953,7 +961,13 @@ async def run_python_cell(
                 if stored_ok:
                     # Only once artifacts are on disk: the publish reads them back, so a pull
                     # reproduces exactly what a local run stored.
-                    await context.push_to_team_store(cell_id=cell_id, variant=fanout_variant)
+                    await context.push_to_team_store(
+                        cell_id=cell_id,
+                        source=source,
+                        # Its console was kept under its key only then (stage_records).
+                        records_key=provenance_hash if cacheable and moved is None else None,
+                        variant=fanout_variant,
+                    )
 
                 # ⑥ Sync back read-write mounts. A worker syncs its own and reports what
                 # was written in its result.
