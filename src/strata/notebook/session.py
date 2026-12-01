@@ -3740,13 +3740,20 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
 
     # Read as harness_user reads it: a config without these fields prunes nothing.
     config = server_config()
+    if config is None:
+        return None
     # 0 keeps every earlier value; the cap, the server's own store's, still holds.
     keep = getattr(config, "notebook_keep_superseded_versions", 0) or None
     max_bytes = getattr(config, "artifact_gc_max_bytes", None) or None
-    if keep is None and max_bytes is None:
-        return None
-    min_idle_seconds = getattr(config, "artifact_gc_min_idle_seconds", 0.0)
     manager = session.artifact_manager
+    if keep is None and max_bytes is None:
+        # Nothing to prune, but a crashed run's files still go.
+        thread = threading.Thread(
+            target=manager.remove_dead_runs, name="notebook-artifact-prune", daemon=True
+        )
+        thread.start()
+        return thread
+    min_idle_seconds = getattr(config, "artifact_gc_min_idle_seconds", 0.0)
 
     def prune() -> None:
         from strata.notebook.artifact_integration import over_cap
