@@ -461,13 +461,15 @@ class TestNotebookStores:
             True,
         ]
 
-    def test_the_server_keeps_a_notebook_store_under_its_cap(self, tmp_path, monkeypatch):
-        """The cap the server's own store has (#1712); the current value stays."""
+    @pytest.mark.parametrize("keep", [10, 0])
+    def test_the_server_keeps_a_notebook_store_under_its_cap(self, tmp_path, monkeypatch, keep):
+        """The cap the server's own store has (#1712), with every earlier value kept
+        otherwise too; the current value stays."""
         from types import SimpleNamespace
 
         notebook, store = self._notebook_with_history(tmp_path)
         config = SimpleNamespace(
-            notebook_keep_superseded_versions=10,
+            notebook_keep_superseded_versions=keep,
             artifact_gc_min_idle_seconds=0,
             artifact_gc_max_bytes=1,
         )
@@ -505,7 +507,12 @@ class TestNotebookStores:
 
     @pytest.mark.parametrize(
         ("options", "error"),
-        [(["--max-bytes", "lots"], "not a size"), (["--keep", "-1"], "--keep must be")],
+        [
+            (["--max-bytes", "lots"], "not a size"),
+            (["--keep", "-1"], "--keep must be"),
+            (["--max-bytes", "-1"], "--max-bytes must be"),
+            (["--min-idle-seconds", "-1"], "--min-idle-seconds must be"),
+        ],
     )
     def test_strata_gc_refuses_a_bad_limit(self, tmp_path, capsys, options, error):
         from strata import cli

@@ -144,7 +144,7 @@ class TestExecutionFlow:
 
     @pytest.mark.parametrize(
         ("keep", "cap", "versions"),
-        [(1, "0", [3, 4]), (0, "0", [1, 2, 3, 4]), (10, "1", [4])],
+        [(1, "0", [3, 4]), (0, "0", [1, 2, 3, 4]), (10, "1", [4]), (0, "1", [4])],
     )
     def test_a_run_prunes_earlier_values_as_a_server_open_does(
         self, tmp_path, monkeypatch, keep, cap, versions
@@ -169,6 +169,16 @@ class TestExecutionFlow:
             if a.id.endswith("_cell_c1_var_x") and a.state == "ready"
         ]
         assert sorted(kept) == versions
+
+    def test_a_store_its_current_values_fill_says_so(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("STRATA_ARTIFACT_GC_MAX_BYTES", "1")
+        monkeypatch.setenv("STRATA_ARTIFACT_GC_MIN_IDLE_SECONDS", "0")
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 0", None)])
+        _mk_fake_venv(notebook_dir)
+
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+
+        assert "current results alone are over its 1-byte store cap" in capsys.readouterr().err
 
     def test_a_failed_sweep_is_a_note_not_a_failed_run(self, notebook_with_chain, capsys):
         async def fake_execute_cell(self, cell_id, source, timeout_seconds=30):

@@ -73,6 +73,12 @@ class PruneResult(GcResult):
     abandoned_runs: int
 
 
+def over_cap(result: GcResult, max_bytes: int | None) -> bool:
+    """Whether a sweep to *max_bytes* left the store over it: what it may not take, a
+    notebook's current values, fill the cap alone."""
+    return bool(max_bytes) and result["store_bytes"] - result["deleted_bytes"] > max_bytes
+
+
 def run_placeholder_prefix(notebook_id: str) -> str:
     """What the id of every run placeholder of *notebook_id* starts with."""
     return f"nb_{notebook_id}_run_"

@@ -474,19 +474,31 @@ def _prune_store(session: Any) -> None:
     prunes too (``LocalNotebookOps.aclose``). A sweep that fails
     leaves the run's outcome alone, as the server's does."""
     from strata.config import StrataConfig
+    from strata.notebook.artifact_integration import over_cap
     from strata.notebook.session import _cell_ids_on_disk
 
     try:
         config = StrataConfig.load()
-        if config.notebook_keep_superseded_versions:
-            session.artifact_manager.prune(
-                config.notebook_keep_superseded_versions,
-                config.artifact_gc_min_idle_seconds,
-                live_cells=_cell_ids_on_disk(session.path),
-                max_bytes=config.artifact_gc_max_bytes or None,
-            )
+        # 0 keeps every earlier value; the cap still holds.
+        keep = config.notebook_keep_superseded_versions or None
+        max_bytes = config.artifact_gc_max_bytes or None
+        if keep is None and max_bytes is None:
+            return
+        result = session.artifact_manager.prune(
+            keep,
+            config.artifact_gc_min_idle_seconds,
+            live_cells=_cell_ids_on_disk(session.path),
+            max_bytes=max_bytes,
+        )
     except Exception as exc:  # noqa: BLE001 - any failure is a note, never a failed run
         print(f"note: the notebook's earlier results were not pruned: {exc}", file=sys.stderr)
+        return
+    if over_cap(result, max_bytes):
+        print(
+            f"note: the notebook's current results alone are over its {max_bytes}-byte store "
+            "cap (STRATA_ARTIFACT_GC_MAX_BYTES), so it keeps no earlier ones",
+            file=sys.stderr,
+        )
 
 
 def add_gc_arguments(parser: argparse.ArgumentParser) -> None:
@@ -518,6 +530,8 @@ def add_gc_arguments(parser: argparse.ArgumentParser) -> None:
 
 def gc_main(args: argparse.Namespace) -> int:
     """``strata gc``: prune a notebook's store now, as its runs and a server's open do."""
+    import sqlite3
+
     from strata.artifact.cli import _parse_size
     from strata.config import StrataConfig
     from strata.notebook.quiesce import NotebookQuiesced
@@ -535,14 +549,19 @@ def gc_main(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if args.keep is not None and args.keep < 0:
-        print("error: --keep must be 0 or more", file=sys.stderr)
-        return 2
     min_idle = (
         args.min_idle_seconds
         if args.min_idle_seconds is not None
         else config.artifact_gc_min_idle_seconds
     )
+    for name, value in (
+        ("--keep", args.keep),
+        ("--max-bytes", max_bytes),
+        ("--min-idle-seconds", min_idle),
+    ):
+        if value is not None and value < 0:
+            print(f"error: {name} must be 0 or more", file=sys.stderr)
+            return 2
     if _refuses_served(args.path, "prunes its store"):
         return 2
     ops = _open_local_ops(args.path, refuse_served=False)
@@ -557,7 +576,7 @@ def gc_main(args: argparse.Namespace) -> int:
                 live_cells=_cell_ids_on_disk(session.path),
                 max_bytes=max_bytes or None,
             )
-        except NotebookQuiesced as exc:
+        except (NotebookQuiesced, OSError, sqlite3.Error) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
     _emit_json(dict(result))
