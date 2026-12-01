@@ -438,7 +438,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   the UI too, a batch is bounded by its cells' timeouts together rather than a flat ten
   minutes, a cell that cannot be prepared (a provenance error as well as a mount) fails
   alone instead of the whole batch, and a cell reading it is blocked rather than run on
-  its last value. (#PRNUM)
+  its last value. (#1767)
 - **A cell's Arrow input is no longer decoded as text first.** The reader checked for
   the JSON table fallback by reading the whole file as UTF-8 before it read the stream.
   It now looks at the first byte, and a 160 MB pandas input loads in about a third of
