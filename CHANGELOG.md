@@ -454,7 +454,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   `strata run` (and a local `strata cell run`) now serves the app on a loopback port of
   its own for the run, so the notebook runs headless as it does in `strata-notebook`.
   Personal mode only; under a service-mode config the cell still fails saying why.
-  (#PRNUM)
+  (#1775)
 - **The server prunes the stores of the notebooks it has open on its GC interval.** A
   notebook left open for days was pruned only when opened again; now every
   `STRATA_ARTIFACT_GC_INTERVAL_SECONDS` (hourly in personal mode) each open notebook's
