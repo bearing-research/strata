@@ -42,6 +42,9 @@ _SERVICE = (
     "one is configured as a service"
 )
 _DID_NOT_START = "the server this run starts for it did not start (its log is above)"
+# Windows keeps no lifeline: there a run killed outright leaves its server, which then
+# goes once idle this long. One that went is started again when a cell needs it.
+_WINDOWS_IDLE_EXIT_MINUTES = "10"
 
 
 def is_python(cell: Any) -> bool:
@@ -81,9 +84,22 @@ class RunServer:
         which the client then uses as before, and when there is none (``why_not``).
         """
         with self._lock:
+            if self._process is not None and self._process.poll() is not None:
+                # It ended (a crash, an idle exit on Windows): start another.
+                logger.warning("This run's Strata server ended; starting it again")
+                self._close()
+                self._decided = False
+                self.url = None
             if not self._decided:
                 self._decided = True
-                self._decide()
+                try:
+                    self._decide()
+                except Exception as exc:
+                    # A config that does not load, a spawn refused: the cell says why.
+                    logger.warning("This run's Strata server could not start", exc_info=True)
+                    self._close()
+                    self.url = None
+                    self.why_not = f"the server this run starts for it could not start: {exc}"
             return self.url
 
     def _decide(self) -> None:
@@ -100,18 +116,23 @@ class RunServer:
         if _started(self._process, url):
             self.url = url
             return
-        _stop(self._process)
         self._log.seek(0)
         text = self._log.read()[-4000:].decode("utf-8", errors="replace")
         logger.warning("This run's Strata server did not start:\n%s", text)
+        self._close()
         self.why_not = _DID_NOT_START
+
+    def _close(self) -> None:
+        if self._process is not None:
+            _stop(self._process)
+            self._process = None
+        if self._log is not None:
+            self._log.close()
+            self._log = None
 
     def stop(self) -> None:
         with self._lock:
-            if self._process is not None:
-                _stop(self._process)
-            if self._log is not None:
-                self._log.close()
+            self._close()
 
 
 @contextlib.asynccontextmanager
@@ -153,9 +174,9 @@ def _start(log: IO[bytes]) -> tuple[subprocess.Popen[bytes], str]:
         **lifeline_env,
         "STRATA_HOST": "127.0.0.1",
         "STRATA_PORT": str(port),
-        # It lives as long as the run: no idle exit, no timed GC. Its start's own passes
-        # over the stores (stale builds and cache entries) still run, as any server's.
-        "STRATA_IDLE_EXIT_MINUTES": "0",
+        # It lives as long as the run: no idle exit (but on Windows), no timed GC. Its
+        # start's own passes over the stores (stale builds, cache entries) still run.
+        "STRATA_IDLE_EXIT_MINUTES": _WINDOWS_IDLE_EXIT_MINUTES if sys.platform == "win32" else "0",
         "STRATA_ARTIFACT_GC_INTERVAL_SECONDS": "0",
         # Its events and logs are not the run's to report.
         "STRATA_METRICS_ENABLED": "false",
@@ -182,6 +203,7 @@ def _start(log: IO[bytes]) -> tuple[subprocess.Popen[bytes], str]:
 
 def _answers(url: str, timeout: float) -> int | None:
     """The pid of the server answering at *url*, or ``None`` if none does."""
+    import http.client
     import json
 
     try:
@@ -189,8 +211,10 @@ def _answers(url: str, timeout: float) -> int | None:
             if response.status != 200:
                 return None
             return int(json.loads(response.read()).get("pid") or 0)
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        return None  # nothing there, or something that is no Strata server
+    except AttributeError:
+        return None  # an answer that is not a JSON object
 
 
 def _started(process: subprocess.Popen[bytes], url: str) -> bool:

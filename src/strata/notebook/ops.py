@@ -582,7 +582,11 @@ class LocalNotebookOps:
         if not cell.test_source.strip():
             raise NotebookOpsError(f"cell {cell_id!r} has no tests (cells/{cell_id}.test.py)")
         executor = self._ensure_executor()
-        result = await executor.run_cell_tests(cell_id, cell.test_source)
+        from strata.notebook.served_run import serving
+
+        # Its stale upstreams run first, and one may call the client.
+        async with serving(executor):
+            result = await executor.run_cell_tests(cell_id, cell.test_source)
         return TestRunResult(
             cell_id=cell_id,
             passed=result.passed,

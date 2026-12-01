@@ -220,6 +220,10 @@ def read_run_token(manifest: dict) -> None:
         manifest["strata_run_token"] = sys.stdin.readline().strip()
 
 
+# What the parent tells a missed batched cell about its client (``BatchContext.cell_client``).
+_CLIENT_FIELDS = ("strata_url", "strata_unserved", "strata_promote_url")
+
+
 def inject_client(manifest: dict, namespace: dict) -> Any:
     """Inject an ambient ``strata`` client bound to the server URL.
 
@@ -548,7 +552,7 @@ def _run_one_batched_cell(
                     **cell,
                     # A missed cell's client, told now: a run outside a server starts one
                     # for it only when one runs.
-                    **{k: response[k] for k in ("strata_url", "strata_unserved") if k in response},
+                    **{k: v for k, v in response.items() if k in _CLIENT_FIELDS},
                     "inputs": response.get("input_uris") or {},
                     "strata_run_token": manifest.get("strata_run_token"),
                 },

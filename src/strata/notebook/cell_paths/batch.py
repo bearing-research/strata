@@ -336,8 +336,8 @@ async def run_batch(
                 }
 
                 try:
-                    end_reason, failed_cell_id = await asyncio.wait_for(
-                        batch_service_loop(
+                    async with asyncio.timeout(batch_timeout_seconds) as deadline:
+                        end_reason, failed_cell_id = await batch_service_loop(
                             host,
                             context,
                             frame_reader,
@@ -355,9 +355,8 @@ async def run_batch(
                             on_cell_event=on_cell_event,
                             on_cell_start=on_cell_start,
                             watchdog_state=watchdog_state,
-                        ),
-                        timeout=batch_timeout_seconds,
-                    )
+                            deadline=deadline,
+                        )
                     completed = end_reason == "complete"
                 except Exception as exc:
                     completed = False
@@ -427,8 +426,11 @@ async def batch_service_loop(
     on_cell_event: Callable[[BatchCellResult], Awaitable[None]] | None = None,
     on_cell_start: Callable[[str], Awaitable[None]] | None = None,
     watchdog_state: dict[str, Any] | None = None,
+    deadline: asyncio.Timeout | None = None,
 ) -> tuple[str, str | None]:
     """Read frames and service requests until ``batch_end``.
+
+    *deadline* is the batch's, which a cell's client starting its server does not use up.
 
     Returns ``(end_reason, failed_cell_id)``. ``on_cell_event`` is awaited
     after each ``BatchCellResult`` is recorded, ``on_cell_start`` on each
@@ -555,11 +557,18 @@ async def batch_service_loop(
                     # A miss: its code starts now. A hit or a refusal runs none (``runs``).
                     await _serviced(runs.mint(host.path, cell_id_check))
                     running.add(cell_id_check)
+                    began = time.monotonic()
                     response.update(
                         await _serviced(
                             anyio.to_thread.run_sync(context.cell_client, cell_id_check)
                         )
                     )
+                    # A run outside a server may have started one for it: not the cells'
+                    # time, as it is not a single run's. Bounded by that start's own limit,
+                    # within the run token's margin past the batch's timeout.
+                    when = deadline.when() if deadline is not None else None
+                    if deadline is not None and when is not None:
+                        deadline.reschedule(when + time.monotonic() - began)
                 # Parent-side only: the harness has no use for it and it isn't JSON.
                 team_pull = response.pop("team_pull", None)
                 if team_pull is not None:

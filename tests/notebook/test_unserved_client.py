@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
 from pathlib import Path
 
@@ -346,3 +347,121 @@ async def test_the_executor_is_left_no_server_after_the_run(monkeypatch):
         assert isinstance(executor.served, served_run.RunServer)
 
     assert executor.served is None
+
+
+def test_a_start_that_raises_gives_the_cell_a_reason(monkeypatch):
+    from strata.notebook import served_run
+
+    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: None)
+
+    def refused(log):
+        raise OSError("no such interpreter")
+
+    monkeypatch.setattr(served_run, "_start", refused)
+    server = served_run.RunServer()
+
+    assert server.url_for_run() is None
+    assert "could not start: no such interpreter" in server.why_not
+
+
+def test_something_on_the_port_that_is_no_strata_server_is_none(monkeypatch):
+    import http.client
+
+    from strata.notebook import served_run
+
+    def garbage(*args, **kwargs):
+        raise http.client.BadStatusLine("SSH-2.0-OpenSSH")
+
+    monkeypatch.setattr(served_run.urllib.request, "urlopen", garbage)
+
+    assert served_run._answers("http://127.0.0.1:1", 1.0) is None
+
+
+def test_a_server_that_ended_is_started_again(stores):
+    from strata.notebook import served_run
+
+    server = served_run.RunServer()
+    try:
+        first = server.url_for_run()
+        ended = server._process
+        ended.terminate()
+        ended.wait()
+
+        second = server.url_for_run()
+
+        assert second
+        assert server._process is not ended
+        assert served_run._answers(second, 5.0) == server._process.pid
+    finally:
+        server.stop()
+    assert first
+
+
+def test_a_batched_cell_is_told_its_promote_url_with_its_client():
+    from types import SimpleNamespace
+
+    from strata.notebook.executor import CellExecutor
+
+    executor = SimpleNamespace(
+        _cell_strata_url=lambda cell_id: "http://127.0.0.1:5",
+        _unserved=lambda: "",
+        _ambient_promote_url=lambda: "",
+    )
+
+    told = CellExecutor._cell_client(executor, "c1")
+
+    assert told == {
+        "strata_url": "http://127.0.0.1:5",
+        "strata_unserved": "",
+        "strata_promote_url": "",
+    }
+
+
+def test_a_local_cell_test_run_serves_its_upstreams(tmp_path: Path, capsys, stores):
+    from strata.cli import main
+
+    # The upstream calls the client; the tested cell reads a plain value it made (a
+    # cell's tests cannot load a ``strata.put`` handle, which needs the client's module).
+    keeps = KEEPS + "size = 3\n"
+    nb = _build_notebook(
+        tmp_path, cells=[("keep", keeps, None), ("double", "doubled = size * 2\n", None)]
+    )
+    (nb / "cells" / "double.test.py").write_text(
+        "def test_doubled(cell):\n    assert cell.doubled == 6\n"
+    )
+    _mk_fake_venv(nb)
+
+    code = main(["cell", "test", str(nb), "double", "--no-sync", "--format", "json"])
+
+    assert code == 0, capsys.readouterr().out
+
+
+def test_starting_the_server_takes_none_of_a_batchs_time(
+    tmp_path: Path, monkeypatch, capsys, stores
+):
+    from strata.cli import main
+    from strata.notebook import served_run
+
+    real = served_run._started
+
+    def slow(process, url):
+        time.sleep(4.5)
+        return real(process, url)
+
+    monkeypatch.setattr(served_run, "_started", slow)
+    # Each cell well within its 3 s; the two in one batch of 6 s, which the start's 4.5 s
+    # would leave too little of for the second cell's 2.5 s. A batch past its deadline
+    # dies, and Run All runs what it had not finished again: the cell would run twice.
+    ran = tmp_path / "ran.txt"
+    reads = (
+        f"import time\nwith open({str(ran)!r}, 'a') as f:\n    f.write('ran\\n')\n"
+        "time.sleep(2.5)\n" + READS
+    )
+    nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None), ("read", reads, None)])
+    _mk_fake_venv(nb)
+
+    code = main(["run", str(nb), "--no-sync", "--format", "json", "--timeout", "3"])
+    report = json.loads(capsys.readouterr().out)
+
+    assert code == 0, [c.get("error") for c in report["cells"]]
+    assert ran.read_text() == "ran\n"
