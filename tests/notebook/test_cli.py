@@ -99,6 +99,11 @@ class TestArgumentHandling:
 class TestExecutionFlow:
     """Tests that mock the executor so we don't pay for a real uv sync."""
 
+    @pytest.fixture(autouse=True)
+    def _one_cell_at_a_time(self, monkeypatch):
+        # They fake single-cell runs; a batch would run the cells for real.
+        monkeypatch.setattr("strata.notebook.run_all.batching_allowed", lambda: False)
+
     @pytest.fixture
     def notebook_with_chain(self, tmp_path):
         # c1 defines x, c2 uses x and defines y
@@ -1070,3 +1075,86 @@ async def test_a_run_drains_its_r_warm_pool_too():
     await _drain_warm_pool(SimpleNamespace(warm_pool=Pool("python"), r_warm_pool=Pool("r")))
 
     assert drained == ["python", "r"]
+
+
+class TestRunBatches:
+    """``strata run`` runs consecutive cells in one process, as the UI's Run All (#1694)."""
+
+    @staticmethod
+    def _batches(monkeypatch) -> list[dict]:
+        from strata.notebook.executor import CellExecutor
+
+        calls: list[dict] = []
+        real = CellExecutor.execute_batch
+
+        async def spy(self, cell_specs, **kwargs):
+            calls.append({"cells": [spec["cell_id"] for spec in cell_specs], **kwargs})
+            return await real(self, cell_specs, **kwargs)
+
+        monkeypatch.setattr(CellExecutor, "execute_batch", spy)
+        return calls
+
+    @staticmethod
+    def _report(notebook_dir: Path, capsys, *options: str) -> tuple[int, dict]:
+        code = run_main([str(notebook_dir), "--no-sync", "--format", "json", *options])
+        return code, json.loads(capsys.readouterr().out)
+
+    def test_consecutive_cells_run_in_one_batch(self, tmp_path, monkeypatch, capsys):
+        notebook_dir = _build_notebook(
+            tmp_path,
+            cells=[
+                ("c1", "rows = [1, 2, 3]", None),
+                ("c2", "total = sum(rows)\nprint(total)", "c1"),
+            ],
+        )
+        _mk_fake_venv(notebook_dir)
+        batches = self._batches(monkeypatch)
+
+        code, report = self._report(notebook_dir, capsys, "--timeout", "40")
+
+        assert code == 0
+        assert [batch["cells"] for batch in batches] == [["c1", "c2"]]
+        # Each cell keeps its own watchdog; the batch is bounded by them together.
+        assert batches[0]["cell_timeout_seconds"] == 40
+        assert batches[0]["batch_timeout_seconds"] == 80
+        cells = {cell["id"]: cell for cell in report["cells"]}
+        assert [cells[c]["status"] for c in ("c1", "c2")] == ["ok", "ok"]
+        assert cells["c2"]["stdout"].strip() == "6"
+        # The leaf's value is stored and reported, as a single run of it would.
+        assert [output["name"] for output in cells["c2"]["outputs"]] == ["total"]
+
+    def test_a_failure_in_a_batch_blocks_what_reads_it(self, tmp_path, monkeypatch, capsys):
+        notebook_dir = _build_notebook(
+            tmp_path,
+            cells=[
+                ("c1", "x = 1 / 0", None),
+                ("c2", "y = x + 1", "c1"),
+                ("c3", "z = 3", "c2"),
+            ],
+        )
+        _mk_fake_venv(notebook_dir)
+        self._batches(monkeypatch)
+
+        code, report = self._report(notebook_dir, capsys)
+
+        assert code == 1
+        cells = {cell["id"]: cell for cell in report["cells"]}
+        assert cells["c1"]["status"] == "error"
+        assert "ZeroDivisionError" in cells["c1"]["error"]
+        assert (cells["c2"]["status"], cells["c2"]["reason"]) == ("skipped", "upstream failed")
+        assert cells["c3"]["status"] == "ok"
+
+    def test_force_runs_a_batch_past_its_cache(self, tmp_path, monkeypatch, capsys):
+        notebook_dir = _build_notebook(
+            tmp_path, cells=[("c1", "x = 1", None), ("c2", "y = x + 1", "c1")]
+        )
+        _mk_fake_venv(notebook_dir)
+        batches = self._batches(monkeypatch)
+
+        assert self._report(notebook_dir, capsys)[0] == 0
+        _, cached = self._report(notebook_dir, capsys)
+        _, forced = self._report(notebook_dir, capsys, "--force")
+
+        assert [cell["cache_hit"] for cell in cached["cells"]] == [True, True]
+        assert [cell["cache_hit"] for cell in forced["cells"]] == [False, False]
+        assert [batch["use_cache"] for batch in batches] == [True, True, False]

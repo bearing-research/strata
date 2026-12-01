@@ -250,6 +250,7 @@ async def _run_notebook(args: argparse.Namespace) -> int:
         return 2
 
     # Late imports so --help / path errors don't pay heavy import cost.
+    from strata.notebook import run_all
     from strata.notebook.executor import DEFAULT_CELL_TIMEOUT_SECONDS, CellExecutor
     from strata.notebook.parser import parse_notebook
     from strata.notebook.session import NotebookSession
@@ -314,138 +315,65 @@ async def _run_notebook(args: argparse.Namespace) -> int:
     executor.origin = "run"
     if args.format == "human" and not args.quiet:
         executor.on_variant_complete = _variant_progress_printer()
-    cell_by_id = {c.id: c for c in session.notebook_state.cells}
     results: list[dict[str, Any]] = []
-    failed_cells: set[str] = set()
+    # A per-cell `# @timeout` / notebook.toml `timeout` still wins (see
+    # CellExecutor._resolve_effective_timeout).
+    cell_timeout = args.timeout if args.timeout is not None else DEFAULT_CELL_TIMEOUT_SECONDS
+    show = args.format == "human" and not args.quiet
+
+    def report(entry: dict[str, Any], diagnostics: list[dict[str, Any]] | None = None) -> None:
+        results.append(entry)
+        if show:
+            _print_cell_line(entry)
+            for diagnostic in diagnostics or []:
+                mark = "ℹ" if diagnostic["severity"] == "info" else _yellow("⚠")
+                print(f"      {mark} {diagnostic['message']}")
+
+    def report_result(cell: Any, result: Any) -> bool:
+        report(_result_entry(session, cell, result), result.run_diagnostics)
+        return bool(result.success)
+
+    by_id = {c.id: c for c in session.notebook_state.cells}
+
+    class _Steps:
+        """Run All's steps for a terminal: each cell's line or JSON entry as it ends."""
+
+        async def run_batch(self, cells: list[Any]) -> Any:
+            async def ended(ran: Any) -> None:
+                if ran.status == "not_run":
+                    return  # run_all runs it alone, or blocks it
+                result = run_all.as_execution_result(ran)
+                session.apply_execution_result_metadata(ran.cell_id, result)
+                report_result(by_id[ran.cell_id], result)
+
+            return await run_all.run_batch(
+                session,
+                executor,
+                cells,
+                use_cache=not args.force,
+                cell_timeout_seconds=cell_timeout,
+                on_cell_event=ended,
+            )
+
+        async def run_one(self, cell: Any) -> bool:
+            return await _run_one_cell(
+                executor, cell, args.force, cell_timeout, report, report_result
+            )
+
+        async def blocked(self, cell_id: str) -> None:
+            cell = by_id[cell_id]
+            report(_skipped(cell, _cell_label(cell.source, cell.language), "upstream failed"))
+
     start = time.monotonic()
-
-    # Each cell executes at most once, so a @nocache producer with several
-    # consumers is not re-executed per consumer.
-    with executor.one_run():
-        for cell_id in session.dag.topological_order:
-            cell = cell_by_id.get(cell_id)
-            if cell is None:
-                # In the DAG but not in notebook_state; shouldn't happen.
-                continue
-
-            # Report markdown prose as a no-op success, not "skipped: unsupported language".
-            if cell.language == CellLanguage.MARKDOWN:
-                entry = {
-                    "id": cell_id,
-                    "label": f"[markdown] {_cell_label(cell.source, cell.language)}",
-                    "status": "ok",
-                    "reason": None,
-                    "duration_ms": 0,
-                    "cache_hit": True,
-                }
-                results.append(entry)
-                if args.format == "human" and not args.quiet:
-                    _print_cell_line(entry)
-                continue
-
-            # R runs through the same language dispatch as the session; a missing `Rscript`
-            # is a clean cell error.
-            if cell.language not in {
-                CellLanguage.PYTHON,
-                CellLanguage.PROMPT,
-                CellLanguage.SQL,
-                CellLanguage.R,
-                CellLanguage.WIDGET,
-            }:
-                entry = {
-                    "id": cell_id,
-                    "label": f"[{cell.language}] {_cell_label(cell.source, cell.language)}",
-                    "status": "skipped",
-                    "reason": f"unsupported language: {cell.language}",
-                    "duration_ms": 0,
-                    "cache_hit": False,
-                }
-                results.append(entry)
-                if args.format == "human" and not args.quiet:
-                    _print_cell_line(entry)
-                continue
-
-            upstream = session.dag.cell_upstream.get(cell_id, [])
-            if any(u in failed_cells for u in upstream):
-                entry = {
-                    "id": cell_id,
-                    "label": _cell_label(cell.source, cell.language),
-                    "status": "skipped",
-                    "reason": "upstream failed",
-                    "duration_ms": 0,
-                    "cache_hit": False,
-                }
-                results.append(entry)
-                failed_cells.add(cell_id)
-                if args.format == "human" and not args.quiet:
-                    _print_cell_line(entry)
-                continue
-
-            try:
-                # A per-cell `# @timeout` / notebook.toml `timeout` still wins (see
-                # CellExecutor._resolve_effective_timeout).
-                cell_timeout = (
-                    args.timeout if args.timeout is not None else DEFAULT_CELL_TIMEOUT_SECONDS
-                )
-                if args.force:
-                    result = await executor.execute_cell_force(
-                        cell_id, cell.source, timeout_seconds=cell_timeout
-                    )
-                else:
-                    result = await executor.execute_cell(
-                        cell_id, cell.source, timeout_seconds=cell_timeout
-                    )
-            except Exception as exc:
-                entry = {
-                    "id": cell_id,
-                    "label": _cell_label(cell.source, cell.language),
-                    "status": "error",
-                    "error": f"{type(exc).__name__}: {exc}",
-                    "duration_ms": 0,
-                    "cache_hit": False,
-                }
-                results.append(entry)
-                failed_cells.add(cell_id)
-                if args.format == "human" and not args.quiet:
-                    _print_cell_line(entry)
-                continue
-
-            entry: dict[str, Any] = {
-                "id": cell_id,
-                "label": _cell_label(cell.source, cell.language),
-                "status": "ok" if result.success else "error",
-                "duration_ms": int(result.duration_ms or 0),
-                "cache_hit": bool(result.cache_hit),
-            }
-            # Lets scripts and agents verify values from the JSON instead of reading
-            # .strata/. Cache hits don't re-emit console output, so these may be absent.
-            if result.stdout:
-                entry["stdout"] = _truncate_console(result.stdout)
-            if result.stderr:
-                entry["stderr"] = _truncate_console(result.stderr)
-            # Otherwise silent headless: a file read around the cell's declarations, or an
-            # input mutated without exporting it, leaves a result its key does not track.
-            if result.run_diagnostics:
-                entry["run_diagnostics"] = result.run_diagnostics
-            if not result.success:
-                entry["error"] = result.error or "cell failed"
-                if result.traceback:
-                    entry["traceback"] = result.traceback
-                if result.traceback_full:
-                    entry["traceback_full"] = result.traceback_full
-                if result.error_code:
-                    entry["error_code"] = result.error_code
-                failed_cells.add(cell_id)
-            else:
-                # Makes two run reports comparable: identical "green" JSON can hide different
-                # numbers. Read from the store, since a cache hit carries no outputs.
-                entry.update(_cell_identity(session, cell, cell_id))
-            results.append(entry)
-            if args.format == "human" and not args.quiet:
-                _print_cell_line(entry)
-                for diagnostic in result.run_diagnostics:
-                    mark = "ℹ" if diagnostic["severity"] == "info" else _yellow("⚠")
-                    print(f"      {mark} {diagnostic['message']}")
+    # As the UI's Run All: consecutive cells that can share a process run in one, each
+    # cell at most once, and a failure blocks what reads from it.
+    await run_all.run_all(
+        session,
+        executor,
+        run_all.runnable_cells(session, list(by_id)),
+        _Steps(),
+        batching=run_all.batching_allowed(),
+    )
 
     total_ms = int((time.monotonic() - start) * 1000)
     any_failed = any(r["status"] == "error" for r in results)
@@ -464,6 +392,112 @@ async def _run_notebook(args: argparse.Namespace) -> int:
     await _drain_warm_pool(session)
     _prune_store(session)
     return 1 if any_failed else 0
+
+
+_RUNNABLE_LANGUAGES = frozenset(
+    {
+        CellLanguage.PYTHON,
+        CellLanguage.PROMPT,
+        CellLanguage.SQL,
+        CellLanguage.R,
+        CellLanguage.WIDGET,
+    }
+)
+
+
+def _skipped(cell: Any, label: str, reason: str) -> dict[str, Any]:
+    return {
+        "id": cell.id,
+        "label": label,
+        "status": "skipped",
+        "reason": reason,
+        "duration_ms": 0,
+        "cache_hit": False,
+    }
+
+
+async def _run_one_cell(
+    executor: Any,
+    cell: Any,
+    force: bool,
+    timeout: float,
+    report: Callable[[dict[str, Any]], None],
+    report_result: Callable[[Any, Any], bool],
+) -> bool:
+    """Run *cell* alone for ``strata run`` and report it; whether it succeeded."""
+    # Report markdown prose as a no-op success, not "skipped: unsupported language".
+    if cell.language == CellLanguage.MARKDOWN:
+        report(
+            {
+                "id": cell.id,
+                "label": f"[markdown] {_cell_label(cell.source, cell.language)}",
+                "status": "ok",
+                "reason": None,
+                "duration_ms": 0,
+                "cache_hit": True,
+            }
+        )
+        return True
+    # R runs through the same language dispatch as the session; a missing `Rscript` is a
+    # clean cell error.
+    if cell.language not in _RUNNABLE_LANGUAGES:
+        label = f"[{cell.language}] {_cell_label(cell.source, cell.language)}"
+        report(_skipped(cell, label, f"unsupported language: {cell.language}"))
+        return True
+    try:
+        if force:
+            result = await executor.execute_cell_force(
+                cell.id, cell.source, timeout_seconds=timeout
+            )
+        else:
+            result = await executor.execute_cell(cell.id, cell.source, timeout_seconds=timeout)
+    except Exception as exc:
+        report(
+            {
+                "id": cell.id,
+                "label": _cell_label(cell.source, cell.language),
+                "status": "error",
+                "error": f"{type(exc).__name__}: {exc}",
+                "duration_ms": 0,
+                "cache_hit": False,
+            }
+        )
+        return False
+    return report_result(cell, result)
+
+
+def _result_entry(session: Any, cell: Any, result: Any) -> dict[str, Any]:
+    """A run cell's line in ``strata run``'s report."""
+    entry: dict[str, Any] = {
+        "id": cell.id,
+        "label": _cell_label(cell.source, cell.language),
+        "status": "ok" if result.success else "error",
+        "duration_ms": int(result.duration_ms or 0),
+        "cache_hit": bool(result.cache_hit),
+    }
+    # Lets scripts and agents verify values from the JSON instead of reading .strata/.
+    # Cache hits don't re-emit console output, so these may be absent.
+    if result.stdout:
+        entry["stdout"] = _truncate_console(result.stdout)
+    if result.stderr:
+        entry["stderr"] = _truncate_console(result.stderr)
+    # Otherwise silent headless: a file read around the cell's declarations, or an input
+    # mutated without exporting it, leaves a result its key does not track.
+    if result.run_diagnostics:
+        entry["run_diagnostics"] = result.run_diagnostics
+    if not result.success:
+        entry["error"] = result.error or "cell failed"
+        if result.traceback:
+            entry["traceback"] = result.traceback
+        if result.traceback_full:
+            entry["traceback_full"] = result.traceback_full
+        if result.error_code:
+            entry["error_code"] = result.error_code
+    else:
+        # Makes two run reports comparable: identical "green" JSON can hide different
+        # numbers. Read from the store, since a cache hit carries no outputs.
+        entry.update(_cell_identity(session, cell, cell.id))
+    return entry
 
 
 def _prune_store(session: Any) -> None:

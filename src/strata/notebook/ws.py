@@ -31,7 +31,6 @@ from strata.notebook.executor import (
     BatchCellResult,
     CellExecutionResult,
     CellExecutor,
-    _CellProvenance,
     effective_worker_name,
 )
 from strata.notebook.impact import ImpactAnalyzer
@@ -89,7 +88,6 @@ from strata.notebook.ws_payloads import (
 
 if TYPE_CHECKING:
     from strata.notebook.cascade import CascadePlan
-    from strata.notebook.mounts import ResolvedMount
     from strata.notebook.session import NotebookSession
     from strata.notebook.ws_payloads import SessionClosedReason
 
@@ -2716,84 +2714,6 @@ async def _run_partition_batch(
     Returns the raw ``BatchExecutionResult`` so the caller can send ``not_run``
     cells through single-cell continuation.
     """
-    cell_specs: list[dict[str, Any]] = []
-    provenance: dict[str, _CellProvenance] = {}
-    # A failed mount becomes a per-cell error (as in single-cell), not an
-    # abort of the whole batch.
-    mount_failed_cells: list[tuple[str, Exception]] = []
-    for cell in cells_in_run:
-        annotations = parse_annotations(cell.source, cell.language)
-
-        effective_env = executor._resolve_effective_runtime_env(cell.id, annotations.env)
-
-        # Batched cells may have RO mounts (never RW); materialize them.
-        mount_specs = executor._resolve_cell_mount_specs(cell.id, cell.source)
-        mount_manifest: dict[str, dict[str, str]] = {}
-        resolved_mounts: dict[str, ResolvedMount] = {}
-        executor.forget_moved(cell.id)
-        if mount_specs:
-            try:
-                # Not the resolver directly: ``_prepare_mounts`` loads
-                # credentials first.
-                resolved_mounts = await executor._prepare_mounts(mount_specs, cell.id)
-            except Exception as exc:
-                mount_failed_cells.append((cell.id, exc))
-                continue
-            mount_manifest = {
-                name: {
-                    "local_path": str(rm.local_path),
-                    "mode": rm.spec.mode.value,
-                }
-                for name, rm in resolved_mounts.items()
-            }
-
-        # Resolved once, so the snapshots pinned for the run are the ones its outputs are
-        # keyed and recorded on. Its input hashes are taken at its cache check, once the
-        # cells before it have persisted.
-        prov = await executor._compute_cell_provenance(
-            cell.id, cell.source, annotations=annotations, mount_specs=mount_specs
-        )
-        # On the mounts as prepared above, the listing the run reads.
-        prov = prov.over_mounts(resolved_mounts)
-        provenance[cell.id] = prov
-
-        # Pin declared lake tables to snapshots, as single-cell does.
-        table_manifest: dict[str, dict[str, Any]] = {}
-        if annotations.tables:
-            try:
-                table_manifest = executor._manifest_tables(annotations.tables, prov.table_snapshots)
-            except RuntimeError as exc:
-                mount_failed_cells.append((cell.id, exc))
-                continue
-
-        cell_specs.append(
-            {
-                "cell_id": cell.id,
-                "source": cell.source,
-                "consumed_vars": sorted(
-                    session.dag.consumed_variables.get(cell.id, set())
-                    if session.dag is not None
-                    else set()
-                ),
-                # Read-set for runtime mutation detection (forms the static
-                # analyzer can't see).
-                "references": sorted(cell.references or []),
-                # Inputs the cell changes in place and passes on, as single-cell has them.
-                "mutation_defines": sorted(cell.mutation_defines or []),
-                "env": effective_env,
-                "mount_manifest": mount_manifest,
-                "table_manifest": table_manifest,
-                # Same url as single-cell; not ``_ambient_strata_url()``,
-                # which may be the team store.
-                "strata_url": executor._cell_strata_url(),
-                "strata_unserved": executor._unserved(),
-                # Needed for ``strata.promote(...)`` inside Run All.
-                "strata_promote_url": executor._ambient_promote_url(),
-                "source_hash": "",
-                "env_hash": "",
-            }
-        )
-
     cells_by_id = {c.id: c for c in cells_in_run}
     # Announced running by the harness's cell_start, its result not yet in.
     in_flight: str | None = None
@@ -2828,32 +2748,7 @@ async def _run_partition_batch(
                 ),
             )
 
-        synthetic = CellExecutionResult(
-            cell_id=result.cell_id,
-            success=result.status in ("ok", "cache_hit"),
-            stdout=result.stdout,
-            stderr=result.stderr,
-            outputs=dict(result.outputs),
-            display_outputs=list(result.display_outputs),
-            # Only failures can lack a time, and their frame carries none.
-            duration_ms=result.duration_ms or 0.0,
-            cache_hit=result.cache_hit,
-            error=result.error,
-            traceback=result.traceback,
-            traceback_full=result.traceback_full,
-            execution_method="batch" if not result.cache_hit else "cached",
-            mutation_warnings=result.mutation_warnings,
-            read_audit=result.read_audit,
-            replaces_console=result.replaces_console,
-            hit_run_ms=result.hit_run_ms,
-        )
-        team_pull = result.team_pull
-        if team_pull is not None:
-            synthetic.from_team_cache = True
-            synthetic.team_cache_principal = team_pull.principal
-            synthetic.team_cache_build_env = team_pull.build_env
-            synthetic.team_cache_saved_ms = team_pull.saved_ms
-            synthetic.team_cache_promotion = team_pull.promotion
+        synthetic = run_all.as_execution_result(result)
 
         session.record_execution(
             result.cell_id,
@@ -2888,56 +2783,22 @@ async def _run_partition_batch(
             )
             await _broadcast_downstream_stale(notebook_id, downstream_stale)
 
-    from strata.notebook.executor import BatchExecutionResult
-
-    if cell_specs:
-        try:
-            batch_result = await executor.execute_batch(
-                cell_specs,
-                use_cache=not force,
-                on_cell_event=_emit,
-                on_cell_start=_start,
-                provenance=provenance,
-            )
-        except asyncio.CancelledError:
-            if in_flight is not None:
-                await _set_cell_idle(
-                    session, notebook_id, execution_state.next_sequence(), in_flight
-                )
-            raise
-        # A harness that died mid-cell sent no result for it; it did not run.
+    try:
+        batch_result = await run_all.run_batch(
+            session,
+            executor,
+            cells_in_run,
+            use_cache=not force,
+            on_cell_event=_emit,
+            on_cell_start=_start,
+        )
+    except asyncio.CancelledError:
         if in_flight is not None:
-            await _set_cell_idle(
-                session, notebook_id, next_notebook_sequence(notebook_id), in_flight
-            )
-    else:
-        # Every cell had a mount failure: skip the subprocess.
-        batch_result = BatchExecutionResult(
-            cell_results=[],
-            completed=True,
-            end_reason="complete",
-        )
-
-    # Emitted after the batch's cells, and added to cell_results so the
-    # dispatcher's continue_on_error tracking sees them.
-    for failed_cell_id, exc in mount_failed_cells:
-        synthetic = BatchCellResult(
-            cell_id=failed_cell_id,
-            status="cell_error",
-            error=f"Mount preparation failed: {exc}",
-            traceback=None,
-        )
-        await _emit(synthetic)
-        batch_result.cell_results.append(synthetic)
-
-    # So the dispatcher treats mount failures as a batch failure.
-    if mount_failed_cells:
-        batch_result.completed = False
-        if batch_result.end_reason == "complete":
-            batch_result.end_reason = "cell_error"
-        if batch_result.failed_cell_id is None:
-            batch_result.failed_cell_id = mount_failed_cells[0][0]
-
+            await _set_cell_idle(session, notebook_id, execution_state.next_sequence(), in_flight)
+        raise
+    # A harness that died mid-cell sent no result for it; it did not run.
+    if in_flight is not None:
+        await _set_cell_idle(session, notebook_id, next_notebook_sequence(notebook_id), in_flight)
     return batch_result
 
 

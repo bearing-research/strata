@@ -13,8 +13,8 @@ its `strata import` sibling. For every `strata` subcommand, see the
 
 It reuses the same `NotebookSession` and `CellExecutor` the UI uses to run a
 cell, so artifact cache hits, cascade ordering, worker dispatch, and mount
-resolution all behave the same way. It runs one cell at a time, though, where
-the UI's **Run All** batches: see [What gets run](#what-gets-run).
+resolution all behave the same way, and it runs the notebook as the UI's
+**Run All** does: see [What gets run](#what-gets-run).
 
 ## Usage
 
@@ -111,14 +111,15 @@ can parse per-cell status without screen-scraping.
 
 ## What gets run
 
-Every cell in the notebook executes in topological order, each in its own run,
-as the UI's ▶ runs one cell: each run loads the cell's inputs from the
-artifact store. The UI's **Run All** differs: it runs consecutive
-cells that can share a process in one harness, where they pass values in
-memory, so a notebook whose cells hand large values to each other runs faster
-there than under `strata run`. Cached artifacts are reused, the first run
-populates the cache; subsequent runs on unchanged source + inputs return
-instantly.
+Every cell in the notebook executes in notebook order, as the UI's **Run All**
+runs it: consecutive cells that can share a process run in one harness, where
+they pass values in memory instead of loading them from the artifact store, and
+the rest (among them a cell on a worker, a `# @loop` or `# @each` cell, one
+with its own `# @timeout` or a read-write mount, and any cell not in Python)
+run one at a time, as ▶ runs one cell. A cell that reads one above it that failed is
+`skipped` with reason `upstream failed`; the rest still run. Cached artifacts
+are reused, the first run populates the cache; subsequent runs on unchanged
+source + inputs return instantly.
 
 Passing `--force` skips each cell's cache lookup, so every cell re-executes
 (nothing cached is deleted), which is what you usually want in CI if you're testing that the code *still produces*
