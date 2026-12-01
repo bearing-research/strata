@@ -825,6 +825,7 @@ class TestAmbientPromoteWiring:
             _harness_fields=lambda: {},
             _unserved=lambda: "",
             session=SimpleNamespace(id="sess-1"),
+            served=None,
         )
 
     def test_the_url_points_at_this_server_not_the_team_store(self):
@@ -845,7 +846,9 @@ class TestAmbientPromoteWiring:
         from strata.notebook.executor import CellExecutor
 
         executor = self._executor(remote_store="http://store.example")
-        executor._cell_strata_url = lambda: CellExecutor._cell_strata_url(executor)
+        executor._cell_strata_url = lambda cell_id=None: CellExecutor._cell_strata_url(
+            executor, cell_id
+        )
         executor._ambient_promote_url = lambda: CellExecutor._ambient_promote_url(executor)
 
         manifest_path = CellExecutor._write_manifest(
@@ -876,7 +879,9 @@ class TestAmbientPromoteWiring:
             notebook_remote_store_headers={"X-Strata-Proxy-Token": "s3cret"},
             server_url="http://nb.local",
         )
-        executor._cell_strata_url = lambda: CellExecutor._cell_strata_url(executor)
+        executor._cell_strata_url = lambda cell_id=None: CellExecutor._cell_strata_url(
+            executor, cell_id
+        )
         executor._ambient_promote_url = lambda: CellExecutor._ambient_promote_url(executor)
 
         manifest_path = CellExecutor._write_manifest(

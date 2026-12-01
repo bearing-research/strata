@@ -2583,6 +2583,7 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         "store_console_outputs": lambda *args, **kwargs: seen.consoles.append((args, kwargs)),
         "store_display_outputs": lambda *_args, **_kwargs: [],
         "write_input_file": write_input_file,
+        "cell_client": lambda _cell: {},
     }
     return host, batch.BatchContext(**{**fields, **overrides}), seen
 

@@ -550,9 +550,7 @@ class LocalNotebookOps:
         executor = self._ensure_executor()
         from strata.notebook.served_run import serving
 
-        # The cells this run may execute: it, and what it reads, run first when stale.
-        async with serving(self._with_upstreams(cell)) as served:
-            executor.served = served
+        async with serving(executor):
             if mode == "normal":
                 result = await executor.execute_cell(cell_id, cell.source, init=init)
             elif mode == "rerun":
@@ -575,17 +573,6 @@ class LocalNotebookOps:
             stderr=result.stderr,
             run_diagnostics=result.run_diagnostics,
         )
-
-    def _with_upstreams(self, cell: Any) -> list[Any]:
-        """*cell* and every cell upstream of it."""
-        state = self._session.notebook_state
-        found, pending = {cell.id: cell}, list(cell.upstream_ids)
-        while pending:
-            upstream = state.get_cell(pending.pop())
-            if upstream is not None and upstream.id not in found:
-                found[upstream.id] = upstream
-                pending.extend(upstream.upstream_ids)
-        return list(found.values())
 
     async def run_tests(self, cell_id: str) -> TestRunResult:
         """Run a cell's unit tests (see :meth:`NotebookOps.run_tests`)."""

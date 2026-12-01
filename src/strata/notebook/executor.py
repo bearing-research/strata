@@ -241,7 +241,7 @@ if TYPE_CHECKING:
     from strata.notebook.immutability import MutationWarning
     from strata.notebook.pool import WarmProcessPool
     from strata.notebook.read_audit import ReadFinding
-    from strata.notebook.served_run import Served
+    from strata.notebook.served_run import RunServer
 
 logger = logging.getLogger(__name__)
 
@@ -525,7 +525,7 @@ class CellExecutor:
         # elsewhere only consumed variables are kept, since a leaf's result can be large.
         self.store_leaf_outputs = False
         # What serves the ambient client of a run outside a server (``served_run``).
-        self.served: Served | None = None
+        self.served: RunServer | None = None
         # What a remote dispatch reports as ``metadata.origin``: "notebook" for an open
         # notebook, "run" for a headless ``strata run``, so a dispatcher can queue
         # interactive cells first.
@@ -2572,6 +2572,8 @@ class CellExecutor:
         can read the notebook's artifacts. Empty without a team store, where
         promoting means nothing.
         """
+        if self.served is not None and self.served.url:
+            return ""  # the run's own server holds no session of this notebook
         config = self._lake_config()
         if not getattr(config, "notebook_remote_store_url", None):
             return ""
@@ -2617,14 +2619,22 @@ class CellExecutor:
             )
         return ""
 
-    def _cell_strata_url(self) -> str:
+    def _cell_strata_url(self, cell_id: str | None = None) -> str:
         """Where a cell's ambient client points: this server, never the team store.
 
         The manifest is readable by the cell, and a team-store token there would
-        let the cell assert any ``X-Strata-Principal``.
+        let the cell assert any ``X-Strata-Principal``. A run outside a server starts one
+        for a cell that uses the client (``served_run``).
         """
-        if self.served is not None and self.served.url:
-            return self.served.url
+        from strata.notebook.served_run import needs_client
+
+        if self.served is not None and cell_id is not None:
+            state = self.session.notebook_state
+            cell = state.get_cell(cell_id)
+            if cell is not None and needs_client(cell, state.cells):
+                url = self.served.url_for_run()
+                if url:
+                    return url
         config = self._lake_config()
         return str(getattr(config, "server_url", "") or "")
 
@@ -2863,7 +2873,7 @@ class CellExecutor:
             "mutation_defines": list(mutation_defines or []),
             # What the run stores, so only those are checked for sharing an object.
             **({} if stored_vars is None else {"stored_vars": list(stored_vars)}),
-            "strata_url": self._cell_strata_url(),
+            "strata_url": self._cell_strata_url(cell_id),
             "strata_unserved": self._unserved(),
             "strata_cell_id": cell_id,
             "strata_promote_url": self._ambient_promote_url(),
@@ -4448,7 +4458,12 @@ class CellExecutor:
             store_console_outputs=self._store_console_outputs,
             store_display_outputs=self._store_display_outputs,
             write_input_file=self._write_input_file,
+            cell_client=self._cell_client,
         )
+
+    def _cell_client(self, cell_id: str) -> dict[str, str]:
+        """What a batch tells a cell it runs about its ambient client (``BatchContext``)."""
+        return {"strata_url": self._cell_strata_url(cell_id), "strata_unserved": self._unserved()}
 
     async def _run_batch(
         self,

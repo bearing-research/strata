@@ -121,6 +121,9 @@ class BatchContext:
     store_console_outputs: Callable[..., Any]
     store_display_outputs: Callable[..., Any]
     write_input_file: Callable[..., bool]
+    # A missed cell's ambient client: where it points, and why nothing may answer. Asked
+    # only on a miss, since a run outside a server may start one for it (``served_run``).
+    cell_client: Callable[[str], dict[str, str]]
 
 
 async def _drain_stream(stream: asyncio.StreamReader) -> None:
@@ -552,6 +555,11 @@ async def batch_service_loop(
                     # A miss: its code starts now. A hit or a refusal runs none (``runs``).
                     await _serviced(runs.mint(host.path, cell_id_check))
                     running.add(cell_id_check)
+                    response.update(
+                        await _serviced(
+                            anyio.to_thread.run_sync(context.cell_client, cell_id_check)
+                        )
+                    )
                 # Parent-side only: the harness has no use for it and it isn't JSON.
                 team_pull = response.pop("team_pull", None)
                 if team_pull is not None:
