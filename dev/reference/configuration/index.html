@@ -5382,7 +5382,7 @@ with either.</p>
 <tr>
 <td><code>STRATA_ARTIFACT_GC_MAX_BYTES</code></td>
 <td><code>21474836480</code> (20 GiB) in personal mode, unset in service mode</td>
-<td>When the store holds more than this, a sweep collects the least recently used until it is at 80% of it. <code>0</code> means no cap.</td>
+<td>When the store holds more than this, a sweep collects the least recently used until it is at 80% of it. A notebook's own store gets the same cap when it is pruned (on open and at the end of a run), its cell outputs' current values kept. <code>0</code> means no cap.</td>
 </tr>
 <tr>
 <td><code>STRATA_ARTIFACT_GC_MAX_IDLE_DAYS</code></td>
@@ -5940,7 +5940,7 @@ carries upload and finalize capabilities; under any other auth mode it returns
 <tr>
 <td><code>STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS</code></td>
 <td><code>3</code></td>
-<td>How many earlier values of each cell output a notebook's own store keeps beside the current one, so reverting a recent edit is still a cache hit. Older ones are pruned each time the server opens the notebook, an already-open one included, and at the end of each <code>strata run</code> and local <code>strata cell run</code> or <code>cell add --run</code>, as are the values of a cell no longer in the notebook once unused for 30 days. <code>0</code> turns pruning off and keeps every value.</td>
+<td>How many earlier values of each cell output a notebook's own store keeps beside the current one, so reverting a recent edit is still a cache hit. Older ones are pruned each time the server opens the notebook, an already-open one included, and at the end of each <code>strata run</code> and local <code>strata cell run</code> or <code>cell add --run</code>, as are the values of a cell no longer in the notebook once unused for 30 days. <code>0</code> keeps every earlier value, under the store cap (<code>STRATA_ARTIFACT_GC_MAX_BYTES</code>).</td>
 </tr>
 <tr>
 <td><code>STRATA_NOTEBOOK_SCRATCH_GC_SOFT_LIMIT_BYTES</code></td>

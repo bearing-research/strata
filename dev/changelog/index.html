@@ -4995,6 +4995,17 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A notebook's own store is capped, and <code>strata gc</code> prunes it now.</strong> The sweep that
+  keeps each cell output's newest few values (on a server's open, at the end of
+  <code>strata run</code> and of a local <code>strata cell run</code>) now also holds <code>.strata/artifacts</code> to
+  <code>STRATA_ARTIFACT_GC_MAX_BYTES</code>, the cap the server's own store has (20 GiB in personal
+  mode, each notebook's store on its own), least recently used first; every output's
+  current value stays, and the cap holds with <code>STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS=0</code>
+  too. A notebook run
+  again and again with large outputs reached 12 GB before. <code>strata gc &lt;notebook_dir&gt;</code>
+  runs the same sweep on demand, with <code>--keep N</code> and <code>--max-bytes SIZE</code> to override the
+  two limits; <code>strata artifact gc</code> skips the notebook's <code>@each</code> and <code>@output_dir</code>
+  bookkeeping, so it is not the tool for a notebook's store. (#1766)</li>
 <li><strong><code>plt.style.use("strata")</code>.</strong> A matplotlib style that ships with Strata: a
   transparent background, grey text and the notebook's accents, so a chart reads on the
   light and the dark theme instead of sitting in a white box. A cell gets it by name once

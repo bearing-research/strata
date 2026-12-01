@@ -250,8 +250,12 @@ its current one included, go in the same sweep once unused for 30 days, unless
 a name, pin or publication holds them or a cell's current value was built from them; the
 wait is for a branch that lacks the cell, so checking it out does not cost the
 cell's results. Set `STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS`
-to keep more, or to `0` to keep every value. Deleting the notebook deletes its
-store.
+to keep more, or to `0` to keep every earlier value. The same sweep holds the
+store to `STRATA_ARTIFACT_GC_MAX_BYTES` (20 GiB in personal mode, each notebook's
+store on its own), least recently used first; each output's current value stays
+whatever the cap, and a run whose current values alone fill it says so. `strata gc
+<notebook_dir>` runs the sweep now, with `--keep N` and `--max-bytes SIZE` to
+override the two limits. Deleting the notebook deletes its store.
 
 A failed run's `# @output_dir` folder version is not pruned until a later run
 of the cell stores a new successful version, and it goes no sooner than the
@@ -286,12 +290,11 @@ These caps bound what Strata stores, and they don't cover everything.
 | `STRATA_MAX_CACHE_SIZE_BYTES` | 10 GB | The Iceberg row-group cache (`~/.strata/cache/`) - LRU-evicted to stay under the cap | Anything else |
 | `STRATA_ICEBERG_METADATA_CACHE_SIZE_BYTES` | 1 GiB | The Iceberg metadata files kept under `iceberg-metadata/` in the cache directory, least recently read first | The row-group cache beside it |
 | `STRATA_NOTEBOOK_SCRATCH_GC_SOFT_LIMIT_BYTES` | 5 GiB | A project scratchpad's store, swept by its daemon at start and hourly, least recently used first | Values live cells still use, which stay whatever the limit |
-| `STRATA_ARTIFACT_GC_MAX_BYTES` | 20 GiB in personal mode, off in service mode | The Core artifact store (`~/.strata/artifacts/`), least recently used first, on the hourly sweep | The notebook-scoped artifact stores, and anything named, pinned or published |
+| `STRATA_ARTIFACT_GC_MAX_BYTES` | 20 GiB in personal mode, off in service mode | The Core artifact store (`~/.strata/artifacts/`), least recently used first, on the hourly sweep; each notebook's own store (`.strata/artifacts/`) to the same size again, when the notebook is opened or run, so N notebooks can hold N times it | A notebook's current cell values, and anything named, pinned or published |
 | `STRATA_NOTEBOOK_MOUNT_CACHE_MAX_BYTES` | 20 GiB | The mount cache (`~/.strata/mount_cache/`), least recently used views first; views unused for `STRATA_NOTEBOOK_MOUNT_CACHE_MAX_IDLE_DAYS` (30) go too | Read-write mounts, which are not cached |
 
 Things with **no built-in size limit**:
 
-- `~/.strata/notebooks/*/​.strata/artifacts/` - per-notebook artifact stores. Each cell output keeps its current value and a few earlier ones (`STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS`), so a store grows with the number and size of a notebook's outputs rather than with every run.
 - `~/.strata/notebooks/*/work/` - what cells write by a relative path, kept between runs. Delete files there once you no longer need them.
 - `~/.strata/notebooks/*/​.venv/` - per-notebook venvs. Grow with each `uv add`; the heaviest notebooks (torch + cuda) can run to several GB each. Use shared system packages or smaller deps if disk is tight.
 
@@ -299,7 +302,7 @@ Practical guidance:
 
 - In personal mode the Core store is capped out of the box; lower `STRATA_ARTIFACT_GC_MAX_BYTES` if 20 GiB is too much for the disk. In service mode set `STRATA_ARTIFACT_GC_INTERVAL_SECONDS` and a limit, or run `POST /v1/artifacts/gc` on a cron.
 - The Iceberg cache is self-managing under its byte cap - leave it.
-- If a single notebook's `.strata/artifacts/` gets uncomfortably large, the cleanest reset is to delete the notebook's `.strata/` directory while the server isn't running. Cell source survives; provenance cache resets.
+- If a single notebook's `.strata/artifacts/` gets uncomfortably large, `strata gc <notebook_dir> --keep 0` drops every earlier value now, and `--max-bytes 5G` brings it under 5 GiB. Its current values stay; to drop those too, delete the notebook's `.strata/` directory while the server isn't running. Cell source survives; provenance cache resets.
 - For `.venv/` sprawl: `du -sh ~/.strata/notebooks/*/.venv` is the quickest audit. Old notebooks you don't open anymore can have their `.venv/` deleted - `uv sync` will recreate it next time. With `STRATA_NOTEBOOK_ENV_BACKEND=shared`, notebooks with the same lockfile share one environment instead; the server removes shared environments nothing links to after `STRATA_NOTEBOOK_SHARED_ENV_TTL_DAYS` (default 7), and `strata env gc` does it on demand. See [Shared environments](https://bearingresearch.com/strata/dev/notebook/environment/#shared-environments).
 - `GET /v1/artifacts/usage` reports the Core store's version counts and bytes. In service mode it reports the caller's tenant (`admin:*` can name one with `?tenant=`).
 

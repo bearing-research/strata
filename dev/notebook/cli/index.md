@@ -178,6 +178,24 @@ fix → run**. Validation is cheap enough to call after every edit; `strata
 run` is the expensive step. See
 [CLI authoring](https://bearingresearch.com/strata/dev/notebook/agent-authoring/).
 
+## `strata gc`
+
+Prunes a notebook's own store (`.strata/artifacts/`) now, as `strata run`
+does at its end and a server does when it opens the notebook:
+
+```bash
+strata gc <notebook_dir> [--keep N] [--max-bytes SIZE] [--min-idle-seconds S]
+```
+
+Each cell output keeps its current value and its newest `--keep` earlier ones
+(default `STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS`, 3), and while the store is
+over `--max-bytes` (default `STRATA_ARTIFACT_GC_MAX_BYTES`, 20G in personal
+mode; `0` for no cap) the least recently used earlier values go. Anything
+named, pinned, published or used within `--min-idle-seconds` (default an hour)
+stays. It prints `deleted_count`, `deleted_bytes` and `store_bytes` (the size
+before the sweep) as JSON. It refuses a notebook a daemon holds open (one its
+`.strata/server.json` names, as a scratchpad's does), whose session is its writer.
+
 ## `strata new`
 
 Scaffold a notebook directory without the server:
