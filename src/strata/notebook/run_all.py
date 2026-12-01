@@ -48,7 +48,8 @@ class RunAllSteps(Protocol):
         ...
 
     async def blocked(self, cell_id: str) -> None:
-        """Say *cell_id* did not run because what it reads from failed (already marked)."""
+        """Say *cell_id* did not run because what it reads from failed; a frontend that
+        shows why marks it (:func:`mark_blocked`)."""
         ...
 
 
@@ -124,7 +125,6 @@ async def run_all(
     async def blocked(cell_id: str) -> bool:
         if upstream_that_failed(session.dag, cell_id, failed) is None:
             return False
-        mark_blocked(session, cell_id)
         await steps.blocked(cell_id)
         failed.add(cell_id)
         return True

@@ -2683,6 +2683,7 @@ async def _execute_run_all(
             )
 
         async def blocked(self, cell_id: str) -> None:
+            run_all.mark_blocked(session, cell_id)
             await _broadcast_blocked_by_failure(notebook_id, cell_id)
 
     execution_state.run_all_cells = frozenset(c.id for c in runnable)
