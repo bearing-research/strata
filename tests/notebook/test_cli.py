@@ -142,14 +142,19 @@ class TestExecutionFlow:
         assert len(pools) == 2
         assert all(pool is not None for pool in pools)
 
-    @pytest.mark.parametrize(("keep", "versions"), [(1, [3, 4]), (0, [1, 2, 3, 4])])
+    @pytest.mark.parametrize(
+        ("keep", "cap", "versions"),
+        [(1, "0", [3, 4]), (0, "0", [1, 2, 3, 4]), (10, "1", [4])],
+    )
     def test_a_run_prunes_earlier_values_as_a_server_open_does(
-        self, tmp_path, monkeypatch, keep, versions
+        self, tmp_path, monkeypatch, keep, cap, versions
     ):
-        """No server opens a notebook only run this way, so the run prunes (#1712)."""
+        """No server opens a notebook only run this way, so the run prunes (#1712), to
+        the store cap too."""
         from vestigo.store import ArtifactStore
 
         monkeypatch.setenv("STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS", str(keep))
+        monkeypatch.setenv("STRATA_ARTIFACT_GC_MAX_BYTES", cap)
         monkeypatch.setenv("STRATA_ARTIFACT_GC_MIN_IDLE_SECONDS", "0")
         notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 0", None)])
         _mk_fake_venv(notebook_dir)

@@ -461,6 +461,60 @@ class TestNotebookStores:
             True,
         ]
 
+    def test_the_server_keeps_a_notebook_store_under_its_cap(self, tmp_path, monkeypatch):
+        """The cap the server's own store has (#1712); the current value stays."""
+        from types import SimpleNamespace
+
+        notebook, store = self._notebook_with_history(tmp_path)
+        config = SimpleNamespace(
+            notebook_keep_superseded_versions=10,
+            artifact_gc_min_idle_seconds=0,
+            artifact_gc_max_bytes=1,
+        )
+
+        self._open(notebook, monkeypatch, config)
+
+        assert [_exists(store, (self.OUTPUT, v)) for v in range(1, 6)] == [
+            False,
+            False,
+            False,
+            False,
+            True,
+        ]
+
+    @pytest.mark.parametrize(
+        ("options", "kept"),
+        [
+            (["--keep", "1"], [False, False, False, True, True]),
+            (["--keep", "10", "--max-bytes", "1"], [False, False, False, False, True]),
+            (["--keep", "10", "--max-bytes", "0"], [True, True, True, True, True]),
+        ],
+    )
+    def test_strata_gc_prunes_a_notebook_now(self, tmp_path, capsys, options, kept):
+        import json
+
+        from strata import cli
+
+        notebook, store = self._notebook_with_history(tmp_path)
+
+        code = cli.main(["gc", str(notebook), "--min-idle-seconds", "0", *options])
+
+        assert code == 0
+        assert [_exists(store, (self.OUTPUT, v)) for v in range(1, 6)] == kept
+        assert json.loads(capsys.readouterr().out)["deleted_count"] == kept.count(False)
+
+    @pytest.mark.parametrize(
+        ("options", "error"),
+        [(["--max-bytes", "lots"], "not a size"), (["--keep", "-1"], "--keep must be")],
+    )
+    def test_strata_gc_refuses_a_bad_limit(self, tmp_path, capsys, options, error):
+        from strata import cli
+
+        notebook, _ = self._notebook_with_history(tmp_path)
+
+        assert cli.main(["gc", str(notebook), *options]) == 2
+        assert error in capsys.readouterr().err
+
     def test_reopening_a_notebook_that_is_already_open_prunes_it_too(self, tmp_path, monkeypatch):
         """A personal server reuses the session, which would otherwise never prune again."""
         import threading

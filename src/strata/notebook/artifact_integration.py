@@ -141,8 +141,8 @@ class NotebookArtifactManager:
     ) -> PruneResult:
         """Drop each cell output's values older than its newest *keep_superseded*.
 
-        Or, with *max_idle_days* and *max_bytes* (a scratchpad's policy), the values
-        unused that long, then the least recently used while the store is over that size.
+        With *max_idle_days*, also the values unused that long; with *max_bytes*, the
+        least recently used while the store is over that size.
 
         Keeps every output's current value, anything named, pinned or published, and
         anything used in the last *min_idle_seconds*, and each ``# @output_dir`` version

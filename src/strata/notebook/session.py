@@ -3744,6 +3744,8 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
     if not keep:
         return None
     min_idle_seconds = getattr(config, "artifact_gc_min_idle_seconds", 0.0)
+    # The server's own store's cap, as personal mode sets it.
+    max_bytes = getattr(config, "artifact_gc_max_bytes", None) or None
     manager = session.artifact_manager
 
     def prune() -> None:
@@ -3751,7 +3753,10 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
 
         try:
             result = manager.prune(
-                keep, min_idle_seconds, live_cells=_cell_ids_on_disk(session.path)
+                keep,
+                min_idle_seconds,
+                live_cells=_cell_ids_on_disk(session.path),
+                max_bytes=max_bytes,
             )
         except NotebookQuiesced as exc:
             logger.info("Not pruning %s's artifacts: %s", session.path, exc)
