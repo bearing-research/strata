@@ -448,6 +448,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   held by a lock while its run lasts; opening the notebook under a server, and `prune`,
   remove those whose lock a crashed process let go. Batched runs (Run All, `strata run`)
   still copy: a later cell in the batch can restore an input from its file. (#1770)
+- **The server prunes the stores of the notebooks it has open on its GC interval.** A
+  notebook left open for days was pruned only when opened again; now every
+  `STRATA_ARTIFACT_GC_INTERVAL_SECONDS` (hourly in personal mode) each open notebook's
+  store gets the prune an open runs, once per notebook and one notebook after another,
+  not started while a cell runs on it. No prune, an open's included, starts on a store
+  whose last one is still going. (#1773)
 - **A local cell's input is the store's file, not a copy of it.** Where cells run as the
   server's own user (no harness user), a run's directory beside the store holds a hard
   link to each input's file, so staging it moves no bytes. A prune meanwhile cannot take

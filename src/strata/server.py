@@ -962,6 +962,22 @@ async def _notebook_session_sweep_loop() -> None:
             logger.exception("notebook_session_sweep_failed")
 
 
+async def _notebook_store_prune_loop(interval_seconds: float) -> None:
+    """Prune the stores of the notebooks open here every ``interval_seconds``.
+
+    An open prunes too, so the first pass waits a whole interval.
+    """
+    from strata.notebook.routes import get_session_manager
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            # Each prune runs in its own thread; this only starts them.
+            get_session_manager().prune_stores()
+        except Exception:
+            logger.exception("notebook_store_prune_failed")
+
+
 async def _ssh_tunnel_reconcile_loop() -> None:
     """Re-open SSH worker tunnels that dropped (a slept laptop, a network blip)."""
     while True:
@@ -1205,6 +1221,11 @@ async def lifespan(app: FastAPI):
         )
 
     session_sweep_task = asyncio.create_task(_notebook_session_sweep_loop())
+    store_prune_task: asyncio.Task | None = None
+    if config.artifact_gc_interval_seconds:
+        store_prune_task = asyncio.create_task(
+            _notebook_store_prune_loop(config.artifact_gc_interval_seconds)
+        )
     ownership_task: asyncio.Task | None = None
     # The condition the ownership store is created under (_init_configured_artifact_store).
     if config.node_advertised_url and config.artifact_dir is not None:
@@ -1321,6 +1342,7 @@ async def lifespan(app: FastAPI):
         gc_task,
         env_gc_task,
         session_sweep_task,
+        store_prune_task,
         ownership_task,
         tunnel_task,
         scratch_task,
