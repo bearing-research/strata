@@ -4548,8 +4548,8 @@ its <code>strata import</code> sibling. For every <code>strata</code> subcommand
 <a href="../../getting-started/installation/#commands-reference">Commands reference</a>.</p>
 <p>It reuses the same <code>NotebookSession</code> and <code>CellExecutor</code> the UI uses to run a
 cell, so artifact cache hits, cascade ordering, worker dispatch, and mount
-resolution all behave the same way. It runs one cell at a time, though, where
-the UI's <strong>Run All</strong> batches: see <a href="#what-gets-run">What gets run</a>.</p>
+resolution all behave the same way, and it runs the notebook as the UI's
+<strong>Run All</strong> does: see <a href="#what-gets-run">What gets run</a>.</p>
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>strata<span class="w"> </span>run<span class="w"> </span>&lt;notebook_dir&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
@@ -4669,14 +4669,16 @@ cell raised).</p>
 <p><code>--format json</code> emits a single structured result object, so downstream steps
 can parse per-cell status without screen-scraping.</p>
 <h2 id="what-gets-run">What gets run<a class="headerlink" href="#what-gets-run" title="Permanent link">&para;</a></h2>
-<p>Every cell in the notebook executes in topological order, each in its own run,
-as the UI's ▶ runs one cell: each run loads the cell's inputs from the
-artifact store. The UI's <strong>Run All</strong> differs: it runs consecutive
-cells that can share a process in one harness, where they pass values in
-memory, so a notebook whose cells hand large values to each other runs faster
-there than under <code>strata run</code>. Cached artifacts are reused, the first run
-populates the cache; subsequent runs on unchanged source + inputs return
-instantly.</p>
+<p>Every cell in the notebook executes in topological order, batched as the UI's
+<strong>Run All</strong> batches: consecutive cells that can share a process run in one
+harness, where they pass values in memory instead of loading them from the
+artifact store, and the rest (among them a cell on a worker, a <code># @loop</code> or
+<code># @each</code> cell, one with a timeout of its own or from <code>notebook.toml</code>, or a
+read-write mount, and any cell not in Python) run one at a time, as ▶ runs one
+cell. A cell that reads a failed one is <code>skipped</code> with reason
+<code>upstream failed</code>; the rest still run. Cached artifacts
+are reused, the first run populates the cache; subsequent runs on unchanged
+source + inputs return instantly.</p>
 <p>Passing <code>--force</code> skips each cell's cache lookup, so every cell re-executes
 (nothing cached is deleted), which is what you usually want in CI if you're testing that the code <em>still produces</em>
 the expected artifacts.</p>
