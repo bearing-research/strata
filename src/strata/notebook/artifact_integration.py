@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -113,6 +114,26 @@ def run_directory(parent: Path | None) -> Generator[Path]:
     # A sweep may hold it now (Windows cannot unlink it then); that sweep unlinks it.
     with contextlib.suppress(OSError):
         lock_path.unlink()
+
+
+def _link_reader(source: Any, path: Path) -> bool:
+    """Hard-link *path* to the plain file *source* reads; ``False``, leaving no file, where
+    that cannot be done (another filesystem, a store not on disk)."""
+    if not (isinstance(source, io.BufferedReader) and isinstance(source.raw, io.FileIO)):
+        return False
+    name = source.raw.name
+    if not isinstance(name, str):
+        return False  # opened from a descriptor: no name to link
+    try:
+        os.link(name, path)
+    except OSError:
+        return False
+    # Linked by name: the name must still be the file opened.
+    opened, linked = os.fstat(source.fileno()), os.lstat(path)
+    if (opened.st_dev, opened.st_ino) != (linked.st_dev, linked.st_ino):
+        path.unlink()
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -665,17 +686,24 @@ class NotebookArtifactManager:
         if artifact is None or artifact.state not in ("ready", "superseded"):
             raise ValueError(f"Artifact {artifact_id}@v={version} not found or not ready")
 
-    def copy_blob(self, artifact_id: str, version: int, path: Path) -> bool:
+    def copy_blob(self, artifact_id: str, version: int, path: Path, *, link: bool = False) -> bool:
         """Copy a version's blob to *path*; ``False`` if it has none.
 
-        A clone where the store's file and the filesystem allow it, else in bounded chunks. A
-        copy that fails leaves no file.
+        With *link*, a hard link to the store's file where it can be made: only for a
+        reader that never writes *path*, since the store's file is then written too. Else
+        a clone where the store's file and the filesystem allow it, else in bounded
+        chunks. A copy that fails leaves no file.
         """
         reader = self.artifact_store.open_blob_reader(artifact_id, version)
         if reader is None:
             return False
         try:
             with reader as source:
+                if link:
+                    # A file already there may be a link to the store: never written through.
+                    path.unlink(missing_ok=True)
+                    if _link_reader(source, path):
+                        return True
                 if clone_reader(source, path):
                     return True
                 with path.open("wb") as target:

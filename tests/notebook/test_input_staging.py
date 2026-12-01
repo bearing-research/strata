@@ -312,6 +312,91 @@ class TestClone:
         assert path.read_bytes() == b"already there"
 
 
+class TestLink:
+    @staticmethod
+    def _stored(session: NotebookSession) -> tuple[str, int, Path]:
+        """``a``'s ``x``: its id, version, and the store's own file."""
+        artifact_id = _id(session, "a", "x")
+        latest = session.get_artifact_manager().artifact_store.get_latest_version(artifact_id)
+        return artifact_id, latest.version, _blobs(session)._blob_path(artifact_id, latest.version)
+
+    async def test_a_linked_input_is_the_stores_file(self, tmp_path):
+        session = _session(tmp_path, ("a", "x = 'stored bytes'\n"), ("b", "print(x)\n"))
+        await _run(session, "a")
+        artifact_id, version, stored = self._stored(session)
+        path = tmp_path / "input"
+
+        assert session.get_artifact_manager().copy_blob(artifact_id, version, path, link=True)
+
+        assert path.stat().st_ino == stored.stat().st_ino
+
+    async def test_staging_over_a_linked_input_leaves_the_store_alone(self, tmp_path, monkeypatch):
+        session = _session(tmp_path, ("a", "x = 'stored bytes'\n"), ("b", "print(x)\n"))
+        await _run(session, "a")
+        artifact_id, version, stored = self._stored(session)
+        before = stored.read_bytes()
+        manager = session.get_artifact_manager()
+        path = tmp_path / "input"
+        assert manager.copy_blob(artifact_id, version, path, link=True)
+        # The second can only copy, onto the name the first linked.
+        monkeypatch.setattr(_blobs(session), "open_blob_reader", lambda a, v: _NoFileno(b"other"))
+
+        assert manager.copy_blob(artifact_id, version, path, link=True)
+
+        assert stored.read_bytes() == before
+        assert path.read_bytes() == b"other"
+
+    async def test_a_reader_with_no_file_is_copied(self, tmp_path, monkeypatch):
+        session = _session(tmp_path, ("a", "x = 'stored bytes'\n"), ("b", "print(x)\n"))
+        await _run(session, "a")
+        artifact_id, version, stored = self._stored(session)
+        data = stored.read_bytes()
+        monkeypatch.setattr(_blobs(session), "open_blob_reader", lambda a, v: _NoFileno(data))
+        path = tmp_path / "input"
+
+        assert session.get_artifact_manager().copy_blob(artifact_id, version, path, link=True)
+
+        assert path.read_bytes() == data
+        assert path.stat().st_nlink == 1
+
+    def test_a_name_that_no_longer_names_the_opened_file_is_not_linked(self, tmp_path):
+        from strata.notebook.artifact_integration import _link_reader
+
+        blob = tmp_path / "blob"
+        blob.write_bytes(b"opened")
+        path = tmp_path / "input"
+        with blob.open("rb") as opened:
+            blob.rename(tmp_path / "moved")
+            blob.write_bytes(b"another file")
+
+            assert _link_reader(opened, path) is False
+
+        assert not path.exists()
+
+    async def test_a_local_run_links_its_inputs(self, tmp_path, monkeypatch):
+        from strata.notebook.artifact_integration import NotebookArtifactManager
+
+        session = _session(tmp_path, ("a", "x = 'stored bytes'\n"), ("b", "y = x + '!'\n"))
+        await _run(session, "a")
+        stored = self._stored(session)[2]
+        before = stored.read_bytes()
+        staged: list[int] = []
+        original = NotebookArtifactManager.copy_blob
+
+        def spy(self, artifact_id, version, path, **kwargs):
+            copied = original(self, artifact_id, version, path, **kwargs)
+            staged.append(path.stat().st_ino)
+            return copied
+
+        monkeypatch.setattr(NotebookArtifactManager, "copy_blob", spy)
+
+        result = await _run(session, "b")
+
+        assert staged == [stored.stat().st_ino]
+        assert stored.read_bytes() == before
+        assert result.outputs["y"]["preview"] == "stored bytes!"
+
+
 class TestBoundedMemory:
     @pytest.mark.parametrize("size", [10 * 2**20, 2**30], ids=["10MB", "1GB"])
     def test_a_copy_holds_a_few_chunks_whatever_the_size(self, tmp_path, monkeypatch, size):
