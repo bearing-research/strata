@@ -577,6 +577,105 @@ class TestNotebookStores:
             True,
         ]
 
+    def _open_session(self, tmp_path, monkeypatch, *, twice: bool = False):
+        """The notebook open on a manager (*twice*: by two people), its opens' prunes done,
+        two values added since. Returns the manager, the sessions and the store."""
+        from types import SimpleNamespace
+
+        from strata import serving
+        from strata.notebook.session import SessionManager
+
+        notebook, store = self._notebook_with_history(tmp_path)
+        config = SimpleNamespace(
+            notebook_keep_superseded_versions=2, artifact_gc_min_idle_seconds=0
+        )
+        monkeypatch.setattr(serving, "server_config", lambda: config)
+        manager = SessionManager()
+        sessions = [manager.open_notebook(notebook, skip_initial_venv_sync=True)]
+        if twice:
+            sessions.append(
+                manager.open_notebook(
+                    notebook, skip_initial_venv_sync=True, opened_by=("someone", None)
+                )
+            )
+        for session in sessions:
+            session.prune_thread.join(timeout=30)
+        for version in (6, 7):
+            store.create_artifact(self.OUTPUT, f"prov-{self.OUTPUT}-{version}")
+            store.write_blob(self.OUTPUT, version, b"x")
+            store.finalize_artifact(self.OUTPUT, version, "{}", 1, 1)
+        return manager, sessions, store
+
+    def _kept(self, store) -> list[int]:
+        return [v for v in range(1, 8) if _exists(store, (self.OUTPUT, v))]
+
+    def test_the_timed_sweep_prunes_an_open_notebook(self, tmp_path, monkeypatch):
+        manager, (session,), store = self._open_session(tmp_path, monkeypatch)
+
+        manager.prune_stores()
+        session.prune_thread.join(timeout=30)
+
+        assert self._kept(store) == [5, 6, 7]
+
+    def test_the_timed_sweep_skips_a_notebook_with_a_running_cell(self, tmp_path, monkeypatch):
+        manager, (session, other), store = self._open_session(tmp_path, monkeypatch, twice=True)
+        # The other session on the notebook is the one running a cell.
+        monkeypatch.setattr(other, "_has_active_execution", lambda: True)
+        before = (session.prune_thread, other.prune_thread)
+
+        manager.prune_stores()
+
+        assert (session.prune_thread, other.prune_thread) == before
+        assert self._kept(store) == [3, 4, 5, 6, 7]
+
+    def test_the_timed_sweep_waits_for_a_prune_still_going(self, tmp_path, monkeypatch):
+        import threading
+
+        manager, (session,), store = self._open_session(tmp_path, monkeypatch)
+        release = threading.Event()
+        going = threading.Thread(target=release.wait)
+        going.start()
+        session.prune_thread = going
+        try:
+            manager.prune_stores()
+
+            assert session.prune_thread is going
+        finally:
+            release.set()
+            going.join()
+        assert self._kept(store) == [3, 4, 5, 6, 7]
+
+    def test_the_timed_sweep_prunes_a_notebook_once_whoever_opened_it(self, tmp_path, monkeypatch):
+        from strata.notebook import session as session_module
+
+        manager, _, _ = self._open_session(tmp_path, monkeypatch, twice=True)
+        pruned = []
+        monkeypatch.setattr(
+            session_module, "_prune_artifacts_in_background", lambda s: pruned.append(s)
+        )
+
+        manager.prune_stores()
+
+        assert len(pruned) == 1
+
+    async def test_the_server_prunes_open_notebooks_on_its_interval(self, monkeypatch):
+        import asyncio
+
+        from strata import server
+
+        swept = asyncio.Event()
+
+        class _Manager:
+            def prune_stores(self):
+                swept.set()
+
+        monkeypatch.setattr("strata.notebook.routes.get_session_manager", lambda: _Manager())
+        task = asyncio.create_task(server._notebook_store_prune_loop(0.01))
+        try:
+            await asyncio.wait_for(swept.wait(), timeout=10)
+        finally:
+            task.cancel()
+
     def test_opening_drops_a_removed_cells_idle_values(self, tmp_path, monkeypatch):
         """The store keeps every id's current value, so a removed cell's stayed for good."""
         from types import SimpleNamespace

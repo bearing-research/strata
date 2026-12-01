@@ -375,6 +375,9 @@ class NotebookSession:
         # not start pools that nothing will drain.
         self.closed = False
         self.r_warm_pool: WarmProcessPool | None = None
+        # The last prune of its store (``_prune_artifacts_in_background``), so a timed one
+        # never starts beside it.
+        self.prune_thread: threading.Thread | None = None
 
         # The manager swaps in its own clock, so tests can age a session.
         self.activity_clock: Callable[[], float] = _time.time
@@ -3909,7 +3912,7 @@ class SessionManager:
                     existing.touch()
                     return existing
                 # A reused session may have been open for days; prune as a fresh open does.
-                _prune_artifacts_in_background(existing)
+                existing.prune_thread = _prune_artifacts_in_background(existing)
                 if timing is None:
                     existing.reload()
                 else:
@@ -3957,7 +3960,7 @@ class SessionManager:
                 notebook_state = parse_notebook(Path(directory))
         # The caller fetches secrets with ``refresh_secrets_async``, off the event loop.
         session = NotebookSession(notebook_state, Path(directory), fetch_secrets=False)
-        _prune_artifacts_in_background(session)
+        session.prune_thread = _prune_artifacts_in_background(session)
 
         # A fresh notebook may already have a synced .venv from create_notebook(), so
         # refresh runtime metadata instead of a second uv sync.
@@ -4122,6 +4125,30 @@ class SessionManager:
             await asyncio.gather(
                 *self.close_session(victim, reason="memory"), return_exceptions=True
             )
+
+    def prune_stores(self) -> None:
+        """Prune each open notebook's store as an open does: the server's timed sweep.
+
+        Once per notebook, whoever opened it; not while a cell runs in any session on it,
+        nor while its last prune is still going.
+        """
+        seen: set[Path] = set()
+        for session in list(self._sessions.values()):
+            try:
+                path = session.path.resolve()
+            except FileNotFoundError:
+                continue
+            if path in seen:
+                continue
+            seen.add(path)
+            on_path = self.sessions_on(path)
+            if any(
+                s._has_active_execution()
+                or (s.prune_thread is not None and s.prune_thread.is_alive())
+                for s in on_path
+            ):
+                continue
+            session.prune_thread = _prune_artifacts_in_background(session)
 
     async def sweep(self) -> None:
         """The periodic pass: idle, over-limit and memory-pressure closes."""

@@ -241,8 +241,9 @@ the caller's tenant.
 A **notebook's own** artifact store (`.strata/artifacts/`) keeps each cell
 output's current value plus its three most recent earlier values, so reverting
 a recent edit is still a cache hit. Older values are pruned each time the server
-opens the notebook (in the background, a reopen of an open notebook included)
-and at the end of each `strata run`, and of each local `strata cell run` or
+opens the notebook (in the background, a reopen of an open notebook included),
+every `STRATA_ARTIFACT_GC_INTERVAL_SECONDS` while it stays open (skipped while one
+of its cells is running), and at the end of each `strata run`, and of each local `strata cell run` or
 `strata cell add --run`. The same sweep marks failed a value a crash
 left half-written over an hour ago. A value used within
 `STRATA_ARTIFACT_GC_MIN_IDLE_SECONDS` (an hour) waits for a later sweep. The values of a cell that is no longer in the notebook,
