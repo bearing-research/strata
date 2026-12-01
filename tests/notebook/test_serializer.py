@@ -633,6 +633,24 @@ class TestReadingALargeInput:
 
         pd.testing.assert_frame_equal(back, frame)
 
+    def test_an_ipc_stream_is_mapped_not_read(self, tmp_path, monkeypatch):
+        import pyarrow as pa
+
+        table = pa.table({"a": range(1000)})
+        meta = serialize_value(table, tmp_path, "t")
+        mapped: list[str] = []
+        memory_map = pa.memory_map
+
+        def _spy(path, *args, **kwargs):
+            mapped.append(Path(path).name)
+            return memory_map(path, *args, **kwargs)
+
+        monkeypatch.setattr(pa, "memory_map", _spy)
+        back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+
+        assert mapped == [meta["file"]]
+        assert back.equals(table)
+
 
 class TestJsonSerialization:
     def test_serialize_dict(self):

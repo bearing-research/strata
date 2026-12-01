@@ -157,3 +157,47 @@ def test_an_input_named_to_leave_the_run_directory_is_refused(worker):
     assert response.status_code == 400
     assert "not a plain file name" in response.json()["detail"]
     assert store.sent == 0
+
+
+def test_an_input_is_not_written_where_the_output_of_its_name_goes(worker, tmp_path):
+    """A cell that assigns its input's name writes ``<name><ext>``; the input is elsewhere,
+    or that write truncates an input still being read (#1718)."""
+    store = _Store(1024)
+    source = "name = data.name\ndata = 'replaced'\n"
+
+    response = worker.post("/v1/execute-manifest", json=_manifest(store, source))
+
+    assert response.status_code == 200, response.text
+    (bundle,) = store.uploads
+    (tmp_path / "bundle.tar").write_bytes(bundle)
+    result = unpack_notebook_output_bundle(tmp_path / "bundle.tar", tmp_path / "out")
+    assert result["success"], result.get("error")
+    assert result["variables"]["name"]["preview"].startswith("data.in.")
+
+
+def test_an_input_named_by_an_older_server_still_lands_apart(worker, monkeypatch):
+    """The worker names inputs itself: a name an older server asks for may be the output's."""
+    from strata.notebook import remote_executor
+
+    store = _Store(1024)
+    manifest = _manifest(store, "y = 1\n")
+    manifest["metadata"]["params"]["input_specs"] = {
+        "t": {
+            "uri": "strata://artifact/big@v=1",
+            "content_type": "pickle/object",
+            "file": "t.pickle",
+        }
+    }
+    written: list[str] = []
+    input_path = remote_executor._input_path
+
+    def _spy(root, file_name):
+        written.append(file_name)
+        return input_path(root, file_name)
+
+    monkeypatch.setattr(remote_executor, "_input_path", _spy)
+
+    response = worker.post("/v1/execute-manifest", json=manifest)
+
+    assert response.status_code == 200, response.text
+    assert written == ["t.in.pickle"]
