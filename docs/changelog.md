@@ -450,7 +450,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   (every `strata run`, and a personal server without `STRATA_NOTEBOOK_HARNESS_USER`),
   the file is now renamed into the store and hashed as it is read once. It is checked as
   before (no link, one hard link). A cell run as a separate harness user, a batched
-  cell, a `@write_table` value and a value the cell also displays still copy. (#PRNUM)
+  cell, a `@write_table` value and a value the cell also displays still copy. (#1768)
 - **`strata run` batches cells as the UI's Run All does.** Consecutive cells that can
   share a process run in one harness and pass values in memory, instead of each cell
   starting its own and loading its inputs from the store; a notebook whose cells hand a
