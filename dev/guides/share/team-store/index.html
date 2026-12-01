@@ -4334,6 +4334,9 @@ miss</strong> the notebook asks the shared store whether anyone has already run 
 exact computation, and on a hit it fetches the result instead of running the
 cell. After a cell does run, its outputs are offered back to the store so the
 next teammate hits.</p>
+<p>What travels is what a hit needs: the values the cell stores, and what its run
+printed and displayed. So a cell nothing else reads, often the last and most
+expensive one (the model fit), is shared too, and the hit shows the run's output.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># On each researcher's notebook server, alongside the two settings above:</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nv">STRATA_NOTEBOOK_TEAM_CACHE_ENABLED</span><span class="o">=</span><span class="nb">true</span>
 </code></pre></div>
@@ -4419,7 +4422,7 @@ exactly the case the shared store exists to create.</p>
   depends on hardware-identical results, leave the team cache off for now.</li>
 </ul>
 <h2 id="sharing-on-purpose-promoted-and-strata-artifact-promote">Sharing on purpose: <code>promoted</code> and <code>strata artifact promote</code><a class="headerlink" href="#sharing-on-purpose-promoted-and-strata-artifact-promote" title="Permanent link">&para;</a></h2>
-<p>Offering every downstream-consumed variable of every successful cell is right
+<p>Offering every stored value of every successful cell is right
 for a server whose whole purpose is a shared cache. It is wrong for a personal
 server: there, it means every intermediate a researcher ever computed lands in
 the team's store, whether or not they meant to share it.</p>
@@ -4436,7 +4439,7 @@ the team's store, whether or not they meant to share it.</p>
 <tbody>
 <tr>
 <td><code>all</code> (default)</td>
-<td>every consumed variable of every successful cell</td>
+<td>every stored value, console and display of every successful cell</td>
 <td>yes</td>
 </tr>
 <tr>

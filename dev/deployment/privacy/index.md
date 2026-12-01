@@ -42,9 +42,9 @@ own artifacts under different `notebook_id`s, they don't dedupe
 across notebooks. So sharing a Strata instance with a teammate
 does **not** mean your cell outputs cross-pollinate. The exception
 is opt-in: the [team cache](https://bearingresearch.com/strata/dev/guides/share/team-store/#the-team-cache-sharing-results-nobody-named)
-(`STRATA_NOTEBOOK_TEAM_CACHE_ENABLED`) offers results to a shared
-store by provenance, so identical cells in different notebooks hit
-each other there.
+(`STRATA_NOTEBOOK_TEAM_CACHE_ENABLED`) offers results, with what
+each run printed and displayed, to a shared store by provenance, so
+identical cells in different notebooks hit each other there.
 
 ### Notebook access
 

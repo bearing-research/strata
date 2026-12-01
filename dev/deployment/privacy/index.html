@@ -4419,9 +4419,9 @@ own artifacts under different <code>notebook_id</code>s, they don't dedupe
 across notebooks. So sharing a Strata instance with a teammate
 does <strong>not</strong> mean your cell outputs cross-pollinate. The exception
 is opt-in: the <a href="../../guides/share/team-store/#the-team-cache-sharing-results-nobody-named">team cache</a>
-(<code>STRATA_NOTEBOOK_TEAM_CACHE_ENABLED</code>) offers results to a shared
-store by provenance, so identical cells in different notebooks hit
-each other there.</p>
+(<code>STRATA_NOTEBOOK_TEAM_CACHE_ENABLED</code>) offers results, with what
+each run printed and displayed, to a shared store by provenance, so
+identical cells in different notebooks hit each other there.</p>
 <h3 id="notebook-access">Notebook access<a class="headerlink" href="#notebook-access" title="Permanent link">&para;</a></h3>
 <p>On a personal server there is no identity to check against: <code>discover</code>
 lists every notebook under the storage root, <code>open</code> takes a notebook's
