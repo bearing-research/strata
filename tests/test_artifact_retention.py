@@ -493,8 +493,6 @@ class TestNotebookStores:
         ],
     )
     def test_strata_gc_prunes_a_notebook_now(self, tmp_path, capsys, options, kept):
-        import json
-
         from strata import cli
 
         notebook, store = self._notebook_with_history(tmp_path)
