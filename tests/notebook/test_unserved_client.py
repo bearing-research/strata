@@ -393,7 +393,10 @@ def test_a_live_run_keeps_its_server_from_idling_out(monkeypatch):
     stopping = threading.Event()
 
     served_run._keep_alive(SimpleNamespace(poll=lambda: None), "http://127.0.0.1:5", stopping)
-    time.sleep(0.4)
+    # Asked again and again, however slow the machine.
+    deadline = time.monotonic() + 30
+    while len(asked) < 3 and time.monotonic() < deadline:
+        time.sleep(0.05)
     stopping.set()
 
     assert len(asked) >= 3
