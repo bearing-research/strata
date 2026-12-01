@@ -129,9 +129,8 @@ the expected artifacts.
 ## What does not happen
 
 - **No UI is served.** No server starts, unless a cell of the notebook uses the
-  [ambient `strata` client](../guides/cells/python.md#the-ambient-strata-client) and
-  one of its Python cells runs:
-  then the run starts a server for it, on a loopback port of its own, that ends
+  [ambient `strata` client](../guides/cells/python.md#the-ambient-strata-client):
+  then the run starts one before its cells, on a loopback port of its own, that ends
   with the run (or uses the configured one, if it answers).
 - **No WebSocket broadcasts.** Progress is written to stdout only.
 - **No interactive prompts.** A cascade that would pop a confirmation in the

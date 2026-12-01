@@ -12,8 +12,9 @@ import sys
 import time
 import urllib.error
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
-import anyio
 import pytest
 
 from strata.notebook import harness, pool_worker
@@ -90,7 +91,17 @@ def starts(monkeypatch):
     return started
 
 
-def test_a_cell_using_it_under_strata_run_is_served(tmp_path: Path, capsys, stores):
+def _cells(*sources: tuple[str, list[str], list[str]]) -> list[Any]:
+    """Stand-ins with a language, what they read and what they define."""
+    from strata.notebook.models import CellLanguage
+
+    return [
+        SimpleNamespace(language=CellLanguage.PYTHON, references=refs, defines=defs)
+        for _source, refs, defs in sources
+    ]
+
+
+def test_a_cell_using_it_under_strata_run_is_served(tmp_path: Path, capsys, stores, starts):
     from strata.cli import main
 
     nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None), ("read", READS, None)])
@@ -101,24 +112,10 @@ def test_a_cell_using_it_under_strata_run_is_served(tmp_path: Path, capsys, stor
     assert code == 0, report
     assert [c["status"] for c in report["cells"]] == ["ok", "ok"]
     assert report["cells"][1]["stdout"] == "ROWS 3\n"
-
-
-def test_a_run_whose_cells_are_all_cached_starts_none(tmp_path: Path, capsys, stores, starts):
-    from strata.cli import main
-
-    nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None), ("read", READS, None)])
-    _mk_fake_venv(nb)
-    assert _run_json(main, nb, capsys)[0] == 0
-    assert starts == [1]
-
-    code, report = _run_json(main, nb, capsys)
-
-    assert code == 0, report
-    assert all(c["cache_hit"] for c in report["cells"])
     assert starts == [1]
 
 
-def test_a_run_whose_cells_do_not_use_it_starts_none(tmp_path: Path, capsys, stores, starts):
+def test_a_notebook_whose_cells_do_not_use_it_starts_none(tmp_path: Path, capsys, stores, starts):
     from strata.cli import main
 
     nb = _build_notebook(tmp_path, cells=[("a", "x = 1\n", None)])
@@ -128,13 +125,14 @@ def test_a_run_whose_cells_do_not_use_it_starts_none(tmp_path: Path, capsys, sto
     assert starts == []
 
 
-async def test_the_server_is_a_child_that_ends_with_the_run(stores):
+def test_the_server_is_a_child_that_ends_with_the_run(stores):
     from strata.notebook import served_run
     from strata.serving import server_config
 
     server = served_run.RunServer()
     try:
-        url = await anyio.to_thread.run_sync(server.url_for_run)
+        server.start()
+        url = server.serving_url()
         assert url
         # Its own child answers, not another process on the port.
         assert served_run._answers(url, 5.0) == server._process.pid
@@ -150,13 +148,13 @@ async def test_the_server_is_a_child_that_ends_with_the_run(stores):
 def test_the_server_ends_when_the_run_is_killed(stores):
     """A run killed outright runs no ``finally``: the server goes with its lifeline."""
     import subprocess
-    import time
 
     script = (
         "import os\n"
         "from strata.notebook import served_run\n"
         "server = served_run.RunServer()\n"
-        "assert server.url_for_run()\n"
+        "server.start()\n"
+        "assert server.serving_url()\n"
         "print(server._process.pid, flush=True)\n"
         "os._exit(0)\n"
     )
@@ -200,12 +198,12 @@ def test_another_server_on_the_port_is_not_taken_for_it(monkeypatch):
 
     monkeypatch.setattr(served_run, "_START_SECONDS", 0.3)
     monkeypatch.setattr(served_run, "_answers", lambda url, timeout: 4242)
-    child = type("Child", (), {"pid": 1, "poll": lambda self: None})()  # 4242 answers
+    child = SimpleNamespace(pid=1, poll=lambda: None)
 
     assert not served_run._started(child, "http://127.0.0.1:1")
 
 
-def test_a_local_cell_run_serves_it_for_the_cells_it_runs(tmp_path: Path, capsys, stores):
+def test_a_local_cell_run_serves_it(tmp_path: Path, capsys, stores):
     from strata.cli import main
 
     nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None), ("read", READS, None)])
@@ -216,6 +214,25 @@ def test_a_local_cell_run_serves_it_for_the_cells_it_runs(tmp_path: Path, capsys
 
     assert code == 0, capsys.readouterr().out
     assert "ROWS 3" in capsys.readouterr().out
+
+
+def test_a_local_cell_test_run_serves_its_upstreams(tmp_path: Path, capsys, stores):
+    from strata.cli import main
+
+    # The upstream calls the client; the tested cell reads a plain value it made (a
+    # cell's tests cannot load a ``strata.put`` handle, which needs the client's module).
+    keeps = KEEPS + "size = 3\n"
+    nb = _build_notebook(
+        tmp_path, cells=[("keep", keeps, None), ("double", "doubled = size * 2\n", None)]
+    )
+    (nb / "cells" / "double.test.py").write_text(
+        "def test_doubled(cell):\n    assert cell.doubled == 6\n"
+    )
+    _mk_fake_venv(nb)
+
+    code = main(["cell", "test", str(nb), "double", "--no-sync", "--format", "json"])
+
+    assert code == 0, capsys.readouterr().out
 
 
 def test_a_server_that_does_not_start_leaves_the_cell_the_reason(
@@ -235,6 +252,38 @@ def test_a_server_that_does_not_start_leaves_the_cell_the_reason(
     assert "none serves this run (the server this run starts for it did not" in cell["error"]
 
 
+def test_a_server_that_ended_leaves_the_cells_after_it_the_reason(stores):
+    from strata.notebook import served_run
+
+    server = served_run.RunServer()
+    try:
+        server.start()
+        assert server.serving_url()
+        server._process.terminate()
+        server._process.wait()
+
+        assert server.serving_url() is None
+        assert "ended" in server.why_not
+    finally:
+        server.stop()
+
+
+def test_a_start_that_raises_gives_the_cell_a_reason(monkeypatch):
+    from strata.notebook import served_run
+
+    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: None)
+
+    def refused(log):
+        raise OSError("no such interpreter")
+
+    monkeypatch.setattr(served_run, "_start", refused)
+    server = served_run.RunServer()
+    server.start()
+
+    assert server.serving_url() is None
+    assert "could not start: no such interpreter" in server.why_not
+
+
 def test_none_starts_where_the_configured_one_answers(monkeypatch):
     from strata.notebook import served_run
 
@@ -242,7 +291,9 @@ def test_none_starts_where_the_configured_one_answers(monkeypatch):
     monkeypatch.setattr(served_run, "_start", lambda *a: pytest.fail("a server started"))
 
     server = served_run.RunServer()
-    assert server.url_for_run() is None
+    server.start()
+
+    assert server.serving_url() is None
     assert server.why_not == ""
 
 
@@ -255,34 +306,50 @@ def test_a_service_config_starts_none_and_says_why(monkeypatch):
     monkeypatch.setattr(served_run, "_start", lambda *a: pytest.fail("a server started"))
 
     server = served_run.RunServer()
-    assert server.url_for_run() is None
+    server.start()
+
+    assert server.serving_url() is None
     assert "only in personal mode" in server.why_not
 
 
-def test_only_a_python_cells_strata_is_the_client():
+def test_what_counts_as_using_the_client():
     from strata.notebook.models import CellLanguage
-    from strata.notebook.served_run import needs_client, uses_client
+    from strata.notebook.served_run import uses_client
 
-    def cell(language, references=("strata",)):
-        return type("Cell", (), {"language": language, "references": list(references)})()
+    calls = (None, ["strata"], [])
+    plain = (None, ["x"], ["y"])
+    assert uses_client(_cells(calls, plain))
+    assert not uses_client(_cells(plain))
+    # A cell's own ``strata`` (the client package imported) is not the ambient one.
+    assert not uses_client(_cells(calls, (None, [], ["strata"])))
+    # Another language's ``strata`` (R's ``survival::strata``) is not it either.
+    r = SimpleNamespace(language=CellLanguage.R, references=["strata"], defines=[])
+    assert not uses_client([r])
 
-    calls, reads, r = (
-        cell(CellLanguage.PYTHON),
-        cell(CellLanguage.PYTHON, ["kept"]),
-        cell(CellLanguage.R),
+
+def test_something_on_the_port_that_is_no_strata_server_is_none(monkeypatch):
+    import http.client
+    import io
+
+    from strata.notebook import served_run
+
+    def garbage(*args, **kwargs):
+        raise http.client.BadStatusLine("SSH-2.0-OpenSSH")
+
+    monkeypatch.setattr(served_run.urllib.request, "urlopen", garbage)
+    assert served_run._answers("http://127.0.0.1:1", 1.0) is None
+
+    class _Answer(io.BytesIO):
+        status = 200
+
+    monkeypatch.setattr(
+        served_run.urllib.request, "urlopen", lambda *a, **k: _Answer(b'{"status": "ok"}')
     )
-    assert uses_client(calls)
-    assert not uses_client(r)
-    # A Python cell of a notebook that calls it may read what the call kept.
-    assert needs_client(reads, [calls, reads])
-    assert not needs_client(reads, [reads, r])
-    assert not needs_client(r, [calls, r])
+    assert served_run._answers("http://127.0.0.1:1", 1.0) is None
 
 
 def test_a_served_run_has_nowhere_to_promote_to():
     """The run's own server holds no session of the notebook."""
-    from types import SimpleNamespace
-
     from strata.notebook.executor import CellExecutor
 
     executor = SimpleNamespace(
@@ -294,6 +361,42 @@ def test_a_served_run_has_nowhere_to_promote_to():
     )
 
     assert CellExecutor._ambient_promote_url(executor) == ""
+
+
+async def test_the_executor_is_left_no_server_after_the_run(monkeypatch):
+    """A later call on the same executor (an ops' next run) must not point at a server
+    that has stopped."""
+    from strata.notebook import served_run
+
+    monkeypatch.setattr(served_run.RunServer, "start", lambda self: None)
+    executor = SimpleNamespace(
+        served=None,
+        session=SimpleNamespace(
+            notebook_state=SimpleNamespace(cells=_cells((None, ["strata"], [])))
+        ),
+    )
+
+    async with served_run.serving(executor):
+        assert isinstance(executor.served, served_run.RunServer)
+
+    assert executor.served is None
+
+
+def test_a_live_run_keeps_its_server_from_idling_out(monkeypatch):
+    import threading
+
+    from strata.notebook import served_run
+
+    monkeypatch.setattr(served_run, "_KEEPALIVE_SECONDS", 0.05)
+    asked: list[str] = []
+    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: asked.append(url))
+    stopping = threading.Event()
+
+    served_run._keep_alive(SimpleNamespace(poll=lambda: None), "http://127.0.0.1:5", stopping)
+    time.sleep(0.4)
+    stopping.set()
+
+    assert len(asked) >= 3
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="pyiceberg's local warehouse paths fail")
@@ -332,250 +435,3 @@ def test_a_run_the_server_executes_has_no_reason(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(server, "_state", object())
     assert executor._unserved() == ""
-
-
-async def test_the_executor_is_left_no_server_after_the_run(monkeypatch):
-    """A later call on the same executor (an ops' ``run_tests``) must not point at a
-    server that has stopped."""
-    from types import SimpleNamespace
-
-    from strata.notebook import served_run
-
-    executor = SimpleNamespace(served=None)
-
-    async with served_run.serving(executor):
-        assert isinstance(executor.served, served_run.RunServer)
-
-    assert executor.served is None
-
-
-def test_a_start_that_raises_gives_the_cell_a_reason(monkeypatch):
-    from strata.notebook import served_run
-
-    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: None)
-
-    def refused(log):
-        raise OSError("no such interpreter")
-
-    monkeypatch.setattr(served_run, "_start", refused)
-    server = served_run.RunServer()
-
-    assert server.url_for_run() is None
-    assert "could not start: no such interpreter" in server.why_not
-
-
-def test_something_on_the_port_that_is_no_strata_server_is_none(monkeypatch):
-    import http.client
-
-    from strata.notebook import served_run
-
-    def garbage(*args, **kwargs):
-        raise http.client.BadStatusLine("SSH-2.0-OpenSSH")
-
-    monkeypatch.setattr(served_run.urllib.request, "urlopen", garbage)
-
-    assert served_run._answers("http://127.0.0.1:1", 1.0) is None
-
-
-def test_a_server_that_ended_is_started_again(stores):
-    from strata.notebook import served_run
-
-    server = served_run.RunServer()
-    try:
-        first = server.url_for_run()
-        ended = server._process
-        ended.terminate()
-        ended.wait()
-
-        second = server.url_for_run()
-
-        assert second
-        assert server._process is not ended
-        assert served_run._answers(second, 5.0) == server._process.pid
-    finally:
-        server.stop()
-    assert first
-
-
-def test_a_batched_cell_is_told_its_promote_url_with_its_client():
-    from types import SimpleNamespace
-
-    from strata.notebook.executor import CellExecutor
-
-    executor = SimpleNamespace(
-        served=object(),
-        _cell_strata_url=lambda cell_id: "http://127.0.0.1:5",
-        _unserved=lambda: "",
-        _ambient_promote_url=lambda: "",
-    )
-
-    told = CellExecutor._cell_client(executor, "c1")
-
-    assert told == {
-        "strata_url": "http://127.0.0.1:5",
-        "strata_unserved": "",
-        "strata_promote_url": "",
-    }
-
-
-def test_a_local_cell_test_run_serves_its_upstreams(tmp_path: Path, capsys, stores):
-    from strata.cli import main
-
-    # The upstream calls the client; the tested cell reads a plain value it made (a
-    # cell's tests cannot load a ``strata.put`` handle, which needs the client's module).
-    keeps = KEEPS + "size = 3\n"
-    nb = _build_notebook(
-        tmp_path, cells=[("keep", keeps, None), ("double", "doubled = size * 2\n", None)]
-    )
-    (nb / "cells" / "double.test.py").write_text(
-        "def test_doubled(cell):\n    assert cell.doubled == 6\n"
-    )
-    _mk_fake_venv(nb)
-
-    code = main(["cell", "test", str(nb), "double", "--no-sync", "--format", "json"])
-
-    assert code == 0, capsys.readouterr().out
-
-
-def test_starting_the_server_takes_none_of_a_batchs_time(
-    tmp_path: Path, monkeypatch, capsys, stores
-):
-    from strata.cli import main
-    from strata.notebook import served_run
-
-    real = served_run._started
-
-    def slow(*args):
-        time.sleep(4.5)
-        return real(*args)
-
-    monkeypatch.setattr(served_run, "_started", slow)
-    # Each cell well within its 3 s; the two in one batch of 6 s, which the start's 4.5 s
-    # would leave too little of for the second cell's 2.5 s. A batch past its deadline
-    # dies, and Run All runs what it had not finished again: the cell would run twice.
-    ran = tmp_path / "ran.txt"
-    reads = (
-        f"import time\nwith open({str(ran)!r}, 'a') as f:\n    f.write('ran\\n')\n"
-        "time.sleep(2.5)\n" + READS
-    )
-    nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None), ("read", reads, None)])
-    _mk_fake_venv(nb)
-
-    code = main(["run", str(nb), "--no-sync", "--format", "json", "--timeout", "3"])
-    report = json.loads(capsys.readouterr().out)
-
-    assert code == 0, [c.get("error") for c in report["cells"]]
-    assert ran.read_text() == "ran\n"
-
-
-def test_a_start_longer_than_the_batchs_deadline_does_not_end_the_batch(
-    tmp_path: Path, monkeypatch, capsys, stores
-):
-    """The start runs in a thread that cannot be cancelled: the deadline is held off."""
-    from strata.cli import main
-    from strata.notebook import served_run
-
-    real = served_run._started
-
-    def slower_than_the_batch(*args):
-        time.sleep(7)
-        return real(*args)
-
-    monkeypatch.setattr(served_run, "_started", slower_than_the_batch)
-    nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None), ("read", READS, None)])
-    _mk_fake_venv(nb)
-
-    # A batch of two 3 s cells: 6 s, which the 7 s start alone outlasts.
-    code, report = _run_json_with(main, nb, capsys, "--timeout", "3")
-
-    assert code == 0, [c.get("error") for c in report["cells"]]
-
-
-def _run_json_with(main, nb: Path, capsys, *args: str) -> tuple[int, dict]:
-    code = main(["run", str(nb), "--no-sync", "--format", "json", *args])
-    return code, json.loads(capsys.readouterr().out)
-
-
-def test_a_health_check_that_names_no_pid_is_no_strata_server(monkeypatch):
-    import io
-
-    from strata.notebook import served_run
-
-    class _Answer(io.BytesIO):
-        status = 200
-
-    monkeypatch.setattr(
-        served_run.urllib.request, "urlopen", lambda *a, **k: _Answer(b'{"status": "ok"}')
-    )
-
-    assert served_run._answers("http://127.0.0.1:1", 1.0) is None
-
-
-def test_the_run_serves_itself_once_the_configured_server_is_gone(monkeypatch):
-    from strata.notebook import served_run
-
-    answering = {"configured": True}
-    monkeypatch.setattr(
-        served_run, "_answers", lambda url, timeout: 4242 if answering["configured"] else None
-    )
-    started: list[int] = []
-
-    def start(log):
-        started.append(1)
-        raise OSError("started")
-
-    monkeypatch.setattr(served_run, "_start", start)
-    server = served_run.RunServer()
-    assert server.url_for_run() is None
-    assert started == []
-
-    answering["configured"] = False
-    server.url_for_run()
-
-    assert started == [1]
-
-
-def test_a_stop_does_not_wait_out_a_start(monkeypatch):
-    import subprocess
-    import threading
-
-    from strata.notebook import served_run
-
-    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: None)
-    monkeypatch.setattr(
-        served_run,
-        "_start",
-        lambda log: (
-            subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]),
-            "http://127.0.0.1:1",
-        ),
-    )
-    server = served_run.RunServer()
-    starting = threading.Thread(target=server.url_for_run)
-    starting.start()
-    time.sleep(0.5)
-
-    began = time.monotonic()
-    server.stop()
-    starting.join(timeout=30)
-
-    assert not starting.is_alive()
-    assert time.monotonic() - began < 15
-
-
-def test_a_live_run_keeps_its_server_from_idling_out(monkeypatch):
-    import threading
-
-    from strata.notebook import served_run
-
-    monkeypatch.setattr(served_run, "_KEEPALIVE_SECONDS", 0.05)
-    asked: list[str] = []
-    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: asked.append(url))
-    child = type("Child", (), {"poll": lambda self: None})()
-    stopping = threading.Event()
-
-    served_run._keep_alive(child, "http://127.0.0.1:5", stopping)
-    time.sleep(0.4)
-    stopping.set()
-
-    assert len(asked) >= 3

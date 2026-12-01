@@ -2572,7 +2572,8 @@ class CellExecutor:
         can read the notebook's artifacts. Empty without a team store, where
         promoting means nothing.
         """
-        if self.served is not None and self.served.url:
+        served = self.served
+        if served is not None and served.url:
             return ""  # the run's own server holds no session of this notebook
         config = self._lake_config()
         if not getattr(config, "notebook_remote_store_url", None):
@@ -2603,14 +2604,16 @@ class CellExecutor:
         Shown only if the client finds nothing there. ``strata run`` and a local ``strata
         cell run`` start a server for it (``served_run``), and say why when they did not.
         """
-        if self.served is not None and self.served.url:
+        # Once: the run's end clears it, and this runs in a manifest's thread.
+        served = self.served
+        if served is not None and served.serving_url():
             return ""
         try:
             from strata.server import get_state
 
             get_state()
         except RuntimeError:
-            why = self.served.why_not if self.served is not None else ""
+            why = served.why_not if served is not None else ""
             return (
                 "This cell uses the ambient `strata` client, which needs a running Strata "
                 f"server, and none serves this run{f' ({why})' if why else ''}. Run the "
@@ -2619,22 +2622,17 @@ class CellExecutor:
             )
         return ""
 
-    def _cell_strata_url(self, cell_id: str | None = None) -> str:
+    def _cell_strata_url(self) -> str:
         """Where a cell's ambient client points: this server, never the team store.
 
         The manifest is readable by the cell, and a team-store token there would
-        let the cell assert any ``X-Strata-Principal``. A run outside a server starts one
-        for a cell that uses the client (``served_run``).
+        let the cell assert any ``X-Strata-Principal``. A run outside a server may have
+        started one for its cells (``served_run``).
         """
-        from strata.notebook.served_run import needs_client
-
-        if self.served is not None and cell_id is not None:
-            state = self.session.notebook_state
-            cell = state.get_cell(cell_id)
-            if cell is not None and needs_client(cell, state.cells):
-                url = self.served.url_for_run()
-                if url:
-                    return url
+        served = self.served
+        url = served.serving_url() if served is not None else None
+        if url:
+            return url
         config = self._lake_config()
         return str(getattr(config, "server_url", "") or "")
 
@@ -2873,7 +2871,7 @@ class CellExecutor:
             "mutation_defines": list(mutation_defines or []),
             # What the run stores, so only those are checked for sharing an object.
             **({} if stored_vars is None else {"stored_vars": list(stored_vars)}),
-            "strata_url": self._cell_strata_url(cell_id),
+            "strata_url": self._cell_strata_url(),
             "strata_unserved": self._unserved(),
             "strata_cell_id": cell_id,
             "strata_promote_url": self._ambient_promote_url(),
@@ -4458,21 +4456,7 @@ class CellExecutor:
             store_console_outputs=self._store_console_outputs,
             store_display_outputs=self._store_display_outputs,
             write_input_file=self._write_input_file,
-            cell_client=self._cell_client,
         )
-
-    def _cell_client(self, cell_id: str) -> dict[str, str]:
-        """What a batch tells a cell it runs about its ambient client (``BatchContext``):
-        nothing but in a run outside a server, whose cell specs could not know it yet."""
-        if self.served is None:
-            return {}
-        # In this order: the URL may start the run's server, which the other two depend on.
-        url = self._cell_strata_url(cell_id)
-        return {
-            "strata_url": url,
-            "strata_unserved": self._unserved(),
-            "strata_promote_url": self._ambient_promote_url(),
-        }
 
     async def _run_batch(
         self,

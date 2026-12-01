@@ -296,8 +296,6 @@ async def _batch_spec(
         "mount_manifest": mount_manifest,
         "table_manifest": table_manifest,
         # Same url as single-cell; not ``_ambient_strata_url()``, which may be the team store.
-        # A missed cell is told again (``BatchContext.cell_client``): a run outside a
-        # server starts one for it only then.
         "strata_url": executor._cell_strata_url(),
         "strata_unserved": executor._unserved(),
         # Needed for ``strata.promote(...)`` inside Run All.

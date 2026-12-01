@@ -2,19 +2,26 @@
 
 ``strata run`` and a local ``strata cell run`` execute cells in a process with no server.
 A cell that calls ``strata`` (a ``scan@v1``, an artifact read) would find nothing at the
-configured URL. For such a run a server is started, the first time a cell that calls it
-is about to run, as a child process on a loopback port of its own, and the cell's client
-points there, as under ``strata-notebook``.
+configured URL. In a notebook whose cells call it, the run starts a server before any cell
+runs, as a child process on a loopback port of its own, and the cells' client points there,
+as under ``strata-notebook``.
 
 A child, not this process: a server here would make this process one (``server_config``),
 which changes who a cell runs as and on which workers, and would run the server's loops
-(idle exit, sweeps) inside the run. A cost: the run token's read meter is this process's,
-so a scan's bytes through the child are not in the reads index, as with any other server.
+(idle exit, sweeps) inside the run. Before the cells, not when one first needs it: started
+mid-run it would race the run's end and count against a batch's deadline. A run of cache
+hits pays for the start.
+
+What it shares with any other server on the store: its build runner may take a build
+another server queued; a run that ends stops it, and a run killed outright leaves the build
+to be taken again once its lease lapses. A scan through it is not in the reads index: the
+run token's read meter is this process's.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import socket
@@ -25,10 +32,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterable
 from typing import IO, Any
-
-import anyio
 
 logger = logging.getLogger(__name__)
 
@@ -36,18 +41,17 @@ logger = logging.getLogger(__name__)
 _START_SECONDS = 60.0
 # How long it may take to stop before it is killed.
 _STOP_SECONDS = 10.0
+# How long the configured server may take to say it is there.
+_PROBE_SECONDS = 3.0
+# Windows keeps no lifeline: there a run killed outright leaves its server, which then
+# goes once idle this long. While the run lives it asks after it more often than that.
+_WINDOWS_IDLE_EXIT_MINUTES = "10"
+_KEEPALIVE_SECONDS = 60.0
 
 _SERVICE = (
     "a run outside a server serves the client itself only in personal mode, and this "
     "one is configured as a service"
 )
-_DID_NOT_START = "the server this run starts for it did not start (its log is above)"
-# Windows keeps no lifeline: there a run killed outright leaves its server, which then
-# goes once idle this long. While the run lives it asks after it more often than that.
-_WINDOWS_IDLE_EXIT_MINUTES = "10"
-_KEEPALIVE_SECONDS = 60.0
-# How long the configured server may take to say it is there.
-_PROBE_SECONDS = 3.0
 
 
 def is_python(cell: Any) -> bool:
@@ -55,92 +59,80 @@ def is_python(cell: Any) -> bool:
     return getattr(language, "value", language) == "python"
 
 
-def uses_client(cell: Any) -> bool:
-    """Whether *cell* calls the ambient client: a Python cell with ``strata`` among its
-    free names (another language's ``strata``, R's ``survival::strata``, is not it)."""
-    return is_python(cell) and "strata" in (getattr(cell, "references", None) or ())
-
-
-def needs_client(cell: Any, cells: Any) -> bool:
-    """Whether *cell*, about to run, may need the client: a Python cell of a notebook
-    whose *cells* call it. Not only those that do: a cell reading what one of them kept
-    (a ``strata.put`` handle) fetches it through the client too."""
-    return is_python(cell) and any(uses_client(other) for other in cells)
+def uses_client(cells: Iterable[Any]) -> bool:
+    """Whether a Python cell of *cells* calls the ambient client: ``strata`` among its
+    free names, and no cell defining it (``import strata``, the client package)."""
+    cells = list(cells)
+    if any("strata" in (getattr(cell, "defines", None) or ()) for cell in cells):
+        return False
+    return any(
+        is_python(cell) and "strata" in (getattr(cell, "references", None) or ()) for cell in cells
+    )
 
 
 class RunServer:
-    """What serves a run's ambient client, decided the first time a cell needs it."""
+    """The server a run started for its cells, or why there is none."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._decided = False
         self._process: subprocess.Popen[bytes] | None = None
         self._log: IO[bytes] | None = None
+        self._stopping = threading.Event()
         self.url: str | None = None
         self.why_not = ""
-        # The configured server answered: the client uses it while it does.
-        self._configured: str | None = None
-        self._stopping = threading.Event()
 
-    def url_for_run(self) -> str | None:
-        """The URL to point a cell's client at, starting the server if this is the first
-        cell to need one. Blocks while it starts: call it off the event loop.
+    def start(self) -> None:
+        """Start the server, or leave the configured one, or say why there is none.
 
-        ``None`` when the configured server answers (a ``strata-notebook`` running),
-        which the client then uses as before, and when there is none (``why_not``).
+        Blocks while it starts: call it off the event loop.
         """
-        with self._lock:
-            if self._process is not None and self._process.poll() is not None:
-                # It ended (a crash): start another, after saying why it ended.
-                logger.warning("This run's Strata server ended; starting it again%s", self._tail())
-                self._close()
-                self._decided = False
-                self.url = None
-            if self._configured is not None and _answers(self._configured, _PROBE_SECONDS) is None:
-                # The server it used is gone (strata-notebook closed): serve the run itself.
-                self._configured = None
-                self._decided = False
-            if not self._decided:
-                self._decided = True
-                try:
-                    self._decide()
-                except Exception as exc:
-                    # A config that does not load, a spawn refused: the cell says why.
-                    logger.warning("This run's Strata server could not start", exc_info=True)
-                    self._close()
-                    self.url = None
-                    self.why_not = f"the server this run starts for it could not start: {exc}"
-            return self.url
-
-    def _decide(self) -> None:
         from strata.config import StrataConfig
 
-        config = StrataConfig.load()
-        if config.deployment_mode != "personal":
-            self.why_not = _SERVICE
+        try:
+            config = StrataConfig.load()
+            if config.deployment_mode != "personal":
+                self.why_not = _SERVICE
+                return
+            # A strata-notebook running: the cells' client uses it, as before.
+            if _answers(config.server_url, _PROBE_SECONDS) is not None:
+                return
+            # Appended to by the child, so reading it back moves no write of its.
+            self._log = tempfile.TemporaryFile("a+b")
+            self._process, url = _start(self._log)
+            if not _started(self._process, url):
+                logger.warning("This run's Strata server did not start%s", self._tail())
+                self.why_not = "the server this run starts for it did not start (its log is above)"
+                self.stop()
+                return
+        except Exception as exc:
+            # A config that does not load, a spawn refused: the cells say why.
+            logger.warning("This run's Strata server could not start", exc_info=True)
+            self.why_not = f"the server this run starts for it could not start: {exc}"
+            self.stop()
             return
-        if _answers(config.server_url, _PROBE_SECONDS) is not None:
-            self._configured = config.server_url
-            return
-        self._log = tempfile.TemporaryFile()
-        self._process, url = _start(self._log)
-        if _started(self._process, url):
-            self.url = url
-            if sys.platform == "win32":
-                _keep_alive(self._process, url, self._stopping)
-            return
-        logger.warning("This run's Strata server did not start%s", self._tail())
-        self._close()
-        self.why_not = _DID_NOT_START
+        self.url = url
+        if sys.platform == "win32":
+            _keep_alive(self._process, url, self._stopping)
+
+    def serving_url(self) -> str | None:
+        """Where the cells' client points, while the server lives. One that ended mid-run
+        (a crash) is not started again; the cells after it say so."""
+        process = self._process
+        if self.url is not None and process is not None and process.poll() is not None:
+            logger.warning("This run's Strata server ended%s", self._tail())
+            self.url = None
+            self.why_not = "the server this run started for it ended (its log is above)"
+        return self.url
 
     def _tail(self) -> str:
         """The end of the server's log, to show with why it is gone."""
         if self._log is None:
             return ""
-        self._log.seek(0)
-        return ":\n" + self._log.read()[-4000:].decode("utf-8", errors="replace")
+        self._log.seek(0, os.SEEK_END)
+        self._log.seek(max(0, self._log.tell() - 4000))
+        return ":\n" + self._log.read().decode("utf-8", errors="replace")
 
-    def _close(self) -> None:
+    def stop(self) -> None:
+        self._stopping.set()
         if self._process is not None:
             _stop(self._process)
             self._process = None
@@ -148,35 +140,25 @@ class RunServer:
             self._log.close()
             self._log = None
 
-    def stop(self) -> None:
-        # A start still going (it holds the lock) ends now, not at its own limit: its
-        # process ends here, without the lock.
-        self._stopping.set()
-        process = self._process
-        if process is not None:
-            _stop(process)
-        with self._lock:
-            self._close()
-
 
 @contextlib.asynccontextmanager
 async def serving(executor: Any) -> AsyncGenerator[None]:
-    """Let *executor*'s cells start a server for the block, and stop it after.
-
-    Nothing where this process is the server, which its cells already reach.
-    """
+    """A server for *executor*'s cells for the block, when its notebook's cells call the
+    client and nothing serves this process; stopped after, however the block ends."""
+    from strata.notebook.run_scope import in_thread
     from strata.serving import server_config
 
-    if server_config() is not None:
+    if server_config() is not None or not uses_client(executor.session.notebook_state.cells):
         yield
         return
     server = RunServer()
-    executor.served = server
     try:
+        await in_thread(server.start)
+        executor.served = server
         yield
     finally:
         executor.served = None
-        await anyio.to_thread.run_sync(server.stop)
+        await in_thread(server.stop)
 
 
 def _free_port() -> int:
@@ -191,7 +173,7 @@ def _start(log: IO[bytes]) -> tuple[subprocess.Popen[bytes], str]:
 
     port = _free_port()
     # It ends when this process does, however that comes: it watches the lifeline
-    # (``server.main``). Windows keeps none; there a run killed outright leaves it.
+    # (``server.main``). Windows keeps none (see the idle exit below).
     fds, lifeline_env = lifeline_handoff()
     env = {
         **os.environ,
@@ -227,9 +209,8 @@ def _start(log: IO[bytes]) -> tuple[subprocess.Popen[bytes], str]:
 
 
 def _answers(url: str, timeout: float) -> int | None:
-    """The pid of the server answering at *url*, or ``None`` if none does."""
+    """The pid of the Strata server answering at *url*, or ``None`` if none does."""
     import http.client
-    import json
 
     try:
         with urllib.request.urlopen(f"{url}/health", timeout=timeout) as response:
@@ -246,7 +227,7 @@ def _answers(url: str, timeout: float) -> int | None:
 
 def _started(process: subprocess.Popen[bytes], url: str) -> bool:
     """Whether *process* came to answer at *url*: it, not another process that took the
-    port between its choice and the child's bind. A stop ends *process*, and with it this."""
+    port between its choice and the child's bind."""
     deadline = time.monotonic() + _START_SECONDS
     while process.poll() is None and time.monotonic() < deadline:
         if _answers(url, 1.0) == process.pid:

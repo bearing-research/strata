@@ -451,11 +451,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **`strata run` serves a cell's ambient `strata` client.** A cell that scans a
   `# @table` with `strata.materialize` or reads an artifact through `strata` failed
   under `strata run` with no server to reach. In a notebook where a cell uses `strata`,
-  `strata run` (and a local `strata cell run`) now starts a server the first time one of
-  its Python cells runs, a child process on a loopback port of its own that
-  ends with the run, unless the configured one answers, so the notebook runs headless
-  as it does in `strata-notebook`.
-  Personal mode only; under a service-mode config the cell still fails saying why.
+  `strata run` (and a local `strata cell run` or `strata cell test`) now starts a
+  server before its cells run, a child process on a loopback port of its own that ends
+  with the run, unless the configured one answers, so the notebook runs headless as it
+  does in `strata-notebook`. Personal mode only; under a service-mode config, or when
+  that server cannot start or ends, the cell fails saying why.
   (#1775)
 - **The server prunes the stores of the notebooks it has open on its GC interval.** A
   notebook left open for days was pruned only when opened again; now every

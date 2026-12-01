@@ -121,9 +121,6 @@ class BatchContext:
     store_console_outputs: Callable[..., Any]
     store_display_outputs: Callable[..., Any]
     write_input_file: Callable[..., bool]
-    # A missed cell's ambient client: where it points, and why nothing may answer. Asked
-    # only on a miss, since a run outside a server may start one for it (``served_run``).
-    cell_client: Callable[[str], dict[str, str]]
 
 
 async def _drain_stream(stream: asyncio.StreamReader) -> None:
@@ -336,8 +333,8 @@ async def run_batch(
                 }
 
                 try:
-                    async with asyncio.timeout(batch_timeout_seconds) as deadline:
-                        end_reason, failed_cell_id = await batch_service_loop(
+                    end_reason, failed_cell_id = await asyncio.wait_for(
+                        batch_service_loop(
                             host,
                             context,
                             frame_reader,
@@ -355,8 +352,9 @@ async def run_batch(
                             on_cell_event=on_cell_event,
                             on_cell_start=on_cell_start,
                             watchdog_state=watchdog_state,
-                            deadline=deadline,
-                        )
+                        ),
+                        timeout=batch_timeout_seconds,
+                    )
                     completed = end_reason == "complete"
                 except Exception as exc:
                     completed = False
@@ -426,11 +424,8 @@ async def batch_service_loop(
     on_cell_event: Callable[[BatchCellResult], Awaitable[None]] | None = None,
     on_cell_start: Callable[[str], Awaitable[None]] | None = None,
     watchdog_state: dict[str, Any] | None = None,
-    deadline: asyncio.Timeout | None = None,
 ) -> tuple[str, str | None]:
     """Read frames and service requests until ``batch_end``.
-
-    *deadline* is the batch's, which a cell's client starting its server does not use up.
 
     Returns ``(end_reason, failed_cell_id)``. ``on_cell_event`` is awaited
     after each ``BatchCellResult`` is recorded, ``on_cell_start`` on each
@@ -557,23 +552,6 @@ async def batch_service_loop(
                     # A miss: its code starts now. A hit or a refusal runs none (``runs``).
                     await _serviced(runs.mint(host.path, cell_id_check))
                     running.add(cell_id_check)
-                    # A run outside a server may start one for it here: not the cells' time,
-                    # as it is not a single run's. Held off while it starts (a thread that
-                    # cannot be cancelled), then moved on by as long. Such a run is personal,
-                    # whose run token authenticates nothing, so outliving it is harmless.
-                    began = time.monotonic()
-                    when = deadline.when() if deadline is not None else None
-                    if deadline is not None:
-                        deadline.reschedule(None)
-                    try:
-                        response.update(
-                            await _serviced(
-                                anyio.to_thread.run_sync(context.cell_client, cell_id_check)
-                            )
-                        )
-                    finally:
-                        if deadline is not None and when is not None:
-                            deadline.reschedule(when + time.monotonic() - began)
                 # Parent-side only: the harness has no use for it and it isn't JSON.
                 team_pull = response.pop("team_pull", None)
                 if team_pull is not None:
