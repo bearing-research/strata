@@ -4706,7 +4706,10 @@ source + inputs return instantly.</p>
 the expected artifacts.</p>
 <h2 id="what-does-not-happen">What does not happen<a class="headerlink" href="#what-does-not-happen" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>No server starts.</strong> No ports are bound; no UI is served.</li>
+<li><strong>No UI is served.</strong> No server starts, unless a cell of the notebook uses the
+  <a href="../../guides/cells/python/#the-ambient-strata-client">ambient <code>strata</code> client</a>:
+  then the run starts one before its cells, on a loopback port of its own, that ends
+  with the run (or uses the configured one, if it answers).</li>
 <li><strong>No WebSocket broadcasts.</strong> Progress is written to stdout only.</li>
 <li><strong>No interactive prompts.</strong> A cascade that would pop a confirmation in the
   UI just runs, the CLI treats every cell as "confirmed."</li>

@@ -5427,6 +5427,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   held by a lock while its run lasts; opening the notebook under a server, and <code>prune</code>,
   remove those whose lock a crashed process let go. Batched runs (Run All, <code>strata run</code>)
   still copy: a later cell in the batch can restore an input from its file. (#1770)</li>
+<li><strong><code>strata run</code> serves a cell's ambient <code>strata</code> client.</strong> A cell that scans a
+  <code># @table</code> with <code>strata.materialize</code> or reads an artifact through <code>strata</code> failed
+  under <code>strata run</code> with no server to reach. In a notebook where a cell uses <code>strata</code>,
+  <code>strata run</code> (and a local <code>strata cell run</code> or <code>strata cell test</code>) now starts a
+  server before its cells run, a child process on a loopback port of its own that ends
+  with the run, unless the configured one answers, so the notebook runs headless as it
+  does in <code>strata-notebook</code>. Personal mode only; under a service-mode config, or when
+  that server cannot start or ends, the cell fails saying why.
+  (#1775)</li>
 <li><strong>The server prunes the stores of the notebooks it has open on its GC interval.</strong> A
   notebook left open for days was pruned only when opened again; now every
   <code>STRATA_ARTIFACT_GC_INTERVAL_SECONDS</code> (hourly in personal mode) each open notebook's

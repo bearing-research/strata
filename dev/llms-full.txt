@@ -8045,7 +8045,7 @@ It's a lightweight client with the same API surface for the common operations (`
 
 Cells routed to a **remote executor worker** (not local execution) don't get the ambient `strata`: one that uses it fails with a sentence saying so. Scan or read artifacts in a cell on the server and pass the result on, or import a client explicitly where the worker can reach the server.
 
-`strata run` starts no server, so the ambient `strata` points at the configured server address. When nothing answers there, a cell that calls it fails with a sentence saying so rather than a socket error. Run such a notebook in `strata-notebook`, or the cell against a running server with `strata cell run --server URL --session ID`.
+`strata run` and a local `strata cell run` or `strata cell test` have no server of their own, so in a notebook where a cell uses the ambient `strata` (a `scan@v1` of a `# @table`, an artifact read), they start a Strata server before its cells run (a run of cache hits pays for the start too): a child process on a loopback port of its own that ends with the run, killed or not (on Windows a run killed outright leaves it until it has been idle ten minutes; a live run keeps it). The notebook then runs headless as it does in `strata-notebook`. A server already answering at the configured address is used instead. Only in personal mode: under a service-mode config, or when that server cannot start or ends mid-run, a cell that calls it fails with a sentence saying why rather than a socket error. Run such a notebook in `strata-notebook`, or the cell against a running server with `strata cell run --server URL --session ID`.
 
 On a server that authenticates callers (`auth_mode` `trusted_proxy` or
 `api_key`), the client holds no proxy token or API key. Instead, the server
@@ -16611,7 +16611,10 @@ the expected artifacts.
 
 ## What does not happen
 
-- **No server starts.** No ports are bound; no UI is served.
+- **No UI is served.** No server starts, unless a cell of the notebook uses the
+  [ambient `strata` client](https://bearingresearch.com/strata/dev/guides/cells/python/#the-ambient-strata-client):
+  then the run starts one before its cells, on a loopback port of its own, that ends
+  with the run (or uses the configured one, if it answers).
 - **No WebSocket broadcasts.** Progress is written to stdout only.
 - **No interactive prompts.** A cascade that would pop a confirmation in the
   UI just runs, the CLI treats every cell as "confirmed."
