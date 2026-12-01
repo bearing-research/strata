@@ -448,6 +448,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   held by a lock while its run lasts; opening the notebook under a server, and `prune`,
   remove those whose lock a crashed process let go. Batched runs (Run All, `strata run`)
   still copy: a later cell in the batch can restore an input from its file. (#1770)
+- **A cell's Arrow input is memory-mapped, not read.** A single-batch table's buffers
+  are the input file's pages, so it loads without a second copy in memory (a multi-batch
+  one is still combined onto the heap). An input's file is now `<name>.in<ext>`, never the
+  file an output of the same name is written to: a cell that reassigns its input
+  (`t = t.append_column(...)`, a loop's carry) would truncate the file under the table it
+  is reading. A worker names its inputs so whatever server asks, and a value rebound to
+  itself (`model = model.eval()`) is stored from its input. (#1771)
 - **A cell's output is moved into the store, not read back and written again.** After a
   local Python cell runs, each output file it wrote was read whole into memory and
   written to the store with a second copy and fsync, which for a 19.6M-row frame cost

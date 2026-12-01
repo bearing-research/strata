@@ -42,6 +42,7 @@ from strata.notebook.mount_cache import (
     default_root,
 )
 from strata.notebook.mounts import MountResolver, cached_share, parse_mount_uri
+from strata.notebook.provenance import input_file_name
 from strata.notebook.remote_bundle import pack_notebook_output_bundle
 from strata.observability.tracing import trace_span_from
 from strata.types import EXECUTOR_PROTOCOL_HEADER, EXECUTOR_PROTOCOL_VERSION
@@ -926,9 +927,23 @@ def create_notebook_executor_app(
                         detail=f"Input spec for {var_name} must be an object",
                     )
                 content_type = str(spec.get("content_type", "pickle/object"))
+                # The client's name is a lookup key. On disk an input is named here, never
+                # where the output of its name is written (#1718). A file keeps its name, as a
+                # cell may go by its extension, and so does a folder, which is the path the
+                # cell is handed; nothing maps either.
                 requested_file_name = Path(str(spec.get("file", ""))).name
-                file_name = requested_file_name or f"{var_name}{_input_extension(content_type)}"
-                await write_input(var_name, file_name, spec, _input_path(output_dir, file_name))
+                if content_type == "file/path" and requested_file_name:
+                    file_name = requested_file_name
+                elif content_type == output_dirs.TAR_CONTENT_TYPE:
+                    file_name = requested_file_name or f"{var_name}{output_dirs.TAR_EXTENSION}"
+                else:
+                    file_name = input_file_name(var_name, _input_extension(content_type))
+                await write_input(
+                    var_name,
+                    requested_file_name or file_name,
+                    spec,
+                    _input_path(output_dir, file_name),
+                )
                 inputs[var_name] = {
                     "content_type": content_type,
                     "file": file_name,

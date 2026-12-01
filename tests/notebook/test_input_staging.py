@@ -414,7 +414,7 @@ class TestFailures:
 
         assert sorted(specs) == ["y"]
         assert "Failed to load input x" in caplog.text
-        assert sorted(path.name for path in out.iterdir()) == ["y.json"]
+        assert sorted(path.name for path in out.iterdir()) == ["y.in.json"]
 
     async def test_a_version_that_is_not_ready_drops_that_input(self, tmp_path, monkeypatch):
         session = await self._ready(tmp_path)

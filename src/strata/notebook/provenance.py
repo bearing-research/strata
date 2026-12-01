@@ -41,6 +41,16 @@ def safe_filename_stem(variable_name: str) -> str:
     return variable_name
 
 
+def input_file_name(stem: str, ext: str) -> str:
+    """The file a run reads an input from, never the one it writes an output to.
+
+    A cell that assigns its input's name writes ``<name><ext>``; an input mapped there
+    would be truncated under its own buffers (#1718). An output's stem is a name, with
+    no ``.`` in it.
+    """
+    return f"{safe_filename_stem(stem)}.in{ext}"
+
+
 def cell_provenance_inputs(input_hashes: list[str], inputs: InputFingerprints) -> list[str]:
     """Every input of a cell's provenance hash besides its source and env.
 

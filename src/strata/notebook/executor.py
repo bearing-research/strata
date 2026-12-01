@@ -191,6 +191,7 @@ from strata.notebook.mounts import (
 )
 from strata.notebook.provenance import (
     compute_source_hash,
+    input_file_name,
     safe_filename_stem,
 )
 from strata.notebook.quiesce import NotebookQuiesced
@@ -3104,11 +3105,13 @@ class CellExecutor:
                 return None
             content_type = artifact.params.get("content_type") or "pickle/object"
             ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".pickle")
-            input_file = output_dir / f"{safe_filename_stem(file_stem)}{ext}"
-            self._write_ready_input_file(input_file, artifact_id, artifact.version, content_type)
+            file_name = _input_name(file_stem, ext, content_type)
+            self._write_ready_input_file(
+                output_dir / file_name, artifact_id, artifact.version, content_type
+            )
             return {
                 "content_type": content_type,
-                "file": f"{safe_filename_stem(file_stem)}{ext}",
+                "file": file_name,
                 "uri": f"strata://artifact/{artifact.id}@v={artifact.version}",
             }
 
@@ -3127,9 +3130,9 @@ class CellExecutor:
                 return None
             content_type = artifact.params.get("content_type") or "pickle/object"
             ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".pickle")
-            input_file = output_dir / f"{safe_filename_stem(file_stem)}{ext}"
-            self._write_ready_input_file(input_file, art_id, version, content_type)
-            return {"content_type": content_type, "file": f"{safe_filename_stem(file_stem)}{ext}"}
+            file_name = _input_name(file_stem, ext, content_type)
+            self._write_ready_input_file(output_dir / file_name, art_id, version, content_type)
+            return {"content_type": content_type, "file": file_name}
 
         def _attach_injected(var_name: str, spec: dict[str, Any]) -> None:
             """Resolve a module/cell spec's injected upstream values to files for the harness."""
@@ -3466,6 +3469,15 @@ class CellExecutor:
                         break
                 if output_file is not None:
                     break
+            reused_input = False
+            if output_file is None:
+                # Rebound to the same object (``model = model.eval()``): the harness wrote
+                # nothing, and the value is its input's bytes.
+                for candidate_ext in output_exts:
+                    candidate = output_dir / input_file_name(var_name, candidate_ext)
+                    if candidate.exists():
+                        output_file, ext, reused_input = candidate, candidate_ext, True
+                        break
 
             if output_file is None and var_name in leaf_vars:
                 continue
@@ -3489,6 +3501,8 @@ class CellExecutor:
                     if consume_files
                     and var_name not in written
                     and output_file.name not in displayed
+                    # A warm worker may still map it.
+                    and not reused_input
                     else read_run_file(output_dir, output_file.name)
                 )
 
@@ -4466,6 +4480,14 @@ def _stored_displays(
         }
         for entry, version in zip(entries, stored, strict=True)
     ]
+
+
+def _input_name(stem: str, ext: str, content_type: str) -> str:
+    """An input's file name. A folder keeps its own: its directory is the path the cell is
+    handed, ``<name>.dir`` wherever it runs, and nothing maps it."""
+    if content_type == output_dirs.CONTENT_TYPE:
+        return f"{safe_filename_stem(stem)}{ext}"
+    return input_file_name(stem, ext)
 
 
 def display_metadata_params(display_output: dict[str, Any], count: int) -> dict[str, str]:

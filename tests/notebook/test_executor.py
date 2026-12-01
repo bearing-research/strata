@@ -288,6 +288,89 @@ class TestCellExecutor:
         assert list(runs.iterdir()) == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("loop", [False, True], ids=["downstream", "loop carry"])
+    async def test_a_cell_that_reassigns_its_mapped_input_reads_it_whole(
+        self, tmp_path, monkeypatch, loop
+    ):
+        """The input is mapped, and the output of the same name is written: never over the
+        input's file, or it is truncated under the table being read (#1718)."""
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+        rows = 200_000
+        produce = f"import pyarrow as pa\nt = pa.table({{'a': pa.array(range({rows}))}})\n"
+        grow = "t = t.append_column(f'c{t.num_columns}', t.column(0))\n"
+        if loop:
+            grow = "# @loop max_iter=3 carry=t\n" + grow
+        notebook_dir = create_notebook(tmp_path, "Mapped")
+        add_cell_to_notebook(notebook_dir, "cell1", None)
+        write_cell(notebook_dir, "cell1", produce)
+        add_cell_to_notebook(notebook_dir, "cell2", "cell1")
+        write_cell(notebook_dir, "cell2", grow)
+        add_cell_to_notebook(notebook_dir, "cell3", "cell2")
+        write_cell(notebook_dir, "cell3", "total = sum(t.column(t.num_columns - 1).to_pylist())\n")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.refresh_environment_runtime()
+        executor = CellExecutor(session)
+        # Where cell2 read t from; macOS survives the truncation, Linux does not.
+        read_from: list[str] = []
+        if loop:
+            from strata.notebook.cell_paths import loop as loop_module
+
+            write_carry = loop_module._write_carry
+            monkeypatch.setattr(
+                loop_module,
+                "_write_carry",
+                lambda manager, carry, path, digest: (
+                    read_from.append(path.name) or write_carry(manager, carry, path, digest)
+                ),
+            )
+        else:
+            load = executor._load_input_blobs
+
+            def spy(cell_id, output_dir, **kwargs):
+                specs = load(cell_id, output_dir, **kwargs)
+                read_from.extend(spec["file"] for name, spec in specs.items() if name == "t")
+                return specs
+
+            monkeypatch.setattr(executor, "_load_input_blobs", spy)
+
+        assert (await executor.execute_cell("cell1", produce)).success
+        grown = await executor.execute_cell("cell2", grow)
+        assert grown.success, grown.error
+        assert read_from and grown.outputs["t"]["file"] not in read_from
+        result = await executor.execute_cell(
+            "cell3", "total = sum(t.column(t.num_columns - 1).to_pylist())\n"
+        )
+
+        assert result.success, result.error
+        assert result.outputs["total"]["preview"] == sum(range(rows))
+
+    @pytest.mark.asyncio
+    async def test_an_input_rebound_to_itself_is_stored(self, tmp_path):
+        """The harness writes no file for a value it was handed (``model = model.eval()``);
+        the input's file is the value."""
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+        notebook_dir = create_notebook(tmp_path, "Same")
+        add_cell_to_notebook(notebook_dir, "cell1", None)
+        write_cell(notebook_dir, "cell1", "x = list(range(5))\n")
+        add_cell_to_notebook(notebook_dir, "cell2", "cell1")
+        write_cell(notebook_dir, "cell2", "x = x\n")
+        add_cell_to_notebook(notebook_dir, "cell3", "cell2")
+        write_cell(notebook_dir, "cell3", "n = len(x)\n")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.refresh_environment_runtime()
+        executor = CellExecutor(session)
+
+        assert (await executor.execute_cell("cell1", "x = list(range(5))\n")).success
+        same = await executor.execute_cell("cell2", "x = x\n")
+        assert same.success, same.error
+        result = await executor.execute_cell("cell3", "n = len(x)\n")
+
+        assert result.success, result.error
+        assert result.outputs["n"]["preview"] == 5
+
+    @pytest.mark.asyncio
     async def test_a_display_of_a_stored_value_keeps_its_file(self, tmp_path):
         """The display reuses the value's file, so that one is not renamed away."""
         from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell

@@ -1954,9 +1954,10 @@ def _deserialize_arrow(file_path: Path) -> Any:
 
     import pyarrow as pa
 
-    with open(file_path, "rb") as f:
-        reader = pa.ipc.open_stream(f)
-        table = reader.read_all()
+    # Mapped, not read: the table's buffers are the file's pages. Safe because an input's
+    # file is never one a cell writes (``input_file_name``).
+    with pa.memory_map(str(file_path)) as source:
+        table = pa.ipc.open_stream(source).read_all()
 
     # Flat Arrays, not ChunkedArrays: pa.RecordBatch.from_pandas fails on
     # DataFrames that survived an Arrow round-trip otherwise.

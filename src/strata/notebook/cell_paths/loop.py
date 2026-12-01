@@ -32,6 +32,7 @@ from strata.notebook.immutability import MutationWarning
 from strata.notebook.models import CellLanguage, MountSpec, TableWriteSpec
 from strata.notebook.mounts import moved_key, moved_line, moved_parts
 from strata.notebook.process_tree import is_a_deadline
+from strata.notebook.provenance import input_file_name
 from strata.notebook.read_audit import ReadFinding, merge
 from strata.notebook.run_scope import in_thread
 from strata.notebook.table_writes import StagedOutput, TableWriteError
@@ -476,7 +477,7 @@ async def _run_loop(
             input_specs = context.load_input_blobs(cell_id, output_dir)
 
             ext = _LOOP_CONTENT_TYPE_EXT.get(carry_content_type, ".pickle")
-            carry_file = f"{loop.carry}{ext}"
+            carry_file = input_file_name(loop.carry, ext)
             prev_carry_hash = await anyio.to_thread.run_sync(
                 _write_carry, artifact_mgr, carry, output_dir / carry_file, prev_carry_hash
             )
