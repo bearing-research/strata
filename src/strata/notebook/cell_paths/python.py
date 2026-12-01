@@ -11,7 +11,6 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -25,6 +24,7 @@ from vestigo.provenance import derive_subkey
 
 from strata.notebook import runs
 from strata.notebook.annotations import parse_annotations
+from strata.notebook.artifact_integration import run_directory
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
     OutputNotSaved,
@@ -633,9 +633,17 @@ async def run_python_cell(
                     cell_id=cell_id, success=False, error=refusal, execution_method="error"
                 ),
             )
+        # Outputs are renamed into the store only when cells run as this server's user
+        # (a harness user owns its run directory and could still change a file in it).
+        try:
+            consume_files = resolve_harness_user() is None
+        except LocalExecutionRefused:
+            consume_files = False
+        # Then the run's files sit beside the store's blobs, so the rename moves no bytes.
+        run_parent = artifact_mgr.run_dir_parent() if consume_files else None
         with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            tempfile.TemporaryDirectory() as result_tmpdir,
+            run_directory(run_parent) as tmpdir,
+            run_directory(run_parent) as result_tmpdir,
         ):
             output_dir = Path(tmpdir)
             remote_build_id = (
@@ -907,12 +915,6 @@ async def run_python_cell(
                     or any(spec.mode == MountMode.READ_WRITE for spec in mount_specs)
                 )
                 try:
-                    # Its files were written by this process's own user: renamed into the
-                    # store, not read and written again (#1717).
-                    try:
-                        consume_files = resolve_harness_user() is None
-                    except LocalExecutionRefused:
-                        consume_files = False
                     stored_ok = context.store_outputs(
                         cell_id,
                         result_output_dir,

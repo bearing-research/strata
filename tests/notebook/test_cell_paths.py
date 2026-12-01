@@ -9,6 +9,7 @@ import errno
 import hashlib
 import json
 import os
+import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import replace
@@ -3687,6 +3688,7 @@ class TestPython:
             get_artifact_manager=lambda: SimpleNamespace(
                 cell_artifact_id=lambda cell_id, var, variant=None: f"{cell_id}.{var}",
                 artifact_store=SimpleNamespace(get_latest_version=lambda _id: hit),
+                run_dir_parent=lambda: Path(tempfile.gettempdir()),
             ),
             resolve_cached_display_outputs=lambda *_args: list(displays),
             resolve_cached_console=lambda *_args, **_kwargs: console,

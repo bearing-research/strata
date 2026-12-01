@@ -461,6 +461,21 @@ class TestNotebookStores:
             True,
         ]
 
+    def test_a_server_that_prunes_nothing_still_removes_a_crashed_runs_files(
+        self, tmp_path, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        notebook, store = self._notebook_with_history(tmp_path)
+        crashed = notebook / ".strata" / "artifacts" / "runs" / "crashed"
+        crashed.mkdir(parents=True)
+        (crashed.parent / "crashed.lock").touch()
+
+        self._open(notebook, monkeypatch, SimpleNamespace())
+
+        assert not crashed.exists()
+        assert _exists(store, (self.OUTPUT, 1))
+
     @pytest.mark.parametrize("keep", [10, 0])
     def test_the_server_keeps_a_notebook_store_under_its_cap(self, tmp_path, monkeypatch, keep):
         """The cap the server's own store has (#1712), with every earlier value kept

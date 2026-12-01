@@ -443,6 +443,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **A single cell run's files sit beside the notebook's store, so a stored output is
+  renamed in, not copied.** A Python cell run as the server's own user kept its files in
+  the system temp directory, often another filesystem (tmpfs on Linux), where the rename
+  into the store falls back to a copy. They are now in the store's `runs/` directory, each
+  held by a lock while its run lasts; opening the notebook under a server, and `prune`,
+  remove those whose lock a crashed process let go. Batched runs (Run All, `strata run`)
+  still copy: a later cell in the batch can restore an input from its file. (#1770)
 - **A cell's output is moved into the store, not read back and written again.** After a
   local Python cell runs, each output file it wrote was read whole into memory and
   written to the store with a second copy and fsync, which for a 19.6M-row frame cost
