@@ -545,15 +545,18 @@ class LocalNotebookOps:
             raise NotebookOpsError(f"no cell with id {cell_id!r}")
         if init is not None and mode != "normal":
             raise NotebookOpsError("a branch (init) is a normal run; it takes no mode")
-        executor = self._ensure_executor()
-        if mode == "normal":
-            result = await executor.execute_cell(cell_id, cell.source, init=init)
-        elif mode == "rerun":
-            result = await executor.execute_cell_rerun(cell_id, cell.source)
-        elif mode == "force":
-            result = await executor.execute_cell_force(cell_id, cell.source)
-        else:
+        if mode not in ("normal", "rerun", "force"):
             raise NotebookOpsError(f"unknown run mode {mode!r} (normal|rerun|force)")
+        executor = self._ensure_executor()
+        from strata.notebook.served_run import serving
+
+        async with serving(executor, self._session.notebook_state.cells):
+            if mode == "normal":
+                result = await executor.execute_cell(cell_id, cell.source, init=init)
+            elif mode == "rerun":
+                result = await executor.execute_cell_rerun(cell_id, cell.source)
+            else:
+                result = await executor.execute_cell_force(cell_id, cell.source)
         # The run changed what is ready; the next read recomputes, as a fresh `status` would.
         self._staleness_computed = False
         return RunResult(
@@ -579,7 +582,11 @@ class LocalNotebookOps:
         if not cell.test_source.strip():
             raise NotebookOpsError(f"cell {cell_id!r} has no tests (cells/{cell_id}.test.py)")
         executor = self._ensure_executor()
-        result = await executor.run_cell_tests(cell_id, cell.test_source)
+        from strata.notebook.served_run import serving
+
+        # Its stale upstreams run first, and one may call the client.
+        async with serving(executor, self._session.notebook_state.cells):
+            result = await executor.run_cell_tests(cell_id, cell.test_source)
         return TestRunResult(
             cell_id=cell_id,
             passed=result.passed,

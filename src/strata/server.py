@@ -2315,6 +2315,10 @@ def main(argv: list[str] | None = None):
     from strata._uv_runtime import assert_uv_available
 
     args = _build_server_arg_parser().parse_args(argv)
+    from strata.notebook.lifeline import watch_lifeline
+
+    # A run that started this server for its cells (``served_run``) ends it by ending.
+    watch_lifeline()
     # After parsing, so --help prints without uv; before the overrides, so a
     # refused run changes nothing.
     assert_uv_available()

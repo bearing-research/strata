@@ -241,6 +241,7 @@ if TYPE_CHECKING:
     from strata.notebook.immutability import MutationWarning
     from strata.notebook.pool import WarmProcessPool
     from strata.notebook.read_audit import ReadFinding
+    from strata.notebook.served_run import RunServer
 
 logger = logging.getLogger(__name__)
 
@@ -523,6 +524,8 @@ class CellExecutor:
         # ``strata run``'s report). A scratchpad keeps them anyway (``kept_unread``);
         # elsewhere only consumed variables are kept, since a leaf's result can be large.
         self.store_leaf_outputs = False
+        # What serves the ambient client of a run outside a server (``served_run``).
+        self.served: RunServer | None = None
         # What a remote dispatch reports as ``metadata.origin``: "notebook" for an open
         # notebook, "run" for a headless ``strata run``, so a dispatcher can queue
         # interactive cells first.
@@ -2569,6 +2572,9 @@ class CellExecutor:
         can read the notebook's artifacts. Empty without a team store, where
         promoting means nothing.
         """
+        served = self.served
+        if served is not None and served.url:
+            return ""  # the run's own server holds no session of this notebook
         config = self._lake_config()
         if not getattr(config, "notebook_remote_store_url", None):
             return ""
@@ -2595,19 +2601,27 @@ class CellExecutor:
     def _unserved(self) -> str:
         """Why a cell's ambient client may find no server, or ``""`` when this one serves it.
 
-        ``strata run``, a local ``strata cell run`` and the scratchpad execute in a process
-        with no server, so the client's URL is the configured one, which nothing may answer.
+        Shown only if the client finds nothing there. ``strata run`` and a local ``strata
+        cell run`` start a server for it (``served_run``), and say why when they did not.
         """
+        # Once: the run's end clears it, and this runs in a manifest's thread.
+        served = self.served
+        if served is not None and served.serving_url():
+            # Said anyway: a cell told its URL before the server ended finds nothing there.
+            return (
+                "This cell uses the ambient `strata` client, and the server this run "
+                "started for it does not answer: it ended (its log is in the run's output)"
+            )
         try:
             from strata.server import get_state
 
             get_state()
         except RuntimeError:
+            why = served.why_not if served is not None else ""
             return (
                 "This cell uses the ambient `strata` client, which needs a running Strata "
-                "server, and none serves this run (`strata run`, `strata cell run` without "
-                "--server and the scratchpad start none). Run the notebook in "
-                "strata-notebook, or the cell against a server with "
+                f"server, and none serves this run{f' ({why})' if why else ''}. Run the "
+                "notebook in strata-notebook, or the cell against a server with "
                 "`strata cell run --server URL --session ID`"
             )
         return ""
@@ -2616,8 +2630,13 @@ class CellExecutor:
         """Where a cell's ambient client points: this server, never the team store.
 
         The manifest is readable by the cell, and a team-store token there would
-        let the cell assert any ``X-Strata-Principal``.
+        let the cell assert any ``X-Strata-Principal``. A run outside a server may have
+        started one for its cells (``served_run``).
         """
+        served = self.served
+        url = served.serving_url() if served is not None else None
+        if url:
+            return url
         config = self._lake_config()
         return str(getattr(config, "server_url", "") or "")
 

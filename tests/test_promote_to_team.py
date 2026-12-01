@@ -825,6 +825,7 @@ class TestAmbientPromoteWiring:
             _harness_fields=lambda: {},
             _unserved=lambda: "",
             session=SimpleNamespace(id="sess-1"),
+            served=None,
         )
 
     def test_the_url_points_at_this_server_not_the_team_store(self):
