@@ -4523,7 +4523,8 @@ def _run_file(directory: Path, name: str) -> RunFile:
         digest = hashlib.sha256()
         while chunk := f.read(1 << 20):
             digest.update(chunk)
-        info = os.fstat(f.fileno())
+        # As ``_adopt`` reads it: Windows' fstat and lstat disagree on the times.
+        info = os.lstat(directory / name)
     return RunFile(directory / name, info.st_size, digest.hexdigest(), file_identity(info))
 
 
