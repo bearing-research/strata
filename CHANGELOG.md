@@ -25,7 +25,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   again and again with large outputs reached 12 GB before. `strata gc <notebook_dir>`
   runs the same sweep on demand, with `--keep N` and `--max-bytes SIZE` to override the
   two limits; `strata artifact gc` skips the notebook's `@each` and `@output_dir`
-  bookkeeping, so it is not the tool for a notebook's store. (#PRNUM)
+  bookkeeping, so it is not the tool for a notebook's store. (#1766)
 - **`plt.style.use("strata")`.** A matplotlib style that ships with Strata: a
   transparent background, grey text and the notebook's accents, so a chart reads on the
   light and the dark theme instead of sitting in a white box. A cell gets it by name once
