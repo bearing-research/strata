@@ -54,14 +54,17 @@ def test_both_harnesses_raise_the_reason_in_place_of_the_socket_error(how, close
 
 
 @pytest.fixture
-def stores(tmp_path: Path, monkeypatch):
-    """The run's server keeps its own store and cache under the test's directory."""
+def stores(tmp_path: Path, monkeypatch, closed_port):
+    """The run's server keeps its own store and cache under the test's directory, and the
+    configured server is one nothing answers, so no server running here stands in."""
     monkeypatch.setenv("STRATA_ARTIFACT_DIR", str(tmp_path / "artifacts"))
     monkeypatch.setenv("STRATA_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("STRATA_PORT", str(closed_port))
 
 
 KEEPS = "kept = strata.put(inputs=[], transform={'ref': 'kept@v1'}, data={'a': [1, 2, 3]})\n"
 READS = "rows = kept.to_arrow().num_rows\nprint('ROWS', rows)\n"
+USES = type("Cell", (), {"references": ["strata"]})()
 
 
 def _run_json(main, nb: Path, capsys) -> tuple[int, dict]:
@@ -70,7 +73,6 @@ def _run_json(main, nb: Path, capsys) -> tuple[int, dict]:
 
 
 def test_a_cell_using_it_under_strata_run_is_served(tmp_path: Path, capsys, stores):
-    from strata import server
     from strata.cli import main
 
     nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None), ("read", READS, None)])
@@ -81,8 +83,39 @@ def test_a_cell_using_it_under_strata_run_is_served(tmp_path: Path, capsys, stor
     assert code == 0, report
     assert [c["status"] for c in report["cells"]] == ["ok", "ok"]
     assert report["cells"][1]["stdout"] == "ROWS 3\n"
-    # Stopped with the run.
-    assert server._state is None
+
+
+async def test_the_server_is_a_child_that_ends_with_the_run(stores):
+    from strata.notebook import served_run
+    from strata.serving import server_config
+
+    async with served_run.serving([USES]) as served:
+        assert served is not None and served.url
+        assert served_run._answers(served.url, 5.0)
+        # This process stays a run, not a server: who a cell runs as is unchanged.
+        assert server_config() is None
+
+    assert not served_run._answers(served.url, 1.0)
+
+
+def test_the_server_runs_none_of_a_servers_loops(monkeypatch):
+    from strata.notebook import served_run
+
+    monkeypatch.setenv("STRATA_SCRATCH_ANCHOR", "/somewhere")
+    monkeypatch.setenv("STRATA_IDLE_EXIT_MINUTES", "30")
+    started = {}
+
+    def popen(argv, **kwargs):
+        started.update(kwargs["env"])
+        return object()
+
+    monkeypatch.setattr(served_run.subprocess, "Popen", popen)
+    served_run._start(None)
+
+    assert started["STRATA_IDLE_EXIT_MINUTES"] == "0"
+    assert started["STRATA_ARTIFACT_GC_INTERVAL_SECONDS"] == "0"
+    assert started["STRATA_METRICS_ENABLED"] == "false"
+    assert "STRATA_SCRATCH_ANCHOR" not in started
 
 
 def test_a_local_cell_run_serves_it_for_the_cells_it_runs(tmp_path: Path, capsys, stores):
@@ -101,11 +134,10 @@ def test_a_local_cell_run_serves_it_for_the_cells_it_runs(tmp_path: Path, capsys
 def test_a_server_that_does_not_start_leaves_the_cell_the_reason(
     tmp_path: Path, monkeypatch, capsys, stores
 ):
-    from strata import server
     from strata.cli import main
     from strata.notebook import served_run
 
-    async def not_started(server, thread):
+    async def not_started(process, url):
         return False
 
     monkeypatch.setattr(served_run, "_started", not_started)
@@ -116,8 +148,7 @@ def test_a_server_that_does_not_start_leaves_the_cell_the_reason(
 
     assert code != 0
     [cell] = report["cells"]
-    assert "needs a running Strata server, and none serves this run" in cell["error"]
-    assert server._state is None
+    assert "none serves this run (the server this run starts for it did not" in cell["error"]
 
 
 async def test_no_server_starts_for_cells_that_do_not_use_it(monkeypatch):
@@ -126,38 +157,31 @@ async def test_no_server_starts_for_cells_that_do_not_use_it(monkeypatch):
     monkeypatch.setattr(served_run, "_start", lambda *a: pytest.fail("a server started"))
     cell = type("Cell", (), {"references": ["pd"]})()
 
-    async with served_run.serving([cell]) as url:
-        assert url is None
+    async with served_run.serving([cell]) as served:
+        assert served is None
 
 
-async def test_no_server_starts_for_a_service_config(monkeypatch):
+async def test_no_server_starts_where_the_configured_one_answers(monkeypatch):
+    from strata.notebook import served_run
+
+    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: True)
+    monkeypatch.setattr(served_run, "_start", lambda *a: pytest.fail("a server started"))
+
+    async with served_run.serving([USES]) as served:
+        assert served is None
+
+
+async def test_a_service_config_starts_none_and_says_why(monkeypatch):
     from strata.notebook import served_run
 
     monkeypatch.setenv("STRATA_DEPLOYMENT_MODE", "service")
     monkeypatch.setenv("STRATA_AUTH_MODE", "trusted_proxy")
     monkeypatch.setenv("STRATA_PROXY_TOKEN", "a-proxy-token")
     monkeypatch.setattr(served_run, "_start", lambda *a: pytest.fail("a server started"))
-    cell = type("Cell", (), {"references": ["strata"]})()
 
-    async with served_run.serving([cell]) as url:
-        assert url is None
-
-
-def test_the_run_server_says_only_what_goes_wrong():
-    import logging
-
-    from strata.notebook import served_run
-
-    def record(level: int, thread: str) -> logging.LogRecord:
-        made = logging.LogRecord("strata.x", level, __file__, 1, "m", None, None)
-        made.threadName = thread
-        return made
-
-    quiet = served_run._QuietServer()
-
-    assert not quiet.filter(record(logging.INFO, served_run._THREAD))
-    assert quiet.filter(record(logging.WARNING, served_run._THREAD))
-    assert quiet.filter(record(logging.INFO, "MainThread"))
+    async with served_run.serving([USES]) as served:
+        assert served is not None and served.url is None
+        assert "only in personal mode" in served.why_not
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="pyiceberg's local warehouse paths fail")

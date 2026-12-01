@@ -241,6 +241,7 @@ if TYPE_CHECKING:
     from strata.notebook.immutability import MutationWarning
     from strata.notebook.pool import WarmProcessPool
     from strata.notebook.read_audit import ReadFinding
+    from strata.notebook.served_run import Served
 
 logger = logging.getLogger(__name__)
 
@@ -523,6 +524,8 @@ class CellExecutor:
         # ``strata run``'s report). A scratchpad keeps them anyway (``kept_unread``);
         # elsewhere only consumed variables are kept, since a leaf's result can be large.
         self.store_leaf_outputs = False
+        # What serves the ambient client of a run outside a server (``served_run``).
+        self.served: Served | None = None
         # What a remote dispatch reports as ``metadata.origin``: "notebook" for an open
         # notebook, "run" for a headless ``strata run``, so a dispatcher can queue
         # interactive cells first.
@@ -2595,19 +2598,22 @@ class CellExecutor:
     def _unserved(self) -> str:
         """Why a cell's ambient client may find no server, or ``""`` when this one serves it.
 
-        ``strata run`` and a local ``strata cell run`` serve the client themselves
-        (``served_run``), but only in personal mode, and only when their server starts.
+        Shown only if the client finds nothing there. ``strata run`` and a local ``strata
+        cell run`` start a server for it (``served_run``), and say why when they did not.
         """
+        if self.served is not None and self.served.url:
+            return ""
         try:
             from strata.server import get_state
 
             get_state()
         except RuntimeError:
+            why = self.served.why_not if self.served is not None else ""
             return (
                 "This cell uses the ambient `strata` client, which needs a running Strata "
-                "server, and none serves this run (a run outside a server serves one "
-                "itself only in personal mode). Run the notebook in strata-notebook, or "
-                "the cell against a server with `strata cell run --server URL --session ID`"
+                f"server, and none serves this run{f' ({why})' if why else ''}. Run the "
+                "notebook in strata-notebook, or the cell against a server with "
+                "`strata cell run --server URL --session ID`"
             )
         return ""
 
@@ -2617,6 +2623,8 @@ class CellExecutor:
         The manifest is readable by the cell, and a team-store token there would
         let the cell assert any ``X-Strata-Principal``.
         """
+        if self.served is not None and self.served.url:
+            return self.served.url
         config = self._lake_config()
         return str(getattr(config, "server_url", "") or "")
 

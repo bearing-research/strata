@@ -551,7 +551,8 @@ class LocalNotebookOps:
         from strata.notebook.served_run import serving
 
         # The cells this run may execute: it, and what it reads, run first when stale.
-        async with serving(self._with_upstreams(cell)):
+        async with serving(self._with_upstreams(cell)) as served:
+            executor.served = served
             if mode == "normal":
                 result = await executor.execute_cell(cell_id, cell.source, init=init)
             elif mode == "rerun":

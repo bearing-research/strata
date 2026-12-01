@@ -130,7 +130,8 @@ the expected artifacts.
 
 - **No UI is served.** No server starts, unless a cell it runs uses the
   [ambient `strata` client](../guides/cells/python.md#the-ambient-strata-client):
-  then the run serves the client on a loopback port of its own until it ends.
+  then the run starts a server for it, on a loopback port of its own, that ends
+  with the run (or uses the configured one, if it answers).
 - **No WebSocket broadcasts.** Progress is written to stdout only.
 - **No interactive prompts.** A cascade that would pop a confirmation in the
   UI just runs, the CLI treats every cell as "confirmed."
