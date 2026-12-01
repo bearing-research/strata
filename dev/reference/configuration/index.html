@@ -5377,12 +5377,12 @@ with either.</p>
 <tr>
 <td><code>STRATA_ARTIFACT_GC_INTERVAL_SECONDS</code></td>
 <td><code>3600</code> in personal mode, unset (off) in service mode</td>
-<td>How often the server sweeps its artifact store. <code>0</code> turns the sweep off. A sweep collects only what nothing holds: nothing named, aliased, pinned or published, nothing those or a running build depend on, and not the current value of an id somebody chose (a notebook's cell outputs). An unnamed <code>materialize</code> result is a cache entry; name or pin it to keep it. See <a href="../../deployment/lifecycle/#cleaning-up-the-core-artifact-store">Cleaning up the Core artifact store</a>.</td>
+<td>How often the server sweeps its artifact store, and prunes the stores of the notebooks it has open (not one with a cell running). <code>0</code> turns both off. A sweep collects only what nothing holds: nothing named, aliased, pinned or published, nothing those or a running build depend on, and not the current value of an id somebody chose (a notebook's cell outputs). An unnamed <code>materialize</code> result is a cache entry; name or pin it to keep it. See <a href="../../deployment/lifecycle/#cleaning-up-the-core-artifact-store">Cleaning up the Core artifact store</a>.</td>
 </tr>
 <tr>
 <td><code>STRATA_ARTIFACT_GC_MAX_BYTES</code></td>
 <td><code>21474836480</code> (20 GiB) in personal mode, unset in service mode</td>
-<td>When the store holds more than this, a sweep collects the least recently used until it is at 80% of it. A notebook's own store gets the same cap when it is pruned (on open and at the end of a run), its cell outputs' current values kept. <code>0</code> means no cap.</td>
+<td>When the store holds more than this, a sweep collects the least recently used until it is at 80% of it. A notebook's own store gets the same cap when it is pruned (on open, on the interval while open, and at the end of a run), its cell outputs' current values kept. <code>0</code> means no cap.</td>
 </tr>
 <tr>
 <td><code>STRATA_ARTIFACT_GC_MAX_IDLE_DAYS</code></td>
