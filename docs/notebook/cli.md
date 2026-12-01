@@ -111,13 +111,14 @@ can parse per-cell status without screen-scraping.
 
 ## What gets run
 
-Every cell in the notebook executes in notebook order, as the UI's **Run All**
-runs it: consecutive cells that can share a process run in one harness, where
-they pass values in memory instead of loading them from the artifact store, and
-the rest (among them a cell on a worker, a `# @loop` or `# @each` cell, one
-with its own `# @timeout` or a read-write mount, and any cell not in Python)
-run one at a time, as ▶ runs one cell. A cell that reads one above it that failed is
-`skipped` with reason `upstream failed`; the rest still run. Cached artifacts
+Every cell in the notebook executes in topological order, batched as the UI's
+**Run All** batches: consecutive cells that can share a process run in one
+harness, where they pass values in memory instead of loading them from the
+artifact store, and the rest (among them a cell on a worker, a `# @loop` or
+`# @each` cell, one with a timeout of its own or from `notebook.toml`, or a
+read-write mount, and any cell not in Python) run one at a time, as ▶ runs one
+cell. A cell that reads a failed one is `skipped` with reason
+`upstream failed`; the rest still run. Cached artifacts
 are reused, the first run populates the cache; subsequent runs on unchanged
 source + inputs return instantly.
 

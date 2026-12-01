@@ -430,14 +430,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
-- **`strata run` runs a notebook as the UI's Run All does.** Consecutive cells that can
+- **`strata run` batches cells as the UI's Run All does.** Consecutive cells that can
   share a process run in one harness and pass values in memory, instead of each cell
   starting its own and loading its inputs from the store; a notebook whose cells hand a
   19.6M-row frame down took 70.8 s against Jupyter's 6.8 s, most of it reloading the
-  frame per cell. Cells run in notebook order, a cell that reads a failed one is
-  `skipped` with `upstream failed`, and each cell's report entry, `--force` and the exit
-  codes are as before. A batch is now bounded by its cells' timeouts together, in the UI
-  too, not by a flat 600 s. (#PRNUM)
+  frame per cell. The order, the report, `--force` and the exit codes are as before. In
+  the UI too, a batch is bounded by its cells' timeouts together rather than a flat ten
+  minutes, a cell that cannot be prepared (a provenance error as well as a mount) fails
+  alone instead of the whole batch, and a cell reading it is blocked rather than run on
+  its last value. (#PRNUM)
 - **A cell's Arrow input is no longer decoded as text first.** The reader checked for
   the JSON table fallback by reading the whole file as UTF-8 before it read the stream.
   It now looks at the first byte, and a 160 MB pandas input loads in about a third of

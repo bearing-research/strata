@@ -183,15 +183,25 @@ async def run_batch(
     """Run *cells* in one harness (``CellExecutor.execute_batch``), each told to
     *on_cell_event* as its result is recorded.
 
-    A cell whose mounts or tables cannot be prepared is not sent: it is told as a
-    ``cell_error`` after the batch, and the result counts it a failure.
+    A cell whose mounts, tables or provenance cannot be prepared is not sent: it is told
+    as a ``cell_error`` after the batch, and the result counts it a failure. A cell that
+    reads it is not sent either, but left ``not_run``, so :func:`run_all` blocks it rather
+    than the harness running it on the refused cell's last value.
     """
     specs: list[dict[str, Any]] = []
     provenance: dict[str, _CellProvenance] = {}
     # A failed mount becomes a per-cell error (as in single-cell), not an abort of the batch.
     refused: list[tuple[str, str]] = []
+    held: list[str] = []
     for cell in cells:
-        spec = await _batch_spec(executor, cell, provenance)
+        if upstream_that_failed(session.dag, cell.id, {cell_id for cell_id, _ in refused}):
+            held.append(cell.id)
+            continue
+        try:
+            spec = await _batch_spec(executor, cell, provenance)
+        except Exception as exc:
+            # One cell's failure to prepare, as a single run reports it, not the batch's.
+            spec = f"{type(exc).__name__}: {exc}"
         if isinstance(spec, str):
             refused.append((cell.id, spec))
         else:
@@ -215,6 +225,9 @@ async def run_batch(
         failed = BatchCellResult(cell_id=cell_id, status="cell_error", error=error, traceback=None)
         await on_cell_event(failed)
         result.cell_results.append(failed)
+    result.cell_results.extend(
+        BatchCellResult(cell_id=cell_id, status="not_run") for cell_id in held
+    )
     if refused:
         result.completed = False
         if result.end_reason == "complete":

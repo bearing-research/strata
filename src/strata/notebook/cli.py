@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from strata.notebook.ops import CellView, WorkerListView
 
 from strata.notebook.annotations import comment_marker, parse_annotations
-from strata.notebook.models import CellLanguage
+from strata.notebook.models import CellLanguage, CellStatus
 
 # Disabled when stdout isn't a tty so pipes and CI logs stay clean.
 _USE_COLOR = sys.stdout.isatty()
@@ -344,6 +344,11 @@ async def _run_notebook(args: argparse.Namespace) -> int:
                     return  # run_all runs it alone, or blocks it
                 result = run_all.as_execution_result(ran)
                 session.apply_execution_result_metadata(ran.cell_id, result)
+                # As a single run leaves it, for the cells after it that check.
+                if result.success:
+                    by_id[ran.cell_id].status = CellStatus.READY
+                else:
+                    session.mark_cell_error(ran.cell_id)
                 report_result(by_id[ran.cell_id], result)
 
             return await run_all.run_batch(
@@ -365,14 +370,12 @@ async def _run_notebook(args: argparse.Namespace) -> int:
             report(_skipped(cell, _cell_label(cell.source, cell.language), "upstream failed"))
 
     start = time.monotonic()
-    # As the UI's Run All: consecutive cells that can share a process run in one, each
-    # cell at most once, and a failure blocks what reads from it.
+    # Run All's policy: consecutive cells that can share a process run in one, each cell
+    # at most once, and a failure blocks what reads from it. In topological order, as
+    # ``strata run`` always ran, so its report lists the cells as before.
+    in_order = [by_id[cell_id] for cell_id in session.dag.topological_order if cell_id in by_id]
     await run_all.run_all(
-        session,
-        executor,
-        run_all.runnable_cells(session, list(by_id)),
-        _Steps(),
-        batching=run_all.batching_allowed(),
+        session, executor, in_order, _Steps(), batching=run_all.batching_allowed()
     )
 
     total_ms = int((time.monotonic() - start) * 1000)
