@@ -452,7 +452,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
   so a read of a table a cell before it in the batch writes (`# @write_table`) found no
   snapshot, and the cell failed with "could not resolve a snapshot". Such a read now
-  starts a new batch. (#PRNUM)
+  starts a new batch. (#1774)
 - **A local cell's input is the store's file, not a copy of it.** Where cells run as the
   server's own user (no harness user), a run's directory beside the store holds a hard
   link to each input's file, so staging it moves no bytes. A prune meanwhile cannot take
