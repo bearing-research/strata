@@ -506,7 +506,7 @@ def _result_entry(session: Any, cell: Any, result: Any) -> dict[str, Any]:
 def _prune_store(session: Any) -> None:
     """Drop each output's values past the configured few, and the least recently used
     over the store cap, as a server's open does
-    (``session._prune_artifacts_in_background``): a notebook only ever run this way is
+    (``session._store_prune``): a notebook only ever run this way is
     opened by no server, so without it its store only grows (#1712). A local cell run
     prunes too (``LocalNotebookOps.aclose``). A sweep that fails
     leaves the run's outcome alone, as the server's does."""

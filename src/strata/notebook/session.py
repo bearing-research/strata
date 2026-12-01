@@ -375,9 +375,6 @@ class NotebookSession:
         # not start pools that nothing will drain.
         self.closed = False
         self.r_warm_pool: WarmProcessPool | None = None
-        # The last prune of its store (``_prune_artifacts_in_background``), so a timed one
-        # never starts beside it.
-        self.prune_thread: threading.Thread | None = None
 
         # The manager swaps in its own clock, so tests can age a session.
         self.activity_clock: Callable[[], float] = _time.time
@@ -3735,12 +3732,11 @@ def _cell_ids_on_disk(notebook_dir: Path) -> list[str] | None:
     return [str(cell["id"]) for cell in cells if isinstance(cell, dict) and "id" in cell]
 
 
-def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread | None:
-    """Drop the notebook's older cell values in a background thread.
+def _store_prune(session: NotebookSession) -> Callable[[], None] | None:
+    """What drops the notebook's older cell values, to run in a background thread.
 
     Only under a server, whose config sets how many to keep; ``strata run`` prunes
-    at its own end (``cli._prune_store``), and a test leaves the store alone. Returns
-    the thread, or ``None`` if none started.
+    at its own end (``cli._prune_store``), and a test leaves the store alone: ``None``.
     """
     from strata.serving import server_config
 
@@ -3754,11 +3750,7 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
     manager = session.artifact_manager
     if keep is None and max_bytes is None:
         # Nothing to prune, but a crashed run's files still go.
-        thread = threading.Thread(
-            target=manager.remove_dead_runs, name="notebook-artifact-prune", daemon=True
-        )
-        thread.start()
-        return thread
+        return manager.remove_dead_runs
     min_idle_seconds = getattr(config, "artifact_gc_min_idle_seconds", 0.0)
 
     def prune() -> None:
@@ -3798,9 +3790,16 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
                 session.path,
             )
 
-    thread = threading.Thread(target=prune, name="notebook-artifact-prune", daemon=True)
-    thread.start()
-    return thread
+    return prune
+
+
+def _run_prunes(prunes: list[tuple[Path, Callable[[], None]]]) -> None:
+    """One after another, so a sweep of many notebooks is one store's work at a time."""
+    for path, prune in prunes:
+        try:
+            prune()
+        except Exception:
+            logger.exception("Pruning %s's artifacts failed", path)
 
 
 def _session_setting(name: str) -> Any:
@@ -3840,6 +3839,9 @@ class SessionManager:
         available_memory_mb: Callable[[], int | None] = available_memory_mb,
     ):
         self._sessions: dict[str, NotebookSession] = {}
+        # Each notebook's prune still going, by directory: never two on one store.
+        self._prunes: dict[Path, threading.Thread] = {}
+        self._prunes_lock = threading.Lock()
         self._clock = clock
         self._available_memory_mb = available_memory_mb
         self._memory_unreadable_logged = False
@@ -3912,7 +3914,7 @@ class SessionManager:
                     existing.touch()
                     return existing
                 # A reused session may have been open for days; prune as a fresh open does.
-                existing.prune_thread = _prune_artifacts_in_background(existing)
+                self._start_prunes([existing])
                 if timing is None:
                     existing.reload()
                 else:
@@ -3960,7 +3962,7 @@ class SessionManager:
                 notebook_state = parse_notebook(Path(directory))
         # The caller fetches secrets with ``refresh_secrets_async``, off the event loop.
         session = NotebookSession(notebook_state, Path(directory), fetch_secrets=False)
-        session.prune_thread = _prune_artifacts_in_background(session)
+        self._start_prunes([session])
 
         # A fresh notebook may already have a synced .venv from create_notebook(), so
         # refresh runtime metadata instead of a second uv sync.
@@ -4126,29 +4128,46 @@ class SessionManager:
                 *self.close_session(victim, reason="memory"), return_exceptions=True
             )
 
-    def prune_stores(self) -> None:
+    def _start_prunes(self, sessions: list[NotebookSession]) -> threading.Thread | None:
+        """Prune the stores of *sessions*' notebooks in one background thread, skipping a
+        notebook whose prune is still going. Returns the thread, if one started."""
+        with self._prunes_lock:
+            self._prunes = {p: t for p, t in self._prunes.items() if t.is_alive()}
+            due: list[tuple[Path, Callable[[], None]]] = []
+            for session in sessions:
+                path = session.path.resolve()
+                if path in self._prunes or any(path == p for p, _ in due):
+                    continue
+                prune = _store_prune(session)
+                if prune is not None:
+                    due.append((path, prune))
+            if not due:
+                return None
+            thread = threading.Thread(
+                target=_run_prunes, args=(due,), name="notebook-artifact-prune", daemon=True
+            )
+            for path, _ in due:
+                self._prunes[path] = thread
+            thread.start()
+            return thread
+
+    def prune_stores(self) -> threading.Thread | None:
         """Prune each open notebook's store as an open does: the server's timed sweep.
 
-        Once per notebook, whoever opened it; not while a cell runs in any session on it,
-        nor while its last prune is still going.
+        Once per notebook, whoever opened it, one notebook after another. Not one with a
+        cell running in any session on it: a prune keeps each output's current value and
+        what was used lately, so one beside a run is safe, but a sweep stays off a busy
+        notebook's disk. Returns the thread, if one started.
         """
-        seen: set[Path] = set()
+        due = []
         for session in list(self._sessions.values()):
-            try:
-                path = session.path.resolve()
-            except FileNotFoundError:
+            # A notebook deleted while open has no store to prune.
+            if not session.path.is_dir():
                 continue
-            if path in seen:
+            if any(s._has_active_execution() for s in self.sessions_on(session.path)):
                 continue
-            seen.add(path)
-            on_path = self.sessions_on(path)
-            if any(
-                s._has_active_execution()
-                or (s.prune_thread is not None and s.prune_thread.is_alive())
-                for s in on_path
-            ):
-                continue
-            session.prune_thread = _prune_artifacts_in_background(session)
+            due.append(session)
+        return self._start_prunes(due)
 
     async def sweep(self) -> None:
         """The periodic pass: idle, over-limit and memory-pressure closes."""
