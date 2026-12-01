@@ -984,7 +984,7 @@ class TestStagingAFile:
 
         (tmp_path / "x.arrow").write_bytes(b"x")
         hashed = _run_file(tmp_path, "x.arrow")
-        (tmp_path / "x.arrow").unlink()
+        # Same inode, as Linux gives a file made where one was just unlinked
         (tmp_path / "x.arrow").write_bytes(b"something else")
 
         with pytest.raises(UnsafeRunFile):

@@ -89,7 +89,12 @@ class RunFile:
     path: Path
     byte_size: int
     content_sha256: str
-    inode: int
+    # (inode, size, mtime_ns, ctime_ns) when hashed: Linux reuses a freed inode
+    identity: tuple[int, int, int, int]
+
+
+def file_identity(info: os.stat_result) -> tuple[int, int, int, int]:
+    return (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFile) -> None:
@@ -97,7 +102,11 @@ def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFi
     from strata.notebook.harness_user import UnsafeRunFile
 
     info = os.lstat(run_file.path)
-    if info.st_ino != run_file.inode or info.st_nlink != 1 or not os.path.isfile(run_file.path):
+    if (
+        file_identity(info) != run_file.identity
+        or info.st_nlink != 1
+        or not os.path.isfile(run_file.path)
+    ):
         raise UnsafeRunFile(f"{run_file.path.name} changed after the run ended")
     store.adopt_blob_file(artifact_id, version, run_file.path)
 

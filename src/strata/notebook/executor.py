@@ -49,7 +49,7 @@ from strata.notebook import each, output_dirs
 from strata.notebook.analyzer import imported_names
 from strata.notebook.annotation_validation import blocking_diagnostic
 from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_annotations
-from strata.notebook.artifact_integration import RunFile
+from strata.notebook.artifact_integration import RunFile, file_identity
 from strata.notebook.cell_paths.batch import (
     BatchCellResult,
     BatchContext,
@@ -4520,11 +4520,11 @@ def is_cell_batchable(executor: CellExecutor, cell: Any) -> bool:
 def _run_file(directory: Path, name: str) -> RunFile:
     """*name* in a run directory, checked as ``read_run_file`` checks it and hashed."""
     with open_run_file(directory, name) as f:
-        info = os.fstat(f.fileno())
         digest = hashlib.sha256()
         while chunk := f.read(1 << 20):
             digest.update(chunk)
-    return RunFile(directory / name, info.st_size, digest.hexdigest(), info.st_ino)
+        info = os.fstat(f.fileno())
+    return RunFile(directory / name, info.st_size, digest.hexdigest(), file_identity(info))
 
 
 def partition_batchable_runs(
