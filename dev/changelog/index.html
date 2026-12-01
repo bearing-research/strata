@@ -5427,6 +5427,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   held by a lock while its run lasts; opening the notebook under a server, and <code>prune</code>,
   remove those whose lock a crashed process let go. Batched runs (Run All, <code>strata run</code>)
   still copy: a later cell in the batch can restore an input from its file. (#1770)</li>
+<li><strong>A local cell's input is the store's file, not a copy of it.</strong> Where cells run as the
+  server's own user (no harness user), a run's directory beside the store holds a hard
+  link to each input's file, so staging it moves no bytes. A prune meanwhile cannot take
+  it from the cell; its space comes back when the run ends. A harness user's run, and
+  Windows, still copy. (#1772)</li>
 <li><strong>A cell's Arrow input is memory-mapped, not read.</strong> A single-batch table's buffers
   are the input file's pages, so it loads without a second copy in memory (a multi-batch
   one is still combined onto the heap). An input's file is now <code>&lt;name&gt;.in&lt;ext&gt;</code>, never the
