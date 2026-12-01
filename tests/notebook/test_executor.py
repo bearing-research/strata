@@ -255,6 +255,27 @@ class TestCellExecutor:
         assert read == []
 
     @pytest.mark.asyncio
+    async def test_a_display_of_a_stored_value_keeps_its_file(self, tmp_path):
+        """The display reuses the value's file, so that one is not renamed away."""
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+        notebook_dir = create_notebook(tmp_path, "Shown")
+        add_cell_to_notebook(notebook_dir, "cell1", None)
+        write_cell(notebook_dir, "cell1", "x = list(range(5))\nx\n")
+        add_cell_to_notebook(notebook_dir, "cell2", "cell1")
+        write_cell(notebook_dir, "cell2", "y = len(x)\n")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.refresh_environment_runtime()
+
+        result = await CellExecutor(session).execute_cell("cell1", "x = list(range(5))\nx\n")
+
+        assert result.success is True
+        assert result.display_outputs
+        store = session.get_artifact_manager().artifact_store
+        shown = session.get_artifact_manager().cell_artifact_id("cell1", "__display__0")
+        assert store.get_latest_version(shown) is not None
+
+    @pytest.mark.asyncio
     async def test_execute_with_print(self, sample_notebook):
         executor = CellExecutor(sample_notebook)
 

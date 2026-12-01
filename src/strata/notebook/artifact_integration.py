@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -79,10 +81,25 @@ def over_cap(result: GcResult, max_bytes: int | None) -> bool:
     return bool(max_bytes) and result["store_bytes"] - result["deleted_bytes"] > max_bytes
 
 
-def _size_and_digest(path: Path) -> tuple[int, str]:
-    with open(path, "rb") as f:
-        digest = hashlib.file_digest(f, "sha256")
-        return f.tell(), digest.hexdigest()
+@dataclass(frozen=True)
+class RunFile:
+    """A finished output file this process owns, checked and hashed (``open_run_file``):
+    staging renames it into the store rather than reading it again."""
+
+    path: Path
+    byte_size: int
+    content_sha256: str
+    inode: int
+
+
+def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFile) -> None:
+    """Rename *run_file* into the store, if it is still the file that was hashed."""
+    from strata.notebook.harness_user import UnsafeRunFile
+
+    info = os.lstat(run_file.path)
+    if info.st_ino != run_file.inode or info.st_nlink != 1 or not os.path.isfile(run_file.path):
+        raise UnsafeRunFile(f"{run_file.path.name} changed after the run ended")
+    store.adopt_blob_file(artifact_id, version, run_file.path)
 
 
 def run_placeholder_prefix(notebook_id: str) -> str:
@@ -400,7 +417,7 @@ class NotebookArtifactManager:
         self,
         cell_id: str,
         variable_name: str,
-        blob_data: bytes | Path,
+        blob_data: bytes | RunFile,
         content_type: str,
         schema_json: str | None = None,
         row_count: int | None = None,
@@ -422,8 +439,8 @@ class NotebookArtifactManager:
         """Write a cell output's bytes as a ``building`` version nobody reads yet.
 
         :meth:`finalize_cell_outputs` makes it current, together with the rest of its run.
-        *blob_data* as a path is a file this process owns and no one touches again: it is
-        renamed into the store (copied from another filesystem), never read into memory.
+        A :class:`RunFile` is renamed into the store (copied from another filesystem),
+        never read into memory.
 
         Args:
             input_versions: Mapping of input URI to version.
@@ -491,7 +508,11 @@ class NotebookArtifactManager:
             transform_spec=transform_spec,
             input_versions=input_versions,
             principal=principal,
-            requires=requirements(artifact_id, content_type, blob_data),
+            requires=requirements(
+                artifact_id,
+                content_type,
+                blob_data.path if isinstance(blob_data, RunFile) else blob_data,
+            ),
             definition=cell_definition(
                 self.artifact_store,
                 transform_spec,
@@ -503,10 +524,14 @@ class NotebookArtifactManager:
         )
         link_reconstructed(self.artifact_store, artifact_id, version)
 
-        if isinstance(blob_data, Path):
-            # Before the rename: the producer's pages are still in the cache.
-            byte_size, digest = _size_and_digest(blob_data)
-            self.artifact_store.adopt_blob_file(artifact_id, version, blob_data)
+        if isinstance(blob_data, RunFile):
+            try:
+                _adopt(self.artifact_store, artifact_id, version, blob_data)
+            except BaseException:
+                # Not in the caller's staged list yet, so nothing else would fail it.
+                self.artifact_store.fail_artifact(artifact_id, version)
+                raise
+            byte_size, digest = blob_data.byte_size, blob_data.content_sha256
         else:
             self.artifact_store.blob_store.write_blob(artifact_id, version, blob_data)
             byte_size, digest = len(blob_data), hashlib.sha256(blob_data).hexdigest()

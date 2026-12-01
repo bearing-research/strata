@@ -15,12 +15,22 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import json
 import logging
+import os
 import tempfile as tempfile
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Generator, Iterable, Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Coroutine,
+    Generator,
+    Iterable,
+    Mapping,
+)
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -39,6 +49,7 @@ from strata.notebook import each, output_dirs
 from strata.notebook.analyzer import imported_names
 from strata.notebook.annotation_validation import blocking_diagnostic
 from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_annotations
+from strata.notebook.artifact_integration import RunFile
 from strata.notebook.cell_paths.batch import (
     BatchCellResult,
     BatchContext,
@@ -136,6 +147,7 @@ from strata.notebook.harness_user import (
     UnsafeRunFile,
     hand_over,
     let_through,
+    open_run_file,
     prepare_work_dir,
     read_run_file,
     resolve_harness_user,
@@ -3283,11 +3295,13 @@ class CellExecutor:
         run_outputs: dict[str, Any] | None = None,
         stage_records: Callable[[], list[StagedVersion]] | None = None,
         consume_files: bool = False,
+        displayed: Collection[str] = (),
     ) -> bool:
         """Persist consumed output variables as artifacts; True iff all were stored.
 
         With *consume_files*, each output file is renamed into the store, not read and
-        written again: for a run directory only this process wrote, and reads no more.
+        written again: for a run directory only this process's user wrote. A file a
+        display reuses (*displayed*, staged after) stays.
 
         With ``store_leaf_outputs``, a leaf cell's variables are stored too, best-effort, as
         are a scratchpad cell's unread ones (``kept_unread``).
@@ -3445,9 +3459,11 @@ class CellExecutor:
 
             try:
                 # A table write reads the value whole anyway.
-                blob_data: bytes | Path = (
-                    output_dir / output_file.name
-                    if consume_files and var_name not in written
+                blob_data: bytes | RunFile = (
+                    _run_file(output_dir, output_file.name)
+                    if consume_files
+                    and var_name not in written
+                    and output_file.name not in displayed
                     else read_run_file(output_dir, output_file.name)
                 )
 
@@ -4499,6 +4515,16 @@ def is_cell_batchable(executor: CellExecutor, cell: Any) -> bool:
             return False
 
     return get_language_executor(cell.language).is_batchable(cell, executor)
+
+
+def _run_file(directory: Path, name: str) -> RunFile:
+    """*name* in a run directory, checked as ``read_run_file`` checks it and hashed."""
+    with open_run_file(directory, name) as f:
+        info = os.fstat(f.fileno())
+        digest = hashlib.sha256()
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    return RunFile(directory / name, info.st_size, digest.hexdigest(), info.st_ino)
 
 
 def partition_batchable_runs(

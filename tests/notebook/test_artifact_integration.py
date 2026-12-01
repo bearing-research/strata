@@ -940,11 +940,16 @@ class TestStagingAFile:
     def test_the_file_becomes_the_blob(self, manager, tmp_path):
         import hashlib
 
+        from strata.notebook.executor import _run_file
+
         source = tmp_path / "x.arrow"
         source.write_bytes(b"bytes of x" * 1000)
 
         staged = manager.stage_cell_output(
-            cell_id="c1", variable_name="x", blob_data=source, content_type="arrow/ipc"
+            cell_id="c1",
+            variable_name="x",
+            blob_data=_run_file(tmp_path, "x.arrow"),
+            content_type="arrow/ipc",
         )
 
         assert not source.exists()
@@ -962,3 +967,30 @@ class TestStagingAFile:
         )
 
         assert source.read_bytes() == b"x"
+
+    def test_a_link_is_refused_as_a_run_file(self, tmp_path):
+        from strata.notebook.executor import _run_file
+        from strata.notebook.harness_user import UnsafeRunFile
+
+        (tmp_path / "secret").write_bytes(b"s")
+        (tmp_path / "x.arrow").symlink_to(tmp_path / "secret")
+
+        with pytest.raises(UnsafeRunFile):
+            _run_file(tmp_path, "x.arrow")
+
+    def test_a_file_changed_after_its_hash_fails_its_row(self, manager, tmp_path):
+        from strata.notebook.executor import _run_file
+        from strata.notebook.harness_user import UnsafeRunFile
+
+        (tmp_path / "x.arrow").write_bytes(b"x")
+        hashed = _run_file(tmp_path, "x.arrow")
+        (tmp_path / "x.arrow").unlink()
+        (tmp_path / "x.arrow").write_bytes(b"something else")
+
+        with pytest.raises(UnsafeRunFile):
+            manager.stage_cell_output(
+                cell_id="c1", variable_name="x", blob_data=hashed, content_type="arrow/ipc"
+            )
+
+        (row,) = manager.artifact_store.list_versions_by_id_prefix("nb_nb1_cell_c1_var_x")
+        assert row.state == "failed"

@@ -899,8 +899,8 @@ async def run_python_cell(
                     or any(spec.mode == MountMode.READ_WRITE for spec in mount_specs)
                 )
                 try:
-                    # Its files were written by this process's own user, and nothing reads
-                    # them after: renamed into the store, not read and written again (#1717).
+                    # Its files were written by this process's own user: renamed into the
+                    # store, not read and written again (#1717).
                     try:
                         consume_files = resolve_harness_user() is None
                     except LocalExecutionRefused:
@@ -927,6 +927,10 @@ async def run_python_cell(
                         run_outputs=exec_result.outputs,
                         stage_records=stage_records,
                         consume_files=consume_files,
+                        # Staged after the outputs, from the same files a display can reuse.
+                        displayed={
+                            str(output.get("file") or "") for output in exec_result.display_outputs
+                        },
                     )
                 except (UnsafeRunFile, TableWriteError, OutputNotSaved) as exc:
                     stored_ok, store_error = False, str(exc)
