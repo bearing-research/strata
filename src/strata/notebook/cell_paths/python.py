@@ -664,6 +664,9 @@ async def run_python_cell(
                     cell_id,
                     output_dir,
                     fanout_variant=fanout_variant,
+                    # Inputs are links to the store's files, beside it, as no one else writes
+                    # here. Not on Windows: an open link keeps the store from deleting its file.
+                    link=consume_files and os.name != "nt",
                 )
             )
             if fetches_as_inputs:

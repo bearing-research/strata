@@ -3729,7 +3729,7 @@ class TestPython:
             calls.promoted.append(args)
             return False
 
-        def load_input_blobs(cell_id, output_dir, fanout_variant=None):
+        def load_input_blobs(cell_id, output_dir, fanout_variant=None, link=False):
             calls.loaded.append(fanout_variant)
             return {}
 

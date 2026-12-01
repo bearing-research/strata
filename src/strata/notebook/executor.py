@@ -3080,9 +3080,12 @@ class CellExecutor:
         output_dir: Path,
         *,
         fanout_variant: str | None = None,
+        link: bool = False,
     ) -> dict[str, Any]:
         """Write upstream variable blobs from the artifact store into *output_dir*.
 
+        With *link*, each is a hard link to the store's file where it can be made: for a
+        run whose files nothing but this process writes, and which writes no input.
         Upstreams must already be materialized. A sweep read binds what cellgraph's
         ``variant_read`` says, the rule the key reads by: with ``fanout_variant`` set,
         the cell's own group as that variant's scalar; every other sweep read as a
@@ -3107,7 +3110,7 @@ class CellExecutor:
             ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".pickle")
             file_name = _input_name(file_stem, ext, content_type)
             self._write_ready_input_file(
-                output_dir / file_name, artifact_id, artifact.version, content_type
+                output_dir / file_name, artifact_id, artifact.version, content_type, link=link
             )
             return {
                 "content_type": content_type,
@@ -3131,7 +3134,9 @@ class CellExecutor:
             content_type = artifact.params.get("content_type") or "pickle/object"
             ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".pickle")
             file_name = _input_name(file_stem, ext, content_type)
-            self._write_ready_input_file(output_dir / file_name, art_id, version, content_type)
+            self._write_ready_input_file(
+                output_dir / file_name, art_id, version, content_type, link=link
+            )
             return {"content_type": content_type, "file": file_name}
 
         def _attach_injected(var_name: str, spec: dict[str, Any]) -> None:
@@ -3503,6 +3508,10 @@ class CellExecutor:
                     and output_file.name not in displayed
                     # A warm worker may still map it.
                     and not reused_input
+                    # A link to the store's file (``load_input_blobs``), in a directory
+                    # only this process's user writes.
+                    else output_file.read_bytes()
+                    if consume_files and reused_input
                     else read_run_file(output_dir, output_file.name)
                 )
 
@@ -3605,14 +3614,15 @@ class CellExecutor:
         return True
 
     def _write_input_file(
-        self, path: Path, artifact_id: str, version: int, content_type: str
+        self, path: Path, artifact_id: str, version: int, content_type: str, *, link: bool = False
     ) -> bool:
-        """Copy an input's bytes for the harness; ``False`` if its blob is gone.
+        """Copy an input's bytes for the harness (*link*: ``copy_blob``'s); ``False`` if its
+        blob is gone.
 
         An output folder is rebuilt beside them, from its manifest, which is parsed whole.
         """
         artifact_mgr = self.session.get_artifact_manager()
-        if not artifact_mgr.copy_blob(artifact_id, version, path):
+        if not artifact_mgr.copy_blob(artifact_id, version, path, link=link):
             return False
         if content_type == output_dirs.CONTENT_TYPE:
             folder = path.with_name(path.name.removesuffix(output_dirs.EXTENSION) + ".dir")
@@ -3623,11 +3633,11 @@ class CellExecutor:
         return True
 
     def _write_ready_input_file(
-        self, path: Path, artifact_id: str, version: int, content_type: str
+        self, path: Path, artifact_id: str, version: int, content_type: str, *, link: bool = False
     ) -> None:
         """As ``_write_input_file``; raises ``ValueError`` if the version is not ready or gone."""
         self.session.get_artifact_manager().ensure_readable(artifact_id, version)
-        if not self._write_input_file(path, artifact_id, version, content_type):
+        if not self._write_input_file(path, artifact_id, version, content_type, link=link):
             raise ValueError(f"Blob data not found for {artifact_id}@v={version}")
 
     def _collect_output_dir(self, cell_id: str, name: str, output_dir: Path | None) -> bytes:
