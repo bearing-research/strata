@@ -218,14 +218,17 @@ def test_strata_run_reads_a_table_an_earlier_cell_wrote(tmp_path, capsys):
     from strata.cli import main
     from tests.notebook.test_cli import _build_notebook, _mk_fake_venv
 
-    nb = _build_notebook(tmp_path, cells=[("w", WRITES, None), ("r", READS, None)])
+    # A cell after the reader, so it heads a batch of two, which a batch runs.
+    nb = _build_notebook(
+        tmp_path, cells=[("w", WRITES, None), ("r", READS, None), ("z", "z = 1\n", None)]
+    )
     _mk_fake_venv(nb)
 
     code = main(["run", str(nb), "--no-sync", "--format", "json"])
     report = json.loads(capsys.readouterr().out)
 
     assert code == 0, [c.get("error") for c in report["cells"]]
-    assert [c["status"] for c in report["cells"]] == ["ok", "ok"]
+    assert [c["status"] for c in report["cells"]] == ["ok", "ok", "ok"]
 
 
 def test_a_single_cell_between_a_write_and_a_read_ends_the_batch_already(tmp_path):
