@@ -79,6 +79,12 @@ def over_cap(result: GcResult, max_bytes: int | None) -> bool:
     return bool(max_bytes) and result["store_bytes"] - result["deleted_bytes"] > max_bytes
 
 
+def _size_and_digest(path: Path) -> tuple[int, str]:
+    with open(path, "rb") as f:
+        digest = hashlib.file_digest(f, "sha256")
+        return f.tell(), digest.hexdigest()
+
+
 def run_placeholder_prefix(notebook_id: str) -> str:
     """What the id of every run placeholder of *notebook_id* starts with."""
     return f"nb_{notebook_id}_run_"
@@ -394,7 +400,7 @@ class NotebookArtifactManager:
         self,
         cell_id: str,
         variable_name: str,
-        blob_data: bytes,
+        blob_data: bytes | Path,
         content_type: str,
         schema_json: str | None = None,
         row_count: int | None = None,
@@ -416,6 +422,8 @@ class NotebookArtifactManager:
         """Write a cell output's bytes as a ``building`` version nobody reads yet.
 
         :meth:`finalize_cell_outputs` makes it current, together with the rest of its run.
+        *blob_data* as a path is a file this process owns and no one touches again: it is
+        renamed into the store (copied from another filesystem), never read into memory.
 
         Args:
             input_versions: Mapping of input URI to version.
@@ -495,15 +503,21 @@ class NotebookArtifactManager:
         )
         link_reconstructed(self.artifact_store, artifact_id, version)
 
-        self.artifact_store.blob_store.write_blob(artifact_id, version, blob_data)
+        if isinstance(blob_data, Path):
+            # Before the rename: the producer's pages are still in the cache.
+            byte_size, digest = _size_and_digest(blob_data)
+            self.artifact_store.adopt_blob_file(artifact_id, version, blob_data)
+        else:
+            self.artifact_store.blob_store.write_blob(artifact_id, version, blob_data)
+            byte_size, digest = len(blob_data), hashlib.sha256(blob_data).hexdigest()
 
         return StagedVersion(
             artifact_id=artifact_id,
             version=version,
             schema_json=schema_json if schema_json is not None else "",
             row_count=row_count,
-            byte_size=len(blob_data),
-            content_sha256=hashlib.sha256(blob_data).hexdigest(),
+            byte_size=byte_size,
+            content_sha256=digest,
         )
 
     def finalize_cell_outputs(self, staged: list[StagedVersion]) -> list[ArtifactVersion]:

@@ -932,3 +932,33 @@ class TestARemovedCellsValues:
         value = self._store(manager, "c1")
 
         assert manager.removed_cell_values([]) == [value]
+
+
+class TestStagingAFile:
+    """A run's own output file is renamed into the store, not read into memory (#1717)."""
+
+    def test_the_file_becomes_the_blob(self, manager, tmp_path):
+        import hashlib
+
+        source = tmp_path / "x.arrow"
+        source.write_bytes(b"bytes of x" * 1000)
+
+        staged = manager.stage_cell_output(
+            cell_id="c1", variable_name="x", blob_data=source, content_type="arrow/ipc"
+        )
+
+        assert not source.exists()
+        blob = manager.artifact_store.blob_store.read_blob(staged.artifact_id, staged.version)
+        assert blob == b"bytes of x" * 1000
+        assert staged.byte_size == len(blob)
+        assert staged.content_sha256 == hashlib.sha256(blob).hexdigest()
+
+    def test_a_file_staged_as_bytes_is_left_alone(self, manager, tmp_path):
+        source = tmp_path / "x.arrow"
+        source.write_bytes(b"x")
+
+        manager.stage_cell_output(
+            cell_id="c1", variable_name="x", blob_data=source.read_bytes(), content_type="arrow/ipc"
+        )
+
+        assert source.read_bytes() == b"x"

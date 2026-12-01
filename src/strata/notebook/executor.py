@@ -3282,8 +3282,12 @@ class CellExecutor:
         stochastic: bool = False,
         run_outputs: dict[str, Any] | None = None,
         stage_records: Callable[[], list[StagedVersion]] | None = None,
+        consume_files: bool = False,
     ) -> bool:
         """Persist consumed output variables as artifacts; True iff all were stored.
+
+        With *consume_files*, each output file is renamed into the store, not read and
+        written again: for a run directory only this process wrote, and reads no more.
 
         With ``store_leaf_outputs``, a leaf cell's variables are stored too, best-effort, as
         are a scratchpad cell's unread ones (``kept_unread``).
@@ -3340,6 +3344,13 @@ class CellExecutor:
         staged: list[StagedVersion] = []
         staged_names: list[tuple[str, str]] = []
         staged_outputs: dict[str, StagedOutput] = {}
+        # One run's outputs become current together or not at all: a downstream cell
+        # must never read one variable from this run and another from an earlier one.
+        table_writes = parse_annotations(source or cell.source, cell.language).table_writes
+        # An @each cell writes once, over every item, with its manifest.
+        if variant in self._each_items.get(cell_id, {}):
+            table_writes = []
+        written = {write.variable for write in table_writes}
 
         # ``.rds`` is R-only (harness.R's RDS fallback), with its own content_type so
         # consumers recognize it without scanning bytes.
@@ -3433,7 +3444,12 @@ class CellExecutor:
                 raise output_not_saved(var_name, run_outputs)
 
             try:
-                blob_data = read_run_file(output_dir, output_file.name)
+                # A table write reads the value whole anyway.
+                blob_data: bytes | Path = (
+                    output_dir / output_file.name
+                    if consume_files and var_name not in written
+                    else read_run_file(output_dir, output_file.name)
+                )
 
                 content_type = content_type_map.get(ext, "pickle/object")
                 var_provenance = output_key(var_name)
@@ -3458,13 +3474,14 @@ class CellExecutor:
                     )
                 )
                 staged_names.append((var_name, content_type))
-                staged_outputs[var_name] = StagedOutput(
-                    artifact_id=staged[-1].artifact_id,
-                    version=staged[-1].version,
-                    blob=blob_data,
-                    content_type=content_type,
-                    provenance_hash=var_provenance,
-                )
+                if isinstance(blob_data, bytes):
+                    staged_outputs[var_name] = StagedOutput(
+                        artifact_id=staged[-1].artifact_id,
+                        version=staged[-1].version,
+                        blob=blob_data,
+                        content_type=content_type,
+                        provenance_hash=var_provenance,
+                    )
             except UnsafeRunFile:
                 artifact_mgr.discard_cell_outputs(staged)
                 raise
@@ -3479,12 +3496,6 @@ class CellExecutor:
                 all_stored = False
                 break
 
-        # One run's outputs become current together or not at all: a downstream cell
-        # must never read one variable from this run and another from an earlier one.
-        table_writes = parse_annotations(source or cell.source, cell.language).table_writes
-        # An @each cell writes once, over every item, with its manifest.
-        if variant in self._each_items.get(cell_id, {}):
-            table_writes = []
         if all_stored and table_writes:
             # Before the outputs become current: a failed write keeps none of them, so the
             # next run is not a cache hit and writes again.
