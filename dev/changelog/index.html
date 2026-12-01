@@ -5938,6 +5938,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A cell reading a table an earlier cell writes no longer fails under Run All or
+  <code>strata run</code>.</strong> A batch resolves its cells' <code># @table</code> reads before any of them runs,
+  so a read of a table a cell before it in the batch writes (<code># @write_table</code>) found no
+  snapshot, and the cell failed with "could not resolve a snapshot". Such a read now
+  starts a new batch. (#1774)</li>
 <li><strong>The team cache shares a cell nothing reads, with what it printed and displayed.</strong>
   The pull and the offer both started from a cell's downstream-consumed variables, so a
   leaf cell, often the last and costliest (the model fit), was never shared: a teammate
