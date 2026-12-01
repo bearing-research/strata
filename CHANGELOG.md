@@ -15,6 +15,17 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A notebook's own store is capped, and `strata gc` prunes it now.** The sweep that
+  keeps each cell output's newest few values (on a server's open, at the end of
+  `strata run` and of a local `strata cell run`) now also holds `.strata/artifacts` to
+  `STRATA_ARTIFACT_GC_MAX_BYTES`, the cap the server's own store has (20 GiB in personal
+  mode, each notebook's store on its own), least recently used first; every output's
+  current value stays, and the cap holds with `STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS=0`
+  too. A notebook run
+  again and again with large outputs reached 12 GB before. `strata gc <notebook_dir>`
+  runs the same sweep on demand, with `--keep N` and `--max-bytes SIZE` to override the
+  two limits; `strata artifact gc` skips the notebook's `@each` and `@output_dir`
+  bookkeeping, so it is not the tool for a notebook's store. (#1766)
 - **`plt.style.use("strata")`.** A matplotlib style that ships with Strata: a
   transparent background, grey text and the notebook's accents, so a chart reads on the
   light and the dark theme instead of sitting in a white box. A cell gets it by name once

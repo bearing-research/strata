@@ -3740,18 +3740,24 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
 
     # Read as harness_user reads it: a config without these fields prunes nothing.
     config = server_config()
-    keep = getattr(config, "notebook_keep_superseded_versions", 0)
-    if not keep:
+    # 0 keeps every earlier value; the cap, the server's own store's, still holds.
+    keep = getattr(config, "notebook_keep_superseded_versions", 0) or None
+    max_bytes = getattr(config, "artifact_gc_max_bytes", None) or None
+    if keep is None and max_bytes is None:
         return None
     min_idle_seconds = getattr(config, "artifact_gc_min_idle_seconds", 0.0)
     manager = session.artifact_manager
 
     def prune() -> None:
+        from strata.notebook.artifact_integration import over_cap
         from strata.notebook.quiesce import NotebookQuiesced
 
         try:
             result = manager.prune(
-                keep, min_idle_seconds, live_cells=_cell_ids_on_disk(session.path)
+                keep,
+                min_idle_seconds,
+                live_cells=_cell_ids_on_disk(session.path),
+                max_bytes=max_bytes,
             )
         except NotebookQuiesced as exc:
             logger.info("Not pruning %s's artifacts: %s", session.path, exc)
@@ -3765,6 +3771,12 @@ def _prune_artifacts_in_background(session: NotebookSession) -> threading.Thread
                 result["deleted_count"],
                 result["deleted_bytes"],
                 session.path,
+            )
+        if over_cap(result, max_bytes):
+            logger.info(
+                "%s's current cell values alone are over the %d-byte store cap",
+                session.path,
+                max_bytes,
             )
         if result["abandoned_runs"]:
             logger.info(

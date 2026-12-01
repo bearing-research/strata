@@ -355,7 +355,8 @@ class StrataConfig(BaseSettings):
     # A notebook's own store (<notebook>/.strata/artifacts) keeps each cell
     # output's current value plus this many earlier ones, so reverting a
     # recent edit is still a cache hit; older values are pruned when the
-    # server opens the notebook. 0 turns pruning off and keeps every value.
+    # server opens the notebook. 0 keeps every earlier value; artifact_gc_max_bytes
+    # still caps the store.
     notebook_keep_superseded_versions: Annotated[int, Field(ge=0)] = 3
     # A project's scratchpad (set by strata.scratch for the daemon it starts, never by
     # hand): the server sweeps it at start and hourly, by idle days then size, and keeps

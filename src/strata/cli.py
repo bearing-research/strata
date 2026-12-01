@@ -21,6 +21,7 @@ from strata.notebook.cli import (
     add_dag_arguments,
     add_dep_arguments,
     add_export_arguments,
+    add_gc_arguments,
     add_import_arguments,
     add_new_arguments,
     add_run_arguments,
@@ -29,6 +30,7 @@ from strata.notebook.cli import (
     add_worker_arguments,
     dag_main,
     export_main,
+    gc_main,
     import_main,
     new_main,
     status_main,
@@ -89,6 +91,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     add_validate_arguments(validate_parser)
     validate_parser.set_defaults(func=_dispatch_validate)
+
+    gc_parser = subparsers.add_parser(
+        "gc",
+        help="Prune a notebook's stored results now",
+        description=(
+            "Drop each cell output's values past the newest few, and the least recently "
+            "used while the notebook's store (.strata/artifacts) is over its cap, as "
+            "`strata run` and a server's open do. An output's current value, and anything "
+            "named, pinned, published or used recently, stays. Prints what it removed."
+        ),
+    )
+    add_gc_arguments(gc_parser)
+    gc_parser.set_defaults(func=gc_main)
 
     new_parser = subparsers.add_parser(
         "new",

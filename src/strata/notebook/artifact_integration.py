@@ -73,6 +73,12 @@ class PruneResult(GcResult):
     abandoned_runs: int
 
 
+def over_cap(result: GcResult, max_bytes: int | None) -> bool:
+    """Whether a sweep to *max_bytes* left the store over it: what it may not take, a
+    notebook's current values, fill the cap alone."""
+    return bool(max_bytes) and result["store_bytes"] - result["deleted_bytes"] > max_bytes
+
+
 def run_placeholder_prefix(notebook_id: str) -> str:
     """What the id of every run placeholder of *notebook_id* starts with."""
     return f"nb_{notebook_id}_run_"
@@ -141,8 +147,8 @@ class NotebookArtifactManager:
     ) -> PruneResult:
         """Drop each cell output's values older than its newest *keep_superseded*.
 
-        Or, with *max_idle_days* and *max_bytes* (a scratchpad's policy), the values
-        unused that long, then the least recently used while the store is over that size.
+        With *max_idle_days*, also the values unused that long; with *max_bytes*, the
+        least recently used while the store is over that size.
 
         Keeps every output's current value, anything named, pinned or published, and
         anything used in the last *min_idle_seconds*, and each ``# @output_dir`` version

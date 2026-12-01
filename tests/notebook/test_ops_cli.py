@@ -949,7 +949,7 @@ def test_a_local_cell_run_prunes_once_its_result_is_out(tmp_path, monkeypatch, c
 
     def _prune(self, keep, *args, **kwargs):
         printed_before.append((keep, capsys.readouterr().out))
-        return {"deleted_count": 0, "deleted_bytes": 0, "abandoned_runs": 0}
+        return {"deleted_count": 0, "deleted_bytes": 0, "store_bytes": 0, "abandoned_runs": 0}
 
     monkeypatch.setattr(NotebookArtifactManager, "prune", _prune)
     assert main([part.format(nb=nb) for part in argv] + ["--no-sync"]) == 0

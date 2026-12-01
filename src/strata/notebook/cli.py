@@ -504,24 +504,120 @@ def _result_entry(session: Any, cell: Any, result: Any) -> dict[str, Any]:
 
 
 def _prune_store(session: Any) -> None:
-    """Drop each output's values past the configured few, as a server's open does
+    """Drop each output's values past the configured few, and the least recently used
+    over the store cap, as a server's open does
     (``session._prune_artifacts_in_background``): a notebook only ever run this way is
     opened by no server, so without it its store only grows (#1712). A local cell run
     prunes too (``LocalNotebookOps.aclose``). A sweep that fails
     leaves the run's outcome alone, as the server's does."""
     from strata.config import StrataConfig
+    from strata.notebook.artifact_integration import over_cap
     from strata.notebook.session import _cell_ids_on_disk
 
     try:
         config = StrataConfig.load()
-        if config.notebook_keep_superseded_versions:
-            session.artifact_manager.prune(
-                config.notebook_keep_superseded_versions,
-                config.artifact_gc_min_idle_seconds,
-                live_cells=_cell_ids_on_disk(session.path),
-            )
+        # 0 keeps every earlier value; the cap still holds.
+        keep = config.notebook_keep_superseded_versions or None
+        max_bytes = config.artifact_gc_max_bytes or None
+        if keep is None and max_bytes is None:
+            return
+        result = session.artifact_manager.prune(
+            keep,
+            config.artifact_gc_min_idle_seconds,
+            live_cells=_cell_ids_on_disk(session.path),
+            max_bytes=max_bytes,
+        )
     except Exception as exc:  # noqa: BLE001 - any failure is a note, never a failed run
         print(f"note: the notebook's earlier results were not pruned: {exc}", file=sys.stderr)
+        return
+    if over_cap(result, max_bytes):
+        print(
+            f"note: the notebook's current results alone are over its {max_bytes}-byte store "
+            "cap (STRATA_ARTIFACT_GC_MAX_BYTES), so it keeps no earlier ones",
+            file=sys.stderr,
+        )
+
+
+def add_gc_arguments(parser: argparse.ArgumentParser) -> None:
+    """Attach ``gc`` subcommand arguments to an existing parser."""
+    parser.add_argument("path", help="Path to the notebook directory (containing notebook.toml)")
+    parser.add_argument(
+        "--keep",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Earlier values each output keeps (default: notebook_keep_superseded_versions)",
+    )
+    parser.add_argument(
+        "--max-bytes",
+        default=None,
+        metavar="SIZE",
+        help=(
+            "Keep the store under this size, e.g. 20G or 500M (default: "
+            "artifact_gc_max_bytes, 20G in personal mode; 0 for no cap)"
+        ),
+    )
+    parser.add_argument(
+        "--min-idle-seconds",
+        type=float,
+        default=None,
+        help="Never collect a value used more recently (default: artifact_gc_min_idle_seconds)",
+    )
+
+
+def gc_main(args: argparse.Namespace) -> int:
+    """``strata gc``: prune a notebook's store now, as its runs and a server's open do."""
+    import sqlite3
+
+    from strata.artifact.cli import _parse_size
+    from strata.config import StrataConfig
+    from strata.notebook.quiesce import NotebookQuiesced
+    from strata.notebook.session import _cell_ids_on_disk
+
+    config = StrataConfig.load()
+    # The setting's 0 turns pruning off; an explicit --keep 0 keeps no earlier value.
+    keep = args.keep if args.keep is not None else config.notebook_keep_superseded_versions or None
+    try:
+        max_bytes = (
+            _parse_size(args.max_bytes)
+            if args.max_bytes is not None
+            else config.artifact_gc_max_bytes
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    min_idle = (
+        args.min_idle_seconds
+        if args.min_idle_seconds is not None
+        else config.artifact_gc_min_idle_seconds
+    )
+    for name, value in (
+        ("--keep", args.keep),
+        ("--max-bytes", max_bytes),
+        ("--min-idle-seconds", min_idle),
+    ):
+        if value is not None and value < 0:
+            print(f"error: {name} must be 0 or more", file=sys.stderr)
+            return 2
+    if _refuses_served(args.path, "prunes its store"):
+        return 2
+    ops = _open_local_ops(args.path, refuse_served=False)
+    if ops is None:
+        return 2
+    with ops:
+        session = ops._session
+        try:
+            result = session.artifact_manager.prune(
+                keep,
+                min_idle,
+                live_cells=_cell_ids_on_disk(session.path),
+                max_bytes=max_bytes or None,
+            )
+        except (NotebookQuiesced, OSError, sqlite3.Error) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    _emit_json(dict(result))
+    return 0
 
 
 def _cell_identity(session, cell, cell_id: str) -> dict[str, Any]:
