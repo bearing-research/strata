@@ -15,12 +15,22 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import json
 import logging
+import os
 import tempfile as tempfile
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Generator, Iterable, Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Coroutine,
+    Generator,
+    Iterable,
+    Mapping,
+)
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -39,6 +49,7 @@ from strata.notebook import each, output_dirs
 from strata.notebook.analyzer import imported_names
 from strata.notebook.annotation_validation import blocking_diagnostic
 from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_annotations
+from strata.notebook.artifact_integration import RunFile, file_identity
 from strata.notebook.cell_paths.batch import (
     BatchCellResult,
     BatchContext,
@@ -136,6 +147,7 @@ from strata.notebook.harness_user import (
     UnsafeRunFile,
     hand_over,
     let_through,
+    open_run_file,
     prepare_work_dir,
     read_run_file,
     resolve_harness_user,
@@ -3282,8 +3294,14 @@ class CellExecutor:
         stochastic: bool = False,
         run_outputs: dict[str, Any] | None = None,
         stage_records: Callable[[], list[StagedVersion]] | None = None,
+        consume_files: bool = False,
+        displayed: Collection[str] = (),
     ) -> bool:
         """Persist consumed output variables as artifacts; True iff all were stored.
+
+        With *consume_files*, each output file is renamed into the store, not read and
+        written again: for a run directory only this process's user wrote. A file a
+        display reuses (*displayed*, staged after) stays.
 
         With ``store_leaf_outputs``, a leaf cell's variables are stored too, best-effort, as
         are a scratchpad cell's unread ones (``kept_unread``).
@@ -3340,6 +3358,13 @@ class CellExecutor:
         staged: list[StagedVersion] = []
         staged_names: list[tuple[str, str]] = []
         staged_outputs: dict[str, StagedOutput] = {}
+        # One run's outputs become current together or not at all: a downstream cell
+        # must never read one variable from this run and another from an earlier one.
+        table_writes = parse_annotations(source or cell.source, cell.language).table_writes
+        # An @each cell writes once, over every item, with its manifest.
+        if variant in self._each_items.get(cell_id, {}):
+            table_writes = []
+        written = {write.variable for write in table_writes}
 
         # ``.rds`` is R-only (harness.R's RDS fallback), with its own content_type so
         # consumers recognize it without scanning bytes.
@@ -3433,7 +3458,14 @@ class CellExecutor:
                 raise output_not_saved(var_name, run_outputs)
 
             try:
-                blob_data = read_run_file(output_dir, output_file.name)
+                # A table write reads the value whole anyway.
+                blob_data: bytes | RunFile = (
+                    _run_file(output_dir, output_file.name)
+                    if consume_files
+                    and var_name not in written
+                    and output_file.name not in displayed
+                    else read_run_file(output_dir, output_file.name)
+                )
 
                 content_type = content_type_map.get(ext, "pickle/object")
                 var_provenance = output_key(var_name)
@@ -3458,13 +3490,14 @@ class CellExecutor:
                     )
                 )
                 staged_names.append((var_name, content_type))
-                staged_outputs[var_name] = StagedOutput(
-                    artifact_id=staged[-1].artifact_id,
-                    version=staged[-1].version,
-                    blob=blob_data,
-                    content_type=content_type,
-                    provenance_hash=var_provenance,
-                )
+                if isinstance(blob_data, bytes):
+                    staged_outputs[var_name] = StagedOutput(
+                        artifact_id=staged[-1].artifact_id,
+                        version=staged[-1].version,
+                        blob=blob_data,
+                        content_type=content_type,
+                        provenance_hash=var_provenance,
+                    )
             except UnsafeRunFile:
                 artifact_mgr.discard_cell_outputs(staged)
                 raise
@@ -3479,12 +3512,6 @@ class CellExecutor:
                 all_stored = False
                 break
 
-        # One run's outputs become current together or not at all: a downstream cell
-        # must never read one variable from this run and another from an earlier one.
-        table_writes = parse_annotations(source or cell.source, cell.language).table_writes
-        # An @each cell writes once, over every item, with its manifest.
-        if variant in self._each_items.get(cell_id, {}):
-            table_writes = []
         if all_stored and table_writes:
             # Before the outputs become current: a failed write keeps none of them, so the
             # next run is not a cache hit and writes again.
@@ -4488,6 +4515,17 @@ def is_cell_batchable(executor: CellExecutor, cell: Any) -> bool:
             return False
 
     return get_language_executor(cell.language).is_batchable(cell, executor)
+
+
+def _run_file(directory: Path, name: str) -> RunFile:
+    """*name* in a run directory, checked as ``read_run_file`` checks it and hashed."""
+    with open_run_file(directory, name) as f:
+        digest = hashlib.sha256()
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+        # As ``_adopt`` reads it: Windows' fstat and lstat disagree on the times.
+        info = os.lstat(directory / name)
+    return RunFile(directory / name, info.st_size, digest.hexdigest(), file_identity(info))
 
 
 def partition_batchable_runs(

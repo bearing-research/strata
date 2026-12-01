@@ -443,6 +443,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **A cell's output is moved into the store, not read back and written again.** After a
+  local Python cell runs, each output file it wrote was read whole into memory and
+  written to the store with a second copy and fsync, which for a 19.6M-row frame cost
+  about 9 s before the next cell could start. When the cell ran as the server's own user
+  (every `strata run`, and a personal server without `STRATA_NOTEBOOK_HARNESS_USER`),
+  the file is now renamed into the store and hashed as it is read once. It is checked as
+  before (no link, one hard link). A cell run as a separate harness user, a batched
+  cell, a `@write_table` value and a value the cell also displays still copy. (#1768)
 - **`strata run` batches cells as the UI's Run All does.** Consecutive cells that can
   share a process run in one harness and pass values in memory, instead of each cell
   starting its own and loading its inputs from the store; a notebook whose cells hand a

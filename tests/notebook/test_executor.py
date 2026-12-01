@@ -223,6 +223,59 @@ class TestCellExecutor:
         assert result.outputs["x"]["preview"] == 2
 
     @pytest.mark.asyncio
+    async def test_a_runs_output_is_renamed_into_the_store(self, tmp_path, monkeypatch):
+        """Not read back and written again (#1717): no harness user, so the file is ours."""
+        from strata.notebook import executor as executor_module
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+        notebook_dir = create_notebook(tmp_path, "Consumed")
+        add_cell_to_notebook(notebook_dir, "cell1", None)
+        write_cell(notebook_dir, "cell1", "x = list(range(1000))\n")
+        add_cell_to_notebook(notebook_dir, "cell2", "cell1")
+        write_cell(notebook_dir, "cell2", "y = len(x)\n")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.refresh_environment_runtime()
+
+        read: list[str] = []
+        real_read = executor_module.read_run_file
+
+        def spy(directory, name):
+            read.append(name)
+            return real_read(directory, name)
+
+        monkeypatch.setattr(executor_module, "read_run_file", spy)
+        executor = CellExecutor(session)
+
+        first = await executor.execute_cell("cell1", "x = list(range(1000))\n")
+        assert first.success is True
+        second = await executor.execute_cell("cell2", "y = len(x)\n")
+
+        assert second.success is True, second.error
+        assert second.outputs["y"]["preview"] == 1000
+        assert read == []
+
+    @pytest.mark.asyncio
+    async def test_a_display_of_a_stored_value_keeps_its_file(self, tmp_path):
+        """The display reuses the value's file, so that one is not renamed away."""
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+        notebook_dir = create_notebook(tmp_path, "Shown")
+        add_cell_to_notebook(notebook_dir, "cell1", None)
+        write_cell(notebook_dir, "cell1", "x = list(range(5))\nx\n")
+        add_cell_to_notebook(notebook_dir, "cell2", "cell1")
+        write_cell(notebook_dir, "cell2", "y = len(x)\n")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.refresh_environment_runtime()
+
+        result = await CellExecutor(session).execute_cell("cell1", "x = list(range(5))\nx\n")
+
+        assert result.success is True
+        assert result.display_outputs
+        store = session.get_artifact_manager().artifact_store
+        shown = session.get_artifact_manager().cell_artifact_id("cell1", "__display__0")
+        assert store.get_latest_version(shown) is not None
+
+    @pytest.mark.asyncio
     async def test_execute_with_print(self, sample_notebook):
         executor = CellExecutor(sample_notebook)
 

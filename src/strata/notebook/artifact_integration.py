@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -77,6 +79,36 @@ def over_cap(result: GcResult, max_bytes: int | None) -> bool:
     """Whether a sweep to *max_bytes* left the store over it: what it may not take, a
     notebook's current values, fill the cap alone."""
     return bool(max_bytes) and result["store_bytes"] - result["deleted_bytes"] > max_bytes
+
+
+@dataclass(frozen=True)
+class RunFile:
+    """A finished output file this process owns, checked and hashed (``open_run_file``):
+    staging renames it into the store rather than reading it again."""
+
+    path: Path
+    byte_size: int
+    content_sha256: str
+    # (inode, size, mtime_ns, ctime_ns) when hashed: Linux reuses a freed inode
+    identity: tuple[int, int, int, int]
+
+
+def file_identity(info: os.stat_result) -> tuple[int, int, int, int]:
+    return (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFile) -> None:
+    """Rename *run_file* into the store, if it is still the file that was hashed."""
+    from strata.notebook.harness_user import UnsafeRunFile
+
+    info = os.lstat(run_file.path)
+    if (
+        file_identity(info) != run_file.identity
+        or info.st_nlink != 1
+        or not os.path.isfile(run_file.path)
+    ):
+        raise UnsafeRunFile(f"{run_file.path.name} changed after the run ended")
+    store.adopt_blob_file(artifact_id, version, run_file.path)
 
 
 def run_placeholder_prefix(notebook_id: str) -> str:
@@ -394,7 +426,7 @@ class NotebookArtifactManager:
         self,
         cell_id: str,
         variable_name: str,
-        blob_data: bytes,
+        blob_data: bytes | RunFile,
         content_type: str,
         schema_json: str | None = None,
         row_count: int | None = None,
@@ -416,6 +448,8 @@ class NotebookArtifactManager:
         """Write a cell output's bytes as a ``building`` version nobody reads yet.
 
         :meth:`finalize_cell_outputs` makes it current, together with the rest of its run.
+        A :class:`RunFile` is renamed into the store (copied from another filesystem),
+        never read into memory.
 
         Args:
             input_versions: Mapping of input URI to version.
@@ -483,7 +517,11 @@ class NotebookArtifactManager:
             transform_spec=transform_spec,
             input_versions=input_versions,
             principal=principal,
-            requires=requirements(artifact_id, content_type, blob_data),
+            requires=requirements(
+                artifact_id,
+                content_type,
+                blob_data.path if isinstance(blob_data, RunFile) else blob_data,
+            ),
             definition=cell_definition(
                 self.artifact_store,
                 transform_spec,
@@ -495,15 +533,25 @@ class NotebookArtifactManager:
         )
         link_reconstructed(self.artifact_store, artifact_id, version)
 
-        self.artifact_store.blob_store.write_blob(artifact_id, version, blob_data)
+        if isinstance(blob_data, RunFile):
+            try:
+                _adopt(self.artifact_store, artifact_id, version, blob_data)
+            except BaseException:
+                # Not in the caller's staged list yet, so nothing else would fail it.
+                self.artifact_store.fail_artifact(artifact_id, version)
+                raise
+            byte_size, digest = blob_data.byte_size, blob_data.content_sha256
+        else:
+            self.artifact_store.blob_store.write_blob(artifact_id, version, blob_data)
+            byte_size, digest = len(blob_data), hashlib.sha256(blob_data).hexdigest()
 
         return StagedVersion(
             artifact_id=artifact_id,
             version=version,
             schema_json=schema_json if schema_json is not None else "",
             row_count=row_count,
-            byte_size=len(blob_data),
-            content_sha256=hashlib.sha256(blob_data).hexdigest(),
+            byte_size=byte_size,
+            content_sha256=digest,
         )
 
     def finalize_cell_outputs(self, staged: list[StagedVersion]) -> list[ArtifactVersion]:
