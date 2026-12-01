@@ -142,13 +142,16 @@ class RunServer:
 
 
 @contextlib.asynccontextmanager
-async def serving(executor: Any) -> AsyncGenerator[None]:
-    """A server for *executor*'s cells for the block, when its notebook's cells call the
-    client and nothing serves this process; stopped after, however the block ends."""
+async def serving(executor: Any, cells: Iterable[Any]) -> AsyncGenerator[None]:
+    """A server for *executor*'s cells for the block, when its notebook's *cells* call the
+    client and nothing serves this process; stopped after, however the block ends.
+
+    A cancel while it starts (Ctrl-C) takes effect once the start ends, within its limit.
+    """
     from strata.notebook.run_scope import in_thread
     from strata.serving import server_config
 
-    if server_config() is not None or not uses_client(executor.session.notebook_state.cells):
+    if server_config() is not None or not uses_client(cells):
         yield
         return
     server = RunServer()
@@ -219,6 +222,9 @@ def _answers(url: str, timeout: float) -> int | None:
             pid = json.loads(response.read()).get("pid")
             # A Strata server names its pid; another service's health check does not.
             return pid if isinstance(pid, int) and pid > 0 else None
+    except urllib.error.HTTPError as exc:
+        exc.close()  # it holds the response open
+        return None  # a server that has no /health of ours
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
         return None  # nothing there, or something that is no Strata server
     except AttributeError:

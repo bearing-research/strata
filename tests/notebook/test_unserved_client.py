@@ -376,7 +376,7 @@ async def test_the_executor_is_left_no_server_after_the_run(monkeypatch):
         ),
     )
 
-    async with served_run.serving(executor):
+    async with served_run.serving(executor, executor.session.notebook_state.cells):
         assert isinstance(executor.served, served_run.RunServer)
 
     assert executor.served is None
@@ -435,3 +435,30 @@ def test_a_run_the_server_executes_has_no_reason(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(server, "_state", object())
     assert executor._unserved() == ""
+
+
+def test_a_served_cell_is_told_why_if_its_server_stops_answering():
+    """Its URL was handed out while the server lived; a crash after leaves it nothing."""
+    from strata.notebook.executor import CellExecutor
+
+    executor = SimpleNamespace(served=SimpleNamespace(serving_url=lambda: "http://127.0.0.1:5"))
+
+    assert "started for it does not answer" in CellExecutor._unserved(executor)
+
+
+def test_an_error_answer_is_closed(monkeypatch):
+    import io
+    import urllib.error
+
+    from strata.notebook import served_run
+
+    body = io.BytesIO(b"not found")
+    error = urllib.error.HTTPError("http://127.0.0.1:1/health", 404, "Not Found", None, body)
+
+    def refused(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(served_run.urllib.request, "urlopen", refused)
+
+    assert served_run._answers("http://127.0.0.1:1", 1.0) is None
+    assert body.closed

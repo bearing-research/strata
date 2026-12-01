@@ -550,7 +550,7 @@ class LocalNotebookOps:
         executor = self._ensure_executor()
         from strata.notebook.served_run import serving
 
-        async with serving(executor):
+        async with serving(executor, self._session.notebook_state.cells):
             if mode == "normal":
                 result = await executor.execute_cell(cell_id, cell.source, init=init)
             elif mode == "rerun":
@@ -585,7 +585,7 @@ class LocalNotebookOps:
         from strata.notebook.served_run import serving
 
         # Its stale upstreams run first, and one may call the client.
-        async with serving(executor):
+        async with serving(executor, self._session.notebook_state.cells):
             result = await executor.run_cell_tests(cell_id, cell.test_source)
         return TestRunResult(
             cell_id=cell_id,

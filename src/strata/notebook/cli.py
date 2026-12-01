@@ -376,7 +376,7 @@ async def _run_notebook(args: argparse.Namespace) -> int:
     in_order = [by_id[cell_id] for cell_id in session.dag.topological_order if cell_id in by_id]
     from strata.notebook.served_run import serving
 
-    async with serving(executor):
+    async with serving(executor, session.notebook_state.cells):
         await run_all.run_all(
             session, executor, in_order, _Steps(), batching=run_all.batching_allowed()
         )

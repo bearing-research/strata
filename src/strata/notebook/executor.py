@@ -2607,7 +2607,11 @@ class CellExecutor:
         # Once: the run's end clears it, and this runs in a manifest's thread.
         served = self.served
         if served is not None and served.serving_url():
-            return ""
+            # Said anyway: a cell told its URL before the server ended finds nothing there.
+            return (
+                "This cell uses the ambient `strata` client, and the server this run "
+                "started for it does not answer: it ended (its log is in the run's output)"
+            )
         try:
             from strata.server import get_state
 
