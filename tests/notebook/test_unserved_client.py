@@ -200,7 +200,7 @@ def test_another_server_on_the_port_is_not_taken_for_it(monkeypatch):
 
     monkeypatch.setattr(served_run, "_START_SECONDS", 0.3)
     monkeypatch.setattr(served_run, "_answers", lambda url, timeout: 4242)
-    child = type("Child", (), {"pid": 1, "poll": lambda self: None})()
+    child = type("Child", (), {"pid": 1, "poll": lambda self: None})()  # 4242 answers
 
     assert not served_run._started(child, "http://127.0.0.1:1")
 
@@ -224,7 +224,7 @@ def test_a_server_that_does_not_start_leaves_the_cell_the_reason(
     from strata.cli import main
     from strata.notebook import served_run
 
-    monkeypatch.setattr(served_run, "_started", lambda process, url: False)
+    monkeypatch.setattr(served_run, "_started", lambda *args: False)
     nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None)])
     _mk_fake_venv(nb)
 
@@ -403,6 +403,7 @@ def test_a_batched_cell_is_told_its_promote_url_with_its_client():
     from strata.notebook.executor import CellExecutor
 
     executor = SimpleNamespace(
+        served=object(),
         _cell_strata_url=lambda cell_id: "http://127.0.0.1:5",
         _unserved=lambda: "",
         _ambient_promote_url=lambda: "",
@@ -444,9 +445,9 @@ def test_starting_the_server_takes_none_of_a_batchs_time(
 
     real = served_run._started
 
-    def slow(process, url):
+    def slow(*args):
         time.sleep(4.5)
-        return real(process, url)
+        return real(*args)
 
     monkeypatch.setattr(served_run, "_started", slow)
     # Each cell well within its 3 s; the two in one batch of 6 s, which the start's 4.5 s
@@ -465,3 +466,116 @@ def test_starting_the_server_takes_none_of_a_batchs_time(
 
     assert code == 0, [c.get("error") for c in report["cells"]]
     assert ran.read_text() == "ran\n"
+
+
+def test_a_start_longer_than_the_batchs_deadline_does_not_end_the_batch(
+    tmp_path: Path, monkeypatch, capsys, stores
+):
+    """The start runs in a thread that cannot be cancelled: the deadline is held off."""
+    from strata.cli import main
+    from strata.notebook import served_run
+
+    real = served_run._started
+
+    def slower_than_the_batch(*args):
+        time.sleep(7)
+        return real(*args)
+
+    monkeypatch.setattr(served_run, "_started", slower_than_the_batch)
+    nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None), ("read", READS, None)])
+    _mk_fake_venv(nb)
+
+    # A batch of two 3 s cells: 6 s, which the 7 s start alone outlasts.
+    code, report = _run_json_with(main, nb, capsys, "--timeout", "3")
+
+    assert code == 0, [c.get("error") for c in report["cells"]]
+
+
+def _run_json_with(main, nb: Path, capsys, *args: str) -> tuple[int, dict]:
+    code = main(["run", str(nb), "--no-sync", "--format", "json", *args])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_a_health_check_that_names_no_pid_is_no_strata_server(monkeypatch):
+    import io
+
+    from strata.notebook import served_run
+
+    class _Answer(io.BytesIO):
+        status = 200
+
+    monkeypatch.setattr(
+        served_run.urllib.request, "urlopen", lambda *a, **k: _Answer(b'{"status": "ok"}')
+    )
+
+    assert served_run._answers("http://127.0.0.1:1", 1.0) is None
+
+
+def test_the_run_serves_itself_once_the_configured_server_is_gone(monkeypatch):
+    from strata.notebook import served_run
+
+    answering = {"configured": True}
+    monkeypatch.setattr(
+        served_run, "_answers", lambda url, timeout: 4242 if answering["configured"] else None
+    )
+    started: list[int] = []
+
+    def start(log):
+        started.append(1)
+        raise OSError("started")
+
+    monkeypatch.setattr(served_run, "_start", start)
+    server = served_run.RunServer()
+    assert server.url_for_run() is None
+    assert started == []
+
+    answering["configured"] = False
+    server.url_for_run()
+
+    assert started == [1]
+
+
+def test_a_stop_does_not_wait_out_a_start(monkeypatch):
+    import subprocess
+    import threading
+
+    from strata.notebook import served_run
+
+    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: None)
+    monkeypatch.setattr(
+        served_run,
+        "_start",
+        lambda log: (
+            subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]),
+            "http://127.0.0.1:1",
+        ),
+    )
+    server = served_run.RunServer()
+    starting = threading.Thread(target=server.url_for_run)
+    starting.start()
+    time.sleep(0.5)
+
+    began = time.monotonic()
+    server.stop()
+    starting.join(timeout=30)
+
+    assert not starting.is_alive()
+    assert time.monotonic() - began < 15
+
+
+def test_a_live_run_keeps_its_server_from_idling_out(monkeypatch):
+    import threading
+
+    from strata.notebook import served_run
+
+    monkeypatch.setattr(served_run, "_KEEPALIVE_SECONDS", 0.05)
+    asked: list[str] = []
+    monkeypatch.setattr(served_run, "_answers", lambda url, timeout: asked.append(url))
+    child = type("Child", (), {"poll": lambda self: None})()
+    stopping = threading.Event()
+
+    served_run._keep_alive(child, "http://127.0.0.1:5", stopping)
+    time.sleep(0.4)
+    stopping.set()
+
+    assert len(asked) >= 3

@@ -452,9 +452,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   still copy: a later cell in the batch can restore an input from its file. (#1770)
 - **`strata run` serves a cell's ambient `strata` client.** A cell that scans a
   `# @table` with `strata.materialize` or reads an artifact through `strata` failed
-  under `strata run` with no server to reach. When a cell it would run uses `strata`,
+  under `strata run` with no server to reach. In a notebook where a cell uses `strata`,
   `strata run` (and a local `strata cell run`) now starts a server the first time one of
-  the notebook's Python cells runs, a child process on a loopback port of its own that
+  its Python cells runs, a child process on a loopback port of its own that
   ends with the run, unless the configured one answers, so the notebook runs headless
   as it does in `strata-notebook`.
   Personal mode only; under a service-mode config the cell still fails saying why.

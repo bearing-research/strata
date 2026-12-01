@@ -557,18 +557,23 @@ async def batch_service_loop(
                     # A miss: its code starts now. A hit or a refusal runs none (``runs``).
                     await _serviced(runs.mint(host.path, cell_id_check))
                     running.add(cell_id_check)
+                    # A run outside a server may start one for it here: not the cells' time,
+                    # as it is not a single run's. Held off while it starts (a thread that
+                    # cannot be cancelled), then moved on by as long. Such a run is personal,
+                    # whose run token authenticates nothing, so outliving it is harmless.
                     began = time.monotonic()
-                    response.update(
-                        await _serviced(
-                            anyio.to_thread.run_sync(context.cell_client, cell_id_check)
-                        )
-                    )
-                    # A run outside a server may have started one for it: not the cells'
-                    # time, as it is not a single run's. Bounded by that start's own limit,
-                    # within the run token's margin past the batch's timeout.
                     when = deadline.when() if deadline is not None else None
-                    if deadline is not None and when is not None:
-                        deadline.reschedule(when + time.monotonic() - began)
+                    if deadline is not None:
+                        deadline.reschedule(None)
+                    try:
+                        response.update(
+                            await _serviced(
+                                anyio.to_thread.run_sync(context.cell_client, cell_id_check)
+                            )
+                        )
+                    finally:
+                        if deadline is not None and when is not None:
+                            deadline.reschedule(when + time.monotonic() - began)
                 # Parent-side only: the harness has no use for it and it isn't JSON.
                 team_pull = response.pop("team_pull", None)
                 if team_pull is not None:

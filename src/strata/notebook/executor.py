@@ -4462,7 +4462,10 @@ class CellExecutor:
         )
 
     def _cell_client(self, cell_id: str) -> dict[str, str]:
-        """What a batch tells a cell it runs about its ambient client (``BatchContext``)."""
+        """What a batch tells a cell it runs about its ambient client (``BatchContext``):
+        nothing but in a run outside a server, whose cell specs could not know it yet."""
+        if self.served is None:
+            return {}
         # In this order: the URL may start the run's server, which the other two depend on.
         url = self._cell_strata_url(cell_id)
         return {

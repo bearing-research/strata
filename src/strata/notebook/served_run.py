@@ -43,8 +43,11 @@ _SERVICE = (
 )
 _DID_NOT_START = "the server this run starts for it did not start (its log is above)"
 # Windows keeps no lifeline: there a run killed outright leaves its server, which then
-# goes once idle this long. One that went is started again when a cell needs it.
+# goes once idle this long. While the run lives it asks after it more often than that.
 _WINDOWS_IDLE_EXIT_MINUTES = "10"
+_KEEPALIVE_SECONDS = 60.0
+# How long the configured server may take to say it is there.
+_PROBE_SECONDS = 3.0
 
 
 def is_python(cell: Any) -> bool:
@@ -75,6 +78,9 @@ class RunServer:
         self._log: IO[bytes] | None = None
         self.url: str | None = None
         self.why_not = ""
+        # The configured server answered: the client uses it while it does.
+        self._configured: str | None = None
+        self._stopping = threading.Event()
 
     def url_for_run(self) -> str | None:
         """The URL to point a cell's client at, starting the server if this is the first
@@ -85,11 +91,15 @@ class RunServer:
         """
         with self._lock:
             if self._process is not None and self._process.poll() is not None:
-                # It ended (a crash, an idle exit on Windows): start another.
-                logger.warning("This run's Strata server ended; starting it again")
+                # It ended (a crash): start another, after saying why it ended.
+                logger.warning("This run's Strata server ended; starting it again%s", self._tail())
                 self._close()
                 self._decided = False
                 self.url = None
+            if self._configured is not None and _answers(self._configured, _PROBE_SECONDS) is None:
+                # The server it used is gone (strata-notebook closed): serve the run itself.
+                self._configured = None
+                self._decided = False
             if not self._decided:
                 self._decided = True
                 try:
@@ -109,18 +119,26 @@ class RunServer:
         if config.deployment_mode != "personal":
             self.why_not = _SERVICE
             return
-        if _answers(config.server_url, 1.0) is not None:
+        if _answers(config.server_url, _PROBE_SECONDS) is not None:
+            self._configured = config.server_url
             return
         self._log = tempfile.TemporaryFile()
         self._process, url = _start(self._log)
         if _started(self._process, url):
             self.url = url
+            if sys.platform == "win32":
+                _keep_alive(self._process, url, self._stopping)
             return
-        self._log.seek(0)
-        text = self._log.read()[-4000:].decode("utf-8", errors="replace")
-        logger.warning("This run's Strata server did not start:\n%s", text)
+        logger.warning("This run's Strata server did not start%s", self._tail())
         self._close()
         self.why_not = _DID_NOT_START
+
+    def _tail(self) -> str:
+        """The end of the server's log, to show with why it is gone."""
+        if self._log is None:
+            return ""
+        self._log.seek(0)
+        return ":\n" + self._log.read()[-4000:].decode("utf-8", errors="replace")
 
     def _close(self) -> None:
         if self._process is not None:
@@ -131,6 +149,12 @@ class RunServer:
             self._log = None
 
     def stop(self) -> None:
+        # A start still going (it holds the lock) ends now, not at its own limit: its
+        # process ends here, without the lock.
+        self._stopping.set()
+        process = self._process
+        if process is not None:
+            _stop(process)
         with self._lock:
             self._close()
 
@@ -192,8 +216,9 @@ def _start(log: IO[bytes]) -> tuple[subprocess.Popen[bytes], str]:
         command,
         env=env,
         stdin=subprocess.DEVNULL,
-        stdout=log,
-        stderr=subprocess.STDOUT,
+        # Its access log, a line a request; what goes wrong is on stderr.
+        stdout=subprocess.DEVNULL,
+        stderr=log,
         pass_fds=fds,
         # The lifeline ends its process group: its own, not this run's (POSIX only).
         start_new_session=True,
@@ -210,7 +235,9 @@ def _answers(url: str, timeout: float) -> int | None:
         with urllib.request.urlopen(f"{url}/health", timeout=timeout) as response:
             if response.status != 200:
                 return None
-            return int(json.loads(response.read()).get("pid") or 0)
+            pid = json.loads(response.read()).get("pid")
+            # A Strata server names its pid; another service's health check does not.
+            return pid if isinstance(pid, int) and pid > 0 else None
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
         return None  # nothing there, or something that is no Strata server
     except AttributeError:
@@ -219,13 +246,24 @@ def _answers(url: str, timeout: float) -> int | None:
 
 def _started(process: subprocess.Popen[bytes], url: str) -> bool:
     """Whether *process* came to answer at *url*: it, not another process that took the
-    port between its choice and the child's bind."""
+    port between its choice and the child's bind. A stop ends *process*, and with it this."""
     deadline = time.monotonic() + _START_SECONDS
     while process.poll() is None and time.monotonic() < deadline:
         if _answers(url, 1.0) == process.pid:
             return True
         time.sleep(0.1)
     return False
+
+
+def _keep_alive(process: subprocess.Popen[bytes], url: str, stopping: threading.Event) -> None:
+    """Ask after the server while the run lives, so its idle exit, there for a run killed
+    outright, does not take it from a cell computing between calls."""
+
+    def ping() -> None:
+        while not stopping.wait(_KEEPALIVE_SECONDS) and process.poll() is None:
+            _answers(url, _PROBE_SECONDS)
+
+    threading.Thread(target=ping, name="strata-run-server-keepalive", daemon=True).start()
 
 
 def _stop(process: subprocess.Popen[bytes]) -> None:
