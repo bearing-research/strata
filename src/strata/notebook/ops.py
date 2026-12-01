@@ -545,15 +545,19 @@ class LocalNotebookOps:
             raise NotebookOpsError(f"no cell with id {cell_id!r}")
         if init is not None and mode != "normal":
             raise NotebookOpsError("a branch (init) is a normal run; it takes no mode")
-        executor = self._ensure_executor()
-        if mode == "normal":
-            result = await executor.execute_cell(cell_id, cell.source, init=init)
-        elif mode == "rerun":
-            result = await executor.execute_cell_rerun(cell_id, cell.source)
-        elif mode == "force":
-            result = await executor.execute_cell_force(cell_id, cell.source)
-        else:
+        if mode not in ("normal", "rerun", "force"):
             raise NotebookOpsError(f"unknown run mode {mode!r} (normal|rerun|force)")
+        executor = self._ensure_executor()
+        from strata.notebook.served_run import serving
+
+        # The cells this run may execute: it, and what it reads, run first when stale.
+        async with serving(self._with_upstreams(cell)):
+            if mode == "normal":
+                result = await executor.execute_cell(cell_id, cell.source, init=init)
+            elif mode == "rerun":
+                result = await executor.execute_cell_rerun(cell_id, cell.source)
+            else:
+                result = await executor.execute_cell_force(cell_id, cell.source)
         # The run changed what is ready; the next read recomputes, as a fresh `status` would.
         self._staleness_computed = False
         return RunResult(
@@ -570,6 +574,17 @@ class LocalNotebookOps:
             stderr=result.stderr,
             run_diagnostics=result.run_diagnostics,
         )
+
+    def _with_upstreams(self, cell: Any) -> list[Any]:
+        """*cell* and every cell upstream of it."""
+        state = self._session.notebook_state
+        found, pending = {cell.id: cell}, list(cell.upstream_ids)
+        while pending:
+            upstream = state.get_cell(pending.pop())
+            if upstream is not None and upstream.id not in found:
+                found[upstream.id] = upstream
+                pending.extend(upstream.upstream_ids)
+        return list(found.values())
 
     async def run_tests(self, cell_id: str) -> TestRunResult:
         """Run a cell's unit tests (see :meth:`NotebookOps.run_tests`)."""

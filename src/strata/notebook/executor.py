@@ -2595,8 +2595,8 @@ class CellExecutor:
     def _unserved(self) -> str:
         """Why a cell's ambient client may find no server, or ``""`` when this one serves it.
 
-        ``strata run``, a local ``strata cell run`` and the scratchpad execute in a process
-        with no server, so the client's URL is the configured one, which nothing may answer.
+        ``strata run`` and a local ``strata cell run`` serve the client themselves
+        (``served_run``), but only in personal mode, and only when their server starts.
         """
         try:
             from strata.server import get_state
@@ -2605,10 +2605,9 @@ class CellExecutor:
         except RuntimeError:
             return (
                 "This cell uses the ambient `strata` client, which needs a running Strata "
-                "server, and none serves this run (`strata run`, `strata cell run` without "
-                "--server and the scratchpad start none). Run the notebook in "
-                "strata-notebook, or the cell against a server with "
-                "`strata cell run --server URL --session ID`"
+                "server, and none serves this run (a run outside a server serves one "
+                "itself only in personal mode). Run the notebook in strata-notebook, or "
+                "the cell against a server with `strata cell run --server URL --session ID`"
             )
         return ""
 

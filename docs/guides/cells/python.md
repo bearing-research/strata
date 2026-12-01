@@ -51,7 +51,7 @@ It's a lightweight client with the same API surface for the common operations (`
 
 Cells routed to a **remote executor worker** (not local execution) don't get the ambient `strata`: one that uses it fails with a sentence saying so. Scan or read artifacts in a cell on the server and pass the result on, or import a client explicitly where the worker can reach the server.
 
-`strata run` starts no server, so the ambient `strata` points at the configured server address. When nothing answers there, a cell that calls it fails with a sentence saying so rather than a socket error. Run such a notebook in `strata-notebook`, or the cell against a running server with `strata cell run --server URL --session ID`.
+`strata run` and a local `strata cell run` have no server of their own, so when a cell they would run uses the ambient `strata` (a `scan@v1` of a `# @table`, an artifact read), they serve the client's routes themselves for the run, on a loopback port of their own, and the notebook runs headless as it does in `strata-notebook`. Only in personal mode: under a service-mode config, a cell that calls it fails with a sentence saying so rather than a socket error. Run such a notebook in `strata-notebook`, or the cell against a running server with `strata cell run --server URL --session ID`.
 
 On a server that authenticates callers (`auth_mode` `trusted_proxy` or
 `api_key`), the client holds no proxy token or API key. Instead, the server

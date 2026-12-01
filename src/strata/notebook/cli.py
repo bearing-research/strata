@@ -374,9 +374,12 @@ async def _run_notebook(args: argparse.Namespace) -> int:
     # at most once, and a failure blocks what reads from it. In topological order, as
     # ``strata run`` always ran, so its report lists the cells as before.
     in_order = [by_id[cell_id] for cell_id in session.dag.topological_order if cell_id in by_id]
-    await run_all.run_all(
-        session, executor, in_order, _Steps(), batching=run_all.batching_allowed()
-    )
+    from strata.notebook.served_run import serving
+
+    async with serving(in_order):
+        await run_all.run_all(
+            session, executor, in_order, _Steps(), batching=run_all.batching_allowed()
+        )
 
     total_ms = int((time.monotonic() - start) * 1000)
     any_failed = any(r["status"] == "error" for r in results)
