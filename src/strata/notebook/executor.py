@@ -4595,14 +4595,24 @@ def partition_batchable_runs(
     """
     runs: list[tuple[str, list[Any]]] = []
     current: list[Any] = []
+    # Whether a cell in ``current`` writes a table.
+    writes = False
 
     for cell in cells:
         if is_cell_batchable(executor, cell):
+            annotations = parse_annotations(cell.source, cell.language)
+            # A batch resolves its cells' ``@table`` reads before any of them runs, so a
+            # read of a table one of them writes would find it unwritten. A catalog name
+            # and a URI can name one table, so any write ends the batch before any read.
+            if writes and annotations.tables:
+                runs.append(("batch", current))
+                current, writes = [], False
             current.append(cell)
+            writes = writes or bool(annotations.table_writes)
         else:
             if current:
                 runs.append(("batch", current))
-                current = []
+                current, writes = [], False
             runs.append(("single", [cell]))
 
     if current:

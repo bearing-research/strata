@@ -182,3 +182,65 @@ async def test_a_cell_scans_the_table_through_the_server(scan_server, tmp_path):
     result = await _run(session, "b")
 
     assert result.outputs["count"]["preview"] == 3
+
+
+def test_a_batch_ends_before_a_read_of_a_table_it_may_write(tmp_path):
+    from strata.notebook.executor import partition_batchable_runs
+
+    session = _session(tmp_path / "nb", "x = 1\n", WRITES, "y = 2\n", READS)
+    cells = session.notebook_state.cells
+
+    partition = partition_batchable_runs(CellExecutor(session), cells)
+
+    assert [(kind, [c.id for c in run]) for kind, run in partition] == [
+        ("batch", ["a", "b", "c"]),
+        ("batch", ["d"]),
+    ]
+
+
+def test_reads_with_no_write_before_them_stay_in_one_batch(tmp_path):
+    from strata.notebook.executor import partition_batchable_runs
+
+    again = "# @table rows ./wh#lab.rows\nagain = rows\n"
+    session = _session(tmp_path / "nb", "y = 2\n", READS, again)
+    cells = session.notebook_state.cells
+
+    partition = partition_batchable_runs(CellExecutor(session), cells)
+
+    assert [(kind, [c.id for c in run]) for kind, run in partition] == [
+        ("batch", ["a", "b", "c"]),
+    ]
+
+
+def test_strata_run_reads_a_table_an_earlier_cell_wrote(tmp_path, capsys):
+    import json
+
+    from strata.cli import main
+    from tests.notebook.test_cli import _build_notebook, _mk_fake_venv
+
+    # A cell after the reader, so it heads a batch of two, which a batch runs.
+    nb = _build_notebook(
+        tmp_path, cells=[("w", WRITES, None), ("r", READS, None), ("z", "z = 1\n", None)]
+    )
+    _mk_fake_venv(nb)
+
+    code = main(["run", str(nb), "--no-sync", "--format", "json"])
+    report = json.loads(capsys.readouterr().out)
+
+    assert code == 0, [c.get("error") for c in report["cells"]]
+    assert [c["status"] for c in report["cells"]] == ["ok", "ok", "ok"]
+
+
+def test_a_single_cell_between_a_write_and_a_read_ends_the_batch_already(tmp_path):
+    from strata.notebook.executor import partition_batchable_runs
+
+    session = _session(tmp_path / "nb", WRITES, "# @timeout 60\nz = 1\n", READS)
+    cells = session.notebook_state.cells
+
+    partition = partition_batchable_runs(CellExecutor(session), cells)
+
+    assert [(kind, [c.id for c in run]) for kind, run in partition] == [
+        ("batch", ["a"]),
+        ("single", ["b"]),
+        ("batch", ["c"]),
+    ]
