@@ -452,7 +452,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   server's own user (no harness user), a run's directory beside the store holds a hard
   link to each input's file, so staging it moves no bytes. A prune meanwhile cannot take
   it from the cell; its space comes back when the run ends. A harness user's run, and
-  Windows, still copy. (#PRNUM)
+  Windows, still copy. (#1772)
 - **A cell's Arrow input is memory-mapped, not read.** A single-batch table's buffers
   are the input file's pages, so it loads without a second copy in memory (a multi-batch
   one is still combined onto the heap). An input's file is now `<name>.in<ext>`, never the
