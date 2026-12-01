@@ -1860,7 +1860,7 @@ class TestR:
             calls.stored.append((args, kwargs))
             return True
 
-        async def push_to_team_store(cell_id):
+        async def push_to_team_store(cell_id, source, records_key):
             calls.pushed.append(cell_id)
 
         async def sync_back(_mounts):
@@ -2553,7 +2553,7 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
     async def pull_from_team_store(**_kwargs):
         return None
 
-    async def push_to_team_store(cell_id):
+    async def push_to_team_store(cell_id, source, records_key):
         seen.pushed.append(cell_id)
 
     def store_outputs(*args, **kwargs):
@@ -2970,6 +2970,23 @@ class TestBatchCacheCheck:
         assert answer["cache_hit"] is True
         assert answer["team_pull"] is pull
         assert "x" in answer["cached_outputs"]
+
+    async def test_a_row_here_whose_bytes_are_gone_asks_the_team(self, tmp_path):
+        pull = object()
+
+        async def pull_from_team_store(**_kwargs):
+            seen.blobs["art"] = b"bytes"
+            return pull
+
+        host, context, seen = _batch_fakes(
+            tmp_path, consumed=("x",), pull_from_team_store=pull_from_team_store
+        )
+        seen.outputs["x"] = _batch_art()
+
+        answer = await self._check(host, context, tmp_path)
+
+        assert answer["cache_hit"] is True
+        assert answer["team_pull"] is pull
 
 
 class TestBatchPersist:
@@ -4188,7 +4205,18 @@ class TestPython:
         assert kwargs["hardware"] == {"gpu": "a"}
         assert kwargs["collected"] == "collected"
         assert kwargs["stochastic"] is True
-        assert calls.pushed == [{"cell_id": "c", "variant": "v"}]
+        assert calls.pushed == [
+            {"cell_id": "c", "source": "x = 1\n", "records_key": "prov", "variant": "v"}
+        ]
+
+    async def test_a_run_that_keeps_no_console_offers_no_records(self, monkeypatch):
+        """Its key's latest console, if any, is an earlier run's: not this run's to offer."""
+        prov = self._prov(annotations={"nocache": True})
+        host, context, calls = self._fakes(monkeypatch, prov, result={"success": True})
+
+        await self._run(host, context)
+
+        assert [push["records_key"] for push in calls.pushed] == [None]
 
     async def test_a_table_write_failure_is_named_and_not_pushed(self, monkeypatch):
         def store_outputs(*_args, **_kwargs):

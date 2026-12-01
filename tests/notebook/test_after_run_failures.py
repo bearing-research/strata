@@ -226,11 +226,12 @@ class TestPythonAndR:
                 "_push_to_team_store",
             ]
         else:
+            # Offered once its displays and console are stored, which a hit shows.
             expected = [
                 "_store_outputs",
-                "_push_to_team_store",
                 "_store_display_outputs",
                 "_store_console_outputs",
+                "_push_to_team_store",
             ]
         assert steps == [*expected, "_close_open_run"]
 
@@ -292,8 +293,8 @@ class TestPythonAndR:
 
         assert not result.success
         assert result.error == "R execution failed: no display"
-        # Already stored and offered to the team by then.
-        assert steps.index("_push_to_team_store") < steps.index("_store_display_outputs")
+        # Stored by then, but a failed cell is not offered to the team.
+        assert "_push_to_team_store" not in steps
         assert _latest(session, "v", "value") == 1
 
     async def test_a_python_display_failure_keeps_nothing_of_the_run(

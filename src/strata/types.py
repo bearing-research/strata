@@ -680,6 +680,10 @@ class ArtifactProvenanceMatchResponse(BaseModel):
         content_sha256: Digest of the stored bytes; None when unrecorded.
         promotion: Name of the promotion that brought the row here; None for a
             cache publish.
+        display: A display record's own description (JSON), so a hit shows its preview;
+            empty for anything else.
+        display_count: How many displays the run made, on its console and display
+            records; None when unrecorded.
     """
 
     artifact_id: str
@@ -697,6 +701,8 @@ class ArtifactProvenanceMatchResponse(BaseModel):
     env_hash: str = ""
     promotion: str | None = None
     content_sha256: str | None = None
+    display: str = ""
+    display_count: int | None = None
 
 
 class InputChangeInfo(BaseModel):

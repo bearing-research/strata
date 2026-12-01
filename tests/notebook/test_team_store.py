@@ -19,7 +19,7 @@ from vestigo.store import ArtifactStore
 
 from strata.notebook import output_dirs
 from strata.notebook.artifact_integration import NotebookArtifactManager
-from strata.notebook.team_store import TeamStore, pull_cell_outputs
+from strata.notebook.team_store import TeamArtifact, TeamStore, pull_cell_outputs
 from tests.conftest import run_server_with_context
 
 NOTEBOOK_ID = "nbteam"
@@ -488,7 +488,7 @@ async def test_run_all_both_contributes_to_the_team_and_is_served_by_it(
     tmp_path, team_store_server, monkeypatch
 ):
     """The same loop driven through Run All, which must both offer its results and look before
-    computing.
+    computing: the leaf too, served with its console (#1726).
     """
     from strata.config import StrataConfig
     from strata.notebook.executor import CellExecutor
@@ -497,7 +497,7 @@ async def test_run_all_both_contributes_to_the_team_and_is_served_by_it(
     from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
     upstream_source = "value = sum(range(5000))"
-    downstream_source = "doubled = value * 2"
+    downstream_source = "doubled = value * 2\nprint(doubled)"
 
     def build(name: str):
         notebook_dir = create_notebook(tmp_path / name, name)
@@ -542,9 +542,13 @@ async def test_run_all_both_contributes_to_the_team_and_is_served_by_it(
     bob_run = await CellExecutor(bob).execute_batch(specs(bob))
 
     assert bob_run.completed, bob_run.end_reason
-    assert {r.cell_id: r.cache_hit for r in bob_run.cell_results}["up"] is True, (
+    results = {r.cell_id: r for r in bob_run.cell_results}
+    assert results["up"].cache_hit is True, (
         "Run All recomputed a cell Alice's Run All had already published"
     )
+    assert results["down"].cache_hit is True
+    assert results["down"].team_pull is not None
+    assert results["down"].stdout == "24995000\n"
 
     bob_store = bob.get_artifact_manager()
     bob_artifact_id = bob_store.cell_artifact_id("up", "value")
@@ -640,17 +644,185 @@ async def test_the_pull_is_off_unless_it_is_switched_on(tmp_path, monkeypatch):
     )
 
 
-async def test_a_cell_with_no_downstream_consumers_is_not_pulled(local_manager):
-    """A leaf cell stores no artifacts; its console and display live in runtime state."""
-    store = TeamStore("http://store.example", client=httpx.AsyncClient())
-    pull = await pull_cell_outputs(
-        store,
-        local_manager,
-        cell_id=CELL_ID,
-        provenance_hash=CELL_PROVENANCE,
-        consumed_vars=set(),
+@pytest.mark.parametrize("keeps_leaf_values", [False, True], ids=["ui", "strata run"])
+async def test_a_leaf_alice_ran_reaches_bob_with_its_console_and_displays(
+    tmp_path, team_store_server, monkeypatch, keeps_leaf_values
+):
+    """A cell nothing reads is often the costly last one (#1726). Its record is its console
+    and displays, and under ``strata run`` its own values too: all of it travels."""
+    from strata.config import StrataConfig
+    from strata.notebook.executor import CellExecutor
+    from strata.notebook.parser import parse_notebook
+    from strata.notebook.session import NotebookSession
+    from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+    up = "value = sum(range(5000))"
+    leaf = 'doubled = value * 2\nprint(doubled)\ndisplay(Markdown("fit"))\n'
+
+    def build(name: str):
+        notebook_dir = create_notebook(tmp_path / name, name)
+        add_cell_to_notebook(notebook_dir, "up", None)
+        write_cell(notebook_dir, "up", up)
+        add_cell_to_notebook(notebook_dir, "leaf", "up")
+        write_cell(notebook_dir, "leaf", leaf)
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.ensure_venv_synced()
+        executor = CellExecutor(session)
+        executor.store_leaf_outputs = keeps_leaf_values
+        return session, executor
+
+    team_config = StrataConfig(
+        cache_dir=tmp_path / "shared-config-cache",
+        notebook_remote_store_url=team_store_server["base_url"],
+        notebook_team_cache_enabled=True,
     )
-    assert pull is None
+    monkeypatch.setattr(CellExecutor, "_lake_config", lambda self: team_config)
+
+    alice, alice_run = build("alice")
+    assert (await alice_run.execute_cell("up", up)).success
+    ran = await alice_run.execute_cell("leaf", leaf)
+    assert ran.success and not ran.cache_hit, ran.error
+
+    bob, bob_run = build("bob")
+    assert (await bob_run.execute_cell("up", up)).cache_hit
+    served = await bob_run.execute_cell("leaf", leaf)
+
+    assert served.success, served.error
+    assert served.cache_hit and served.from_team_cache
+    assert served.stdout == "24995000\n"
+    assert [d["markdown_text"] for d in served.display_outputs] == ["fit"]
+    bob_store = bob.get_artifact_manager()
+    doubled = bob_store.artifact_store.get_latest_version(
+        bob_store.cell_artifact_id("leaf", "doubled")
+    )
+    assert (doubled is not None) is keeps_leaf_values
+
+
+class _MemoryStore:
+    """A team store in memory: what is published is what a fetch finds."""
+
+    def __init__(self):
+        self.held: dict[str, TeamArtifact] = {}
+
+    async def publish(self, provenance_hash, blob, *, content_type, **metadata):
+        self.held[provenance_hash] = TeamArtifact(
+            provenance_hash=provenance_hash,
+            artifact_id=f"shared_{len(self.held)}",
+            version=1,
+            content_type=content_type,
+            principal="alice",
+            blob=blob,
+            display=metadata.get("display", ""),
+            display_count=metadata.get("display_count"),
+        )
+        return (f"shared_{len(self.held)}", 1)
+
+    async def fetch(self, provenance_hash):
+        return self.held.get(provenance_hash)
+
+
+def _stage_record(manager, label: str, key: str, params: dict[str, str]) -> None:
+    manager.store_cell_output(
+        cell_id=CELL_ID,
+        variable_name=label,
+        blob_data=b"{}",
+        content_type="json/object",
+        provenance_hash=derive_subkey(key, label),
+        input_versions={},
+        extra_params=params,
+    )
+
+
+def _leaf_run(manager, displays: int, key: str = CELL_PROVENANCE) -> None:
+    """What a leaf's run leaves: its displays and a console counting them."""
+    for index in range(displays):
+        _stage_record(
+            manager,
+            f"__display__{index}",
+            key,
+            {"display": json.dumps({"n": index}), "display_count": str(displays)},
+        )
+    _stage_record(manager, "__console__", key, {"display_count": str(displays)})
+
+
+async def test_a_leaf_offers_and_pulls_its_console_with_every_display(local_manager, tmp_path):
+    from strata.notebook.session import stored_display
+    from strata.notebook.team_store import publish_cell_outputs
+
+    _leaf_run(local_manager, displays=2)
+    store = _MemoryStore()
+    assert (
+        await publish_cell_outputs(
+            store, local_manager, cell_id=CELL_ID, variables=(), records_key=CELL_PROVENANCE
+        )
+        == 3
+    )
+
+    bob = NotebookArtifactManager(NOTEBOOK_ID, artifact_dir=tmp_path / "bob")
+    pulled = await pull_cell_outputs(
+        store, bob, cell_id=CELL_ID, provenance_hash=CELL_PROVENANCE, consumed_vars=set()
+    )
+
+    assert pulled is not None and pulled.variables == ()
+    latest = bob.artifact_store.get_latest_version
+    assert stored_display(latest(bob.cell_artifact_id(CELL_ID, "__display__1"))) == ({"n": 1}, 2)
+    assert latest(bob.cell_artifact_id(CELL_ID, "__console__")).params["display_count"] == "2"
+
+
+async def test_a_console_without_all_its_displays_is_no_leaf_hit(local_manager, tmp_path):
+    from strata.notebook.team_store import publish_cell_outputs
+
+    _leaf_run(local_manager, displays=2)
+    store = _MemoryStore()
+    await publish_cell_outputs(
+        store, local_manager, cell_id=CELL_ID, variables=(), records_key=CELL_PROVENANCE
+    )
+    del store.held[derive_subkey(CELL_PROVENANCE, "__display__1")]
+
+    bob = NotebookArtifactManager(NOTEBOOK_ID, artifact_dir=tmp_path / "bob")
+    pulled = await pull_cell_outputs(
+        store, bob, cell_id=CELL_ID, provenance_hash=CELL_PROVENANCE, consumed_vars=set()
+    )
+
+    assert pulled is None
+    console_id = bob.cell_artifact_id(CELL_ID, "__console__")
+    assert bob.artifact_store.get_latest_version(console_id) is None
+
+
+async def test_records_of_another_run_are_not_offered(local_manager):
+    """The latest console may be an earlier run's, under another key; a hit on it would show
+    another run's output."""
+    from strata.notebook.team_store import publish_cell_outputs
+
+    _leaf_run(local_manager, displays=1, key="b" * 64)
+    store = _MemoryStore()
+
+    published = await publish_cell_outputs(
+        store, local_manager, cell_id=CELL_ID, variables=(), records_key=CELL_PROVENANCE
+    )
+
+    assert published == 0
+
+
+async def test_a_kept_value_comes_if_the_store_has_it(tmp_path):
+    """Kept best-effort by a run, so pulled best-effort; a consumed value is required."""
+    store = _MemoryStore()
+    for var in ("x", "y"):
+        await store.publish(derive_subkey(CELL_PROVENANCE, var), b"1", content_type="json/object")
+
+    async def pull(kept: set[str]):
+        manager = NotebookArtifactManager(NOTEBOOK_ID, artifact_dir=tmp_path / "-".join(kept))
+        return await pull_cell_outputs(
+            store,
+            manager,
+            cell_id=CELL_ID,
+            provenance_hash=CELL_PROVENANCE,
+            consumed_vars={"x"},
+            kept_vars=kept,
+        )
+
+    assert (await pull({"y"})).variables == ("x", "y")
+    assert (await pull({"z"})).variables == ("x",)
 
 
 async def test_a_pulled_result_says_where_it_was_computed(tmp_path, team_store_server, monkeypatch):
@@ -1421,8 +1593,9 @@ async def test_each_callers_offered_results_carry_that_callers_principal(tmp_pat
         server.shutdown()
         server.server_close()
 
-    assert forwarded == ["ana", "ben"]
-    assert fixed == ["server:7"]
+    # Two offers a run: its value and its console.
+    assert forwarded == ["ana", "ana", "ben", "ben"]
+    assert fixed == ["server:7", "server:7"]
 
 
 async def test_an_output_overtaken_by_a_duplicate_offers_its_canonical_bytes(local_manager):
@@ -1443,7 +1616,7 @@ async def test_an_output_overtaken_by_a_duplicate_offers_its_canonical_bytes(loc
             return True
 
     published = await publish_cell_outputs(
-        Recording(), local_manager, cell_id=CELL_ID, consumed_vars={"x"}
+        Recording(), local_manager, cell_id=CELL_ID, variables={"x"}
     )
     assert published == 1
     assert offered == [b"bytes"]
@@ -1469,7 +1642,7 @@ async def test_an_output_that_cannot_be_offered_leaves_the_others(local_manager)
             return True
 
     published = await publish_cell_outputs(
-        Breaking(), local_manager, cell_id=CELL_ID, consumed_vars={"a", "b"}
+        Breaking(), local_manager, cell_id=CELL_ID, variables={"a", "b"}
     )
 
     assert published == 1
@@ -1700,7 +1873,7 @@ async def test_a_folder_is_offered_file_first_naming_where_each_landed(local_man
     store = _RecordingStore()
 
     published = await publish_cell_outputs(
-        store, local_manager, cell_id=CELL_ID, consumed_vars={"ckpt"}
+        store, local_manager, cell_id=CELL_ID, variables={"ckpt"}
     )
 
     assert published == 1
@@ -1725,7 +1898,7 @@ async def test_a_file_the_store_holds_is_named_not_sent(local_manager, tmp_path)
     store = _RecordingStore(held={sha256: (own_id, 4)})
 
     published = await publish_cell_outputs(
-        store, local_manager, cell_id=CELL_ID, consumed_vars={"ckpt"}
+        store, local_manager, cell_id=CELL_ID, variables={"ckpt"}
     )
 
     assert published == 1
@@ -1750,8 +1923,57 @@ async def test_a_folder_that_cannot_be_rebuilt_is_not_offered(local_manager, tmp
     store = _RecordingStore()
 
     published = await publish_cell_outputs(
-        store, local_manager, cell_id=CELL_ID, consumed_vars={"ckpt"}
+        store, local_manager, cell_id=CELL_ID, variables={"ckpt"}
     )
 
     assert published == 0
     assert store.offered == []
+
+
+async def _leaf_pull(store, tmp_path, name: str = "bob"):
+    manager = NotebookArtifactManager(NOTEBOOK_ID, artifact_dir=tmp_path / name)
+    return await pull_cell_outputs(
+        store, manager, cell_id=CELL_ID, provenance_hash=CELL_PROVENANCE, consumed_vars=set()
+    )
+
+
+@pytest.mark.parametrize("count", [None, 1001], ids=["unrecorded", "past the cap"])
+async def test_a_console_whose_displays_cannot_be_known_is_no_leaf_hit(tmp_path, count):
+    """Unrecorded is not zero: a store that drops the count would serve a plot-less hit.
+    And the count is whatever a publisher sent, so it is capped before anything is fetched."""
+    store = _MemoryStore()
+    key = derive_subkey(CELL_PROVENANCE, "__console__")
+    await store.publish(key, b"{}", content_type="json/object", display_count=count)
+    fetched: list[str] = []
+    fetch = store.fetch
+
+    async def counting(provenance_hash):
+        fetched.append(provenance_hash)
+        return await fetch(provenance_hash)
+
+    store.fetch = counting
+
+    assert await _leaf_pull(store, tmp_path) is None
+    assert key in fetched and len(fetched) == 1
+
+
+async def test_a_kept_folder_that_cannot_be_rebuilt_leaves_the_rest(tmp_path):
+    store = _MemoryStore()
+    await store.publish(derive_subkey(CELL_PROVENANCE, "x"), b"1", content_type="json/object")
+    await store.publish(
+        derive_subkey(CELL_PROVENANCE, "out"),
+        b"not a manifest",
+        content_type=output_dirs.CONTENT_TYPE,
+    )
+    manager = NotebookArtifactManager(NOTEBOOK_ID, artifact_dir=tmp_path / "bob")
+
+    pulled = await pull_cell_outputs(
+        store,
+        manager,
+        cell_id=CELL_ID,
+        provenance_hash=CELL_PROVENANCE,
+        consumed_vars={"x"},
+        kept_vars={"out"},
+    )
+
+    assert pulled is not None and pulled.variables == ("x",)

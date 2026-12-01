@@ -805,6 +805,11 @@ async def _put_artifact_by_provenance(
             raise HTTPException(
                 status_code=400, detail="Metadata 'row_count' must be a non-negative integer"
             )
+        display_count = metadata.get("display_count")
+        if display_count is not None and (type(display_count) is not int or display_count < 0):
+            raise HTTPException(
+                status_code=400, detail="Metadata 'display_count' must be a non-negative integer"
+            )
 
         content_sha256, byte_size = await anyio.to_thread.run_sync(
             _spool_upload, data_file.file, data_path
@@ -869,6 +874,13 @@ def _store_put_by_provenance(
     env_hash = metadata.get("env_hash")
     if env_hash:
         params["env_hash"] = str(env_hash)
+    # A console or display record's own params, which a cache hit on it reads.
+    display = metadata.get("display")
+    if display:
+        params["display"] = str(display)
+    display_count = metadata.get("display_count")
+    if display_count is not None:
+        params["display_count"] = str(display_count)
 
     named_id = metadata.get("artifact_id")
     artifact_id = str(named_id or uuid.uuid4())
@@ -971,10 +983,19 @@ def find_artifact_by_provenance(
         created_at=artifact.created_at or 0.0,
         principal=artifact.principal,
         content_sha256=artifact.content_sha256,
+        display=_spec_param(artifact, "display"),
+        display_count=_display_count(artifact),
         promotion=store.get_tags(artifact.id, artifact.version, tenant=artifact.tenant).get(
             PROMOTION_TAG
         ),
     )
+
+
+def _display_count(artifact) -> int | None:
+    """The recorded display count; None when unrecorded, or not a count (a generic PUT
+    sets params freely)."""
+    recorded = str(artifact.params.get("display_count", ""))
+    return int(recorded) if recorded.isdigit() else None
 
 
 def _spec_param(artifact, key: str) -> str:

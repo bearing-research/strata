@@ -325,6 +325,9 @@ class NotebookSession:
         self._lock_refresh = asyncio.Lock()
         # The lock hash a run last asked a sync for: a sync that fails is not asked again.
         self._lock_sync_asked: str | None = None
+        # Leaf keys the team store had no console for: an R leaf with only a console never
+        # stores one, so without this every run would ask.
+        self.team_leaf_misses: set[tuple[str, str]] = set()
 
         from strata.notebook.artifact_integration import NotebookArtifactManager
 

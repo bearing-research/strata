@@ -911,6 +911,32 @@ async def batch_service_cache_check(
         )
     elif host.resolve_cached_console(cell_id, provenance_hash) is None:
         context.promote_reverted_leaf(cell_id, provenance_hash, len(existing_display_outputs))
+    # Team cache tier, in single-run order: only after a local miss. A pull lands the values
+    # and the run's displays and console under their canonical local ids, so what follows
+    # reads them as it reads a local hit.
+    team_pull: TeamPull | None = None
+
+    async def pull() -> TeamPull | None:
+        return await context.pull_from_team_store(
+            cell_id=cell_id,
+            provenance_hash=provenance_hash,
+            consumed_vars=set(consumed_vars),
+            source_hash=prov.source_hash,
+            source=source,
+            env_hash=prov.env_hash,
+            input_versions=context.input_refs(cell_id),
+        )
+
+    local_hit = (
+        all(context.canonical_output(cell_id, var, provenance_hash) for var in consumed_vars)
+        if consumed_vars
+        else host.resolve_cached_console(cell_id, provenance_hash) is not None
+        or bool(
+            host.resolve_cached_display_outputs(cell_id, provenance_hash, existing_display_outputs)
+        )
+    )
+    if not local_hit:
+        team_pull = await pull()
     cached_display_models = host.resolve_cached_display_outputs(
         cell_id, provenance_hash, existing_display_outputs
     )
@@ -940,19 +966,9 @@ async def batch_service_cache_check(
     cached_outputs = materialize_batch_cache_hit(
         host, context, cell, cell_id, provenance_hash, consumed_vars, cell_output_dir
     )
-    team_pull: TeamPull | None = None
-    if cached_outputs is None and consumed_vars:
-        # Team cache tier, in single-run order: only after a local miss. A pull writes each
-        # variable under its canonical local id, so the same probe decides afterwards.
-        team_pull = await context.pull_from_team_store(
-            cell_id=cell_id,
-            provenance_hash=provenance_hash,
-            consumed_vars=set(consumed_vars),
-            source_hash=prov.source_hash,
-            source=source,
-            env_hash=prov.env_hash,
-            input_versions=context.input_refs(cell_id),
-        )
+    if cached_outputs is None and consumed_vars and local_hit:
+        # Its rows are here but cannot be served (a blob gone): the team may have them.
+        team_pull = await pull()
         if team_pull is not None:
             cached_outputs = materialize_batch_cache_hit(
                 host, context, cell, cell_id, provenance_hash, consumed_vars, cell_output_dir
@@ -1118,7 +1134,11 @@ async def batch_service_persist(
 
     # Offer it to the team, as a single run does. Inert unless configured, and it
     # swallows its own failures: a shared-cache problem must not fail a finished cell.
-    await context.push_to_team_store(cell_id=cell_id)
+    await context.push_to_team_store(
+        cell_id=cell_id,
+        source=executed_source,
+        records_key=provenance_hash if not prov.annotations.nocache and moved is None else None,
+    )
 
     # Record provenance + execution as single-cell does.
     try:

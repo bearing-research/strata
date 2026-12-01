@@ -170,9 +170,27 @@ class TestPythonAndR:
 
 
 class TestPythonLeaves:
+    async def test_a_cold_leaf_asks_the_team_store_for_its_console(self, tmp_path, pulls):
+        session = _session(tmp_path, ("c", "python", 'print("one")\n'))
+
+        result = await _run(session, "c")
+
+        assert not result.cache_hit
+        assert [(call["cell_id"], call["consumed_vars"]) for call in pulls] == [("c", set())]
+
+    async def test_a_leaf_the_team_store_missed_is_not_asked_again(self, tmp_path, pulls):
+        """A failed run keeps no console, as an R leaf with only a console never does."""
+        session = _session(tmp_path, ("c", "python", 'raise ValueError("no")\n'))
+        for _ in range(2):
+            result = await CellExecutor(session).execute_cell("c", 'raise ValueError("no")\n')
+            assert not result.success
+
+        assert len(pulls) == 1
+
     async def test_a_console_only_leaf_is_cached(self, tmp_path, pulls):
         session = _session(tmp_path, ("c", "python", 'print("one")\n'))
         await _run(session, "c")
+        pulls.clear()
 
         result = await _run(session, "c")
 

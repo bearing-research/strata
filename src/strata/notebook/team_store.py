@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import json
 import tempfile
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -34,6 +35,12 @@ from strata.observability.logging import get_logger
 from strata.types import PROVENANCE_MISS_HEADER
 
 logger = get_logger(__name__)
+
+# A cell's console record, under ``derive_subkey(key, CONSOLE)``: a leaf's whole record.
+CONSOLE = "__console__"
+# The most displays a pulled console may count, and how many are fetched at once.
+MAX_DISPLAYS = 1000
+FETCH_CONCURRENCY = 8
 
 # A lookup is on every cell run's miss path, so it gets a short leash (recomputing is
 # the fallback anyway). The download is longer: its size is not ours to predict.
@@ -58,6 +65,9 @@ class TeamArtifact:
     build_duration_ms: int = 0
     env_hash: str = ""
     promotion: str | None = None
+    # A display record's description and the run's display count (console and displays).
+    display: str = ""
+    display_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +153,10 @@ class TeamStore:
             build_duration_ms=int(match.get("build_duration_ms") or 0),
             env_hash=str(match.get("env_hash") or ""),
             promotion=match.get("promotion") or None,
+            display=str(match.get("display") or ""),
+            display_count=(
+                match["display_count"] if isinstance(match.get("display_count"), int) else None
+            ),
         )
 
     async def publish(
@@ -155,6 +169,8 @@ class TeamStore:
         build_env: str = "",
         build_duration_ms: int = 0,
         env_hash: str = "",
+        display: str = "",
+        display_count: int | None = None,
     ) -> tuple[str, int] | None:
         """Offer a result to the team, keyed by provenance. Never raises.
 
@@ -162,7 +178,7 @@ class TeamStore:
         it landed on, or ``None``: a failed push costs the next person a recompute and must
         not fail a cell that ran fine.
         """
-        metadata: dict[str, str] = {"content_type": content_type}
+        metadata: dict[str, str | int] = {"content_type": content_type}
         if variable_name:
             metadata["variable_name"] = variable_name
         if build_env:
@@ -173,6 +189,10 @@ class TeamStore:
         # Both travel so "you got a hit and I did not" can be answered.
         if env_hash:
             metadata["env_hash"] = env_hash
+        if display:
+            metadata["display"] = display
+        if display_count is not None:
+            metadata["display_count"] = display_count
         files = {
             "metadata": ("metadata.json", json.dumps(metadata), "application/json"),
             "data": ("data.bin", blob, "application/octet-stream"),
@@ -315,6 +335,7 @@ async def pull_cell_outputs(
     cell_id: str,
     provenance_hash: str,
     consumed_vars: set[str],
+    kept_vars: Collection[str] = (),
     source_hash: str = "",
     source: str = "",
     env_hash: str = "",
@@ -323,25 +344,29 @@ async def pull_cell_outputs(
 ) -> TeamPull | None:
     """Materialise a teammate's result for this cell in the local store.
 
-    All or nothing: the cache-hit check needs every consumed variable, so all are
-    fetched before any is written, and the pull stops at the first absent one. The
-    values are then one build's ``final`` release (``LocalRuns.release``), current
-    together or not at all. Returns ``None`` on any miss or failure.
+    All or nothing over what a hit needs: every consumed variable, and a leaf's console.
+    The console comes with every display it counts or not at all, and a *kept_vars* value
+    nobody reads comes if it is there, as a run keeps it best-effort. Everything is
+    fetched before anything is written, and lands as one build's ``final`` release
+    (``LocalRuns.release``), current together or not at all. Returns ``None`` on any miss
+    or failure.
 
     An output folder comes with every file its manifest names, each checked against
     its entry, and lands under this notebook's own ids before its manifest does.
     """
-    if not consumed_vars:
-        # Nothing downstream means no artifact; console and display outputs live in runtime
-        # state, not the store.
-        return None
-
     ordered = sorted(consumed_vars)
-    fetched = await asyncio.gather(
-        *(store.fetch(derive_subkey(provenance_hash, var)) for var in ordered)
+    labels = [*ordered, *sorted(set(kept_vars) - consumed_vars), CONSOLE]
+    fetched = dict(
+        zip(
+            labels,
+            await asyncio.gather(
+                *(store.fetch(derive_subkey(provenance_hash, label)) for label in labels)
+            ),
+            strict=True,
+        )
     )
 
-    missing = [var for var, artifact in zip(ordered, fetched, strict=True) if artifact is None]
+    missing = [var for var in ordered if fetched[var] is None]
     if missing:
         logger.debug(
             "Team store is missing %s for cell %s; running it locally",
@@ -349,11 +374,14 @@ async def pull_cell_outputs(
             cell_id,
         )
         return None
+    records = await _fetch_records(store, provenance_hash, fetched.pop(CONSOLE))
+    if not ordered and not records:
+        logger.debug("Team store has no console for leaf cell %s; running it locally", cell_id)
+        return None
 
     pulled = [
-        (var, artifact)
-        for var, artifact in zip(ordered, fetched, strict=True)
-        if artifact is not None
+        *((label, artifact) for label, artifact in fetched.items() if artifact is not None),
+        *records,
     ]
 
     # The publisher's env_hash, kept rather than restamped. Provenance folds in env_hash,
@@ -387,11 +415,15 @@ async def pull_cell_outputs(
         # Every file of every folder is fetched and checked before anything lands, so no
         # manifest lands naming a file that is not here.
         fetched_files: dict[str, dict[str, tuple[Path, str, int]]] = {}
-        for var, artifact in pulled:
+        for var, artifact in list(pulled):
             if artifact.content_type == output_dirs.CONTENT_TYPE:
                 files = await _fetch_folder_files(store, artifact, Path(workdir) / var)
                 if files is None:
-                    return None
+                    if var in consumed_vars:
+                        return None
+                    # A kept folder is best-effort, as the run kept it.
+                    pulled.remove((var, artifact))
+                    continue
                 fetched_files[var] = files
         manifests = await anyio.to_thread.run_sync(
             _land_folder_files, artifact_mgr, cell_id, fetched_files
@@ -423,6 +455,7 @@ async def pull_cell_outputs(
                         # Persisted, not just logged: lineage reads the local store, so otherwise
                         # the author column is blank on exactly the steps someone else produced.
                         principal=artifact.principal,
+                        extra_params=_record_params(artifact),
                         computation_key=provenance_hash,
                         release_id=release_id,
                     )
@@ -449,16 +482,17 @@ async def pull_cell_outputs(
     # Variables can arrive separately (one promoted, one cache-published). It is a
     # promotion hit if any was; min() keeps the reported one stable.
     promotion = min((a.promotion for _, a in pulled if a.promotion), default=None)
+    variables = tuple(label for label, _ in pulled if label in fetched)
     logger.info(
         "Team store supplied cell %s (%s, %d bytes, computed by %s on %s); skipped running it",
         cell_id,
-        ", ".join(ordered),
+        ", ".join(label for label, _ in pulled),
         total_bytes,
         principal or "an unrecorded author",
         build_env or "an unrecorded platform",
     )
     return TeamPull(
-        variables=tuple(ordered),
+        variables=variables,
         principal=principal,
         byte_size=total_bytes,
         build_env=build_env,
@@ -467,24 +501,71 @@ async def pull_cell_outputs(
     )
 
 
+async def _fetch_records(
+    store: TeamStore, provenance_hash: str, console: TeamArtifact | None
+) -> list[tuple[str, TeamArtifact]]:
+    """The console and every display it counts, or none: a hit shows them together.
+
+    A console with no count, or past :data:`MAX_DISPLAYS`, is none: its displays cannot be
+    known, and the count is whatever a publisher sent.
+    """
+    if console is None or console.display_count is None:
+        return []
+    if console.display_count > MAX_DISPLAYS:
+        logger.warning(
+            "Team store's console for %s counts %d displays, past %d; running it locally",
+            provenance_hash[:12],
+            console.display_count,
+            MAX_DISPLAYS,
+        )
+        return []
+    labels = [f"__display__{index}" for index in range(console.display_count)]
+    limit = asyncio.Semaphore(FETCH_CONCURRENCY)
+
+    async def fetch(label: str) -> TeamArtifact | None:
+        async with limit:
+            return await store.fetch(derive_subkey(provenance_hash, label))
+
+    displays = await asyncio.gather(*(fetch(label) for label in labels))
+    records = [(CONSOLE, console)]
+    for label, display in zip(labels, displays, strict=True):
+        if display is None:
+            return []
+        records.append((label, display))
+    return records
+
+
+def _record_params(artifact: TeamArtifact) -> dict[str, str]:
+    """The params a hit reads off a console or display record, as a run stores them."""
+    params = {"display": artifact.display} if artifact.display else {}
+    if artifact.display_count is not None:
+        params["display_count"] = str(artifact.display_count)
+    return params
+
+
 async def publish_cell_outputs(
     store: TeamStore,
     artifact_mgr: NotebookArtifactManager,
     *,
     cell_id: str,
-    consumed_vars: set[str],
+    variables: Collection[str],
+    records_key: str | None = None,
     variant: str | None = None,
 ) -> int:
     """Offer this cell's freshly computed outputs to the team.
 
     Reads back the *local* store's artifacts (not the harness temp files), so what
     is published is exactly what a pull must reproduce, with the stored provenance
-    key. Not all-or-nothing: a partial publish just means the next person
-    recomputes, so a variable that fails is logged and the rest are still offered.
-    Returns how many variables landed.
+    key. *variables* are what the run stored; with *records_key*, the run's console and
+    displays go too, if they are the ones stored under that key. Not all-or-nothing: a
+    partial publish just means the next person recomputes, so a variable that fails is
+    logged and the rest are still offered. Returns how many landed.
     """
+    labels = sorted(variables)
+    if records_key is not None:
+        labels += _record_labels(artifact_mgr, cell_id, records_key, variant)
     published = 0
-    for var in sorted(consumed_vars):
+    for var in labels:
         try:
             artifact_id = artifact_mgr.cell_artifact_id(cell_id, var, variant=variant)
             stored = artifact_mgr.artifact_store.get_latest_version(artifact_id)
@@ -506,6 +587,8 @@ async def publish_cell_outputs(
                 build_env=_spec_param(stored, "build_env"),
                 build_duration_ms=_spec_int(stored, "build_duration_ms"),
                 env_hash=_spec_param(stored, "env_hash"),
+                display=_spec_param(stored, "display"),
+                display_count=_display_count(stored),
             ):
                 published += 1
         except Exception:
@@ -518,6 +601,35 @@ async def publish_cell_outputs(
             cell_id,
         )
     return published
+
+
+def _record_labels(
+    artifact_mgr: NotebookArtifactManager, cell_id: str, key: str, variant: str | None
+) -> list[str]:
+    """The console and display labels current under *key*; none if any is not, since a
+    pull takes them all or none."""
+    store = artifact_mgr.artifact_store
+
+    def current(label: str):
+        latest = store.get_latest_version(
+            artifact_mgr.cell_artifact_id(cell_id, label, variant=variant)
+        )
+        if latest is None or latest.provenance_hash != derive_subkey(key, label):
+            return None
+        return latest
+
+    console = current(CONSOLE)
+    if console is None:
+        return []
+    labels = [f"__display__{index}" for index in range(_display_count(console) or 0)]
+    if any(current(label) is None for label in labels):
+        return []
+    return [*labels, CONSOLE]
+
+
+def _display_count(artifact) -> int | None:
+    recorded = _spec_param(artifact, "display_count")
+    return int(recorded) if recorded.isdigit() else None
 
 
 async def _fetch_folder_files(
