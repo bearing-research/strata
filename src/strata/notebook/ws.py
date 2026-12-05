@@ -128,6 +128,10 @@ class NotebookExecutionState:
     # WS runs resolve to None; REST/MCP exclusive runs to a CellExecutionResult.
     execution_task: asyncio.Task[Any] | None = None
     control_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # The widget whose update holds the notebook: a newer value for it waits in
+    # ``widget_pending`` and is applied when the update (and its live cascade) ends.
+    widget_cell: str | None = None
+    widget_pending: dict[str, Any] = field(default_factory=dict)
 
     def next_sequence(self) -> int:
         """Increment and return the outbound message sequence number."""
@@ -141,6 +145,8 @@ class NotebookExecutionState:
             self.execution_task = None
             self.requested_cell = None
             self.running_cell = None
+            self.widget_cell = None
+            self.widget_pending = {}
             return None
         return task
 
@@ -150,6 +156,8 @@ class NotebookExecutionState:
         self.requested_cell = None
         self.running_cell = None
         self.cascade_plan = None
+        self.widget_cell = None
+        self.widget_pending = {}
 
 
 _notebook_execution_state: dict[str, NotebookExecutionState] = {}
@@ -365,10 +373,12 @@ async def _send_busy_refusal(
     seq: int,
     busy_cell: str | None,
     refused_cell: str | None,
+    widget_values: dict[str, Any] | None = None,
 ) -> None:
     """Refuse a run because another one holds the notebook.
 
-    Names the refused cell so a client already showing it as running can roll it back.
+    Names the refused cell so a client already showing it as running can roll it back,
+    and for a refused widget update the values it keeps, to put its controls back.
     """
     await websocket.send_text(
         _json_encode(
@@ -379,6 +389,7 @@ async def _send_busy_refusal(
                     str(NotebookBusyError(busy_cell)),
                     code="notebook_busy",
                     cell_id=refused_cell,
+                    widget_values=widget_values,
                 ),
             )
         )
@@ -3674,13 +3685,37 @@ async def _handle_widget_update(
         )
         return
 
-    busy_cell = await _reserve_execution_request(execution_state, cell_id)
+    async with execution_state.control_lock:
+        busy_cell = None
+        if execution_state.widget_cell == cell_id:
+            # This widget's own update is running: the newest value wins once it ends.
+            execution_state.widget_pending.update(coerced)
+            return
+        if execution_state.active_task() is not None or (
+            execution_state.running_cell or execution_state.requested_cell
+        ):
+            busy_cell = execution_state.running_cell or execution_state.requested_cell
+        else:
+            execution_state.requested_cell = cell_id
+            execution_state.widget_cell = cell_id
     if busy_cell is not None:
-        await _send_busy_refusal(websocket, next_notebook_sequence(notebook_id), busy_cell, cell_id)
+        await _send_busy_refusal(
+            websocket,
+            next_notebook_sequence(notebook_id),
+            busy_cell,
+            cell_id,
+            widget_values=dict(cell.widget_values),
+        )
         return
 
     async def _operation() -> None:
-        await apply_widget_values(session, cell_id, coerced, execution_state, notebook_id)
+        values = coerced
+        while values:
+            await apply_widget_values(session, cell_id, values, execution_state, notebook_id)
+            async with execution_state.control_lock:
+                values, execution_state.widget_pending = execution_state.widget_pending, {}
+                if not values:
+                    execution_state.widget_cell = None
 
     scheduled = await _schedule_execution(
         websocket,
@@ -3690,6 +3725,9 @@ async def _handle_widget_update(
         _operation,
     )
     if not scheduled:
+        async with execution_state.control_lock:
+            execution_state.widget_cell = None
+            execution_state.widget_pending = {}
         await _release_execution_request(execution_state, cell_id)
 
 

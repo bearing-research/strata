@@ -507,6 +507,7 @@ export interface ErrorPayload {
     | null
   cell_id?: string | null
   held_by?: string | null
+  widget_values?: Record<string, unknown> | null
 }
 
 export interface ImpactPreviewPayload {

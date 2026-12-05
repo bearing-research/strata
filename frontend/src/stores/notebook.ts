@@ -74,6 +74,7 @@ import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
 import { clearInstalledSuggestions } from '../utils/installSuggestion'
+import { restoreRefusedWidget } from '../utils/widgetRefusal'
 import { markNotebookPerf, measureNotebookPerf } from '../utils/perf'
 import { consumePrefetchedNotebookSession } from '../utils/notebookSessionPrefetch'
 import {
@@ -2585,6 +2586,7 @@ function initializeWebSocket() {
       if (p.code === 'cell_busy' && typeof p.cell_id === 'string') {
         dirtyCells.refusedWhileRunning(p.cell_id)
       }
+      restoreRefusedWidget(notebook.cells, p)
       const refusedRun = optimisticRuns.refused(p)
       if (refusedRun) setCellStatus(refusedRun.cellId, refusedRun.status)
       // A refused run or edit says why, once, rather than doing nothing.

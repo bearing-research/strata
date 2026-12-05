@@ -549,6 +549,8 @@ class ErrorPayload(WsPayload):
     cell_id: str | None = None
     # Only on ``cell_locked``: who changed the cell.
     held_by: str | None = None
+    # On a ``notebook_busy`` refusal of a widget update: the values the widget keeps.
+    widget_values: dict[str, Any] | None = None
 
 
 def error_payload(
@@ -556,14 +558,15 @@ def error_payload(
     code: ErrorCode | None = None,
     cell_id: str | None = None,
     held_by: str | None = None,
+    widget_values: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the wire dict for an ``error`` frame, omitting unset fields.
 
     A plain error stays ``{"error": ...}`` rather than gaining null keys.
     """
-    return ErrorPayload(error=error, code=code, cell_id=cell_id, held_by=held_by).model_dump(
-        mode="json", exclude_none=True
-    )
+    return ErrorPayload(
+        error=error, code=code, cell_id=cell_id, held_by=held_by, widget_values=widget_values
+    ).model_dump(mode="json", exclude_none=True)
 
 
 # Which model describes which frame's payload. Frames absent here still send
