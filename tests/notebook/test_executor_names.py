@@ -16,7 +16,7 @@ DEFINED = """
     DEFAULT_CELL_TIMEOUT_SECONDS RemoteExecutionError _ARTIFACT_EXT_BY_CONTENT_TYPE
     _CellProvenance _DISPLAY_TRANSIENT_KEYS _JOB_POLL_SECONDS _MODULE_TO_PACKAGE
     _OUTPUT_VARIABLE _QUEUE_DETAIL_MAX_CHARS _add_fetch_inputs _add_harness_params
-    _artifact_content_type _detect_missing_module _drain_stream _each_files _each_output_read
+    _artifact_content_type detect_missing_module _drain_stream _each_files _each_output_read
     _fenced_result _loop_folders _loop_run_token _merge_variant_writes _merged_test_runs
     _monotonic _mount_sync_failure_result _no_interpreter_message _pack_folder_inputs
     _queue_report _refused_batch _refused_result _resolve_worker_token _store_failure_result

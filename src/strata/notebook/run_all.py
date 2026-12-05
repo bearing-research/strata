@@ -19,6 +19,7 @@ from strata.notebook.executor import (
     BatchCellResult,
     BatchExecutionResult,
     CellExecutionResult,
+    detect_missing_module,
     partition_batchable_runs,
 )
 from strata.notebook.harness_user import LocalExecutionRefused, resolve_harness_user
@@ -326,6 +327,11 @@ def as_execution_result(result: BatchCellResult) -> CellExecutionResult:
         replaces_console=result.replaces_console,
         hit_run_ms=result.hit_run_ms,
     )
+    if not execution.success:
+        # As a single run's failure does: the cell offers the missing package's install.
+        missing = detect_missing_module(result.error or "", result.stderr)
+        if missing is not None:
+            execution.suggest_install_language, execution.suggest_install = missing
     team_pull = result.team_pull
     if team_pull is not None:
         execution.from_team_cache = True

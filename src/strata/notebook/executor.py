@@ -260,7 +260,7 @@ _MODULE_TO_PACKAGE: dict[str, str] = {
 }
 
 
-def _detect_missing_module(error: str, stderr: str) -> tuple[str, str] | None:
+def detect_missing_module(error: str, stderr: str) -> tuple[str, str] | None:
     """Detect a missing package in a cell failure: ``(language, package)`` or None.
 
     ``language`` is ``"python"`` or ``"r"`` so the caller picks the installer.
@@ -4384,7 +4384,7 @@ class CellExecutor:
         if not result.get("success", False):
             error_msg = result.get("error", "Unknown error")
             stderr = result.get("stderr", "")
-            detected = _detect_missing_module(error_msg, stderr)
+            detected = detect_missing_module(error_msg, stderr)
             suggest_lang, suggest_pkg = detected if detected else (None, None)
             return CellExecutionResult(
                 cell_id=cell_id,

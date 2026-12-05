@@ -71,7 +71,6 @@ const {
   dagEdges,
   connected,
   environmentMutationActive,
-  environmentLastAction,
   environmentOperation,
   updateSource,
   flushCellSource,
@@ -676,16 +675,6 @@ const installInProgress = computed(() => {
     isInstallAction(environmentOperation.value?.action) &&
     normalizePackageName(environmentOperation.value?.packageName) ===
       normalizePackageName(installTargetPackage.value)
-  )
-})
-
-const installCompleted = computed(() => {
-  return (
-    !!installRequestedPackage.value &&
-    !props.cell.suggestInstall &&
-    isInstallAction(environmentLastAction.value?.action) &&
-    normalizePackageName(environmentLastAction.value?.packageName) ===
-      normalizePackageName(installRequestedPackage.value)
   )
 })
 
@@ -1514,8 +1503,8 @@ function outputKey(output: CellOutput, index: number): string {
       <!-- Registry: artifacts this cell published -->
       <CellArtifactStrip :cell-id="cell.id" />
 
-      <div v-if="installCompleted && installTargetPackage" class="install-complete-hint">
-        Installed <code>{{ installTargetPackage }}</code
+      <div v-if="cell.installedPackage" class="install-complete-hint">
+        Installed <code>{{ cell.installedPackage }}</code
         >. Re-run the cell to continue.
       </div>
 
