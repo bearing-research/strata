@@ -966,7 +966,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   continue." hint never showed. A finished install (from the button or the Environment
   panel, by any spelling of the name) now replaces the offer with that hint on every
   cell that asked for the package, in every open tab. A cell that failed this way under
-  Run All or `strata run` now gets the offer too; only a cell run alone did. (#PRNUM)
+  Run All or `strata run` now gets the offer too; only a cell run alone did. (#1785)
 - **A cell reading a table an earlier cell writes no longer fails under Run All or
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
   so a read of a table a cell before it in the batch writes (`# @write_table`) found no
