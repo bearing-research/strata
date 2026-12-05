@@ -144,6 +144,10 @@ _NATIVE_MODULES = frozenset(
     module for module, *_ in _NATIVE_READERS + _NATIVE_WRITERS + _NATIVE_REMOVERS
 )
 
+# Modules whose import sets the environment up, unrecorded: matplotlib's builds its font
+# cache on first import, listing the machine's font folders and starting ``fc-list``.
+_ENVIRONMENT_MODULES = frozenset({"matplotlib.font_manager"})
+
 # What a dataset's discovery skips in a folder (pyarrow's ``ignore_prefixes``): ``_SUCCESS``,
 # ``.crc`` files are a writer's bookkeeping, not data read. A Delta table's log says which
 # of its files are the table, so it is read.
@@ -618,10 +622,11 @@ def _is_finder(finder: Any) -> bool:
 
 class _WrapOnImport:
     """A ``sys.meta_path`` finder that finds nothing itself: it wraps a native reader's or
-    writer's module's entry points once the finder after it has loaded the module."""
+    writer's module's entry points once the finder after it has loaded the module, and
+    runs an environment module's import unrecorded."""
 
     def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
-        if name not in _NATIVE_MODULES:
+        if name not in _NATIVE_MODULES and name not in _ENVIRONMENT_MODULES:
             return None
         for finder in sys.meta_path:
             find = getattr(finder, "find_spec", None)
@@ -653,7 +658,12 @@ class _WrappingLoader:
         return create(spec) if create is not None else None
 
     def exec_module(self, module: Any) -> None:
-        self._loader.exec_module(module)
+        observed = _current
+        if observed is not None and self._name in _ENVIRONMENT_MODULES:
+            with observed.hushed():
+                self._loader.exec_module(module)
+        else:
+            self._loader.exec_module(module)
         _wrap_natives(self._name)
 
 
@@ -689,7 +699,7 @@ def _system_roots() -> list[str]:
 class _Roots:
     """Path prefixes, matched as written and with links resolved. With *hidden_under*,
     also everything in that folder's dot-folders: a home's ``.matplotlib``, ``.cache``,
-    ``.aws`` hold tools' own state."""
+    ``.aws`` hold tools' own state. A *listing* holds the dot-folder itself too."""
 
     def __init__(self, roots: list[str], *, hidden_under: str | None = None) -> None:
         normal = {os.path.abspath(root) for root in roots if root}
@@ -700,20 +710,20 @@ class _Roots:
             else set()
         )
 
-    def holds(self, path: str) -> bool:
-        if self._holds(path):
+    def holds(self, path: str, *, listing: bool = False) -> bool:
+        if self._holds(path, listing):
             return True
         real = os.path.realpath(path)
-        return real != path and self._holds(real)
+        return real != path and self._holds(real, listing)
 
-    def _holds(self, path: str) -> bool:
+    def _holds(self, path: str, listing: bool) -> bool:
         if any(
             path == root or path.startswith(root.rstrip(os.sep) + os.sep) for root in self._roots
         ):
             return True
         for folder in self._hidden:
             rest = path[len(folder) + 1 :] if path.startswith(folder + os.sep) else ""
-            if rest.startswith(".") and os.sep in rest:
+            if rest.startswith(".") and (listing or os.sep in rest):
                 return True
         return False
 
@@ -903,7 +913,9 @@ def _report(
         found.setdefault(WORK_DIR_READ if work.holds(path) else UNDECLARED_READ, set()).add(path)
 
     uncovered = {
-        p for p in observed.listings - observed.made if not covered.holds(p) and not work.holds(p)
+        p
+        for p in observed.listings - observed.made
+        if not covered.holds(p, listing=True) and not work.holds(p)
     }
     if uncovered:
         imports = _import_dirs()

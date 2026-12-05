@@ -133,6 +133,25 @@ class TestTheRecord:
 
         assert _report(observed) == {"undeclared_read": [str(tmp_path.resolve() / "notes.txt")]}
 
+    def test_listing_a_tools_folder_in_the_home_is_not_the_cells_input(
+        self, data, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        (tmp_path / ".fonts").mkdir()
+        (tmp_path / "papers").mkdir()
+        (tmp_path / ".netrc").write_text("")
+        with recording() as observed:
+            os.listdir(tmp_path / ".fonts")
+            os.listdir(tmp_path / "papers")
+            (tmp_path / ".netrc").read_text()
+
+        home = tmp_path.resolve()
+        # A dot-file read in the home itself is still the cell's.
+        assert _report(observed) == {
+            "undeclared_listing": [str(home / "papers")],
+            "undeclared_read": [str(home / ".netrc")],
+        }
+
     def test_a_file_in_work_another_run_wrote_is_its_own_finding(self, data, tmp_path):
         (tmp_path / "work" / "features.txt").write_text("from another cell")
         with recording() as observed:
@@ -214,6 +233,41 @@ class TestTheRecord:
         assert _report(observed, scope=scope) == {"unlocked_package": ["rogue"]}
         # A root the lock keys (a local package's) is declared.
         assert _report(observed, scope={"package_roots": [str(site_packages)]}) == {}
+
+    def test_matplotlibs_font_cache_build_is_the_environments(self, data, tmp_path):
+        """Its first import lists font folders and starts ``fc-list``: not the cell's reads.
+        In a process of its own, so the stand-in matplotlib replaces no loaded one."""
+        site_packages = tmp_path / "site-packages"
+        (site_packages / "matplotlib").mkdir(parents=True)
+        (site_packages / "matplotlib" / "__init__.py").write_text("")
+        (site_packages / "matplotlib" / "font_manager.py").write_text(
+            textwrap.dedent(f"""
+                import os, subprocess, sys
+                os.listdir({str(data)!r})
+                subprocess.run([sys.executable, "-c", "pass"], check=True)
+            """)
+        )
+        script = textwrap.dedent(f"""
+            import importlib.util, json, os, sys
+            sys.path.insert(0, {str(site_packages)!r})
+            spec = importlib.util.spec_from_file_location("audit", {read_audit.__file__!r})
+            audit = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(audit)
+            with audit.recording() as observed:
+                import matplotlib.font_manager
+                os.listdir({str(data.parent)!r})
+            findings = audit.report(
+                observed, source="", mounts={{}}, run_dir="/x",
+                scope={{"package_roots": [{str(site_packages)!r}]}},
+            )
+            print(json.dumps({{f["code"]: f["items"] for f in findings}}))
+        """)
+        out = subprocess.run(
+            [sys.executable, "-I", "-c", script], capture_output=True, text=True, check=True
+        )
+
+        # The cell's own listing after the import is still its finding.
+        assert out.stdout.strip() == f'{{"undeclared_listing": ["{data.parent}"]}}'
 
     def test_past_the_cap_the_record_says_it_is_partial(self, data, monkeypatch):
         monkeypatch.setattr(read_audit, "PATH_CAP", 1)

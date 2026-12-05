@@ -297,7 +297,8 @@ the mount of their nearest common folder, though never the root, the home folder
 notebook's folder or one above it: a mount over the notebook would key the cell on every
 other cell. A file the run wrote before reading it is its own, a folder it deletes with
 `shutil.rmtree` is not read, and the interpreter, the venv, system folders and the
-dot-folders tools keep in the home folder are left out.
+dot-folders tools keep in the home folder are left out, as is what matplotlib does to
+build its font cache on its first import (listing font folders, starting `fc-list`).
 
 The findings show in the header pill and the run report, as mutation warnings do,
 and a cache hit shows them again. `subprocess_run` and a failed audit are notes, not
