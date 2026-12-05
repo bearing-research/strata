@@ -46,6 +46,7 @@ import { mountProgressLabel } from '../utils/mountProgress'
 import { authorBadgeLabel, authorTitle } from '../utils/cellAuthorship'
 import { cacheBadgeLabel, cacheBadgeTitle, durationLabel } from '../utils/cacheBadge'
 import { cellDotTitle } from '../utils/cellRunBadge'
+import { normalizePackageName } from '../utils/installSuggestion'
 import { CELL_STATES, cellState } from '../utils/cellState'
 import { renderMarkdownToHtml } from '../utils/markdown'
 import { isStructuredStream, parsePartialJson } from '../utils/partialJson'
@@ -659,10 +660,6 @@ const moduleExportsTitle = computed(() => {
   const lines = exports.map((e) => `  ${e.kind} ${e.name}`).join('\n')
   return `Module cell. Downstream cells can reference:\n${lines}`
 })
-
-function normalizePackageName(pkg: string | null | undefined): string {
-  return (pkg || '').trim().toLowerCase()
-}
 
 const installTargetPackage = computed(
   () => installRequestedPackage.value || props.cell.suggestInstall || null,

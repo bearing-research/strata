@@ -958,6 +958,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **After the Install button finishes, the cell says so.** A cell that failed on a
+  missing package kept its "Missing package" line and an active Install button after
+  the install succeeded, until it ran again, so the "Installed X. Re-run the cell to
+  continue." hint never showed. A finished install now clears the offer from every cell
+  that asked for that package. (#PRNUM)
 - **A cell reading a table an earlier cell writes no longer fails under Run All or
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
   so a read of a table a cell before it in the batch writes (`# @write_table`) found no

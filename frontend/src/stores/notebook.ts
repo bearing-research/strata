@@ -73,6 +73,7 @@ import { appendConsole, replaceConsole, startConsoleRun, startsRun } from '../ut
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
+import { clearInstalledSuggestions } from '../utils/installSuggestion'
 import { markNotebookPerf, measureNotebookPerf } from '../utils/perf'
 import { consumePrefetchedNotebookSession } from '../utils/notebookSessionPrefetch'
 import {
@@ -2521,6 +2522,8 @@ function initializeWebSocket() {
               ? payload.stale_cell_count
               : job.staleCellCount,
         })
+        // Else the offer stays until the next run and hides the "Installed" hint.
+        clearInstalledSuggestions(notebook.cells, job.action, job.packageName)
         dependencyError.value = null
         environmentError.value = null
         environmentWarnings.value = Array.isArray(payload.warnings)
