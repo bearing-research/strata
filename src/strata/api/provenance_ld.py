@@ -17,6 +17,7 @@ Mapping:
 from __future__ import annotations
 
 import datetime
+import json
 
 from strata.url_safety import web_url_or_none
 
@@ -180,17 +181,20 @@ def build_crate(
         )
 
     for node in upstream:
-        graph.append(
-            _prune(
-                {
-                    "@id": f"{node.artifact_id}@v={node.version}",
-                    # Not a File: these bytes are described, never shipped.
-                    "@type": "CreativeWork",
-                    "name": f"{node.artifact_id}@v={node.version}",
-                    "dateCreated": _iso(node.created_at),
-                }
-            )
+        entity = _prune(
+            {
+                "@id": f"{node.artifact_id}@v={node.version}",
+                # Not a File: these bytes are described, never shipped.
+                "@type": "CreativeWork",
+                "name": f"{node.artifact_id}@v={node.version}",
+                "dateCreated": _iso(node.created_at),
+            }
         )
+        if node.value_json is not None:
+            # A small value is shipped, as what it is: after the prune, which drops "" and [].
+            entity["@type"] = ["CreativeWork", "PropertyValue"]
+            entity["value"] = json.loads(node.value_json)
+        graph.append(entity)
 
     # Table inputs and unresolved leaves are referenced by ``_inputs_for``, so
     # they need nodes or the @id dangles. Datasets, not Files: a table lives in

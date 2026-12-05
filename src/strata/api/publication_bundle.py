@@ -78,6 +78,7 @@ def write_bundle(
         version=artifact.version,
         tenant_filter=tenant,
         max_depth=max_depth,
+        values=True,
     )
 
     reader_cm = store.open_blob_reader(artifact.id, artifact.version)

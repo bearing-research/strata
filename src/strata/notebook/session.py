@@ -2648,12 +2648,15 @@ class NotebookSession:
             upstream_cell = self.notebook_state.get_cell(upstream_id)
             if upstream_cell is None:
                 continue
+            wired = self.wired_variables(cell_id, upstream_id)
             # The cell never read a shadowed name from a producer the DAG did not wire.
-            unread = shadowed - self.wired_variables(cell_id, upstream_id)
+            unread = shadowed - wired
 
             uris: list[str] = []
             for var_name, uri in upstream_cell.artifact_uris.items():
-                if var_name in unread:
+                # Only what it read: a widget's other controls are no input of it. An
+                # upstream wired by no name (``@after``) is one as a whole.
+                if var_name in unread or (wired and var_name not in wired):
                     continue
                 read = analysis.variant_read(cell_id, upstream_id, var_name, variant)
                 if read is not None and read.fanout:
