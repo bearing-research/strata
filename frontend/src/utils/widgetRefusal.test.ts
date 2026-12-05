@@ -26,3 +26,13 @@ test('a refusal without kept values, or another error, changes nothing', () => {
   restoreRefusedWidget(all, { code: 'cell_busy', cell_id: 'w', widget_values: { start: 1 } })
   assert.deepEqual(all[0].widget.values, { start: 2000 })
 })
+
+test('a dropped waiting move puts the controls back too', () => {
+  const all = cells()
+  restoreRefusedWidget(all, {
+    code: 'widget_not_applied',
+    cell_id: 'w',
+    widget_values: { start: 1995 },
+  })
+  assert.deepEqual(all[0].widget.values, { start: 1995 })
+})

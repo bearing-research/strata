@@ -3710,12 +3710,19 @@ async def _handle_widget_update(
 
     async def _operation() -> None:
         values = coerced
-        while values:
-            await apply_widget_values(session, cell_id, values, execution_state, notebook_id)
-            async with execution_state.control_lock:
-                values, execution_state.widget_pending = execution_state.widget_pending, {}
-                if not values:
-                    execution_state.widget_cell = None
+        try:
+            while values:
+                await apply_widget_values(session, cell_id, values, execution_state, notebook_id)
+                async with execution_state.control_lock:
+                    values, execution_state.widget_pending = execution_state.widget_pending, {}
+                    if not values:
+                        execution_state.widget_cell = None
+        finally:
+            # Stopped with a move still waiting: no lock, a cancelled task must not wait.
+            dropped, execution_state.widget_pending = execution_state.widget_pending, {}
+            execution_state.widget_cell = None
+            if dropped:
+                await _broadcast_widget_not_applied(session, cell_id, notebook_id)
 
     scheduled = await _schedule_execution(
         websocket,
@@ -3726,9 +3733,31 @@ async def _handle_widget_update(
     )
     if not scheduled:
         async with execution_state.control_lock:
+            dropped, execution_state.widget_pending = execution_state.widget_pending, {}
             execution_state.widget_cell = None
-            execution_state.widget_pending = {}
+        if dropped:
+            await _broadcast_widget_not_applied(session, cell_id, notebook_id)
         await _release_execution_request(execution_state, cell_id)
+
+
+async def _broadcast_widget_not_applied(
+    session: NotebookSession, cell_id: str, notebook_id: str
+) -> None:
+    """Tell every client a widget's waiting move was dropped, with the values it keeps."""
+    cell = session.notebook_state.get_cell(cell_id)
+    await _broadcast_message(
+        notebook_id,
+        _make_message(
+            MessageType.ERROR,
+            next_notebook_sequence(notebook_id),
+            error_payload(
+                "The widget's newest value was not applied: its run stopped first.",
+                code="widget_not_applied",
+                cell_id=cell_id,
+                widget_values=dict(cell.widget_values) if cell is not None else {},
+            ),
+        ),
+    )
 
 
 # --- C->S dispatch registry ---

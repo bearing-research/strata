@@ -51,8 +51,9 @@ control's current value is stored as a content-addressed artifact, so:
 - **A change made while the widget's own update runs waits**, and when that
   update (and, in live mode, its downstream runs) ends, only the newest value is
   applied: moving a slider three steps quickly runs it for the first and the last.
-  A change made while another cell runs is refused, and the control goes back to
-  the value the notebook kept.
+  While you keep moving it, the notebook stays busy with it. A change made while
+  another cell runs is refused, and one still waiting when you stop the run is
+  dropped; either way the control goes back to the value the notebook kept.
 - **Returning a control to a previous value is a cache hit** - downstream cells
   that already computed for that value don't recompute.
 - The **declaration** (`slider(0, 1, …)`) is the committed cell file,

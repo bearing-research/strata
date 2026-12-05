@@ -528,6 +528,7 @@ ErrorCode = Literal[
     "cell_locked",
     "read_only",
     "insufficient_scope",
+    "widget_not_applied",
 ]
 
 
@@ -539,7 +540,8 @@ class ErrorPayload(WsPayload):
     ``notebook_busy`` (run refused while another run holds the notebook),
     ``cell_busy`` (edit refused while the cell runs), ``cell_locked`` (someone else
     just changed the cell), ``read_only`` (not allowed in app view),
-    ``insufficient_scope`` (auth).
+    ``insufficient_scope`` (auth), ``widget_not_applied`` (a widget's waiting move was
+    dropped when its run stopped).
     """
 
     error: str
@@ -549,7 +551,8 @@ class ErrorPayload(WsPayload):
     cell_id: str | None = None
     # Only on ``cell_locked``: who changed the cell.
     held_by: str | None = None
-    # On a ``notebook_busy`` refusal of a widget update: the values the widget keeps.
+    # On ``widget_not_applied``, and a ``notebook_busy`` refusal of a widget update:
+    # the values the widget keeps.
     widget_values: dict[str, Any] | None = None
 
 

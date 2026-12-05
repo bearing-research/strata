@@ -2592,7 +2592,10 @@ function initializeWebSocket() {
       // A refused run or edit says why, once, rather than doing nothing.
       const refused =
         refusalNotice(p) ??
-        (p.code === 'notebook_busy' && typeof p.error === 'string' ? p.error : null)
+        ((p.code === 'notebook_busy' || p.code === 'widget_not_applied') &&
+        typeof p.error === 'string'
+          ? p.error
+          : null)
       if (refused && !toasts.value.some((t) => t.message === refused)) {
         pushToast(refused, 'error', 6000)
       }

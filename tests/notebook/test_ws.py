@@ -3457,6 +3457,58 @@ async def test_a_widget_moved_while_its_update_runs_ends_at_the_newest_value(tmp
 
 
 @pytest.mark.asyncio
+async def test_a_move_waiting_when_the_widgets_run_stops_puts_every_control_back(
+    tmp_path, monkeypatch
+):
+    """Stopping the run drops the waiting move, and every client hears the kept values,
+    so no control shows a value the notebook never applied."""
+    from strata.notebook import ws
+    from strata.notebook.models import CellLanguage
+    from strata.notebook.runtime_state import load_runtime_state
+    from strata.notebook.session import NotebookSession
+    from strata.notebook.ws import _handle_widget_update, cancel_cell_run
+
+    nb = create_notebook(tmp_path, "Stopped Widget")
+    add_cell_to_notebook(nb, "controls", None)
+    session = NotebookSession(parse_notebook(nb), nb)
+    session.refresh_environment_runtime()
+    controls = session.notebook_state.get_cell("controls")
+    controls.language = CellLanguage.WIDGET
+    controls.source = "alpha = slider(0, 1, default=0.5)"
+    session._analyze_and_build_dag()
+    session.environment_sync_state = "ready"
+
+    started = asyncio.Event()
+
+    async def never_ends(session, cell_id, coerced, execution_state, notebook_id):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(ws, "apply_widget_values", never_ends)
+    mover, execution_state = _make_fake_ws(session)
+    watcher, _ = _make_fake_ws(session)
+    for values in ({"alpha": 0.25}, {"alpha": 0.75}):
+        await _handle_widget_update(
+            cast(WebSocket, mover),
+            session,
+            {"cell_id": "controls", "values": values},
+            execution_state,
+            session.id,
+        )
+        await started.wait()
+
+    assert await cancel_cell_run(session, "controls", session.id)
+
+    for fake in (mover, watcher):
+        (dropped,) = fake.frames_of("error")
+        assert dropped["payload"]["code"] == "widget_not_applied"
+        assert dropped["payload"]["cell_id"] == "controls"
+        assert dropped["payload"]["widget_values"] == {}
+    assert load_runtime_state(session.path).cells.get("controls") is None
+    assert execution_state.widget_pending == {}
+
+
+@pytest.mark.asyncio
 async def test_widget_update_shows_the_new_value_in_the_session_payload(tmp_path):
     """The serialized session reports the control's current value.
 

@@ -28,6 +28,7 @@ export type _CodeIsAUnion = Expect<
     | 'cell_locked'
     | 'read_only'
     | 'insufficient_scope'
+    | 'widget_not_applied'
     | null
     | undefined
   >
