@@ -78,6 +78,7 @@ def write_bundle(
         version=artifact.version,
         tenant_filter=tenant,
         max_depth=max_depth,
+        values=True,
     )
 
     reader_cm = store.open_blob_reader(artifact.id, artifact.version)
@@ -190,7 +191,7 @@ VIEW_FILENAME = "view.html"
 
 # Part of a cached archive's key: bump it when what a bundle holds changes, so archives built
 # before are rebuilt rather than served.
-BUNDLE_FORMAT = 2
+BUNDLE_FORMAT = 3
 
 # A tabular artifact larger than this is archived without its Parquet copy. Fixed, so a
 # publication's archive stays the same bytes on every build.

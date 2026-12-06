@@ -806,6 +806,8 @@ class LineageNode(BaseModel):
     # moment can be queried again (ISO-8601 UTC).
     snapshot_at: str | None = None
     snapshot_valid_until: str | None = None
+    # A small JSON value's text, when the caller asked for values (a publication).
+    value_json: str | None = None
 
 
 class LineageEdge(BaseModel):

@@ -58,6 +58,7 @@ from strata.notebook.execution_result import CachedConsole
 from strata.notebook.graph import analysis_with, analyze_notebook, mounts_of
 from strata.notebook.inputs import InputFingerprints
 from strata.notebook.keys import (
+    AFTER,
     CellKey,
     InputNotFingerprinted,
     after_fingerprints,
@@ -2642,18 +2643,23 @@ class NotebookSession:
         if analysis is None:
             return {}
         shadowed = analysis.shadowed_reads(cell_id)
+        afters = {spec.name for spec in analysis.cells[cell_id].inputs if spec.kind == AFTER}
 
         refs: dict[str, str] = {}
         for upstream_id in cell.upstream_ids:
             upstream_cell = self.notebook_state.get_cell(upstream_id)
             if upstream_cell is None:
                 continue
+            wired = self.wired_variables(cell_id, upstream_id)
             # The cell never read a shadowed name from a producer the DAG did not wire.
-            unread = shadowed - self.wired_variables(cell_id, upstream_id)
+            unread = shadowed - wired
+            # Only what it read: a widget's other controls are no input of it. An
+            # ``@after`` upstream, or one wired by no name, is one as a whole.
+            whole = upstream_id in afters or not wired
 
             uris: list[str] = []
             for var_name, uri in upstream_cell.artifact_uris.items():
-                if var_name in unread:
+                if var_name in unread or not (whole or var_name in wired):
                     continue
                 read = analysis.variant_read(cell_id, upstream_id, var_name, variant)
                 if read is not None and read.fanout:

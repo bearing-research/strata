@@ -8,7 +8,9 @@ Mapping:
 - The published artifact is the payload: a ``File`` with its digest. A bundle's Parquet
   copy is a second ``File`` with its own digest.
 - Every upstream step is a ``CreativeWork``, not a ``File``: its bytes are not in the
-  crate, and listing it as a present file would be a lie a validator cannot catch.
+  crate, and listing it as a present file would be a lie a validator cannot catch. A
+  setting small enough to show (``LineageNode.value_json``) is also a
+  ``PropertyValue`` whose ``value`` is that setting.
 - Each execution is a ``CreateAction`` (``instrument`` = cell source as
   ``SoftwareSourceCode``, ``object`` = inputs, ``result`` = output), the shape PROV-O
   and RO-Crate both expect.
@@ -17,6 +19,7 @@ Mapping:
 from __future__ import annotations
 
 import datetime
+import json
 
 from strata.url_safety import web_url_or_none
 
@@ -180,17 +183,22 @@ def build_crate(
         )
 
     for node in upstream:
-        graph.append(
-            _prune(
-                {
-                    "@id": f"{node.artifact_id}@v={node.version}",
-                    # Not a File: these bytes are described, never shipped.
-                    "@type": "CreativeWork",
-                    "name": f"{node.artifact_id}@v={node.version}",
-                    "dateCreated": _iso(node.created_at),
-                }
-            )
+        entity = _prune(
+            {
+                "@id": f"{node.artifact_id}@v={node.version}",
+                # Not a File: these bytes are described, never shipped.
+                "@type": "CreativeWork",
+                "name": f"{node.artifact_id}@v={node.version}",
+                "dateCreated": _iso(node.created_at),
+            }
         )
+        if node.value_json is not None:
+            # After the prune, which drops "" and []. A list or object goes as its JSON
+            # text: as JSON-LD, an object would be read as a node and its keys as terms.
+            value = json.loads(node.value_json)
+            entity["@type"] = ["CreativeWork", "PropertyValue"]
+            entity["value"] = value if not isinstance(value, list | dict) else node.value_json
+        graph.append(entity)
 
     # Table inputs and unresolved leaves are referenced by ``_inputs_for``, so
     # they need nodes or the @id dangles. Datasets, not Files: a table lives in

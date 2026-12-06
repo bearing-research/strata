@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import re
 import sqlite3
 from dataclasses import replace
 from pathlib import Path
@@ -1975,3 +1977,176 @@ class TestWhatTheSweepProtects:
         assert store.get_artifact("rows", rows) is not None, (
             "the published figure's input was collected"
         )
+
+
+def _setting_chain(artifact_dir: Path):
+    """A figure built from widget settings and other cells' values; the refs of those shown."""
+    from strata.notebook.artifact_integration import NotebookArtifactManager
+    from strata.services.artifact import WIDGET_PARAM
+
+    manager = NotebookArtifactManager("nb", artifact_dir=artifact_dir)
+    widget = {WIDGET_PARAM: "true"}
+    inputs = [
+        # (variable, bytes, content type, a widget's, shown as)
+        ("start", b"1995", "json/object", True, 1995),
+        ("regions", b'["eu", "us"]', "json/object", True, '["eu", "us"]'),
+        ("seed", b"7", "json/object", False, 7),
+        # Another cell's string may be a secret, or a model's answer.
+        ("token", b'"sk-not-for-the-page"', "json/object", False, None),
+        ("ratio", b"NaN", "json/object", False, None),
+        # Past a double's range: parses as infinity, which no JSON document holds.
+        ("huge", b"1e400", "json/object", False, None),
+        ("bounds", b"[NaN, 1]", "json/object", True, None),
+        ("rows", json.dumps(list(range(200))).encode(), "json/object", True, None),
+        # Reads as JSON, but it is text: shown by its own route, not as a setting.
+        ("__display__0", b"7", "text/markdown", False, None),
+    ]
+    refs, shown = [], {}
+    for i, (var, blob, content_type, is_widget, value) in enumerate(inputs):
+        stored = manager.store_cell_output(
+            cell_id=f"c{i}",
+            variable_name=var,
+            blob_data=blob,
+            content_type=content_type,
+            provenance_hash=f"{i:064d}",
+            input_versions={},
+            source=f"{var} = ...",
+            extra_params=widget if is_widget else None,
+        )
+        ref = f"{stored.id}@v={stored.version}"
+        refs.append(ref)
+        if value is not None:
+            shown[ref] = value
+    figure = manager.store_cell_output(
+        cell_id="fig",
+        variable_name="__display__0",
+        blob_data=b"PNG",
+        content_type="image/png",
+        provenance_hash="f" * 64,
+        input_versions={f"strata://artifact/{ref}": ref for ref in refs},
+        source="plt.plot(rows[start:])",
+    )
+    return manager.artifact_store, figure, shown
+
+
+class TestInputValues:
+    """A chain shows the settings a step was built with: the source shows only defaults."""
+
+    def test_the_page_record_and_crate_show_the_settings_and_nothing_else(self, tmp_path):
+        import httpx
+
+        from tests.conftest import run_server_with_context
+
+        artifact_dir = tmp_path / "artifacts"
+        with run_server_with_context(tmp_path / "cache", artifact_dir, "personal") as ctx:
+            store, figure, shown = _setting_chain(artifact_dir)
+            token = store.publish_artifact(figure.id, figure.version).token
+
+            page = httpx.get(f"{ctx.base_url}/p/{token}", timeout=10).text
+            crate = httpx.get(f"{ctx.base_url}/p/{token}/ro-crate", timeout=10).json()
+            record = httpx.get(f"{ctx.base_url}/v1/publications/{token}", timeout=10).json()
+
+        values = re.findall(r"<td class='k'>Value</td><td><code>(.*?)</code></td>", page)
+        assert values == ["1995", "[&quot;eu&quot;, &quot;us&quot;]", "7"]
+        assert "sk-not-for-the-page" not in page
+        assert {e["@id"]: e["value"] for e in crate["@graph"] if "value" in e} == shown
+        assert all(
+            e["@type"] == ["CreativeWork", "PropertyValue"] for e in crate["@graph"] if "value" in e
+        )
+        noted = {n["uri"]: n["value_json"] for n in record["lineage"]["nodes"] if n["value_json"]}
+        assert set(noted) == {f"strata://artifact/{ref}" for ref in shown}
+
+    def test_an_archive_shows_the_settings_too(self, tmp_path):
+        from strata.api.publication_bundle import write_bundle
+
+        store, figure, shown = _setting_chain(tmp_path / "artifacts")
+        publication = store.publish_artifact(figure.id, figure.version)
+        dest = tmp_path / "bundle"
+        dest.mkdir()
+
+        write_bundle(store, figure, dest, publication=publication)
+
+        assert "<code>1995</code>" in (dest / "index.html").read_text()
+        crate = json.loads((dest / "ro-crate-metadata.json").read_text())
+        assert {e["@id"]: e["value"] for e in crate["@graph"] if "value" in e} == shown
+
+    def test_publishing_lists_the_settings_the_page_will_show(self, tmp_path, capsys):
+        from strata.artifact import cli
+
+        store, figure, shown = _setting_chain(tmp_path / "artifacts")
+        args = argparse.Namespace(
+            ref=f"{figure.id}@v={figure.version}",
+            artifact_dir=str(tmp_path / "artifacts"),
+            format="human",
+            title=None,
+            into=None,
+            to_url=None,
+            here=False,
+            header=None,
+            author=None,
+            max_depth=10,
+            tenant=None,
+        )
+
+        assert cli.cmd_publish(args) == 0
+
+        listed = dict(re.findall(r"  - (\S+) \(shows (.*)\)", capsys.readouterr().out))
+        # As the page prints them: a list goes as its JSON text already.
+        as_text = {ref: v if isinstance(v, str) else json.dumps(v) for ref, v in shown.items()}
+        assert listed == as_text
+
+    def test_publishing_lists_a_setting_as_deep_as_the_page_goes(self, tmp_path, capsys):
+        """--max-depth is the tree's; the list is what the link exposes, 25 steps down."""
+        from strata.artifact import cli
+        from strata.notebook.artifact_integration import NotebookArtifactManager
+
+        manager = NotebookArtifactManager("nb", artifact_dir=tmp_path / "artifacts")
+        previous = None
+        for i in range(14):
+            inputs = {f"strata://artifact/{previous}": previous} if previous else {}
+            stored = manager.store_cell_output(
+                cell_id=f"c{i}",
+                variable_name=f"v{i}",
+                # The deepest is a seed; the rest are no settings.
+                blob_data=b"7" if i == 0 else b"x",
+                content_type="json/object" if i == 0 else "pickle/object",
+                provenance_hash=f"{i:064d}",
+                input_versions=inputs,
+                source=f"v{i} = ...",
+            )
+            previous = f"{stored.id}@v={stored.version}"
+            if i == 0:
+                seed = previous
+        args = argparse.Namespace(
+            ref=previous,
+            artifact_dir=str(tmp_path / "artifacts"),
+            format="json",
+            title=None,
+            into=None,
+            to_url=None,
+            here=False,
+            header=None,
+            author=None,
+            max_depth=10,
+            tenant=None,
+        )
+
+        assert cli.cmd_publish(args) == 0
+
+        exposes = json.loads(capsys.readouterr().out)["exposes"]
+        assert {e["step"]: e["value"] for e in exposes if e["value"] is not None} == {seed: "7"}
+
+    def test_a_chain_read_for_anything_else_carries_no_values(self, tmp_path):
+        from strata.services.artifact import ArtifactService
+
+        store, figure, _ = _setting_chain(tmp_path / "artifacts")
+        lineage = ArtifactService().build_lineage(
+            store,
+            artifact=figure,
+            artifact_id=figure.id,
+            version=figure.version,
+            tenant_filter=None,
+            max_depth=5,
+        )
+
+        assert all(node.value_json is None for node in lineage.nodes)

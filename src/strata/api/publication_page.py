@@ -416,6 +416,8 @@ def render_publication(
             _rows(
                 [
                     ("Kind", escape(node.type)),
+                    # The value it was built with: the source shows a widget's default.
+                    ("Value", _code(node.value_json) if node.value_json else ""),
                     ("Produced", escape(_when(node.created_at))),
                     ("Author", escape(node.principal) if node.principal else ""),
                     ("Environment", escape(node.build_env)),

@@ -7,6 +7,7 @@ access and shapes the response; the service walks the graph.
 from __future__ import annotations
 
 import json
+import math
 from typing import TYPE_CHECKING, NamedTuple
 
 from vestigo.provenance import parse_transform_spec
@@ -85,6 +86,8 @@ class BuildMetadata(NamedTuple):
     # Recorded by a ``-- @cache snapshot`` SQL cell (``notebook.sql.time_travel``).
     snapshot_at: str | None = None
     snapshot_valid_until: str | None = None
+    content_type: str = ""
+    widget: bool = False
 
 
 def _build_metadata(transform_spec: str | None) -> BuildMetadata:
@@ -109,7 +112,46 @@ def _build_metadata(transform_spec: str | None) -> BuildMetadata:
         fetched_at=fetched_at if isinstance(fetched_at, dict) else {},
         snapshot_at=params.get("sql_snapshot_at") or None,
         snapshot_valid_until=params.get("sql_snapshot_valid_until") or None,
+        content_type=str(params.get("content_type") or ""),
+        widget=params.get(WIDGET_PARAM) == "true",
     )
+
+
+# The transform param marking a widget control's value (set by the notebook executor).
+WIDGET_PARAM = "widget"
+
+# Past this, a JSON value is a result, not a setting a reader of the chain needs to see.
+VALUE_MAX_BYTES = 256
+
+
+def _not_finite(constant: str) -> float:
+    raise ValueError(constant)
+
+
+def _small_value(
+    store: ArtifactStore, artifact: ArtifactVersion, meta: BuildMetadata
+) -> str | None:
+    """The JSON text of a setting a published chain may show, else ``None``.
+
+    A widget control's value, or any cell's number or boolean (a threshold, a seed). A
+    string from another cell may be a token or a model's answer, so it is never shown.
+    """
+    if meta.content_type != "json/object" or not 0 < (artifact.byte_size or 0) <= VALUE_MAX_BYTES:
+        return None
+    # A page view is no use of the value: it must not keep it from retention.
+    blob = store.read_blob(artifact.id, artifact.version, note_use=False)
+    if blob is None:
+        return None
+    try:
+        value = json.loads(blob, parse_constant=_not_finite)
+    except (UnicodeDecodeError, ValueError):
+        return None
+    # A float past the double range parses as infinity, which no JSON document holds.
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if not meta.widget and not isinstance(value, bool | int | float):
+        return None
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _fetch_time(meta: BuildMetadata, url: str) -> float | None:
@@ -140,11 +182,13 @@ class ArtifactService:
         version: int,
         tenant_filter: str | None,
         max_depth: int,
+        values: bool = False,
     ) -> ArtifactLineageResponse:
         """Build the input-dependency graph for an already-validated artifact.
 
         BFS over ``input_versions`` bounded by ``max_depth``; table inputs become leaf
-        nodes. The caller has already checked tenant access and readiness.
+        nodes. The caller has already checked tenant access and readiness. With
+        *values*, each input that is a small JSON value carries it (``value_json``).
         """
         artifact_uri = f"strata://artifact/{artifact_id}@v={version}"
         nodes: dict[str, LineageNode] = {}
@@ -244,6 +288,7 @@ class ArtifactService:
                 content_sha256=input_artifact.content_sha256,
                 snapshot_at=input_meta.snapshot_at,
                 snapshot_valid_until=input_meta.snapshot_valid_until,
+                value_json=_small_value(store, input_artifact, input_meta) if values else None,
             )
 
             for inp_uri, inp_version in _load_input_versions(input_artifact.input_versions).items():

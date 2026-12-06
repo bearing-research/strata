@@ -655,8 +655,16 @@ def cmd_publish(args: argparse.Namespace) -> int:
         print(f"Cannot publish: {exc}")
         return 1
 
+    from strata.api.publication_bundle import PUBLICATION_MAX_DEPTH
+
+    # As deep as the page goes, whatever --max-depth says: this is what the link exposes.
+    shown = _shown_values(store, artifact, PUBLICATION_MAX_DEPTH)
+    exposed = [
+        {"step": step, "value": shown.get(step)}
+        for step in _published_steps(store, artifact, PUBLICATION_MAX_DEPTH)
+    ]
     if args.format == "json":
-        print(json.dumps(asdict(publication), indent=2))
+        print(json.dumps({**asdict(publication), "exposes": exposed}, indent=2))
         return 0
 
     requested_author = getattr(args, "author", None)
@@ -687,10 +695,12 @@ def cmd_publish(args: argparse.Namespace) -> int:
         print(f"Copied {copied} artifact{plural} across so the link resolves.")
     print()
     print("Anyone with that link can read the artifact, its source, and the")
-    print("source and environment of every step behind it. That is the point,")
-    print("and it is worth knowing before sending the link:")
-    for step in _published_steps(store, artifact, getattr(args, "max_depth", 10)):
-        print(f"  - {step}")
+    print("source and environment of every step behind it, with the settings")
+    print("it was built with. That is the point, and it is worth knowing")
+    print("before sending the link:")
+    for entry in exposed:
+        value = entry["value"]
+        print(f"  - {entry['step']}" + (f" (shows {value})" if value is not None else ""))
     if not getattr(args, "to_url", None):
         # Only a local store can be withdrawn from here, and unpublish reads the configured
         # store unless told which.
@@ -703,6 +713,28 @@ def cmd_publish(args: argparse.Namespace) -> int:
         print()
         print(f"Withdraw it with: {shlex.join([*command, publication.token or publication.id])}")
     return 0
+
+
+def _shown_values(
+    store: ArtifactStore, artifact: ArtifactVersion, max_depth: int
+) -> dict[str, str]:
+    """Each step whose value the page prints, ``id@v=N`` to its JSON text."""
+    from strata.services.artifact import ArtifactService
+
+    lineage = ArtifactService().build_lineage(
+        store,
+        artifact=artifact,
+        artifact_id=artifact.id,
+        version=artifact.version,
+        tenant_filter=None,
+        max_depth=max_depth,
+        values=True,
+    )
+    return {
+        f"{node.artifact_id}@v={node.version}": node.value_json
+        for node in lineage.nodes
+        if node.value_json is not None
+    }
 
 
 def _published_steps(store: ArtifactStore, artifact: ArtifactVersion, max_depth: int) -> list[str]:
