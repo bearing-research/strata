@@ -2,6 +2,12 @@
 import { Ellipsis } from '@lucide/vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
+// ``gutter``: a cell's gutter icon that opens to the right, beside the cell.
+const props = withDefaults(
+  defineProps<{ variant?: 'header' | 'gutter'; testid?: string; active?: boolean }>(),
+  { variant: 'header', testid: 'notebook-overflow-trigger', active: false },
+)
+
 const open = ref(false)
 const root = ref<HTMLElement | null>(null)
 
@@ -27,15 +33,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="overflow-menu">
+  <div ref="root" class="overflow-menu" :class="`overflow-${props.variant}`">
     <button
       type="button"
       class="overflow-trigger"
-      :class="{ 'is-open': open }"
+      :class="{ 'is-open': open, active: props.active }"
       aria-label="More actions"
       aria-haspopup="true"
       :aria-expanded="open"
-      data-testid="notebook-overflow-trigger"
+      :data-testid="props.testid"
       title="More actions"
       @click="open = !open"
     >
@@ -67,6 +73,34 @@ onBeforeUnmount(() => {
 .overflow-trigger:hover,
 .overflow-trigger.is-open {
   background: var(--bg-hover);
+}
+
+/* As the gutter's other icon buttons: inline-block would add a line's descent. */
+.overflow-gutter {
+  display: flex;
+}
+.overflow-gutter .overflow-trigger {
+  display: flex;
+  padding: 2px 4px;
+  font-size: 14px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-muted);
+}
+.overflow-gutter .overflow-trigger:hover,
+.overflow-gutter .overflow-trigger.is-open {
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+.overflow-gutter .overflow-trigger.active {
+  color: var(--accent-primary);
+  background: var(--tint-primary);
+}
+.overflow-gutter .overflow-dropdown {
+  top: 0;
+  right: auto;
+  left: calc(100% + 4px);
 }
 
 .overflow-dropdown {

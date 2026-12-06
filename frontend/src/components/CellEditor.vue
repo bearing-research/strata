@@ -23,11 +23,13 @@ import {
   X,
   Zap,
 } from '@lucide/vue'
-import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onUnmounted, ref, watch, type Component } from 'vue'
 import { useCodemirror } from '../composables/useCodemirror'
 import { useNotebook } from '../stores/notebook'
 import { cellReads } from '../utils/cellReads'
 import { editCell, registerCellFocus } from '../utils/cellFocus'
+import { gutterSlots, splitGutter } from '../utils/gutterActions'
+import OverflowMenu from './OverflowMenu.vue'
 import CellArtifactStrip from './CellArtifactStrip.vue'
 import DataTable from './DataTable.vue'
 import HtmlOutput from './HtmlOutput.vue'
@@ -198,6 +200,142 @@ const testBadge = computed<TestBadge | null>(() => {
       : `${r.passed} passed, ${r.failed} failed, ${r.errored} errored`,
   }
 })
+
+interface GutterAction {
+  key: string
+  label: string
+  title: string
+  icon: Component
+  run: () => void
+  fill?: boolean
+  active?: boolean
+  disabled?: boolean
+  cls?: string
+  testid?: string
+}
+
+// In order of use: what a short cell has no room for goes in its "more" menu.
+const gutterActions = computed<GutterAction[]>(() => {
+  const id = props.cell.id
+  const blocked = !connected.value || environmentMutationActive.value
+  const actions: GutterAction[] = []
+  if (props.cell.language !== 'markdown' && props.cell.status !== 'running') {
+    actions.push(
+      {
+        key: 'run',
+        label: 'Run',
+        title: 'Run (Shift+Enter)',
+        icon: Play,
+        fill: true,
+        disabled: blocked,
+        run: () => emit('run', id),
+      },
+      {
+        key: 'rerun',
+        label: 'Rerun',
+        title: 'Rerun: force re-execute, bypass cache (Cmd+Shift+Enter)',
+        icon: RotateCw,
+        testid: 'cell-rerun-button',
+        disabled: blocked,
+        run: () => emit('rerun', id),
+      },
+    )
+  } else if (props.cell.language !== 'markdown') {
+    actions.push({
+      key: 'cancel',
+      label: 'Cancel running cell',
+      title: 'Cancel running cell',
+      icon: Square,
+      fill: true,
+      cls: 'cancel-btn',
+      testid: 'cancel-cell-button',
+      run: cancelThisCell,
+    })
+  }
+  actions.push(
+    { key: 'up', label: 'Move up', title: 'Move up', icon: ArrowUp, run: () => emit('moveUp', id) },
+    {
+      key: 'down',
+      label: 'Move down',
+      title: 'Move down',
+      icon: ArrowDown,
+      run: () => emit('moveDown', id),
+    },
+    {
+      key: 'add',
+      label: 'Add cell below',
+      title: 'Add cell below',
+      icon: Plus,
+      run: () => emit('addBelow', id),
+    },
+    {
+      key: 'delete',
+      label: 'Delete cell',
+      title: 'Delete cell',
+      icon: X,
+      run: () => emit('delete', id),
+    },
+    {
+      key: 'duplicate',
+      label: 'Duplicate cell',
+      title: 'Duplicate cell',
+      icon: Copy,
+      run: () => emit('duplicate', id),
+    },
+    {
+      key: 'fold',
+      label: folded.value ? 'Expand cell' : 'Collapse cell',
+      title: folded.value ? 'Expand cell' : 'Collapse cell',
+      icon: folded.value ? ChevronRight : ChevronDown,
+      active: folded.value,
+      run: () => (folded.value = !folded.value),
+    },
+    {
+      key: 'inspect',
+      label: 'Inspect inputs',
+      title: 'Inspect inputs',
+      icon: Search,
+      active: isInspecting.value,
+      run: toggleInspect,
+    },
+  )
+  if (isPythonCell.value) {
+    actions.push(
+      {
+        key: 'tests',
+        label: 'Unit tests',
+        title: testBadge.value?.title ?? 'Unit tests',
+        icon: FlaskConical,
+        cls: 'tests-toggle',
+        active: isTesting.value,
+        run: () => toggleTests(id),
+      },
+      {
+        key: 'checkpoints',
+        label: 'Checkpoints',
+        title: 'Checkpoints: branch a run from one',
+        icon: GitBranch,
+        testid: 'cell-checkpoints-button',
+        active: showCheckpoints.value,
+        run: () => (showCheckpoints.value = !showCheckpoints.value),
+      },
+    )
+  }
+  return actions
+})
+
+// The gutter is as tall as its cell.
+const gutterEl = ref<HTMLElement | null>(null)
+const gutterHeight = ref(Infinity)
+const gutterObserver = new ResizeObserver(([entry]) => {
+  if (entry) gutterHeight.value = (entry.target as HTMLElement).offsetHeight
+})
+watch(gutterEl, (el, old) => {
+  if (old) gutterObserver.unobserve(old)
+  if (el) gutterObserver.observe(el)
+})
+onUnmounted(() => gutterObserver.disconnect())
+const gutter = computed(() => splitGutter(gutterActions.value, gutterSlots(gutterHeight.value)))
 
 const editorEl = ref<HTMLElement | null>(null)
 const showCausality = ref(false)
@@ -858,7 +996,7 @@ function outputKey(output: CellOutput, index: number): string {
     @blur="selected = false"
   >
     <!-- Left gutter -->
-    <div class="cell-gutter">
+    <div ref="gutterEl" class="cell-gutter">
       <span
         v-if="cell.language !== 'markdown'"
         class="status-dot"
@@ -869,93 +1007,38 @@ function outputKey(output: CellOutput, index: number): string {
       /></span>
       <div class="cell-actions">
         <button
-          v-if="cell.language !== 'markdown' && cell.status !== 'running'"
-          title="Run (Shift+Enter)"
-          aria-label="Run"
-          :disabled="!connected || environmentMutationActive"
-          @click="emit('run', cell.id)"
+          v-for="action in gutter.shown"
+          :key="action.key"
+          :class="[action.cls, { active: action.active }]"
+          :title="action.title"
+          :aria-label="action.label"
+          :data-testid="action.testid"
+          :disabled="action.disabled"
+          @click="action.run"
         >
-          <Play fill="currentColor" />
+          <component :is="action.icon" :fill="action.fill ? 'currentColor' : 'none'" />
         </button>
-        <button
-          v-if="cell.language !== 'markdown' && cell.status !== 'running'"
-          title="Rerun: force re-execute, bypass cache (Cmd+Shift+Enter)"
-          aria-label="Rerun"
-          data-testid="cell-rerun-button"
-          :disabled="!connected || environmentMutationActive"
-          @click="emit('rerun', cell.id)"
+        <OverflowMenu
+          v-if="gutter.more.length"
+          variant="gutter"
+          testid="cell-more-actions"
+          :active="gutter.more.some((action) => action.active)"
         >
-          <RotateCw />
-        </button>
-        <button
-          v-else-if="cell.language !== 'markdown'"
-          class="cancel-btn"
-          title="Cancel running cell"
-          aria-label="Cancel running cell"
-          data-testid="cancel-cell-button"
-          @click="cancelThisCell"
-        >
-          <Square fill="currentColor" />
-        </button>
-        <button title="Move up" aria-label="Move up" @click="emit('moveUp', cell.id)">
-          <ArrowUp />
-        </button>
-        <button title="Move down" aria-label="Move down" @click="emit('moveDown', cell.id)">
-          <ArrowDown />
-        </button>
-        <button
-          title="Add cell below"
-          aria-label="Add cell below"
-          @click="emit('addBelow', cell.id)"
-        >
-          <Plus />
-        </button>
-        <button
-          title="Duplicate cell"
-          aria-label="Duplicate cell"
-          @click="emit('duplicate', cell.id)"
-        >
-          <Copy />
-        </button>
-        <button title="Delete cell" aria-label="Delete cell" @click="emit('delete', cell.id)">
-          <X />
-        </button>
-        <button
-          :title="folded ? 'Expand cell' : 'Collapse cell'"
-          :aria-label="folded ? 'Expand cell' : 'Collapse cell'"
-          :class="{ active: folded }"
-          @click="folded = !folded"
-        >
-          <ChevronRight v-if="folded" /><ChevronDown v-else />
-        </button>
-        <button
-          title="Inspect inputs"
-          aria-label="Inspect inputs"
-          :class="{ active: isInspecting }"
-          @click="toggleInspect"
-        >
-          <Search />
-        </button>
-        <button
-          v-if="isPythonCell"
-          class="tests-toggle"
-          :title="testBadge?.title ?? 'Unit tests'"
-          aria-label="Unit tests"
-          :class="{ active: isTesting }"
-          @click="toggleTests(cell.id)"
-        >
-          <FlaskConical />
-        </button>
-        <button
-          v-if="isPythonCell"
-          title="Checkpoints: branch a run from one"
-          aria-label="Checkpoints"
-          data-testid="cell-checkpoints-button"
-          :class="{ active: showCheckpoints }"
-          @click="showCheckpoints = !showCheckpoints"
-        >
-          <GitBranch />
-        </button>
+          <button
+            v-for="action in gutter.more"
+            :key="action.key"
+            class="overflow-item"
+            :class="{ 'overflow-item-active': action.active }"
+            role="menuitem"
+            :title="action.title"
+            :data-testid="action.testid"
+            :disabled="action.disabled"
+            @click="action.run"
+          >
+            <component :is="action.icon" :fill="action.fill ? 'currentColor' : 'none'" />
+            {{ action.label }}
+          </button>
+        </OverflowMenu>
       </div>
     </div>
 
@@ -1647,6 +1730,8 @@ function outputKey(output: CellOutput, index: number): string {
   padding: 8px 4px;
   gap: 8px;
   min-width: 36px;
+  /* Room for Run and the "more" menu under the status dot (gutterActions.ts). */
+  min-height: 64px;
   border-right: 1px solid var(--border-subtle);
 }
 .status-dot {
@@ -1667,7 +1752,7 @@ function outputKey(output: CellOutput, index: number): string {
 /* Over the gutter, not in it: the whole column would hold a short cell open at its height. */
 .cell-actions {
   position: absolute;
-  top: 28px;
+  top: 22px;
   left: 0;
   right: 0;
   display: flex;
@@ -1682,7 +1767,8 @@ function outputKey(output: CellOutput, index: number): string {
   transition: opacity 0.15s;
 }
 .cell:hover .cell-actions,
-.cell-actions:has(:focus-visible) {
+.cell-actions:has(:focus-visible),
+.cell-actions:has(.is-open) {
   max-height: none;
   overflow: visible;
   opacity: 1;
@@ -1703,6 +1789,9 @@ function outputKey(output: CellOutput, index: number): string {
 .cell-actions button.active {
   color: var(--accent-primary);
   background: var(--tint-primary);
+}
+.overflow-item-active {
+  color: var(--accent-primary);
 }
 
 .cell-folded-summary {
