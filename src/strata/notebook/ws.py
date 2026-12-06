@@ -13,7 +13,7 @@ import logging
 import time
 import uuid
 import weakref
-from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from functools import cache
@@ -489,8 +489,11 @@ async def _refresh_and_broadcast_changed_staleness(
     *,
     preserve_ready_cell_id: str | None = None,
     mark_error_cell_id: str | None = None,
+    running: Collection[str] = (),
 ) -> dict[str, CellStaleness]:
     """Recompute notebook staleness and broadcast only changed cells.
+
+    *running* stay running and are left out (``compute_staleness``'s ``executing``).
 
     *mark_error_cell_id* is the failure counterpart of *preserve_ready_cell_id*:
     after the recompute, that cell is error and its readers stop claiming ready.
@@ -499,7 +502,7 @@ async def _refresh_and_broadcast_changed_staleness(
     # Deliberately on-loop: this runs between a cell's result and its frames,
     # and an await here would let other frames interleave out of order. The changed
     # reads' stats may hang on a network mount, so a task checks them after.
-    staleness_map = session.compute_staleness(check_reads=False)
+    staleness_map = session.compute_staleness(running, check_reads=False)
     if preserve_ready_cell_id is not None:
         # Ready even if the walk says idle (an uncached leaf still ran), unless
         # an upstream changed during the run: then it read the old value.
@@ -2728,25 +2731,25 @@ async def _run_partition_batch(
     """
     cells_by_id = {c.id: c for c in cells_in_run}
     # Announced running by the harness's cell_start, its result not yet in.
-    in_flight: str | None = None
+    # Started and not yet reported: a cell's result comes once its outputs are final, so
+    # the next one may have started meanwhile.
+    in_flight: list[str] = []
 
     async def _start(cell_id: str) -> None:
-        nonlocal in_flight
         cell = cells_by_id.get(cell_id)
         if cell is None:
             return
-        in_flight = cell_id
+        in_flight.append(cell_id)
         execution_state.running_cell = cell_id
         await _announce_running(session, notebook_id, cell_id, cell.source)
 
     async def _emit(result: BatchCellResult) -> None:
-        nonlocal in_flight
         cell = cells_by_id.get(result.cell_id)
         if cell is None:
             return
 
-        if result.cell_id == in_flight:
-            in_flight = None
+        if result.cell_id in in_flight:
+            in_flight.remove(result.cell_id)
         else:
             # Never started (its spec refused before the batch): so the frontend sees idle,
             # running, ready in order.
@@ -2783,6 +2786,8 @@ async def _run_partition_batch(
                 notebook_id,
                 previous_snapshot,
                 preserve_ready_cell_id=result.cell_id,
+                # Started while this one's outputs were made final.
+                running=in_flight,
             )
         else:
             downstream_stale = session.mark_cell_error(result.cell_id)
@@ -2806,12 +2811,13 @@ async def _run_partition_batch(
             on_cell_start=_start,
         )
     except asyncio.CancelledError:
-        if in_flight is not None:
-            await _set_cell_idle(session, notebook_id, execution_state.next_sequence(), in_flight)
+        for cell_id in in_flight:
+            await _set_cell_idle(session, notebook_id, execution_state.next_sequence(), cell_id)
         raise
-    # A harness that died mid-cell sent no result for it; it did not run.
-    if in_flight is not None:
-        await _set_cell_idle(session, notebook_id, next_notebook_sequence(notebook_id), in_flight)
+    # A harness that died mid-cell sent no result for it, nor a batch for a cell that ran on
+    # outputs never kept: they did not run.
+    for cell_id in in_flight:
+        await _set_cell_idle(session, notebook_id, next_notebook_sequence(notebook_id), cell_id)
     return batch_result
 
 

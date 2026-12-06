@@ -2561,6 +2561,12 @@ def _venv(directory: Path) -> Path:
     return python
 
 
+def _runs_parent(tmp_path: Path) -> Path:
+    path = tmp_path / "store-runs"
+    path.mkdir(exist_ok=True)
+    return path
+
+
 def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x",), **overrides):
     """A host and a context with nothing behind them, and a record of what they were asked."""
     seen = SimpleNamespace(
@@ -2655,6 +2661,7 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         "pull_from_team_store": pull_from_team_store,
         "push_to_team_store": push_to_team_store,
         "store_outputs": store_outputs,
+        "run_dir_parent": lambda: _runs_parent(tmp_path),
         "store_console_outputs": lambda *args, **kwargs: seen.consoles.append((args, kwargs)),
         "store_display_outputs": lambda *_args, **_kwargs: [],
         "write_input_file": write_input_file,

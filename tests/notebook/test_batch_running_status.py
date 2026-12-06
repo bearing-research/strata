@@ -90,8 +90,10 @@ async def test_a_batch_announces_each_cell_running_while_it_executes(tmp_path, m
     # One running frame per cell, then its result.
     assert _statuses(sent, "first") == ["running", "ready"]
     assert _statuses(sent, "second") == ["running", "ready"]
+    # Results in the order the cells ran; the second may start while the first's outputs
+    # are made final (#1717).
     order = [(m["type"], m["payload"].get("cell_id")) for m in sent]
-    assert order.index(("cell_status", "second")) > order.index(("cell_output", "first"))
+    assert order.index(("cell_output", "second")) > order.index(("cell_status", "first"), 1)
 
 
 def _fake_batch(monkeypatch, run):

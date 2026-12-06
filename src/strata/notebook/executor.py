@@ -50,7 +50,12 @@ from strata.notebook import each, left_runs, output_dirs
 from strata.notebook.analyzer import imported_names
 from strata.notebook.annotation_validation import blocking_diagnostic
 from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_annotations
-from strata.notebook.artifact_integration import RunFile, file_identity
+from strata.notebook.artifact_integration import (
+    PendingFinal,
+    RunFile,
+    file_identity,
+    hash_blob,
+)
 from strata.notebook.cell_paths.batch import (
     BatchCellResult,
     BatchContext,
@@ -3351,6 +3356,8 @@ class CellExecutor:
         stage_records: Callable[[], list[StagedVersion]] | None = None,
         consume_files: bool = False,
         displayed: Collection[str] = (),
+        finalize_later: Callable[[PendingFinal], None] | None = None,
+        keep_run_files: bool = False,
     ) -> bool:
         """Persist consumed output variables as artifacts; True iff all were stored.
 
@@ -3375,6 +3382,12 @@ class CellExecutor:
         *stage_records* stages the run's displays and console (:meth:`_stage_run_records`)
         once its outputs are staged, since a folder's listing is one of the displays; they
         are made current with the variables, and discarded with them.
+
+        With *finalize_later*, the outputs are staged and the cell's uris set, and what
+        is left (hashing the renamed files, the finalize that makes them durable and
+        current) goes to it as a :class:`PendingFinal`: True then says they were staged.
+        With *keep_run_files*, a file renamed in is linked back from the store, for a
+        batch harness that reads it again.
         """
         cell = self.session.notebook_state.get_cell(cell_id)
         if cell is None or self.session.dag is None:
@@ -3524,7 +3537,7 @@ class CellExecutor:
             try:
                 # A table write reads the value whole anyway.
                 blob_data: bytes | RunFile = (
-                    _run_file(output_dir, output_file.name)
+                    _run_file(output_dir, output_file.name, hashed=finalize_later is None)
                     if consume_files
                     and var_name not in written
                     and output_file.name not in displayed
@@ -3560,6 +3573,11 @@ class CellExecutor:
                     )
                 )
                 staged_names.append((var_name, content_type))
+                if keep_run_files and isinstance(blob_data, RunFile):
+                    # An input a later cell changes in place is put back from it.
+                    artifact_mgr.copy_blob(
+                        staged[-1].artifact_id, staged[-1].version, blob_data.path, link=True
+                    )
                 if isinstance(blob_data, bytes):
                     staged_outputs[var_name] = StagedOutput(
                         artifact_id=staged[-1].artifact_id,
@@ -3599,40 +3617,70 @@ class CellExecutor:
                 artifact_mgr.discard_cell_outputs(staged)
                 raise
 
-        try:
-            if not all_stored:
-                artifact_mgr.discard_cell_outputs(staged)
-                return False
-            # A local run's outputs are its final release, which completes its build.
-            stored = (
-                self._local_runs().finalize(local_run, staged + records)
-                if local_run is not None
-                else artifact_mgr.finalize_cell_outputs(staged + records)
-            )
-        except Exception:
-            logger.exception("Failed to store the outputs of cell %s", cell_id)
-            artifact_mgr.discard_cell_outputs(staged + records)
-            # A leaf's variables are best-effort and never fail the cell; its displays and
-            # console are what the run made.
-            return not consumed_vars and not records
+        if not all_stored:
+            artifact_mgr.discard_cell_outputs(staged)
+            return False
 
-        for (var_name, content_type), artifact_version in zip(
-            staged_names, stored[: len(staged)], strict=True
-        ):
+        # What the cell held before: put back if these are never kept.
+        held = (dict(cell.artifact_uris), cell.artifact_uri)
+
+        def discard() -> None:
+            artifact_mgr.discard_cell_outputs(staged + records)
+            if finalize_later is not None:
+                cell.artifact_uris, cell.artifact_uri = dict(held[0]), held[1]
+
+        def finish() -> bool:
+            try:
+                unhashed = [s for s in staged if not s.content_sha256]
+                hashed = {
+                    (s.artifact_id, s.version): hash_blob(
+                        artifact_mgr.artifact_store, s.artifact_id, s.version
+                    )
+                    for s in unhashed
+                }
+                final = [
+                    replace(s, content_sha256=hashed.get((s.artifact_id, s.version), ""))
+                    if not s.content_sha256
+                    else s
+                    for s in staged
+                ]
+                # A local run's outputs are its final release, which completes its build.
+                stored = (
+                    self._local_runs().finalize(local_run, final + records)
+                    if local_run is not None
+                    else artifact_mgr.finalize_cell_outputs(final + records)
+                )
+            except Exception:
+                logger.exception("Failed to store the outputs of cell %s", cell_id)
+                discard()
+                # A leaf's variables are best-effort and never fail the cell; its displays
+                # and console are what the run made.
+                return not consumed_vars and not records
+            for (var_name, content_type), artifact_version in zip(
+                staged_names, stored[: len(staged)], strict=True
+            ):
+                logger.info(
+                    "Stored output %s for cell %s as %s@v=%d (%d bytes, %s)",
+                    var_name,
+                    cell_id,
+                    artifact_version.id,
+                    artifact_version.version,
+                    artifact_version.byte_size or 0,
+                    content_type,
+                )
+            return True
+
+        if finalize_later is None:
+            if not finish():
+                return False
+        else:
+            finalize_later(PendingFinal(finish=finish, discard=discard))
+        # Known once staged: a cell after it in a batch names them as its inputs.
+        for (var_name, _), item in zip(staged_names, staged, strict=True):
             if var_name not in leaf_vars:
-                uri = f"strata://artifact/{artifact_version.id}@v={artifact_version.version}"
+                uri = f"strata://artifact/{item.artifact_id}@v={item.version}"
                 cell.artifact_uris[var_name] = uri
                 cell.artifact_uri = uri  # backward compat
-            logger.info(
-                "Stored output %s for cell %s as %s@v=%d (%d bytes, %s)",
-                var_name,
-                cell_id,
-                artifact_version.id,
-                artifact_version.version,
-                artifact_version.byte_size or 0,
-                content_type,
-            )
-
         return True
 
     def _write_input_file(
@@ -4635,6 +4683,7 @@ class CellExecutor:
             pull_from_team_store=self._pull_from_team_store,
             push_to_team_store=self._push_to_team_store,
             store_outputs=self._store_outputs,
+            run_dir_parent=lambda: self.session.get_artifact_manager().run_dir_parent(),
             store_console_outputs=self._store_console_outputs,
             store_display_outputs=self._store_display_outputs,
             write_input_file=self._write_input_file,
@@ -4769,15 +4818,21 @@ def is_cell_batchable(executor: CellExecutor, cell: Any) -> bool:
     return get_language_executor(cell.language).is_batchable(cell, executor)
 
 
-def _run_file(directory: Path, name: str) -> RunFile:
-    """*name* in a run directory, checked as ``read_run_file`` checks it and hashed."""
+def _run_file(directory: Path, name: str, *, hashed: bool = True) -> RunFile:
+    """*name* in a run directory, checked as ``read_run_file`` checks it, and hashed
+    unless *hashed* is off (then it is hashed in the store, off the run's path)."""
     with open_run_file(directory, name) as f:
         digest = hashlib.sha256()
-        while chunk := f.read(1 << 20):
+        while hashed and (chunk := f.read(1 << 20)):
             digest.update(chunk)
         # As ``_adopt`` reads it: Windows' fstat and lstat disagree on the times.
         info = os.lstat(directory / name)
-    return RunFile(directory / name, info.st_size, digest.hexdigest(), file_identity(info))
+    return RunFile(
+        directory / name,
+        info.st_size,
+        digest.hexdigest() if hashed else None,
+        file_identity(info),
+    )
 
 
 def partition_batchable_runs(

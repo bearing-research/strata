@@ -17,7 +17,7 @@ import io
 import json
 import os
 import shutil
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -114,7 +114,9 @@ class RunFile:
 
     path: Path
     byte_size: int
-    content_sha256: str
+    # ``None``: hashed once in the store (``hash_blob``), and made durable by the
+    # finalize, off the run's path.
+    content_sha256: str | None
     # (inode, size, mtime_ns, ctime_ns) when hashed: Linux reuses a freed inode
     identity: tuple[int, int, int, int]
 
@@ -134,7 +136,30 @@ def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFi
         or not os.path.isfile(run_file.path)
     ):
         raise UnsafeRunFile(f"{run_file.path.name} changed after the run ended")
-    store.adopt_blob_file(artifact_id, version, run_file.path)
+    store.adopt_blob_file(
+        artifact_id, version, run_file.path, durable=run_file.content_sha256 is not None
+    )
+
+
+def hash_blob(store: ArtifactStore, artifact_id: str, version: int) -> str:
+    """The sha256 of a stored blob, read in chunks."""
+    reader = store.open_blob_reader(artifact_id, version)
+    if reader is None:
+        raise ValueError(f"No bytes stored for {artifact_id}@v={version}")
+    digest = hashlib.sha256()
+    with reader as source:
+        while chunk := source.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class PendingFinal:
+    """A run's staged outputs whose finalize was handed on: ``finish`` hashes what was
+    not hashed, finalizes and says whether all were stored; ``discard`` fails them."""
+
+    finish: Callable[[], bool]
+    discard: Callable[[], None]
 
 
 def run_placeholder_prefix(notebook_id: str) -> str:
@@ -591,7 +616,7 @@ class NotebookArtifactManager:
                 # Not in the caller's staged list yet, so nothing else would fail it.
                 self.artifact_store.fail_artifact(artifact_id, version)
                 raise
-            byte_size, digest = blob_data.byte_size, blob_data.content_sha256
+            byte_size, digest = blob_data.byte_size, blob_data.content_sha256 or ""
         else:
             self.artifact_store.blob_store.write_blob(artifact_id, version, blob_data)
             byte_size, digest = len(blob_data), hashlib.sha256(blob_data).hexdigest()
