@@ -9,7 +9,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Generator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,6 +40,7 @@ from strata.notebook.table_writes import StagedOutput, TableWriteError
 if TYPE_CHECKING:
     from strata.notebook.executor import _CellProvenance
     from strata.notebook.executor_host import ExecutorHost
+    from strata.notebook.pool import WarmProcessPool
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,8 @@ class LoopContext:
     write_manifest: Callable[..., Path]
     run_token: Callable[[float], AbstractContextManager[str]]
     run_harness: Callable[..., Awaitable[dict[str, Any]]]
+    # The warm pool an iteration runs on when it has a worker ready.
+    pool: WarmProcessPool | None
     input_refs: Callable[[str], dict[str, str]]
     write_cell_tables: Callable[..., None]
     store_display_outputs: Callable[..., list[dict[str, Any]]]
@@ -214,8 +217,9 @@ async def run_loop_cell(
 ) -> CellExecutionResult:
     """Execute a loop cell by running the body up to ``loop.max_iter`` times.
 
-    Local worker only, no rw mounts. Each iteration is a fresh harness
-    subprocess; the carry passes in as a named input and out as a named
+    Local worker only, no rw mounts. Each iteration is a fresh process: a warm
+    worker when one is ready (the pool replaces each as its iteration ends), else a
+    cold harness. The carry passes in as a named input and out as a named
     output, stored with an ``@iter=k`` suffix. ``# @output_dir`` folders live
     under *folders* for the whole loop, each stored after every iteration too.
     """
@@ -248,6 +252,31 @@ async def run_loop_cell(
             execution_method="loop",
             mutation_warnings=run.mutation_warnings,
         )
+
+
+async def _warm_iteration(
+    host: ExecutorHost,
+    context: LoopContext,
+    manifest_path: Path,
+    venv_path: Path | None,
+    runtime_env: dict[str, str],
+    timeout_seconds: float,
+    run_token: str,
+) -> dict[str, Any] | None:
+    """An iteration's result from a warm worker, or None when none is ready to run it."""
+    # As a single cell: a scratchpad cell with env overrides runs cold, since its warm
+    # worker imported the base image before any override.
+    if (
+        context.pool is None
+        or venv_path is None
+        or (host.notebook_state.scratchpad and runtime_env)
+    ):
+        return None
+    from strata.notebook.pool import PooledCellExecutor
+
+    return await PooledCellExecutor.execute_with_pool(
+        context.pool, manifest_path, host.path, timeout_seconds, run_token=run_token
+    )
 
 
 async def _run_loop(
@@ -491,7 +520,9 @@ async def _run_loop(
                 if loop.until_expr is not None
                 else {"iteration": k}
             )
-            with context.run_token(timeout_seconds) as run_token:
+            venv_path = host.venv_python
+            with ExitStack() as tokens:
+                run_token = tokens.enter_context(context.run_token(timeout_seconds))
                 manifest_path = await in_thread(
                     functools.partial(
                         context.write_manifest,
@@ -511,13 +542,29 @@ async def _run_loop(
                     )
                 )
 
-                venv_path = host.venv_python
                 try:
                     # Around each iteration's code (``runs``).
                     async with runs.running(host.path, cell_id):
-                        result = await context.run_harness(
-                            manifest_path, venv_path, timeout_seconds, run_token=run_token
+                        result = await _warm_iteration(
+                            host,
+                            context,
+                            manifest_path,
+                            venv_path,
+                            runtime_env,
+                            timeout_seconds,
+                            run_token,
                         )
+                        if result is None:
+                            # A token of its own, as a single cell's cold run after a miss:
+                            # what a warm process that died late left running keeps none.
+                            tokens.close()
+                            with context.run_token(timeout_seconds) as cold_token:
+                                result = await context.run_harness(
+                                    manifest_path,
+                                    venv_path,
+                                    timeout_seconds,
+                                    run_token=cold_token,
+                                )
                 except TimeoutError as exc:
                     keep_failed()
                     duration_ms = (time.time() - start_time) * 1000
@@ -586,7 +633,7 @@ async def _run_loop(
                 )
 
             carry_meta = result.get("variables", {}).get(loop.carry)
-            if not isinstance(carry_meta, dict) or carry_meta.get("content_type") == "error":
+            if not isinstance(carry_meta, dict) or "error" in carry_meta:
                 duration_ms = (time.time() - start_time) * 1000
                 detail = (
                     carry_meta.get("error")
@@ -626,7 +673,7 @@ async def _run_loop(
             # Capture while the iteration tmpdir is still alive.
             for extra_var in extra_consumed:
                 extra_meta = result.get("variables", {}).get(extra_var)
-                if not isinstance(extra_meta, dict) or extra_meta.get("content_type") == "error":
+                if not isinstance(extra_meta, dict) or "error" in extra_meta:
                     continue
                 extra_file = extra_meta.get("file")
                 if not isinstance(extra_file, str):

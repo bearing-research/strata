@@ -328,7 +328,8 @@ at the plain id) names the instance versions, relative to its own id, and requir
 Python consumers load it as
 `{key: value}`, and `@write_table sync` writes once over every instance's rows.
 
-Loop cells (`@loop max_iter=N carry=var`): one harness subprocess per iteration,
+Loop cells (`@loop max_iter=N carry=var`): one process per iteration (a warm pool
+worker when one is ready, else a cold harness),
 `carry` threaded between iterations, `…@iter=k` artifacts per step, final state
 becomes the cell's canonical artifact. WebSocket emits `cell_iteration_progress`.
 

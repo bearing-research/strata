@@ -1135,6 +1135,7 @@ async def dispatch_local(
                 cell_id=cell_id,
                 run_token=run_token,
                 restore=restore,
+                events=on_event is not None,
             )
         )
 

@@ -337,9 +337,9 @@ def execute_cell(
         loop_state: dict[str, Any] | None = None
         with display_capture.capture_side_effects(), around_body():
             _display_value = _exec_with_display(source, namespace, cell_id)
-            # The cell's code too (only a loop's, which runs cold).
+            # The cell's code too (only a loop's).
             if loop_until_expr is not None:
-                loop_state = _eval_loop_until(loop_until_expr, namespace)
+                loop_state = _traceback.eval_loop_until(loop_until_expr, namespace)
 
         _skip = {"__builtins__", "__name__", "__doc__", "__package__"}
         new_vars: dict[str, Any] = {}
@@ -379,32 +379,6 @@ def execute_cell(
     finally:
         sys.stdout = old_stdout
         sys.stderr = old_stderr
-
-
-def _eval_loop_until(expr: str, namespace: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate ``@loop_until`` in the cell namespace.
-
-    Returns ``until_reached`` (bool) and, if compiling or evaluating fails, an
-    ``error`` message, which the parent reports as the cell's failure.
-    """
-    try:
-        code = compile(expr, "<loop_until>", "eval")
-    except SyntaxError as exc:
-        return {
-            "until_reached": False,
-            "error": f"@loop_until syntax error: {exc.msg}",
-        }
-
-    try:
-        with _traceback.exit_fails_the_cell("the @loop_until predicate"):
-            result = eval(code, namespace)  # noqa: S307 (the user declares the predicate)
-    except Exception as exc:
-        return {
-            "until_reached": False,
-            "error": f"@loop_until evaluation failed: {_traceback.error_text(exc)}",
-        }
-
-    return {"until_reached": bool(result)}
 
 
 # --- Batch execution (run-all single-process mode) ---

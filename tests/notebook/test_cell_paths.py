@@ -927,6 +927,7 @@ class TestLoop:
             "write_manifest": lambda *_args, **_kwargs: Path("manifest.json"),
             "run_token": run_token,
             "run_harness": harness_times_out,
+            "pool": None,
             "input_refs": unused,
             "write_cell_tables": unused,
             "store_display_outputs": unused,
@@ -1004,6 +1005,56 @@ class TestLoop:
         assert result.mutation_warnings == ["careful"]
         assert result.execution_method == "loop"
         assert len(kept) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_warm_miss_runs_cold_once_the_warm_token_is_revoked(
+        self, tmp_path, monkeypatch
+    ):
+        from strata.notebook.pool import PooledCellExecutor
+
+        self._reach_the_harness(monkeypatch)
+        live: list[str] = []
+        minted = iter(["warm", "cold"])
+
+        @contextmanager
+        def run_token(_timeout):
+            token = next(minted)
+            live.append(token)
+            try:
+                yield token
+            finally:
+                live.remove(token)
+
+        seen = []
+
+        async def pool_misses(_pool, _manifest, _dir, _timeout, *, run_token):
+            seen.append(("warm", run_token, list(live)))
+
+        async def harness(*_args, run_token, **_kwargs):
+            seen.append(("cold", run_token, list(live)))
+            raise TimeoutError
+
+        monkeypatch.setattr(PooledCellExecutor, "execute_with_pool", pool_misses)
+        host = self._host(tmp_path)
+        host.venv_python = tmp_path / "python"
+        host.notebook_state.scratchpad = False
+        context = self._context(pool=object(), run_token=run_token, run_harness=harness)
+
+        result = await run_loop_cell(
+            host,
+            context,
+            "c",
+            "# @loop max_iter=2 carry=state\n",
+            self.LOOP,
+            1.0,
+            0.0,
+            materialize_upstreams=False,
+            use_cache=False,
+        )
+
+        assert "timed out" in result.error
+        # The warm attempt's token is gone before the cold run starts with its own.
+        assert seen == [("warm", "warm", ["warm"]), ("cold", "cold", ["cold"])]
 
     @pytest.mark.asyncio
     async def test_an_rw_mount_is_refused_before_anything_is_keyed(self, tmp_path):
@@ -4569,6 +4620,8 @@ class TestPythonDispatchLocal:
             "cell_id": "c",
             "run_token": "token0",
             "restore": {"release_id": "r"},
+            # The host reads the run's events: a warm worker gives it a channel.
+            "events": True,
         }
 
     async def test_the_cold_harness_gets_its_own_token_and_the_runs_events(self, monkeypatch):

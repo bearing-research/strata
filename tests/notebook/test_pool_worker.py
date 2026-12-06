@@ -237,6 +237,31 @@ def test_a_cells_sys_exit_fails_the_cell_and_the_worker_reports_it(tmp_path: Pat
     assert (sys.stdout, sys.stderr) == (stdout, stderr)
 
 
+@pytest.mark.parametrize(
+    ("until", "state"),
+    [
+        ("n >= 1", {"until_reached": True}),
+        ("n >= 2", {"until_reached": False}),
+        (
+            "1 / 0",
+            {
+                "until_reached": False,
+                "error": "@loop_until evaluation failed: ZeroDivisionError: division by zero",
+            },
+        ),
+    ],
+)
+def test_a_loop_iteration_reports_its_loop_until(tmp_path: Path, until: str, state: dict) -> None:
+    """As the cold harness does: a loop's iterations run on either."""
+    manifest = {"source": "n = 1\n", "output_dir": str(tmp_path), "loop": {"until_expr": until}}
+
+    assert execute_harness(manifest)["loop"] == state
+
+
+def test_a_run_outside_a_loop_reports_no_loop_state(tmp_path: Path) -> None:
+    assert "loop" not in execute_harness({"source": "n = 1\n", "output_dir": str(tmp_path)})
+
+
 def test_an_interrupt_still_returns_a_result(tmp_path: Path) -> None:
     import sys
 

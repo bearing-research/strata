@@ -2843,13 +2843,16 @@ class CellExecutor:
         folder_mounts: dict[str, dict[str, str]] | None = None,
         run_token: str | None = None,
         restore: dict[str, Any] | None = None,
+        events: bool = False,
     ) -> Path:
         """Write the harness manifest for one local execution.
 
         *folder_mounts* replaces the run's own ``# @output_dir`` folders: a loop's live
         outside each iteration's run directory. A *run_token* is not written, only
         announced: it follows on the harness's stdin. *restore* names the release and
-        the part files ``strata.restore()`` returns (``_restore_manifest``).
+        the part files ``strata.restore()`` returns (``_restore_manifest``). *events*
+        says the host reads the run's checkpoint channel: without it a warm worker has
+        none, as a cold harness has no pipe, and ``strata.checkpoint`` refuses on both.
         """
         manifest_mounts = {
             name: {
@@ -2891,6 +2894,8 @@ class CellExecutor:
             manifest["run_token_on_stdin"] = True
         if restore is not None:
             manifest["restore"] = restore
+        if events:
+            manifest["events"] = True
         manifest_path = output_dir / "manifest.json"
         with open(manifest_path, "w", encoding="utf-8") as f:
             json.dump(manifest, f)
@@ -4320,7 +4325,7 @@ class CellExecutor:
         )
 
     # ------------------------------------------------------------------
-    # Loop cell execution (sequential, fresh subprocess per iteration)
+    # Loop cell execution (sequential, a fresh process per iteration)
     # ------------------------------------------------------------------
 
     async def _execute_loop_cell(
@@ -4356,6 +4361,7 @@ class CellExecutor:
                 write_manifest=self._write_manifest,
                 run_token=self._run_token,
                 run_harness=self._run_harness,
+                pool=self.pool if self.pool is not None else self.session.warm_pool,
                 input_refs=self._input_refs,
                 write_cell_tables=self._write_cell_tables,
                 store_display_outputs=self._store_display_outputs,
