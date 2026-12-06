@@ -102,12 +102,11 @@ class BatchExecutionResult:
 
 
 @dataclass(frozen=True)
-class BatchPrepared:
-    """A batched cell made ready at its cache check: its key, and the mounts and table
-    snapshots it reads, which the key is over."""
+class BatchKeyed:
+    """A batched cell keyed at its cache check: its key, and the table snapshots it is
+    keyed on and reads."""
 
     provenance: _CellProvenance
-    mount_manifest: dict[str, dict[str, str]]
     table_manifest: dict[str, dict[str, Any]]
 
 
@@ -119,7 +118,10 @@ class BatchContext:
     harness_env: Callable[..., dict[str, str] | None]
     harness_fields: Callable[..., dict[str, Any]]
     run_token: Callable[..., Any]
-    prepare_cell: Callable[[str, str], Awaitable[BatchPrepared | str]]
+    key_cell: Callable[[str, str], Awaitable[BatchKeyed | str]]
+    mount_cell: Callable[
+        [_CellProvenance], Awaitable[tuple[_CellProvenance, dict[str, dict[str, str]]] | str]
+    ]
     canonical_output: Callable[..., Any]
     input_refs: Callable[[str], dict[str, str]]
     moved: Callable[[str], tuple[dict[str, int | None], dict[str, int]]]
@@ -889,9 +891,10 @@ async def batch_service_cache_check(
 ) -> dict[str, Any]:
     """Service a ``cache_check`` request from the batch harness.
 
-    The cell is prepared now (``BatchContext.prepare_cell``), over its inputs as the cells
-    before it left them: its key, put in *provenance* for its persist, and on a miss the
-    mounts and tables it reads. On a hit, writes cached blobs to
+    The cell is keyed now (``BatchContext.key_cell``), over its inputs as the cells before
+    it left them, and on a miss its mounts are prepared and it is keyed again over the
+    listing it reads (``mount_cell``), in a single run's order; the key goes in
+    *provenance* for its persist. On a hit, writes cached blobs to
     ``batch_tmpdir/<cell_id>/{var}{ext}`` and sets ``cell.artifact_uris`` and
     ``display_outputs`` as single-cell does.
     """
@@ -902,24 +905,30 @@ async def batch_service_cache_check(
     # The partition's source, not the session's: a mid-batch edit must not decide whether
     # this run is a hit.
     source = executed_sources.get(cell_id, cell.source)
-    prepared = await context.prepare_cell(cell_id, source)
-    if isinstance(prepared, str):
+    keyed = await context.key_cell(cell_id, source)
+    if isinstance(keyed, str):
         # As a single run: a cell whose inputs cannot be had does not run.
-        return {"cache_hit": False, "provenance_hash": "", "error": prepared}
-    prov = prepared.provenance
+        return {"cache_hit": False, "provenance_hash": "", "error": keyed}
+    prov = keyed.provenance
     provenance[cell_id] = prov
-    miss = {
-        "cache_hit": False,
-        "provenance_hash": prov.provenance_hash,
-        "mount_manifest": prepared.mount_manifest,
-        "table_manifest": prepared.table_manifest,
-    }
+
+    async def miss() -> dict[str, Any]:
+        mounted = await context.mount_cell(prov)
+        if isinstance(mounted, str):
+            return {"cache_hit": False, "provenance_hash": "", "error": mounted}
+        provenance[cell_id], mounts = mounted
+        return {
+            "cache_hit": False,
+            "provenance_hash": provenance[cell_id].provenance_hash,
+            "mount_manifest": mounts,
+            "table_manifest": keyed.table_manifest,
+        }
 
     provenance_hash = prov.provenance_hash
     # ``# @nocache`` marks an effect the artifact doesn't capture (a write, a POST, a
     # clock read); Run All must not serve it from cache either.
     if not use_cache or prov.annotations.nocache:
-        return miss
+        return await miss()
 
     cell_output_dir = batch_tmpdir / cell_id
     cell_output_dir.mkdir(parents=True, exist_ok=True)
@@ -996,7 +1005,7 @@ async def batch_service_cache_check(
     # without one, or any cached display, there is nothing to serve, so run it.
     cached_console = host.resolve_cached_console(cell_id, provenance_hash)
     if not consumed_vars and not cached_displays and cached_console is None:
-        return miss
+        return await miss()
 
     cached_outputs = materialize_batch_cache_hit(
         host, context, cell, cell_id, provenance_hash, consumed_vars, cell_output_dir
@@ -1009,11 +1018,11 @@ async def batch_service_cache_check(
                 host, context, cell, cell_id, provenance_hash, consumed_vars, cell_output_dir
             )
     if cached_outputs is None:
-        return miss
+        return await miss()
     refusal = await context.restore_gone_tables(cell_id, source)
     if refusal is not None:
         # The harness fails the cell: running it would append to a table still there.
-        return {**miss, "error": refusal}
+        return {"cache_hit": False, "provenance_hash": provenance_hash, "error": refusal}
 
     cell.cache_hit = True
     if cached_display_models:

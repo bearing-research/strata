@@ -55,7 +55,7 @@ from strata.notebook.cell_paths.batch import (
     BatchCellResult,
     BatchContext,
     BatchExecutionResult,
-    BatchPrepared,
+    BatchKeyed,
     run_batch,
 )
 from strata.notebook.cell_paths.batch import _drain_stream as _drain_stream
@@ -4581,42 +4581,42 @@ class CellExecutor:
     # Run-all batching
     # ------------------------------------------------------------------
 
-    async def _prepare_batch_cell(self, cell_id: str, source: str) -> BatchPrepared | str:
-        """A batched cell's mounts, tables and key, as a single run of it now would have
+    async def _key_batch_cell(self, cell_id: str, source: str) -> BatchKeyed | str:
+        """A batched cell's key and table snapshots, as a single run of it now would have
         them: once the cells before it in the batch ran. Or why it cannot run."""
-        annotations = self._annotations(cell_id, source)
-        mount_specs = self._resolve_cell_mount_specs(cell_id, source)
-        resolved_mounts: dict[str, ResolvedMount] = {}
-        self.forget_moved(cell_id)
-        if mount_specs:
-            try:
-                # Not the resolver directly: ``_prepare_mounts`` loads credentials first.
-                resolved_mounts = await self._prepare_mounts(mount_specs, cell_id)
-            except Exception as exc:
-                return f"Mount preparation failed: {exc}"
         try:
+            annotations = self._annotations(cell_id, source)
+            mount_specs = self._resolve_cell_mount_specs(cell_id, source)
+            self.forget_moved(cell_id)
             prov = await self._compute_cell_provenance(
                 cell_id, source, annotations=annotations, mount_specs=mount_specs
             )
         except Exception as exc:
             return f"{type(exc).__name__}: {exc}"
-        # On the mounts as prepared above, the listing the run reads.
-        prov = prov.over_mounts(resolved_mounts)
-        table_manifest: dict[str, dict[str, Any]] = {}
-        if annotations.tables:
-            try:
-                # The snapshots it is keyed on, which it reads.
-                table_manifest = self._manifest_tables(annotations.tables, prov.table_snapshots)
-            except RuntimeError as exc:
-                return f"Mount preparation failed: {exc}"
-        return BatchPrepared(
-            provenance=prov,
-            mount_manifest={
-                name: {"local_path": str(rm.local_path), "mode": rm.spec.mode.value}
-                for name, rm in resolved_mounts.items()
-            },
-            table_manifest=table_manifest,
-        )
+        try:
+            # The snapshots it is keyed on, which it reads.
+            tables = self._manifest_tables(annotations.tables, prov.table_snapshots)
+        except RuntimeError as exc:
+            return str(exc)  # as a single run says it
+        return BatchKeyed(provenance=prov, table_manifest=tables)
+
+    async def _mount_batch_cell(
+        self, prov: _CellProvenance
+    ) -> tuple[_CellProvenance, dict[str, dict[str, str]]] | str:
+        """A batched cell's mounts, prepared on its miss as a single run prepares them; its
+        key over the listing it reads. Or why they cannot be had."""
+        if not prov.mount_specs:
+            return prov, {}
+        try:
+            # Not the resolver directly: ``_prepare_mounts`` loads credentials first.
+            prepared = await self._prepare_mounts(prov.mount_specs, prov.cell_id)
+        except Exception as exc:
+            return f"Mount preparation failed: {exc}"
+        manifest = {
+            name: {"local_path": str(rm.local_path), "mode": rm.spec.mode.value}
+            for name, rm in prepared.items()
+        }
+        return prov.over_mounts(prepared), manifest
 
     def _batch_context(self) -> BatchContext:
         return BatchContext(
@@ -4624,7 +4624,8 @@ class CellExecutor:
             harness_env=self._harness_env,
             harness_fields=self._harness_fields,
             run_token=self._run_token,
-            prepare_cell=self._prepare_batch_cell,
+            key_cell=self._key_batch_cell,
+            mount_cell=self._mount_batch_cell,
             canonical_output=self._canonical_output,
             input_refs=self._input_refs,
             moved=self._moved,

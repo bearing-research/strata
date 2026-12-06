@@ -47,7 +47,7 @@ This means you can edit an early cell and run a downstream cell, and Strata will
 
 Run All runs every cell in notebook order. Consecutive plain Python cells that run locally share one harness process (a batch); a cell with a worker, a timeout (its own or the notebook's), a read-write mount, `@loop`, `@each`, `@fetch`, `@dataset` or `@output_dir`, a sweep variant or a consumer of one, a consumer of an `@each` output, a cell an annotation error keeps from running, and every non-Python cell runs on its own. In a scratchpad notebook every cell runs on its own.
 
-A batched cell is keyed, and its mounts and `@table` snapshots prepared, as it starts, once the cells before it in the batch have run: what an earlier cell wrote to a directory it mounts, or to a table it reads, is in its key and its inputs, as in a run of each cell on its own. A remote mount downloads then too, and that time does not count against the batch's timeout.
+A batched cell is keyed, and its mounts and `@table` snapshots prepared, as it starts, once the cells before it in the batch have run: what an earlier cell wrote to a directory it mounts, or to a table it reads, is in its key and its inputs, as in a run of each cell on its own. A cell that misses the cache has its mounts prepared then, a remote one downloaded, as a run on its own does, and that time does not count against the batch's timeout.
 
 When a cell fails, Run All carries on, but not through the failure: every cell that reads from a failed cell, directly or further down, is skipped and marked stale with the reason that an upstream failed. Cells the failure does not reach run as normal. Rerun All does the same while bypassing the cache.
 

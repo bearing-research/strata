@@ -702,7 +702,7 @@ async def test_preparing_a_cell_does_not_count_against_the_batch(tmp_path: Path,
         [_cell_spec("c1", "x = 1\n"), _cell_spec("c2", "y = x\n")], session
     )
     executor = CellExecutor(session)
-    prepare = executor._prepare_batch_cell
+    key = executor._key_batch_cell
     extended: list[float] = []
     extend = run_tokens.extend_run_token
     monkeypatch.setattr(
@@ -710,13 +710,15 @@ async def test_preparing_a_cell_does_not_count_against_the_batch(tmp_path: Path,
     )
 
     async def slow(cell_id, source):
-        await asyncio.sleep(1.5)  # past the whole batch's bound below
-        return await prepare(cell_id, source)
+        if cell_id == "c1":
+            await asyncio.sleep(9.0)  # past the whole batch's bound below
+        return await key(cell_id, source)
 
-    executor._prepare_batch_cell = slow
+    executor._key_batch_cell = slow
 
-    result = await executor.execute_batch(specs, batch_timeout_seconds=1.0)
+    # Room for the harness to start and run both cells, not for the wait as well.
+    result = await executor.execute_batch(specs, batch_timeout_seconds=8.0)
 
     assert [r.status for r in result.cell_results] == ["ok", "ok"]
     assert result.completed
-    assert len(extended) >= 2 and sum(extended) >= 3.0  # the run's token lives as long
+    assert max(extended) >= 9.0  # the wait itself: the run's token lives as long

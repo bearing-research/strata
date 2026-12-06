@@ -1185,14 +1185,14 @@ class TestRunBatches:
         _mk_fake_venv(notebook_dir)
         from strata.notebook.executor import CellExecutor
 
-        real = CellExecutor._prepare_batch_cell
+        real = CellExecutor._key_batch_cell
 
         async def unprepared(self, cell_id, source):
             if cell_id == "c1":
                 return "RuntimeError: catalog down"
             return await real(self, cell_id, source)
 
-        monkeypatch.setattr(CellExecutor, "_prepare_batch_cell", unprepared)
+        monkeypatch.setattr(CellExecutor, "_key_batch_cell", unprepared)
 
         code, report = self._report(notebook_dir, capsys)
 

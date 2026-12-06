@@ -2619,8 +2619,11 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         seen.tokens.append(timeout)
         yield "token"
 
-    async def prepare_cell(*_args):
-        return batch.BatchPrepared(provenance=_batch_prov(), mount_manifest={}, table_manifest={})
+    async def key_cell(*_args):
+        return batch.BatchKeyed(provenance=_batch_prov(), table_manifest={})
+
+    async def mount_cell(prov):
+        return prov, {}
 
     async def pull_from_team_store(**_kwargs):
         return None
@@ -2641,7 +2644,8 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         "harness_env": dict,
         "harness_fields": lambda: {"work_dir": "work"},
         "run_token": run_token,
-        "prepare_cell": prepare_cell,
+        "key_cell": key_cell,
+        "mount_cell": mount_cell,
         "canonical_output": lambda _cell, var, _hash: seen.outputs.get(var),
         "input_refs": lambda _cell: {},
         "moved": lambda _cell: ({}, {}),
@@ -3026,7 +3030,7 @@ class TestBatchCacheCheck:
         async def refused(*_args):
             return "Mount preparation failed: no"
 
-        host, context, _ = _batch_fakes(tmp_path, prepare_cell=refused)
+        host, context, _ = _batch_fakes(tmp_path, key_cell=refused)
 
         answer = await self._check(host, context, tmp_path, provenance={})
 

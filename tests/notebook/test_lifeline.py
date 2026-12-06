@@ -70,14 +70,19 @@ executor._tables_moved = {}
 executor.served = None
 
 
-async def prepared(_cell_id, _source):
-    from strata.notebook.cell_paths.batch import BatchPrepared
+async def keyed(_cell_id, _source):
+    from strata.notebook.cell_paths.batch import BatchKeyed
 
     key = SimpleNamespace(provenance_hash="p", annotations=SimpleNamespace(nocache=False))
-    return BatchPrepared(provenance=key, mount_manifest={}, table_manifest={})
+    return BatchKeyed(provenance=key, table_manifest={})
 
 
-executor._prepare_batch_cell = prepared
+async def mounted(prov):
+    return prov, {}
+
+
+executor._key_batch_cell = keyed
+executor._mount_batch_cell = mounted
 spec = {"cell_id": "c1", "source": source, "env": {}}
 asyncio.run(executor._run_batch([spec], use_cache=False, batch_timeout_seconds=600.0))
 """,

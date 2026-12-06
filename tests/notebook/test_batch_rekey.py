@@ -98,3 +98,66 @@ async def test_a_cell_whose_mount_cannot_be_prepared_fails_where_it_runs(tmp_pat
     assert failed.error == "Mount preparation failed: the share is gone"
     assert (result.completed, result.failed_cell_id) == (False, "r")
     assert told == ["a", "r"]
+
+
+@pytest.mark.asyncio
+async def test_a_batched_hit_prepares_no_mount(tmp_path, monkeypatch):
+    """As a single run: a remote mount downloads only for a run that needs it."""
+    from strata.notebook import run_all
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "f.txt").write_text("x")
+    reader = f"# @mount data {data.as_uri()} ro\nnames = sorted(p.name for p in data.iterdir())\n"
+    session = _session(tmp_path, {"a": "x = 1\n", "r": reader, "c": "k = names\n"})
+    executor = CellExecutor(session)
+    cells = [session.notebook_state.get_cell(c) for c in ("a", "r")]
+
+    async def told(_result):
+        return None
+
+    first = await run_all.run_batch(session, executor, cells, use_cache=True, on_cell_event=told)
+    prepare = executor._prepare_mounts
+    prepared: list[str] = []
+
+    async def counting(specs, cell_id):
+        prepared.append(cell_id)
+        return await prepare(specs, cell_id)
+
+    monkeypatch.setattr(executor, "_prepare_mounts", counting)
+    second = await run_all.run_batch(session, executor, cells, use_cache=True, on_cell_event=told)
+
+    assert [r.status for r in first.cell_results] == ["ok", "ok"]
+    assert [r.status for r in second.cell_results] == ["cache_hit", "cache_hit"]
+    assert prepared == []
+
+
+@pytest.mark.asyncio
+async def test_a_miss_is_keyed_on_the_listing_its_mounts_were_prepared_with(tmp_path, monkeypatch):
+    """A mount that moves between the cell's key and its preparation: it reads the later
+    listing, and is keyed on it, as a single run is."""
+    from strata.notebook import run_all
+
+    data = tmp_path / "data"
+    data.mkdir()
+    reader = f"# @mount data {data.as_uri()} ro\nnames = sorted(p.name for p in data.iterdir())\n"
+    session = _session(tmp_path, {"a": "x = 1\n", "r": reader, "c": "k = names\n"})
+    executor = CellExecutor(session)
+    prepare = executor._prepare_mounts
+
+    async def moving(specs, cell_id):
+        (data / "late.txt").write_text("x")  # after the key was taken
+        return await prepare(specs, cell_id)
+
+    monkeypatch.setattr(executor, "_prepare_mounts", moving)
+
+    async def told(_result):
+        return None
+
+    cells = [session.notebook_state.get_cell(c) for c in ("a", "r")]
+    batch = await run_all.run_batch(session, executor, cells, use_cache=True, on_cell_event=told)
+    monkeypatch.setattr(executor, "_prepare_mounts", prepare)
+
+    assert batch.cell_results[1].outputs["names"]["preview"] == ["late.txt"]
+    hit = await executor.execute_cell("r", reader)
+    assert hit.cache_hit is True

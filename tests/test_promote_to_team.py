@@ -940,7 +940,7 @@ class TestAmbientPromoteWiring:
 
         from strata.notebook.executor import CellExecutor
 
-        source = inspect.getsource(CellExecutor._prepare_batch_cell)
+        source = inspect.getsource(CellExecutor._mount_batch_cell)
 
         assert "_mount_resolver.prepare_mounts(" not in source, (
             "run-all resolves mounts without a credential resolver"
