@@ -357,10 +357,11 @@ the end, no `display()` needed: the harness auto-displays it.
 | Delete cell | **Delete cell** in the gutter |
 | Duplicate cell | **Duplicate cell** in the gutter |
 | Move cell | **Move up** / **Move down** in the gutter |
-
-A short cell's gutter shows Run and **More actions** (`⋯`); the other actions are in that menu.
 | Change cell kind | Not editable - delete and re-add with the new kind |
 | Keyboard help | Press ++question++ |
+
+A short cell's gutter shows its first action (Run, for a code cell) and **More
+actions** (`⋯`); the other actions are in that menu.
 
 ## What's next
 

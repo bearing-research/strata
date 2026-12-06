@@ -1787,7 +1787,7 @@ function outputKey(output: CellOutput, index: number): string {
   justify-content: center;
   height: 20px;
 }
-.cell-actions button:hover {
+.cell-actions > button:hover {
   background: var(--bg-input);
   color: var(--text-primary);
 }

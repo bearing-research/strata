@@ -56,15 +56,14 @@ async function main() {
       })
       for (let i = 0; i < (await toCollapse.count()); i++) {
         await toCollapse.nth(i).hover()
-        // A short cell keeps the control in its More actions menu.
-        const more = toCollapse.nth(i).getByTestId('cell-more-actions')
-        if (await more.count()) await more.click()
-        await toCollapse
-          .nth(i)
-          .getByRole(/** @type {any} */ ((await more.count()) ? 'menuitem' : 'button'), {
-            name: 'Collapse cell',
-          })
-          .click()
+        // Shown if the cell is tall enough, else in its More actions menu.
+        const shown = toCollapse.nth(i).getByRole('button', { name: 'Collapse cell' })
+        if (await shown.count()) {
+          await shown.click()
+        } else {
+          await toCollapse.nth(i).getByTestId('cell-more-actions').click()
+          await page.getByRole('menuitem', { name: 'Collapse cell' }).click()
+        }
       }
       pages[theme] = page
     }

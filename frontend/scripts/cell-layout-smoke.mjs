@@ -107,6 +107,31 @@ async function main() {
         failures.push(`the "${name}" action cannot be clicked`)
       }
     }
+    // The rest are in the More actions menu, which must open on the page and uncovered.
+    const more = actions.getByTestId('cell-more-actions')
+    if (await more.count()) {
+      await more.click()
+      const items = page.getByRole('menuitem')
+      if ((await items.count()) === 0) failures.push('the More actions menu opened empty')
+      const box = await page.locator('.overflow-dropdown').boundingBox()
+      const viewport = page.viewportSize()
+      if (
+        box &&
+        viewport &&
+        (box.x + box.width > viewport.width || box.y + box.height > viewport.height)
+      ) {
+        failures.push('the More actions menu runs off the page')
+      }
+      for (let i = 0; i < (await items.count()); i++) {
+        const name = (await items.nth(i).textContent())?.trim()
+        try {
+          await items.nth(i).click({ trial: true, timeout: TIMEOUT_MS })
+        } catch {
+          failures.push(`the "${name}" menu item cannot be clicked`)
+        }
+      }
+      await page.keyboard.press('Escape')
+    }
 
     // 4. By keyboard, with the pointer elsewhere.
     await page.mouse.move(0, 0)

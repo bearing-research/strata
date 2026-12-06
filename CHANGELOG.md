@@ -1009,7 +1009,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A short cell's gutter buttons no longer cover the cells below.** The gutter's eleven
   buttons were taller than a short cell and spilled over the next cell's gutter or the
   **+ Add cell** button on hover, so clicking those did nothing. The gutter now shows the
-  buttons its cell is tall enough for (Run and **More actions** on a one-line or folded
+  buttons its cell is tall enough for (its first action and **More actions** on a one-line or folded
   cell) and puts the rest in the **More actions** menu. (#1791)
 - **A cell reading a table an earlier cell writes no longer fails under Run All or
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
