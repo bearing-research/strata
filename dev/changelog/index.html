@@ -5976,6 +5976,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   used another, with nothing stale. Such a change now waits, and the newest value is
   applied when the run ends. A change refused because another cell is running puts the
   control back to the value the notebook kept. (#1787)</li>
+<li><strong>A publication shows the settings its result was built with.</strong> The page and its
+  RO-Crate printed each upstream step's source, which for a widget is its default, so a
+  figure made with the slider at 1995 cited a source saying 1990. A widget control's
+  value (not a text box's), or a number or true/false from any cell, stored in 256 bytes or less, now
+  shows in its step's Value row and as a <code>PropertyValue</code> in the crate, and <code>strata
+  artifact publish</code> lists them; another cell's string never shows. A cell's outputs
+  also record only the upstream values it read: a figure reading two of a widget's
+  three controls no longer lists the third. (#1789)</li>
 <li><strong>A cell reading a table an earlier cell writes no longer fails under Run All or
   <code>strata run</code>.</strong> A batch resolves its cells' <code># @table</code> reads before any of them runs,
   so a read of a table a cell before it in the batch writes (<code># @write_table</code>) found no

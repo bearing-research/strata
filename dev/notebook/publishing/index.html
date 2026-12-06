@@ -4544,8 +4544,18 @@ upstream step, because a plot whose ancestry is hidden answers nothing.</p>
 credential <em>names</em>. So publishing is explicit, one artifact version at a time,
 never a switch on a whole notebook, and the CLI prints the full list of steps
 the link will expose before you use it.</p>
-<p>Upstream <strong>data</strong> is never served. The page describes the steps; only the
-published artifact's own bytes are downloadable, at <code>/p/&lt;token&gt;/data</code>.</p>
+<p>Upstream <strong>data</strong> is not served, with one exception. The page describes the
+steps; only the published artifact's own bytes are downloadable, at
+<code>/p/&lt;token&gt;/data</code>. The exception is a setting: a widget control's value, or a
+number or true/false from any cell (a threshold, a seed), stored as JSON in 256
+bytes or less, is printed in its step's <strong>Value</strong> row. The source shows only a
+widget's default, and the value is what the result was built with. A string
+from any other cell is never printed: it may be a token or a model's answer.
+A text control's value is not shown either. A widget value stored before 0.12.0
+shows once the control is moved. <code>strata artifact publish</code> lists each value the
+page will show beside its step (in <code>--format json</code>, as <code>exposes</code>).
+A result stored from 0.12.0 on lists only the values its cell read, not every
+value its upstream cell stores.</p>
 <p>Those bytes are served as data, never as a page. A PNG, Arrow, JSON or Markdown
 artifact is served under its own type; any other declared type (HTML or SVG, for
 instance, which a writer can set freely) downloads as
@@ -4605,7 +4615,9 @@ output: the shape PROV-O and RO-Crate both expect for "this code, on these
 inputs, made this".</p>
 <p>Upstream steps are <code>CreativeWork</code> entities, <strong>not</strong> files, and they are not
 listed under <code>hasPart</code>. Their bytes are deliberately not in the crate, and
-declaring files that are not there is a claim no validator would catch.
+declaring files that are not there is a claim no validator would catch. A small
+value the page prints is also a <code>PropertyValue</code>, with the value as its <code>value</code>
+(a list or an object as its JSON text, so it is not read as a node).
 An input past the depth limit is still named, as a stub saying the recorded
 chain stops there, so no reference dangles.</p>
 <p>People appear once each. A step run by someone listed as an author points at
