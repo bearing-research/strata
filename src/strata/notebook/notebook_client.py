@@ -110,6 +110,10 @@ class Artifact:
     def uri(self) -> str:
         return f"strata://artifact/{self.artifact_id}@v={self.version}"
 
+    def __repr__(self) -> str:
+        # Also its text in a prompt, which refuses a bare ``<... object at 0x...>``.
+        return f"Artifact({self.uri})"
+
     def __getstate__(self) -> dict[str, Any]:
         # A later cell can keep this. The client holds the run's pipe and token, which end
         # with the run: the pipe cannot be pickled and the token must not reach the store.

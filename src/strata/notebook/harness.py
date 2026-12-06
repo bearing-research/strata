@@ -41,7 +41,7 @@ def _load_local_module(filename: str, module_name: str):
 _ser = _load_local_module("serializer.py", "_nb_serializer")
 _immut = _load_local_module("immutability.py", "_nb_immutability")
 _display = _load_local_module("display/runtime.py", "_nb_display_runtime")
-_client_mod = _load_local_module("notebook_client.py", "_nb_client")
+_client_mod = _load_local_module("notebook_client.py", _ser._CLIENT_MODULE)
 _channel = _load_local_module("run_channel.py", "_nb_run_channel")
 _lifeline = _load_local_module("lifeline.py", "_nb_lifeline")
 _work_dir = _load_local_module("work_dir.py", "_nb_work_dir")

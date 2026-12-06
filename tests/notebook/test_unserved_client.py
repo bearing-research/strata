@@ -219,18 +219,16 @@ def test_a_local_cell_run_serves_it(tmp_path: Path, capsys, stores):
 def test_a_local_cell_test_run_serves_its_upstreams(tmp_path: Path, capsys, stores):
     from strata.cli import main
 
-    # The upstream calls the client; the tested cell reads a plain value it made (a
-    # cell's tests cannot load a ``strata.put`` handle, which needs the client's module).
-    keeps = KEEPS + "size = 3\n"
+    # The upstream calls the client; the tested cell reads the handle it returned.
     nb = _build_notebook(
-        tmp_path, cells=[("keep", keeps, None), ("double", "doubled = size * 2\n", None)]
+        tmp_path, cells=[("keep", KEEPS, None), ("name", "uri = kept.uri\n", None)]
     )
-    (nb / "cells" / "double.test.py").write_text(
-        "def test_doubled(cell):\n    assert cell.doubled == 6\n"
+    (nb / "cells" / "name.test.py").write_text(
+        "def test_uri(cell):\n    assert cell.uri.startswith('strata://artifact/')\n"
     )
     _mk_fake_venv(nb)
 
-    code = main(["cell", "test", str(nb), "double", "--no-sync", "--format", "json"])
+    code = main(["cell", "test", str(nb), "name", "--no-sync", "--format", "json"])
 
     assert code == 0, capsys.readouterr().out
 

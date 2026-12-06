@@ -2620,3 +2620,51 @@ class TestPickledPreview:
 
     def test_a_function_shows_no_address(self):
         assert serializer_module._object_preview(lambda: 1) == "<function object>"
+
+
+_BY_PATH = """
+import importlib.util, sys
+from pathlib import Path
+
+def load(file, name):
+    spec = importlib.util.spec_from_file_location(name, Path(sys.argv[1]) / file)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+"""
+
+
+def test_a_strata_put_handle_loads_where_no_client_module_is(tmp_path):
+    """A cell's tests, the inspect REPL and a prompt cell's text load only the serializer."""
+    package = Path(serializer_module.__file__).parent
+    stored = tmp_path / "stored"
+    keep = _BY_PATH + (
+        "ser = load('serializer.py', '_nb_serializer')\n"
+        "client = load('notebook_client.py', '_nb_client')\n"
+        "handle = client.Artifact(None, 'nb_x_kept', 3)\n"
+        "print(ser.serialize_value(handle, sys.argv[2], 'kept')['file'])\n"
+    )
+    made = subprocess.run(
+        [sys.executable, "-c", keep, str(package), str(stored)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    # What a prompt cell reads it with: its text, from a process that loads the serializer.
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            str(package / "object_text_harness.py"),
+            "pickle/object",
+            str(stored / made.stdout.strip()),
+            "200",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert json.loads(loaded.stdout) == {
+        "type": "Artifact",
+        "text": "Artifact(strata://artifact/nb_x_kept@v=3)",
+    }

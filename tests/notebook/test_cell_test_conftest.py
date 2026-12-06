@@ -133,6 +133,19 @@ def test_cell_source_error_is_an_error_not_a_fail(tmp_path):
     assert "Cell did not execute" in res["tests"][0]["message"]
 
 
+def test_a_strata_put_handle_read_in_a_test_says_where_to_read_it(tmp_path):
+    from strata.notebook.notebook_client import Artifact
+
+    res = _run(
+        tmp_path,
+        "rows = kept.to_arrow().num_rows\n",
+        {"kept": Artifact(None, "nb_x_kept", 1)},  # type: ignore[arg-type]
+        "def test_rows(cell):\n    assert cell.rows == 3\n",
+    )
+    assert res["errored"] == 1
+    assert "no ambient `strata` client" in res["tests"][0]["message"]
+
+
 def test_collection_failure_is_an_error(tmp_path):
     """A syntax error in the test file is an error, not a silent zero.
 
