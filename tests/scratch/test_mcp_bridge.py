@@ -67,7 +67,7 @@ async def test_the_first_call_sets_the_scratchpad_up_and_says_so(project):
         first = _value(
             await client.call_tool("run", {"source": "x = 41\nx + 1"}, progress_callback=progress)
         )
-        assert first["status"] == "ok"
+        assert first["status"] == "ok", first
         assert first["value"] == 42
         assert (
             list(first["setup_ms"])
@@ -164,7 +164,7 @@ async def test_a_call_while_the_daemon_starts_waits_for_it_and_says_so(project, 
     assert first["value"] == 2
     assert starts == [None]
     assert steps == ["waiting for the scratchpad to start"]
-    assert "starting the scratchpad" in first["setup_ms"]
+    assert "starting the scratchpad" in first["setup_ms"], first
 
 
 @pytest.mark.asyncio
@@ -308,8 +308,8 @@ async def test_a_daemon_that_stopped_is_started_again_on_the_next_call(project):
             await asyncio.sleep(0.05)
 
         again = _value(await client.call_tool("run", {"source": "2"}))
-        assert again["status"] == "ok"
-        assert "starting the scratchpad" in again["setup_ms"]
+        assert again["status"] == "ok", again
+        assert "starting the scratchpad" in again["setup_ms"], again
         assert "creating the scratchpad" not in again["setup_ms"]
 
 
@@ -382,16 +382,16 @@ async def test_another_versions_busy_daemon_serves_the_call_until_it_is_idle(pro
     monkeypatch.setattr(scratch, "_busy", lambda url: True)
     async with _bridge(project) as client:
         served = _value(await client.call_tool("run", {"source": "1"}))
-        assert served["status"] == "ok"
+        assert served["status"] == "ok", served
         assert "Strata 0.0.0" in served["note"]
         assert scratch._health_pid(first.url) == first.pid
 
         # Asked again on the next call: idle now, so replaced.
         monkeypatch.setattr(scratch, "_busy", lambda url: False)
         again = _value(await client.call_tool("run", {"source": "2"}))
-        assert again["status"] == "ok"
+        assert again["status"] == "ok", again
         assert "note" not in again
-        assert "starting the scratchpad" in again["setup_ms"]
+        assert "starting the scratchpad" in again["setup_ms"], again
         assert scratch._health_pid(first.url) != first.pid
 
 
@@ -410,7 +410,7 @@ async def test_another_versions_daemon_too_busy_to_answer_still_serves_the_call(
 
         monkeypatch.setattr(scratch, "ensure_daemon", not_answering)
         served = _value(await client.call_tool("run", {"source": "2"}))
-        assert served["status"] == "ok"
+        assert served["status"] == "ok", served
         assert "Strata 0.0.0" in served["note"]
 
         # Any other failure, such as a replacement that would not start, is the call's.
