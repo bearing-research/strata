@@ -962,7 +962,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   and notebook-protocol pages said a running remote cell's console streams and is in
   `notebook_state`; that holds on the `signed` transport only. The workers page and SSH
   guide now give the reason (a `direct` worker is given nowhere to send it), and the
-  guide says `strata.checkpoint` raises on a remote worker. (#PRNUM)
+  guide says `strata.checkpoint` raises on a remote worker. (#1792)
 - **The workers docs say what a direct or SSH worker shows while it runs.** They said a
   remote cell's console streams back as it is printed, which holds only on the `signed`
   transport. On `direct`, and so on every SSH worker, the console arrives with the result
