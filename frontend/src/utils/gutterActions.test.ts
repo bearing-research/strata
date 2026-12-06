@@ -4,11 +4,12 @@ import { gutterSlots, splitGutter } from './gutterActions.ts'
 
 const actions = ['run', 'rerun', 'up', 'down', 'add', 'delete', 'duplicate']
 
-test('a one-line cell fits two buttons; a tall one fits them all', () => {
-  // A one-line Python cell's gutter is 64 px: Run, and the menu.
-  assert.equal(gutterSlots(64), 2)
+test('a tall cell fits more buttons; a short one, Run and the menu', () => {
   assert.equal(gutterSlots(22 + 7 * 22 - 2), 7)
-  assert.equal(gutterSlots(10), 1)
+  assert.equal(gutterSlots(22 + 7 * 22 - 3), 6)
+  // A one-line Python cell's gutter is 56 px; a folded cell's less.
+  assert.equal(gutterSlots(56), 2)
+  assert.equal(gutterSlots(10), 2)
 })
 
 test('what does not fit goes in the menu, which takes the last slot', () => {

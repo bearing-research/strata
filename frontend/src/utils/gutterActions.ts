@@ -5,9 +5,10 @@ const ACTIONS_TOP_PX = 22
 const BUTTON_PX = 20
 const GAP_PX = 2
 
-/** How many buttons fit beside a cell this tall; at least one, the menu's. */
+/** How many buttons fit beside a cell this tall. At least Run and the menu: on a
+ * one-line cell those reach a few pixels past it, as the actions always could. */
 export function gutterSlots(cellHeight: number): number {
-  return Math.max(1, Math.floor((cellHeight - ACTIONS_TOP_PX + GAP_PX) / (BUTTON_PX + GAP_PX)))
+  return Math.max(2, Math.floor((cellHeight - ACTIONS_TOP_PX + GAP_PX) / (BUTTON_PX + GAP_PX)))
 }
 
 /** The first actions that fit in *slots*, keeping one for the menu when any do not. */

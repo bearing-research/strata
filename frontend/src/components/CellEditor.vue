@@ -1730,8 +1730,6 @@ function outputKey(output: CellOutput, index: number): string {
   padding: 8px 4px;
   gap: 8px;
   min-width: 36px;
-  /* Room for Run and the "more" menu under the status dot (gutterActions.ts). */
-  min-height: 64px;
   border-right: 1px solid var(--border-subtle);
 }
 .status-dot {
@@ -1782,6 +1780,13 @@ function outputKey(output: CellOutput, index: number): string {
   padding: 2px 4px;
   border-radius: 3px;
 }
+/* The height gutterActions.ts counts on. */
+.cell-actions > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+}
 .cell-actions button:hover {
   background: var(--bg-input);
   color: var(--text-primary);
@@ -1789,9 +1794,6 @@ function outputKey(output: CellOutput, index: number): string {
 .cell-actions button.active {
   color: var(--accent-primary);
   background: var(--tint-primary);
-}
-.overflow-item-active {
-  color: var(--accent-primary);
 }
 
 .cell-folded-summary {

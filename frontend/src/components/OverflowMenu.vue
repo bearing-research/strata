@@ -143,6 +143,10 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 
+.overflow-dropdown :slotted(.overflow-item-active) {
+  color: var(--accent-primary);
+}
+
 .overflow-dropdown :slotted(.overflow-item-danger) {
   border-top: 1px solid var(--border-subtle);
   color: var(--accent-danger);
