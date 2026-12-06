@@ -12,15 +12,12 @@ The ``@iter={k}`` suffix lets downstream cells, the inspector and
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import io
 import json
 import os
 import shutil
-import tempfile
-import uuid
-from collections.abc import Collection, Generator, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -39,6 +36,7 @@ from strata.auth.principal import get_principal
 from strata.notebook.file_clone import clone_reader
 from strata.notebook.models import ArtifactInfo
 from strata.notebook.quiesce import assert_writable
+from strata.notebook.run_dirs import dead_run, run_names
 
 if TYPE_CHECKING:
     from vestigo.store import ArtifactVersion
@@ -87,33 +85,6 @@ def over_cap(result: GcResult, max_bytes: int | None) -> bool:
 
 # Run directories beside the blobs, under the store's directory.
 RUNS_DIR = "runs"
-
-
-@contextlib.contextmanager
-def run_directory(parent: Path | None) -> Generator[Path]:
-    """A run's own directory, removed after it: in the system temp directory, or under
-    *parent* (a store's :meth:`~NotebookArtifactManager.run_dir_parent`), held by a lock
-    the run keeps until it ends, so a sweep removes it only once its process is gone.
-    """
-    if parent is None:
-        with tempfile.TemporaryDirectory() as path:
-            yield Path(path)
-        return
-    from filelock import FileLock
-
-    name = uuid.uuid4().hex
-    lock_path = parent / f"{name}.lock"
-    # Taken before the directory exists, so a sweep never sees it unlocked.
-    with FileLock(lock_path):
-        path = parent / name
-        path.mkdir(mode=0o700)
-        try:
-            yield path
-        finally:
-            shutil.rmtree(path, ignore_errors=True)
-    # A sweep may hold it now (Windows cannot unlink it then); that sweep unlinks it.
-    with contextlib.suppress(OSError):
-        lock_path.unlink()
 
 
 def _link_reader(source: Any, path: Path) -> bool:
@@ -227,33 +198,16 @@ class NotebookArtifactManager:
         The lock, not a process id, says a run is live: a restarted container reuses its
         ids, and another one sharing the store sees none of them.
         """
-        from filelock import FileLock, Timeout
-
         from strata.notebook.quiesce import execution_block
 
         runs = self.artifact_dir / RUNS_DIR
         # A store held still for a copy is left as it is.
-        if not runs.is_dir() or execution_block(self.artifact_dir) is not None:
+        if execution_block(self.artifact_dir) is not None:
             return
-        locks = {path.stem for path in runs.glob("*.lock")}
-        for entry in runs.iterdir():
-            if entry.suffix == ".lock" or not entry.is_dir():
-                continue
-            if entry.name not in locks:
-                # Its run unlinks the lock only after removing it: what is left of a failed rmtree.
-                shutil.rmtree(entry, ignore_errors=True)
-                continue
-            lock = FileLock(runs / f"{entry.name}.lock", timeout=0)
-            try:
-                lock.acquire()
-            except Timeout:
-                continue  # live
-            try:
-                shutil.rmtree(entry, ignore_errors=True)
-            finally:
-                lock.release()
-            with contextlib.suppress(OSError):
-                (runs / f"{entry.name}.lock").unlink()
+        for name in run_names(runs):
+            with dead_run(runs, name) as path:
+                if path is not None:
+                    shutil.rmtree(path, ignore_errors=True)
 
     def close(self) -> None:
         """Close the store's connections if this manager opened them. Idempotent.

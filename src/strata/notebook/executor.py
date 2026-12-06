@@ -14,6 +14,7 @@ source-as-transform. The two share only the artifact store
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import hashlib
 import json
@@ -45,7 +46,7 @@ from vestigo.provenance import derive_subkey, run_output_key
 # image). Batch frames are small dicts.
 from vestigo.store import ArtifactVersion, StagedVersion
 
-from strata.notebook import each, output_dirs
+from strata.notebook import each, left_runs, output_dirs
 from strata.notebook.analyzer import imported_names
 from strata.notebook.annotation_validation import blocking_diagnostic
 from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_annotations
@@ -222,6 +223,7 @@ from strata.notebook.team_store import (
 from strata.notebook.workers import (
     get_worker_execution_error,
     is_embedded_executor_worker,
+    is_http_executor_worker,
     one_policy_read,
     read_worker_policy,
     resolve_worker_spec,
@@ -1223,6 +1225,7 @@ class CellExecutor:
             parse_result=self._parse_result,
             collect_output_dirs_off_loop=self._collect_output_dirs_off_loop,
             keep_failed_output_dirs=self._keep_failed_output_dirs,
+            tracking_remote_run=self._tracking_remote_run,
             store_outputs=self._store_outputs,
             stored_vars=self._stored_vars,
             close_open_run=self._close_open_run,
@@ -1721,6 +1724,7 @@ class CellExecutor:
             parse_result=self._parse_result,
             collect_output_dirs_off_loop=self._collect_output_dirs_off_loop,
             keep_failed_output_dirs=self._keep_failed_output_dirs,
+            tracking_remote_run=self._tracking_remote_run,
             store_outputs=self._store_outputs,
             push_to_team_store=self._push_to_team_store,
             store_result_displays=self._store_result_displays,
@@ -3782,13 +3786,36 @@ class CellExecutor:
         names = self._annotations(cell_id, source).output_dirs
         if not names:
             return
+        self._keep_failed_folders(
+            cell_id,
+            source,
+            provenance_hash,
+            env_hash,
+            self._input_refs(cell_id),
+            {name: (collected or {}).get(name) for name in names},
+            output_dir=output_dir,
+            variant=variant,
+        )
+
+    def _keep_failed_folders(
+        self,
+        cell_id: str,
+        source: str,
+        provenance_hash: str,
+        env_hash: str,
+        input_versions: dict[str, str],
+        folders: dict[str, bytes | Exception | None],
+        *,
+        output_dir: Path | None = None,
+        variant: str | None = None,
+    ) -> None:
+        """Stage each folder (collected, or ``None`` to collect it now) as a failed version."""
         artifact_mgr = self.session.get_artifact_manager()
-        input_versions = self._input_refs(cell_id)
         cell = self.session.notebook_state.get_cell(cell_id)
         # The definition key is per language, as every other artifact of the cell has it.
         language = cell.language if cell is not None else "python"
         source_hash = compute_source_hash(source, language)
-        for name in names:
+        for name, collected in folders.items():
             try:
                 staged = self._stage_output_dir(
                     cell_id,
@@ -3800,11 +3827,76 @@ class CellExecutor:
                     source=source,
                     env_hash=env_hash,
                     variant=variant,
-                    collected=(collected or {}).get(name),
+                    collected=collected,
                 )
                 artifact_mgr.discard_cell_outputs([staged])
             except Exception:
                 logger.exception("Failed to keep output folder %s of failed %s", name, cell_id)
+
+    def _tracking_remote_run(
+        self,
+        worker_spec: Any,
+        build_id: str | None,
+        *,
+        cell_id: str,
+        source: str,
+        provenance_hash: str,
+        env_hash: str,
+        variant: str | None = None,
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """Around a dispatch to an HTTP worker: recorded until its result arrives, so what
+        a lost run leaves there is kept (``left_runs``). Only a cell with folders: a lost
+        run leaves nothing else."""
+        if build_id is None or worker_spec is None or not is_http_executor_worker(worker_spec):
+            return contextlib.nullcontext()
+        folders = self._annotations(cell_id, source).output_dirs
+        if not folders:
+            return contextlib.nullcontext()
+        run = left_runs.RemoteRun(
+            worker=str(worker_spec.name),
+            cell_id=cell_id,
+            folders=list(folders),
+            source=source,
+            provenance_hash=provenance_hash,
+            env_hash=env_hash,
+            input_versions=self._input_refs(cell_id, variant),
+            variant=variant,
+        )
+        return left_runs.tracked(
+            self.session.path,
+            build_id,
+            run,
+            functools.partial(self._collect_left_runs_quietly, worker_spec),
+        )
+
+    def collect_left_runs(self, worker_spec: Any) -> list[left_runs.Recovered]:
+        """Keep what this notebook's lost runs left on *worker_spec*'s machine."""
+        return left_runs.collect(
+            self.session.path,
+            self.session.notebook_state.id,
+            str(worker_spec.name),
+            str(worker_spec.config.url or ""),
+            _resolve_worker_token(worker_spec),
+            self.session.get_artifact_manager(),
+            self._keep_left_run,
+        )
+
+    def _collect_left_runs_quietly(self, worker_spec: Any) -> None:
+        try:
+            self.collect_left_runs(worker_spec)
+        except Exception:
+            logger.exception("Could not collect lost runs from worker %s", worker_spec.name)
+
+    def _keep_left_run(self, run: left_runs.RemoteRun, manifests: dict[str, bytes]) -> None:
+        self._keep_failed_folders(
+            run.cell_id,
+            run.source,
+            run.provenance_hash,
+            run.env_hash,
+            run.input_versions,
+            dict(manifests),
+            variant=run.variant,
+        )
 
     def _write_cell_tables(
         self, table_writes: list[TableWriteSpec], outputs: dict[str, StagedOutput]

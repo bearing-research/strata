@@ -456,6 +456,11 @@ def collect(
                     seen[rel] = (key, files[rel])
             except UnsafeRunFile:
                 logger.warning("output folder %s: not keeping %s, a link", folder.name, rel)
+    return folder_manifest(cell_id, files)
+
+
+def folder_manifest(cell_id: str, files: dict[str, dict[str, Any]]) -> bytes:
+    """A folder's manifest: the cell that wrote it and each file's entry."""
     return json.dumps({"cell_id": cell_id, "files": files}, sort_keys=True).encode("utf-8")
 
 

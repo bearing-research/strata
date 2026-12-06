@@ -53,6 +53,7 @@ from strata.notebook.parser import parse_notebook
 from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.session import NotebookSession
 from strata.notebook.table_writes import TableWriteError
+from strata.notebook.workers import worker_transport
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
 PATHS = sorted(Path(strata.notebook.cell_paths.__file__).parent.glob("*.py"))
@@ -1835,7 +1836,6 @@ class TestR:
         monkeypatch.setattr(
             r, "is_http_executor_worker", lambda w: w.backend == WorkerBackendType.EXECUTOR
         )
-        monkeypatch.setattr(r, "worker_transport", lambda w: w.transport)
         # A run's start and end are recorded in the notebook, which these fakes have none of.
         monkeypatch.setattr(
             r, "runs", SimpleNamespace(running=_no_run_record, mint_after=_no_run_end)
@@ -1936,6 +1936,7 @@ class TestR:
             "parse_result": parse_result,
             "collect_output_dirs_off_loop": collect,
             "keep_failed_output_dirs": lambda *args: calls.kept.append(args),
+            "tracking_remote_run": lambda *_args, **_kwargs: contextlib.nullcontext(),
             "store_outputs": store_outputs,
             "push_to_team_store": push_to_team_store,
             "store_result_displays": lambda *_args, **_kwargs: None,
@@ -2236,10 +2237,21 @@ class TestR:
         assert calls.stored == []
         assert calls.good == []
 
-    @pytest.mark.parametrize(("transport", "built"), [("signed", True), ("direct", False)])
-    async def test_a_worker_is_handed_the_run(self, monkeypatch, transport, built):
+    @pytest.mark.parametrize("transport", ["signed", "direct"])
+    async def test_a_worker_is_handed_the_run(self, monkeypatch, transport):
+        """Named on any transport, and recorded under that name until its result arrives."""
+        tracked = []
+
+        def tracking_remote_run(*args, **kwargs):
+            tracked.append((args, kwargs))
+            return contextlib.nullcontext()
+
+        worker = self._worker(transport)
         host, context, calls = self._fakes(
-            monkeypatch, worker=self._worker(transport), consumed=["out"]
+            monkeypatch,
+            worker=worker,
+            consumed=["out"],
+            tracking_remote_run=tracking_remote_run,
         )
 
         result = await self._run(host, context)
@@ -2252,7 +2264,13 @@ class TestR:
         assert kwargs["cell_provenance_hash"] == "prov"
         assert kwargs["language"] == "r"
         assert kwargs["remote_build_id"] == result.remote_build_id
-        assert bool(result.remote_build_id) is built
+        assert result.remote_build_id
+        assert tracked == [
+            (
+                (worker, result.remote_build_id),
+                {"cell_id": "c", "source": "src", "provenance_hash": "prov", "env_hash": "env"},
+            )
+        ]
         assert calls.harness == []
 
     @pytest.mark.parametrize("uploaded", [True, False])
@@ -3769,7 +3787,7 @@ class TestPython:
         def remote_execution_metadata(spec, remote_build_id=None):
             metadata = {
                 "remote_worker": spec.name,
-                "remote_transport": python.worker_transport(spec),
+                "remote_transport": worker_transport(spec),
             }
             return {**metadata, **({"remote_build_id": remote_build_id} if remote_build_id else {})}
 
@@ -3859,6 +3877,7 @@ class TestPython:
             "parse_result": parse_result,
             "collect_output_dirs_off_loop": collect,
             "keep_failed_output_dirs": lambda *args, **kwargs: calls.kept.append((args, kwargs)),
+            "tracking_remote_run": lambda *_args, **_kwargs: contextlib.nullcontext(),
             "store_outputs": store_outputs,
             "stored_vars": lambda *_args, **_kwargs: [],
             "close_open_run": close_open_run,

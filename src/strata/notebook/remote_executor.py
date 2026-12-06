@@ -11,11 +11,11 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import sys
-import tempfile
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -44,6 +44,7 @@ from strata.notebook.mount_cache import (
 from strata.notebook.mounts import MountResolver, cached_share, parse_mount_uri
 from strata.notebook.provenance import input_file_name
 from strata.notebook.remote_bundle import pack_notebook_output_bundle
+from strata.notebook.run_dirs import HeldRun, dead_run, run_names
 from strata.observability.tracing import trace_span_from
 from strata.types import EXECUTOR_PROTOCOL_HEADER, EXECUTOR_PROTOCOL_VERSION
 from strata.url_safety import guarded_async_transport, host_is_allowlisted, url_safety_problem
@@ -689,6 +690,86 @@ def _worker_mount_cache() -> MountCache:
     )
 
 
+# In a run's directory: whose run it was, for the server that collects a lost one.
+RUN_INFO = "run.json"
+_RUN_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def runs_root() -> Path:
+    """Where this machine's runs keep their directories. A run whose result reached no one
+    leaves its folders' files here for the server to collect (``GET /v1/left-runs``)."""
+    root = Path.home() / ".strata" / "worker-runs"
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return root
+
+
+def _folder_files(run_dir: Path) -> dict[str, list[dict[str, Any]]]:
+    """Each ``# @output_dir`` folder of a run that holds files: its files and their sizes."""
+    root = run_dir / output_dirs.OUTPUT_DIRS
+    if not root.is_dir():
+        return {}
+    folders: dict[str, list[dict[str, Any]]] = {}
+    for folder in sorted(root.iterdir()):
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        files = [
+            {"path": rel, "size": os.lstat(folder / rel).st_size}
+            for rel in output_dirs.regular_files(folder)
+        ]
+        if files:
+            folders[folder.name] = files
+    return folders
+
+
+def _end_unreturned(run: HeldRun) -> None:
+    """End a run whose result reached no one: its folders' files stay for the server to
+    collect; a run with none is removed."""
+    if _folder_files(run.path):
+        run.leave()
+    else:
+        run.remove()
+
+
+def _run_info(run_dir: Path) -> dict[str, str | None] | None:
+    try:
+        raw = json.loads((run_dir / RUN_INFO).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    return {
+        key: raw[key] if isinstance(raw.get(key), str) else None
+        for key in ("build_id", "notebook_id", "cell_id")
+    }
+
+
+def left_runs(root: Path) -> list[dict[str, Any]]:
+    """Each run under *root* whose result reached no one, with its folders' files.
+
+    One with no files, or not saying whose it was, is removed: nothing in it can be kept.
+    """
+    found: list[dict[str, Any]] = []
+    for name in run_names(root):
+        with dead_run(root, name) as path:
+            if path is None:
+                continue
+            info = _run_info(path)
+            folders = _folder_files(path)
+            if info is None or not folders:
+                shutil.rmtree(path, ignore_errors=True)
+                continue
+            found.append({"id": name, **info, "folders": folders})
+    return found
+
+
+def _remove_left_run(root: Path, run_id: str) -> bool:
+    with dead_run(root, run_id) as path:
+        if path is None:
+            return False
+        shutil.rmtree(path, ignore_errors=True)
+        return True
+
+
 def create_notebook_executor_app(
     max_concurrent: int | None = None,
     gpu_slots: int | None = None,
@@ -823,12 +904,12 @@ def create_notebook_executor_app(
         mutation_defines: list[str] | None = None,
         stored_vars: list[str] | None = None,
         tables: dict[str, dict[str, Any]] | None = None,
-    ) -> tuple[Path, Path] | JSONResponse:
+    ) -> tuple[Path, HeldRun] | JSONResponse:
         """Execute a cell and pack outputs into a bundle file.
 
-        On success returns ``(bundle_path, tmpdir)`` and the caller deletes ``tmpdir``
-        once the bundle is consumed. On failure returns a ``JSONResponse`` with the
-        tmpdir already removed.
+        On success returns ``(bundle_path, run)``: the caller removes the run once the
+        bundle is delivered, or ends it with :func:`_end_unreturned`. On failure returns a
+        ``JSONResponse``, the run already ended.
         """
         if not isinstance(raw_inputs, dict):
             raise HTTPException(status_code=400, detail="inputs must be an object")
@@ -871,6 +952,7 @@ def create_notebook_executor_app(
             ):
                 return await _stage_and_run(
                     cell_id=cell_id,
+                    notebook_id=notebook_id,
                     source=source,
                     timeout_seconds=timeout_seconds,
                     raw_inputs=raw_inputs,
@@ -910,14 +992,19 @@ def create_notebook_executor_app(
         stored_vars: list[str] | None = None,
         tables: dict[str, dict[str, Any]] | None = None,
         cell_id: str | None = None,
-    ) -> tuple[Path, Path] | JSONResponse:
+        notebook_id: str | None = None,
+    ) -> tuple[Path, HeldRun] | JSONResponse:
         if gpu is not None:
             # Set in both: the manifest env reaches the cell's own CUDA init, the process
             # env covers what the harness imports first.
             runtime_env = {**runtime_env, "CUDA_VISIBLE_DEVICES": str(gpu)}
-        tmpdir = Path(tempfile.mkdtemp(prefix="strata_notebook_executor_"))
+        run = HeldRun(runs_root())
         try:
-            output_dir = tmpdir
+            output_dir = run.path
+            (output_dir / RUN_INFO).write_text(
+                json.dumps({"build_id": build_id, "notebook_id": notebook_id, "cell_id": cell_id}),
+                encoding="utf-8",
+            )
 
             inputs: dict[str, dict[str, Any]] = {}
             for var_name, spec in raw_inputs.items():
@@ -1024,7 +1111,7 @@ def create_notebook_executor_app(
             if language == "r":
                 rscript = shutil.which("Rscript")
                 if rscript is None:
-                    shutil.rmtree(tmpdir, ignore_errors=True)
+                    _end_unreturned(run)
                     return JSONResponse(
                         status_code=500,
                         content={
@@ -1038,7 +1125,7 @@ def create_notebook_executor_app(
                     try:
                         library = await ensure_r_library(environment, rscript)
                     except WorkerEnvironmentError as exc:
-                        shutil.rmtree(tmpdir, ignore_errors=True)
+                        _end_unreturned(run)
                         return JSONResponse(
                             status_code=500,
                             content={"success": False, "error": f"locked environment: {exc}"},
@@ -1047,7 +1134,7 @@ def create_notebook_executor_app(
                     harness_extra["R_LIBS"] = str(library.library)
                     prepared_env = {"key": library.key, "installed": library.installed}
             elif language != "python":
-                shutil.rmtree(tmpdir, ignore_errors=True)
+                _end_unreturned(run)
                 return JSONResponse(
                     status_code=400,
                     content={"success": False, "error": f"unsupported cell language {language!r}"},
@@ -1056,7 +1143,7 @@ def create_notebook_executor_app(
                 try:
                     prepared = await ensure_environment(environment)
                 except WorkerEnvironmentError as exc:
-                    shutil.rmtree(tmpdir, ignore_errors=True)
+                    _end_unreturned(run)
                     return JSONResponse(
                         status_code=500,
                         content={"success": False, "error": f"locked environment: {exc}"},
@@ -1065,7 +1152,7 @@ def create_notebook_executor_app(
                 prepared_env = {"key": prepared.key, "installed": prepared.installed}
             pending = in_flight.get(build_id) if build_id else None
             if isinstance(pending, _PendingRun) and pending.cancelled:
-                shutil.rmtree(tmpdir, ignore_errors=True)
+                _end_unreturned(run)
                 return JSONResponse(
                     status_code=409,
                     content={"success": False, "error": "execution was cancelled"},
@@ -1118,7 +1205,7 @@ def create_notebook_executor_app(
                         for write in await mount_resolver.sync_back(resolved_mounts)
                     ]
             except Exception as exc:
-                shutil.rmtree(tmpdir, ignore_errors=True)
+                _end_unreturned(run)
                 from strata.notebook.process_tree import is_a_deadline
 
                 # The OS's ETIMEDOUT (a mount on NFS) is a TimeoutError too, and an error.
@@ -1144,9 +1231,9 @@ def create_notebook_executor_app(
             if prepared_env is not None:
                 result["environment"] = prepared_env
             pack_notebook_output_bundle(bundle_path, result, output_dir, streamed)
-            return bundle_path, tmpdir
+            return bundle_path, run
         except BaseException:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+            _end_unreturned(run)
             raise
 
     async def _run_notebook_execution(
@@ -1157,6 +1244,7 @@ def create_notebook_executor_app(
         raw_mounts: list[dict[str, Any]],
         runtime_env: dict[str, str],
         form: Any,
+        http_request: Request,
         build_id: str | None = None,
         log_url: str | None = None,
         trace_carrier: dict[str, Any] | None = None,
@@ -1166,6 +1254,7 @@ def create_notebook_executor_app(
         stored_vars: list[str] | None = None,
         tables: dict[str, dict[str, Any]] | None = None,
         cell_id: str | None = None,
+        notebook_id: str | None = None,
     ) -> Response:
         async def _write_uploaded_input(
             var_name: str,
@@ -1200,10 +1289,18 @@ def create_notebook_executor_app(
             stored_vars=stored_vars,
             tables=tables,
             cell_id=cell_id,
+            notebook_id=notebook_id,
         )
         if isinstance(result, JSONResponse):
             return result
-        bundle_path, tmpdir = result
+        bundle_path, run = result
+        # A caller gone while the cell ran (a dropped tunnel) would be sent the bundle and
+        # nothing would fail here. A drop during the send is not seen.
+        if await http_request.is_disconnected():
+            _end_unreturned(run)
+            return JSONResponse(
+                status_code=503, content={"success": False, "error": "the caller is gone"}
+            )
         return FileResponse(
             path=bundle_path,
             media_type="application/x-tar",
@@ -1211,7 +1308,7 @@ def create_notebook_executor_app(
                 "X-Strata-Notebook-Executor-Protocol": NOTEBOOK_EXECUTOR_PROTOCOL_VERSION,
                 EXECUTOR_PROTOCOL_HEADER: EXECUTOR_PROTOCOL_VERSION,
             },
-            background=BackgroundTask(shutil.rmtree, tmpdir, True),
+            background=BackgroundTask(run.remove),
         )
 
     app = FastAPI(
@@ -1251,6 +1348,8 @@ def create_notebook_executor_app(
                     and await asyncio.to_thread(renv_available, rscript),
                     # ``POST /v1/mount-cache/cached`` answers what this machine holds.
                     "mount_cache_probe": True,
+                    # ``GET /v1/left-runs``: what a run whose result reached no one left.
+                    "left_runs": True,
                 },
             },
             "version": "1.0.0",
@@ -1310,6 +1409,47 @@ def create_notebook_executor_app(
         await terminate_subprocess_tree(proc)
         return {"build_id": build_id, "cancelled": True}
 
+    @app.get("/v1/left-runs", dependencies=[Depends(require_worker_token)])
+    async def list_left_runs() -> dict[str, Any]:
+        """Runs whose result reached no one, kept with their folders' files, and the
+        builds still running here."""
+        runs = await asyncio.to_thread(left_runs, runs_root())
+        return {"runs": runs, "running": sorted(in_flight)}
+
+    @app.get(
+        "/v1/left-runs/{run_id}/files/{folder}/{rel:path}",
+        dependencies=[Depends(require_worker_token)],
+    )
+    async def left_run_file(run_id: str, folder: str, rel: str) -> Response:
+        """One file of a left run's ``# @output_dir`` folder."""
+        if not _RUN_ID.fullmatch(run_id) or not folder.isidentifier():
+            raise HTTPException(status_code=404, detail="no such file")
+        # Each part is checked to be a plain name, and no link is followed.
+        in_run = f"{output_dirs.OUTPUT_DIRS}/{folder}/{rel}"
+        try:
+            opened = await asyncio.to_thread(open_tree_file, runs_root() / run_id, in_run)
+        except (OSError, UnsafeRunFile):
+            raise HTTPException(status_code=404, detail="no such file") from None
+        size = os.fstat(opened.fileno()).st_size
+
+        def chunks() -> Iterator[bytes]:
+            with opened:
+                while chunk := opened.read(BLOB_STREAM_CHUNK_BYTES):
+                    yield chunk
+
+        return StreamingResponse(
+            chunks(),
+            media_type="application/octet-stream",
+            headers={"Content-Length": str(size)},
+        )
+
+    @app.delete("/v1/left-runs/{run_id}", dependencies=[Depends(require_worker_token)])
+    async def remove_left_run(run_id: str) -> dict[str, Any]:
+        """Remove a left run, once the server has kept its files (or has no use for them)."""
+        if not _RUN_ID.fullmatch(run_id):
+            raise HTTPException(status_code=404, detail="no such run")
+        return {"removed": await asyncio.to_thread(_remove_left_run, runs_root(), run_id)}
+
     @app.post("/v1/notebook-execute", dependencies=[Depends(require_worker_token)])
     async def execute(http_request: Request) -> Response:
         async with http_request.form() as form:
@@ -1345,8 +1485,10 @@ def create_notebook_executor_app(
                 raw_mounts=raw_mounts,
                 runtime_env=runtime_env,
                 form=form,
+                http_request=http_request,
                 build_id=str(metadata.get("build_id") or "") or None,
                 cell_id=str(metadata.get("cell_id") or "") or None,
+                notebook_id=str(metadata.get("notebook_id") or "") or None,
                 trace_carrier=dict(http_request.headers),
                 mutation_defines=metadata.get("mutation_defines"),
                 stored_vars=metadata.get("stored_vars"),
@@ -1426,8 +1568,10 @@ def create_notebook_executor_app(
                 raw_mounts=raw_mounts,
                 runtime_env=runtime_env,
                 form=form,
+                http_request=http_request,
                 build_id=str(metadata.get("build_id") or "") or None,
                 cell_id=str(metadata.get("cell_id") or "") or None,
+                notebook_id=str(metadata.get("notebook_id") or "") or None,
                 trace_carrier=dict(http_request.headers),
                 environment=params.get("environment"),
                 language=str(params.get("language") or "python"),
@@ -1596,7 +1740,8 @@ def create_notebook_executor_app(
         if isinstance(bundle_result, JSONResponse):
             return bundle_result
 
-        bundle_path, tmpdir = bundle_result
+        bundle_path, run = bundle_result
+        delivered = False
         try:
             byte_size = bundle_path.stat().st_size
 
@@ -1673,6 +1818,7 @@ def create_notebook_executor_app(
                     ),
                 )
 
+            delivered = True
             return JSONResponse(
                 status_code=200,
                 content={
@@ -1684,7 +1830,10 @@ def create_notebook_executor_app(
                 },
             )
         finally:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+            if delivered:
+                run.remove()
+            else:
+                _end_unreturned(run)
 
     @app.post("/execute", dependencies=[Depends(require_worker_token)])
     async def execute_pool_contract(http_request: Request) -> Response:

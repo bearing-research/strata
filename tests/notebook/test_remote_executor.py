@@ -6,7 +6,6 @@ import io
 import json
 import tarfile
 import uuid
-from pathlib import Path
 
 import httpx
 import pytest
@@ -510,23 +509,9 @@ def test_service_finalize_rejects_incomplete_notebook_bundle(notebook_build_serv
 def test_remote_executor_cleans_up_tempdir_after_streamed_response(
     tmp_path,
     notebook_executor_server,
-    monkeypatch,
 ):
-    """The BackgroundTask removes the executor tempdir after streaming."""
-    import tempfile as stdlib_tempfile
-
-    from strata.notebook import remote_executor as remote_executor_module
-
-    recorded_paths: list[str] = []
-    real_mkdtemp = stdlib_tempfile.mkdtemp
-
-    def _recording_mkdtemp(*args, **kwargs):
-        path = real_mkdtemp(*args, **kwargs)
-        if kwargs.get("prefix", "").startswith("strata_notebook_executor_"):
-            recorded_paths.append(path)
-        return path
-
-    monkeypatch.setattr(remote_executor_module.tempfile, "mkdtemp", _recording_mkdtemp)
+    """The BackgroundTask removes the run's directory and its lock after streaming."""
+    from strata.notebook.remote_executor import runs_root
 
     metadata = {
         "protocol_version": NOTEBOOK_EXECUTOR_PROTOCOL_VERSION,
@@ -562,13 +547,11 @@ def test_remote_executor_cleans_up_tempdir_after_streamed_response(
 
     deadline = _time.time() + 2.0
     while _time.time() < deadline:
-        if all(not Path(p).exists() for p in recorded_paths):
+        if not any(runs_root().iterdir()):
             break
         _time.sleep(0.05)
 
-    assert recorded_paths, "Executor did not create a tempdir"
-    for path in recorded_paths:
-        assert not Path(path).exists(), f"Executor tempdir {path} was not cleaned up"
+    assert list(runs_root().iterdir()) == []
 
 
 def test_remote_executor_error_detail_survives_streaming_client(

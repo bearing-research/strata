@@ -11,6 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from strata.notebook.left_runs import Recovered
     from strata.notebook.remote_worker_supervisor import RemoteWorkerSupervisor, TunnelRecord
     from strata.notebook.session import NotebookSession
 
@@ -80,6 +81,16 @@ def establish_ssh_worker(
         raise
     # add_worker reloaded the session.
     return record
+
+
+def collect_left_runs(session: NotebookSession, name: str) -> list[Recovered]:
+    """Keep what this notebook's runs lost on worker *name* left there (``left_runs``)."""
+    from strata.notebook.executor import CellExecutor
+
+    spec = next((w for w in session.notebook_state.workers if w.name == name), None)
+    if spec is None:
+        return []
+    return CellExecutor(session).collect_left_runs(spec)
 
 
 def teardown_ssh_worker(

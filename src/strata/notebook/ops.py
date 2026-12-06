@@ -1232,7 +1232,8 @@ class RemoteNotebookOps:
         """Provision, tunnel and register a worker over SSH on the server.
 
         The server owns the tunnel, so this only works against a running server.
-        Returns the tunnel ``worker`` record plus the worker catalog.
+        Returns the tunnel ``worker`` record, the lost runs it ``recovered``, and the
+        worker catalog.
         """
         body: dict[str, Any] = {
             "ssh_target": ssh_target,
