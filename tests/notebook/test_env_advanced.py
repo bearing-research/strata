@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from strata.notebook.dependencies import _get_notebook_lock
-from strata.notebook.executor import _detect_missing_module
+from strata.notebook.executor import detect_missing_module
 from tests.notebook.e2e_fixtures import (
     NotebookBuilder,
     create_test_app,
@@ -21,62 +21,62 @@ from tests.notebook.e2e_fixtures import (
 
 
 class TestDetectMissingModule:
-    """_detect_missing_module extracts (language, package) from cell errors."""
+    """detect_missing_module extracts (language, package) from cell errors."""
 
     def test_simple_module(self):
-        assert _detect_missing_module("ModuleNotFoundError: No module named 'requests'", "") == (
+        assert detect_missing_module("ModuleNotFoundError: No module named 'requests'", "") == (
             "python",
             "requests",
         )
 
     def test_submodule(self):
         """Submodule import extracts top-level."""
-        assert _detect_missing_module("ModuleNotFoundError: No module named 'numpy.core'", "") == (
+        assert detect_missing_module("ModuleNotFoundError: No module named 'numpy.core'", "") == (
             "python",
             "numpy",
         )
 
     def test_double_quotes(self):
-        assert _detect_missing_module('ModuleNotFoundError: No module named "pandas"', "") == (
+        assert detect_missing_module('ModuleNotFoundError: No module named "pandas"', "") == (
             "python",
             "pandas",
         )
 
     def test_from_stderr(self):
-        assert _detect_missing_module("", "ModuleNotFoundError: No module named 'flask'") == (
+        assert detect_missing_module("", "ModuleNotFoundError: No module named 'flask'") == (
             "python",
             "flask",
         )
 
     def test_pil_to_pillow(self):
-        assert _detect_missing_module("ModuleNotFoundError: No module named 'PIL'", "") == (
+        assert detect_missing_module("ModuleNotFoundError: No module named 'PIL'", "") == (
             "python",
             "Pillow",
         )
 
     def test_sklearn_to_scikit(self):
-        assert _detect_missing_module("ModuleNotFoundError: No module named 'sklearn'", "") == (
+        assert detect_missing_module("ModuleNotFoundError: No module named 'sklearn'", "") == (
             "python",
             "scikit-learn",
         )
 
     def test_cv2_to_opencv(self):
-        assert _detect_missing_module("ModuleNotFoundError: No module named 'cv2'", "") == (
+        assert detect_missing_module("ModuleNotFoundError: No module named 'cv2'", "") == (
             "python",
             "opencv-python",
         )
 
     def test_yaml_to_pyyaml(self):
-        assert _detect_missing_module("ModuleNotFoundError: No module named 'yaml'", "") == (
+        assert detect_missing_module("ModuleNotFoundError: No module named 'yaml'", "") == (
             "python",
             "pyyaml",
         )
 
     def test_no_match(self):
-        assert _detect_missing_module("TypeError: foo", "") is None
+        assert detect_missing_module("TypeError: foo", "") is None
 
     def test_empty(self):
-        assert _detect_missing_module("", "") is None
+        assert detect_missing_module("", "") is None
 
     # R cells emit a different shape, so the install button dispatches to
     # install.packages() rather than uv add.
@@ -84,24 +84,24 @@ class TestDetectMissingModule:
     def test_r_library_missing(self):
         """``library(arrow)`` failure surfaces as an R suggestion."""
         msg = "Error in library(arrow) : there is no package called 'arrow'"
-        assert _detect_missing_module(msg, "") == ("r", "arrow")
+        assert detect_missing_module(msg, "") == ("r", "arrow")
 
     def test_r_require_namespace_missing(self):
         """``requireNamespace`` produces the same error wording."""
         msg = "Error: there is no package called 'tibble'"
-        assert _detect_missing_module(msg, "") == ("r", "tibble")
+        assert detect_missing_module(msg, "") == ("r", "tibble")
 
     def test_r_unicode_curly_quotes(self):
         """Some R locales emit ``‘pkg’`` instead of ``'pkg'``; both must be detected, since the
         locale varies across CI runners.
         """
         msg = "Error in library(ggplot2) : there is no package called ‘ggplot2’"
-        assert _detect_missing_module(msg, "") == ("r", "ggplot2")
+        assert detect_missing_module(msg, "") == ("r", "ggplot2")
 
     def test_r_error_from_stderr(self):
         """Rscript writes errors to stderr, so they are detected there too."""
         stderr = "Error: there is no package called 'arrow'\nExecution halted"
-        assert _detect_missing_module("", stderr) == ("r", "arrow")
+        assert detect_missing_module("", stderr) == ("r", "arrow")
 
     def test_python_match_wins_over_r_when_both_present(self):
         """In a mixed-language error the Python match wins, since that is the cell that failed."""
@@ -109,7 +109,7 @@ class TestDetectMissingModule:
             "ModuleNotFoundError: No module named 'pandas'\n"
             "Error in library(arrow): there is no package called 'arrow'"
         )
-        assert _detect_missing_module(msg, "") == ("python", "pandas")
+        assert detect_missing_module(msg, "") == ("python", "pandas")
 
 
 class TestExportEndpoint:

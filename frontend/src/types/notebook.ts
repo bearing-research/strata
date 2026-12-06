@@ -317,6 +317,8 @@ export interface Cell {
   /** Always set with ``suggestInstall``. Only ``"python"`` shows the install
    * button (``uv add``); R has no install action yet. */
   suggestInstallLanguage?: 'python' | 'r'
+  /** The package a finished install added for this cell's offer, until it runs again. */
+  installedPackage?: string
   /** Shadow warnings from the DAG builder */
   shadowWarnings?: string[]
   /** Annotation validation diagnostics (set on open/reload, never during typing) */

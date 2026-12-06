@@ -73,6 +73,7 @@ import { appendConsole, replaceConsole, startConsoleRun, startsRun } from '../ut
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
+import { clearInstalledSuggestions } from '../utils/installSuggestion'
 import { markNotebookPerf, measureNotebookPerf } from '../utils/perf'
 import { consumePrefetchedNotebookSession } from '../utils/notebookSessionPrefetch'
 import {
@@ -459,6 +460,9 @@ function parseEnvironmentOperation(raw: any): EnvironmentOperation | null {
   }
 }
 
+// The finished install whose offers were cleared: payloads repeat the last job.
+let installClearedFor: string | null = null
+
 function syncEnvironmentOperationFromBackend(raw: any) {
   const parsed = parseEnvironmentOperation(raw)
   if (!parsed) {
@@ -466,6 +470,11 @@ function syncEnvironmentOperationFromBackend(raw: any) {
     return
   }
   environmentOperation.value = parsed
+  // Here, not on the finished frame alone: a socket that missed it reconnects to this.
+  if (parsed.status === 'completed' && parsed.id !== installClearedFor) {
+    installClearedFor = parsed.id
+    clearInstalledSuggestions(notebook.cells, parsed.action, parsed.packageName)
+  }
   const isRunning = parsed.status === 'running'
   dependencyLoading.value = isRunning
   environmentLoading.value = isRunning
@@ -2048,11 +2057,13 @@ function initializeWebSocket() {
       if (cell && startsRun(p)) {
         cell.streamBuffer = undefined
         cell.streamAttempt = undefined
+        cell.installedPackage = undefined
         startConsoleRun(cell)
       }
 
       if (cell && status !== 'error' && cell.suggestInstall) {
         cell.suggestInstall = undefined
+        cell.suggestInstallLanguage = undefined
         if (cell.output?.error) {
           cell.displayOutputs = []
           cell.output = undefined
@@ -2253,6 +2264,7 @@ function initializeWebSocket() {
           tracebackFull: p.traceback_full || undefined,
         }
         cell.suggestInstall = p.suggest_install || undefined
+        cell.installedPackage = undefined
         cell.suggestInstallLanguage =
           p.suggest_install_language === 'r'
             ? 'r'

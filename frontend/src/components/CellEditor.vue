@@ -46,6 +46,7 @@ import { mountProgressLabel } from '../utils/mountProgress'
 import { authorBadgeLabel, authorTitle } from '../utils/cellAuthorship'
 import { cacheBadgeLabel, cacheBadgeTitle, durationLabel } from '../utils/cacheBadge'
 import { cellDotTitle } from '../utils/cellRunBadge'
+import { normalizePackageName } from '../utils/installSuggestion'
 import { CELL_STATES, cellState } from '../utils/cellState'
 import { renderMarkdownToHtml } from '../utils/markdown'
 import { isStructuredStream, parsePartialJson } from '../utils/partialJson'
@@ -70,7 +71,6 @@ const {
   dagEdges,
   connected,
   environmentMutationActive,
-  environmentLastAction,
   environmentOperation,
   updateSource,
   flushCellSource,
@@ -660,10 +660,6 @@ const moduleExportsTitle = computed(() => {
   return `Module cell. Downstream cells can reference:\n${lines}`
 })
 
-function normalizePackageName(pkg: string | null | undefined): string {
-  return (pkg || '').trim().toLowerCase()
-}
-
 const installTargetPackage = computed(
   () => installRequestedPackage.value || props.cell.suggestInstall || null,
 )
@@ -679,16 +675,6 @@ const installInProgress = computed(() => {
     isInstallAction(environmentOperation.value?.action) &&
     normalizePackageName(environmentOperation.value?.packageName) ===
       normalizePackageName(installTargetPackage.value)
-  )
-})
-
-const installCompleted = computed(() => {
-  return (
-    !!installRequestedPackage.value &&
-    !props.cell.suggestInstall &&
-    isInstallAction(environmentLastAction.value?.action) &&
-    normalizePackageName(environmentLastAction.value?.packageName) ===
-      normalizePackageName(installRequestedPackage.value)
   )
 })
 
@@ -1517,8 +1503,8 @@ function outputKey(output: CellOutput, index: number): string {
       <!-- Registry: artifacts this cell published -->
       <CellArtifactStrip :cell-id="cell.id" />
 
-      <div v-if="installCompleted && installTargetPackage" class="install-complete-hint">
-        Installed <code>{{ installTargetPackage }}</code
+      <div v-if="cell.installedPackage" class="install-complete-hint">
+        Installed <code>{{ cell.installedPackage }}</code
         >. Re-run the cell to continue.
       </div>
 
