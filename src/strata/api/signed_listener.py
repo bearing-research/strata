@@ -150,7 +150,9 @@ async def stop_signed_listener() -> None:
     try:
         await task
     except asyncio.CancelledError:
-        pass
+        current = asyncio.current_task()
+        if current is not None and current.cancelling():
+            raise  # this stop was cancelled, not only the listener
     except Exception:
         # The rest of the server's shutdown still runs.
         logger.exception("signed listener failed")

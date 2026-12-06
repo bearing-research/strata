@@ -324,3 +324,26 @@ async def test_a_worker_whose_forward_was_refused_runs_direct(
         clear_runtime_worker_token("remote")
 
     assert result.success, result.error
+
+
+async def test_a_cancelled_stop_is_cancelled():
+    """Stopping waits on the listener; a cancel of that wait is the caller's, not swallowed."""
+    import asyncio
+    import socket
+
+    from strata.api import signed_listener
+
+    forever = asyncio.get_running_loop().create_task(asyncio.Event().wait())
+    signed_listener._running = (
+        signed_listener._Server(uvicorn.Config(signed_app())),
+        forever,
+        socket.socket(),
+    )
+    stopping = asyncio.ensure_future(stop_signed_listener())
+    await asyncio.sleep(0)
+    stopping.cancel()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await stopping
+    finally:
+        forever.cancel()
