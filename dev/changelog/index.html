@@ -5953,6 +5953,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A cell's tests, the inspect REPL and a prompt cell can read a <code>strata.put</code> handle.</strong>
+  A value a cell kept from <code>strata.put</code> failed to load anywhere but a cell run, with
+  <code>No module named '_nb_client'</code>: its class is the run's client module, which those load
+  no copy of. The serializer now loads it when a stored value needs it, and a prompt
+  shows the handle as <code>Artifact(strata://artifact/...)</code>. Reading its data in a test says
+  to read it in an upstream cell, as a test's other <code>strata</code> calls do. (#1793)</li>
 <li><strong>The protocol references say which remote cells stream their console.</strong> The WebSocket
   and notebook-protocol pages said a running remote cell's console streams and is in
   <code>notebook_state</code>; that holds on the <code>signed</code> transport only. The workers page and SSH
