@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import sys
 import threading
 import time
@@ -17,6 +18,7 @@ import pytest
 from strata.notebook import left_runs
 from strata.notebook.executor import CellExecutor
 from strata.notebook.models import WorkerBackendType, WorkerSpec
+from strata.notebook.output_dirs import OUTPUT_DIRS
 from strata.notebook.parser import parse_notebook
 from strata.notebook.remote_executor import NOTEBOOK_EXECUTOR_PROTOCOL_VERSION, RUN_INFO, runs_root
 from strata.notebook.run_dirs import HeldRun, dead_run
@@ -94,6 +96,30 @@ class TestRunDirectories:
         with dead_run(tmp_path, run.name) as dead:
             assert dead == run.path
         assert (run.path / "f.bin").read_bytes() == b"x"
+
+    def test_a_look_at_a_left_run_waits_for_another_not_takes_it_for_live(self, tmp_path):
+        """A listing while a file is read: the run is still dead, not live."""
+        from strata.notebook.remote_executor import left_runs as worker_left_runs
+
+        run = _leave_run(
+            {"build_id": "b", "notebook_id": "nb", "cell_id": "w"}, {"ckpt/e0.bin": b"0"}
+        )
+        reading = threading.Event()
+        release = threading.Event()
+
+        def read() -> None:
+            with dead_run(runs_root(), run.name):
+                reading.set()
+                release.wait(5)
+
+        reader = threading.Thread(target=read)
+        reader.start()
+        reading.wait(5)
+        threading.Timer(0.2, release.set).start()
+        found, live = worker_left_runs(runs_root())
+        reader.join()
+
+        assert ([r["id"] for r in found], live) == ([run.name], set())
 
     def test_a_removed_run_leaves_nothing(self, tmp_path):
         run = HeldRun(tmp_path)
@@ -348,18 +374,27 @@ class TestWhatTheWorkerKeeps:
         assert removed == {"removed": False}
 
     @pytest.mark.parametrize(
-        ("notebook_id", "age_days", "kept"),
-        [("nb", 0, True), (None, 0, False), ("nb", 8, False)],
-        ids=["collectable", "no-notebook", "expired"],
+        ("notebook_id", "started_days", "written_days", "kept"),
+        [
+            ("nb", 0, 0, True),
+            (None, 0, 0, False),
+            ("nb", 9, 8, False),
+            ("nb", 9, 0, True),
+        ],
+        ids=["collectable", "no-notebook", "expired", "a-long-run-just-left"],
     )
     def test_a_left_run_no_server_can_collect_is_removed(
-        self, notebook_executor_server, notebook_id, age_days, kept
+        self, notebook_executor_server, notebook_id, started_days, written_days, kept
     ):
+        """Expiry runs from the run's last write, not its start."""
         run = _leave_run(
             {"build_id": "b", "notebook_id": notebook_id, "cell_id": "w"}, {"ckpt/e0.bin": b"0"}
         )
-        started = time.time() - age_days * 24 * 3600
+        started = time.time() - started_days * 24 * 3600
+        written = time.time() - written_days * 24 * 3600
         os.utime(run.path / RUN_INFO, (started, started))
+        for path in (run.path / OUTPUT_DIRS).rglob("*"):
+            os.utime(path, (written, written))
 
         listing = httpx.get(f"{notebook_executor_server['base_url']}/v1/left-runs").json()
 
@@ -375,8 +410,13 @@ class TestWhatTheWorkerKeeps:
         default = tmp_path / f"strata-worker-runs-{os.getuid()}"
         assert runs_root() == default
 
-        default.chmod(0o755)  # another user could have made it so
-        with pytest.raises(RuntimeError, match="only this user"):
+        default.chmod(0o755)  # a configured one, made by hand
+        assert runs_root() == default
+        assert stat.S_IMODE(default.stat().st_mode) == 0o700
+
+        default.rmdir()
+        default.write_text("")  # another user's, or anything but a directory
+        with pytest.raises(RuntimeError, match="this user's own"):
             runs_root()
 
 
@@ -494,3 +534,60 @@ class TestCollectingSafely:
         assert list(manifest["files"]) == ["e0.bin"]
         manager = session.get_artifact_manager()
         assert manager.artifact_store.get_artifact(manager.cell_artifact_id("w", "ckpt"), 2) is None
+
+    async def test_uploads_kept_while_the_worker_was_away_are_not_kept_again(
+        self, tmp_path, monkeypatch, notebook_executor_server, notebook_personal_server
+    ):
+        """Its record goes with the keep: the worker's copy, asked for later, is not kept."""
+        monkeypatch.setenv("STRATA_WORKER_OUTPUT_DIR_POLL_SECONDS", "0.1")
+        source = FOLDER_CELL + (
+            "# @timeout 3\nimport time\n(ckpt / 'e0.bin').write_bytes(b'0' * 9)\ntime.sleep(60)\n"
+        )
+        session = _session(tmp_path, source, notebook_executor_server["execute_url"])
+        session.notebook_state.workers[0].config.transport = "signed"
+        session.notebook_state.workers[0].config.strata_url = notebook_personal_server["base_url"]
+        executor = CellExecutor(session)
+        collect = left_runs.collect
+        monkeypatch.setattr(left_runs, "collect", lambda *a, **k: None)  # unreachable
+
+        result = await executor.execute_cell("w", source)
+        left_runs.settle()
+        monkeypatch.setattr(left_runs, "collect", collect)
+        recovered = executor.collect_left_runs(session.notebook_state.workers[0])
+
+        assert not result.success
+        assert recovered == []
+        assert left_runs.read(session.path) == {}
+        manifest, state = _manifest(session)
+        assert (state, list(manifest["files"])) == ("failed", ["e0.bin"])
+        manager = session.get_artifact_manager()
+        assert manager.artifact_store.get_artifact(manager.cell_artifact_id("w", "ckpt"), 2) is None
+        assert "w" not in executor._folder_listings  # a later run's display is not touched
+
+
+class TestTracking:
+    async def test_a_dispatch_is_underway_before_it_is_recorded(self, tmp_path, monkeypatch):
+        """A collection reading the record in between must not take the run for lost."""
+        seen = []
+        update = left_runs._update
+
+        def recording(notebook_dir, change):
+            seen.append("b1" in left_runs._dispatching)
+            update(notebook_dir, change)
+
+        monkeypatch.setattr(left_runs, "_update", recording)
+        run = _record("b1")[1]
+
+        async with left_runs.tracked(tmp_path, "b1", run, lambda: None):
+            pass
+
+        assert seen[0] is True  # its record; the second is its drop
+
+    async def test_a_failing_on_lost_does_not_replace_the_dispatchs_error(self, tmp_path):
+        def on_lost():
+            raise RuntimeError("could not start")
+
+        with pytest.raises(ValueError, match="the dispatch's"):
+            async with left_runs.tracked(tmp_path, "b1", _record("b1")[1], on_lost):
+                raise ValueError("the dispatch's")
+        assert "b1" not in left_runs._dispatching

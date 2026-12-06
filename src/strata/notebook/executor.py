@@ -3729,11 +3729,13 @@ class CellExecutor:
         collected: bytes | Exception | None = None,
         output_key: str | None = None,
         computation_key: str | None = None,
+        listed: bool = True,
     ) -> StagedVersion:
         """Keep a ``# @output_dir`` folder's files and stage its manifest as the output.
 
         *collected* is the folder already collected by :meth:`_collect_output_dirs`.
         *output_key* replaces the output's derived key (a ``# @stochastic`` run's).
+        *listed*: the folder's listing goes in the run's display.
         """
         artifact_mgr = self.session.get_artifact_manager()
         if isinstance(collected, Exception):
@@ -3743,7 +3745,10 @@ class CellExecutor:
             if collected is not None
             else self._collect_output_dir(cell_id, name, output_dir)
         )
-        self._folder_listings.setdefault(cell_id, {})[name] = output_dirs.listing(name, manifest)
+        if listed:
+            self._folder_listings.setdefault(cell_id, {})[name] = output_dirs.listing(
+                name, manifest
+            )
         return artifact_mgr.stage_cell_output(
             cell_id=cell_id,
             variable_name=name,
@@ -3808,8 +3813,13 @@ class CellExecutor:
         *,
         output_dir: Path | None = None,
         variant: str | None = None,
+        listed: bool = True,
     ) -> None:
-        """Stage each folder (collected, or ``None`` to collect it now) as a failed version."""
+        """Stage each folder (collected, or ``None`` to collect it now) as a failed version.
+
+        *listed*: the folder's listing goes in the run's display, which a run kept later,
+        from its worker, has no more (a next run's would show it instead).
+        """
         artifact_mgr = self.session.get_artifact_manager()
         cell = self.session.notebook_state.get_cell(cell_id)
         # The definition key is per language, as every other artifact of the cell has it.
@@ -3828,6 +3838,7 @@ class CellExecutor:
                     env_hash=env_hash,
                     variant=variant,
                     collected=collected,
+                    listed=listed,
                 )
                 artifact_mgr.discard_cell_outputs([staged])
             except Exception:
@@ -3889,6 +3900,9 @@ class CellExecutor:
                 }
                 with output_dirs.assembling(self.session.get_artifact_manager().artifact_dir):
                     self._keep_left_run(run, manifests)
+                # Kept once: what the worker may still hold is not kept again when it is
+                # asked later. Uploads go as files settle, so it holds little more.
+                left_runs.forget(self.session.path, build_id)
 
         left_runs.collect_later(collect)
 
@@ -3929,6 +3943,7 @@ class CellExecutor:
             run.input_versions,
             dict(manifests),
             variant=run.variant,
+            listed=False,
         )
 
     def _write_cell_tables(

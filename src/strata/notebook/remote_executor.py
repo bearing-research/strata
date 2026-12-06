@@ -714,16 +714,17 @@ def runs_root() -> Path:
     else:
         owner = os.getuid() if hasattr(os, "getuid") else getpass.getuser()
         root = Path(tempfile.gettempdir()) / f"strata-worker-runs-{owner}"
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with contextlib.suppress(FileExistsError):  # not a directory: refused below
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not root.is_dir() or root.is_symlink():
+        raise RuntimeError(f"{root} is not a directory of this user's own")
     if os.name != "nt":
         # In a shared temp directory another user could have made it first.
         info = root.lstat()
-        if (
-            not stat.S_ISDIR(info.st_mode)
-            or info.st_uid != os.getuid()
-            or stat.S_IMODE(info.st_mode) & 0o077
-        ):
-            raise RuntimeError(f"{root} is not a directory only this user can use")
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise RuntimeError(f"{root} is not a directory of this user's own")
+        if stat.S_IMODE(info.st_mode) & 0o077:
+            root.chmod(0o700)
     return root
 
 
@@ -767,16 +768,34 @@ def _run_info(run_dir: Path) -> dict[str, str | None] | None:
     }
 
 
+def _collectable(run_dir: Path) -> bool:
+    """Whether a server could still collect what the run in *run_dir* left: its files, its
+    notebook, and a last write within ``_LEFT_RUN_SECONDS``."""
+    info = _run_info(run_dir)
+    if info is None or not info["notebook_id"] or not _folder_files(run_dir):
+        return False
+    return _last_written(run_dir) >= time.time() - _LEFT_RUN_SECONDS
+
+
+def _last_written(run_dir: Path) -> float:
+    """When the run last wrote: its start, or its folders' newest file."""
+    times = [0.0]
+    for path in (run_dir / RUN_INFO, *(run_dir / output_dirs.OUTPUT_DIRS).rglob("*")):
+        try:
+            times.append(path.lstat().st_mtime)
+        except OSError:
+            continue  # removed meanwhile
+    return max(times)
+
+
 def left_runs(root: Path) -> tuple[list[dict[str, Any]], set[str]]:
     """Each run under *root* whose result reached no one, with its folders' files; and the
     builds of the runs still live (a result being packed or sent is not yet left).
 
-    One no server can collect is removed: with no files, not saying whose notebook it
-    was, or older than ``_LEFT_RUN_SECONDS``.
+    One no server can collect (:func:`_collectable`) is removed.
     """
     found: list[dict[str, Any]] = []
     live: set[str] = set()
-    expired = time.time() - _LEFT_RUN_SECONDS
     for name in run_names(root):
         with dead_run(root, name) as path:
             if path is None:
@@ -784,25 +803,24 @@ def left_runs(root: Path) -> tuple[list[dict[str, Any]], set[str]]:
                 if info is not None and info["build_id"]:
                     live.add(info["build_id"])
                 continue
-            info = _run_info(path)
-            folders = _folder_files(path)
-            if (
-                info is None
-                or not info["notebook_id"]
-                or not folders
-                or _started_at(path) < expired
-            ):
+            if not _collectable(path):
                 shutil.rmtree(path, ignore_errors=True)
                 continue
-            found.append({"id": name, **info, "folders": folders})
+            info = _run_info(path)
+            assert info is not None  # collectable
+            found.append({"id": name, **info, "folders": _folder_files(path)})
     return found, live
 
 
-def _started_at(run_dir: Path) -> float:
-    try:
-        return (run_dir / RUN_INFO).stat().st_mtime
-    except OSError:
-        return 0.0
+def _sweep_left_runs(root: Path) -> None:
+    """Remove the left runs no server can collect, as a run starts. Only those are locked,
+    so a server fetching another run's files is not kept from it."""
+    for name in run_names(root):
+        if _collectable(root / name):
+            continue  # one a server may be reading; a live one is skipped below
+        with dead_run(root, name) as path:
+            if path is not None:
+                shutil.rmtree(path, ignore_errors=True)
 
 
 def _open_left_file(root: Path, run_id: str, folder: str, rel: str) -> Any:
@@ -1055,7 +1073,7 @@ def create_notebook_executor_app(
             runtime_env = {**runtime_env, "CUDA_VISIBLE_DEVICES": str(gpu)}
         root = runs_root()
         # What no server will collect goes as runs start, as well as when one lists them.
-        await asyncio.to_thread(left_runs, root)
+        await asyncio.to_thread(_sweep_left_runs, root)
         run = HeldRun(root)
         try:
             output_dir = run.path

@@ -45,9 +45,10 @@ class HeldRun:
             shutil.rmtree(self.path, ignore_errors=True)
         finally:
             self._lock.release()
-        # A sweep may hold it now (Windows cannot unlink it then); that sweep unlinks it.
-        with contextlib.suppress(OSError):
-            self._lock_path.unlink()
+        # A sweep may hold them now (Windows cannot unlink them then); it unlinks them.
+        for path in (self._lock_path, self._lock_path.with_suffix(".use.lock")):
+            with contextlib.suppress(OSError):
+                path.unlink()
 
     def leave(self) -> None:
         """Release the lock and keep the directory, for :func:`dead_run` to find."""
@@ -79,27 +80,41 @@ def run_names(parent: Path) -> list[str]:
     return sorted(entry.name for entry in parent.iterdir() if entry.is_dir())
 
 
+# How long one look at a dead run waits for another's (a sweep, a listing, a file read).
+_USE_WAIT_SECONDS = 5.0
+
+
 @contextlib.contextmanager
 def dead_run(parent: Path, name: str) -> Generator[Path | None]:
     """Run *name*'s directory, its lock held here, or ``None`` while its run lives or
-    when there is no such directory. If the body removed the directory, its lock goes too.
+    when there is no such directory. If the body removed the directory, its locks go too.
+
+    Two looks take turns on a lock of their own, so one never takes the other's hold
+    of the run's lock for a live run.
     """
+    use_path = parent / f"{name}.use.lock"
     lock_path = parent / f"{name}.lock"
+    use = FileLock(use_path, timeout=_USE_WAIT_SECONDS)
     lock = FileLock(lock_path, timeout=0)
     try:
-        lock.acquire()
+        use.acquire()
     except Timeout:
-        acquired = False
-    else:
-        acquired = True
-    if not acquired:
-        yield None
+        yield None  # another look holds it this long: taken for live
         return
-    path = parent / name
     try:
-        yield path if path.is_dir() else None
+        try:
+            lock.acquire()
+        except Timeout:
+            yield None
+            return
+        path = parent / name
+        try:
+            yield path if path.is_dir() else None
+        finally:
+            lock.release()
     finally:
-        lock.release()
+        use.release()
     if not path.exists():
-        with contextlib.suppress(OSError):
-            lock_path.unlink()
+        for stale in (lock_path, use_path):
+            with contextlib.suppress(OSError):
+                stale.unlink()

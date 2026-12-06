@@ -99,6 +99,14 @@ def _update(notebook_dir: Path, change: Callable[[dict[str, RemoteRun]], None]) 
         os.replace(tmp_name, path)
 
 
+def forget(notebook_dir: Path, build_id: str) -> None:
+    """Drop *build_id*'s record: what it left is kept, or is not wanted."""
+    try:
+        _drop(notebook_dir, {build_id})
+    except (filelock.Timeout, OSError) as exc:
+        logger.warning("Remote run %s stays recorded: %s", build_id, exc)
+
+
 def _drop(notebook_dir: Path, build_ids: set[str]) -> None:
     def change(records: dict[str, RemoteRun]) -> None:
         for build_id in build_ids:
@@ -120,16 +128,22 @@ async def tracked(
     collection to a thread (:func:`collect_later`). A worker that cannot be reached is
     asked again on ``add-ssh``.
     """
-    try:
-        await anyio.to_thread.run_sync(_update, notebook_dir, lambda r: r.update({build_id: run}))
-    except (filelock.Timeout, OSError) as exc:
-        logger.warning("Remote run %s is not recorded; a loss keeps nothing: %s", build_id, exc)
+    # Before its record: a collection in another thread must not take it for gone.
     _dispatching.add(build_id)
     try:
+        try:
+            await anyio.to_thread.run_sync(
+                _update, notebook_dir, lambda r: r.update({build_id: run})
+            )
+        except (filelock.Timeout, OSError) as exc:
+            logger.warning("Remote run %s is not recorded; a loss keeps nothing: %s", build_id, exc)
         yield
     except BaseException:
         _dispatching.discard(build_id)
-        on_lost()
+        try:
+            on_lost()
+        except Exception:
+            logger.exception("Could not start collecting lost run %s", build_id)  # not its error
         raise
     _dispatching.discard(build_id)
     try:
@@ -169,9 +183,12 @@ def collect_later(work: Callable[[], object]) -> None:
 
 
 def settle(timeout: float | None = None) -> None:
-    """Wait for the collections underway."""
+    """Wait up to *timeout* in all for the collections underway. One cut short (its
+    session closed, the server stopped) keeps its record, and its worker the run: it is
+    collected when the worker is next added."""
+    deadline = None if timeout is None else time.monotonic() + timeout
     for thread in list(_collecting):
-        thread.join(timeout)
+        thread.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
 
 
 @dataclass(frozen=True)

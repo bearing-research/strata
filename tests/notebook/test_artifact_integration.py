@@ -1024,5 +1024,6 @@ class TestRunDirectories:
             manager.prune(keep_superseded=None, min_idle_seconds=0)
 
             assert sorted(p.name for p in runs.iterdir()) == sorted(
-                [live.name, f"{live.name}.lock"]
+                [live.name, f"{live.name}.lock", f"{live.name}.use.lock"]
             )
+        assert list(runs.iterdir()) == []  # its locks go with it

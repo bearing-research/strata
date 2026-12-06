@@ -473,7 +473,7 @@ Stops the harness running `build_id`, and every process it started, if it is sti
 
 ## `GET /v1/left-runs`
 
-What runs left on this machine when their result reached no one: the caller was gone when the cell ended (a dropped SSH tunnel), the cell timed out or failed with no bundle sent, the bundle could not be uploaded, or the worker itself died mid-run. Each run keeps its directory under this user's own `strata-worker-runs-<uid>` in the temp directory (or `STRATA_WORKER_RUNS_DIR`) for as long as it runs, and one that ends this way keeps it, with its folders' files, until the server collects it. A run no server can collect is removed, when the runs are listed or a run starts: one whose folders hold no files, one whose request named no notebook, and one left more than 7 days ago. The URL is the worker's execute URL with its ending replaced, and the same `Authorization` header as a dispatch.
+What runs left on this machine when their result reached no one: the caller was gone when the cell ended (a dropped SSH tunnel), the cell timed out or failed with no bundle sent, the bundle could not be uploaded, or the worker itself died mid-run. Each run keeps its directory under this user's own `strata-worker-runs-<uid>` in the temp directory (or `STRATA_WORKER_RUNS_DIR`) for as long as it runs, and one that ends this way keeps it, with its folders' files, until the server collects it. A run no server can collect is removed, when the runs are listed or a run starts: one whose folders hold no files, one whose request named no notebook, and one that wrote nothing for 7 days. The URL is the worker's execute URL with its ending replaced, and the same `Authorization` header as a dispatch.
 
 ```json
 {
