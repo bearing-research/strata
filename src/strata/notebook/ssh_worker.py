@@ -93,6 +93,7 @@ class RemoteEnvInfo:
     platform: str  # ``uname -sm`` output, e.g. "Linux x86_64"
     worker_path: str | None = None
     uv_path: str | None = None
+    home: str | None = None  # ``$HOME``, for an absolute path on the box
 
 
 @dataclass(frozen=True)
@@ -207,6 +208,7 @@ class RemoteWorker:
             'printf "worker=%s\\n" "$w"; '
             'printf "uv=%s\\n" "$uv"; '
             'printf "platform=%s\\n" "$(uname -sm 2>/dev/null || true)"; '
+            'printf "home=%s\\n" "$HOME"; '
             # The found worker's release, from the interpreter its script names; unquoted,
             # so ``#!/usr/bin/env python3`` runs as two words.
             'py=$([ -n "$w" ] && head -n 1 "$w" 2>/dev/null | sed -n "s/^#! *//p" || true); '
@@ -228,6 +230,7 @@ class RemoteWorker:
             platform=fields.get("platform") or "",
             worker_path=worker_path,
             uv_path=fields.get("uv") or None,
+            home=fields.get("home") or None,
         )
 
     # -- install -------------------------------------------------------------
@@ -291,6 +294,7 @@ class RemoteWorker:
         adopt: bool = True,
         launch_id: str | None = None,
         executable: str = "strata-worker",
+        server_socket: str | None = None,
     ) -> RunningWorker:
         """Start ``executable`` detached (``nohup``), recording a pidfile; return it.
 
@@ -299,7 +303,8 @@ class RemoteWorker:
         worker started with cannot be read back, and ``/health`` is
         unauthenticated, so a mismatch would surface only as a 401 on first
         dispatch. Otherwise it is replaced. The worker binds ``host``
-        (remote-localhost by default) and reports ``launch_id`` in ``/health``.
+        (remote-localhost by default) and reports ``launch_id`` in ``/health``. With
+        *server_socket*, it reaches the server through that socket (``SERVER_VIA_SOCKET``).
         """
         if adopt:
             existing = self.is_running()
@@ -315,16 +320,22 @@ class RemoteWorker:
             raise SshWorkerError("worker token must not contain newlines")
         if launch_id and "\n" in launch_id:
             raise SshWorkerError("worker launch id must not contain newlines")
+        if server_socket and "\n" in server_socket:
+            raise SshWorkerError("worker server socket must not contain newlines")
         # Over stdin too: in ``ps`` another listener could copy it into its own /health.
         read_launch_id = (
             "IFS= read -r STRATA_WORKER_LAUNCH_ID && export STRATA_WORKER_LAUNCH_ID && "
         )
         read_token = "IFS= read -r STRATA_WORKER_TOKEN && export STRATA_WORKER_TOKEN && "
+        read_socket = (
+            "IFS= read -r STRATA_WORKER_SERVER_SOCKET && export STRATA_WORKER_SERVER_SOCKET && "
+        )
         # Only the worker goes in the background: POSIX shells give an asynchronous
         # list /dev/null as stdin, so a backgrounded `read` would never see the token.
         cmd = (
             f"{read_launch_id if launch_id else ''}"
             f"{read_token if token else ''}"
+            f"{read_socket if server_socket else ''}"
             f"mkdir -p {_REMOTE_STATE_DIR} && {{ "
             f"nohup {shlex.quote(executable)} --host {shlex.quote(host)} --port {port} "
             f"> {logfile} 2>&1 & "
@@ -332,7 +343,7 @@ class RemoteWorker:
             f'printf \'{{"pid": %s, "port": %s}}\\n\' "$pid" {port} > {pidfile}; '
             "echo $pid; }"
         )
-        stdin_data = "".join(f"{value}\n" for value in (launch_id, token) if value)
+        stdin_data = "".join(f"{value}\n" for value in (launch_id, token, server_socket) if value)
         res = self.runner.run(cmd, timeout=30, stdin_data=stdin_data or None)
         if not res.ok:
             raise SshWorkerError(

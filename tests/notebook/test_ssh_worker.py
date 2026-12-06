@@ -262,12 +262,19 @@ class LocalShellRunner:
 
 
 @pytest.mark.parametrize(
-    ("token", "launch_id"),
-    [("tok123", None), ("tok123", "lid9"), (None, "lid9")],
-    ids=["token", "token-and-launch-id", "launch-id"],
+    ("token", "launch_id", "server_socket"),
+    [
+        ("tok123", None, None),
+        ("tok123", "lid9", None),
+        (None, "lid9", None),
+        ("tok123", "lid9", "/h/.strata/w.sock"),
+    ],
+    ids=["token", "token-and-launch-id", "launch-id", "server-socket"],
 )
 @pytest.mark.parametrize("shell", ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh"])
-def test_launch_command_starts_the_worker_under_a_real_shell(shell, tmp_path, token, launch_id):
+def test_launch_command_starts_the_worker_under_a_real_shell(
+    shell, tmp_path, token, launch_id, server_socket
+):
     """The stdin reads stay in the foreground: POSIX shells give a background list /dev/null."""
     import time
     from pathlib import Path
@@ -281,14 +288,17 @@ def test_launch_command_starts_the_worker_under_a_real_shell(shell, tmp_path, to
     stub = bin_dir / "strata-worker"
     stub.write_text(
         "#!/bin/sh\n"
-        'echo "started launch=$STRATA_WORKER_LAUNCH_ID token=$STRATA_WORKER_TOKEN"\n'
+        'echo "started launch=$STRATA_WORKER_LAUNCH_ID token=$STRATA_WORKER_TOKEN '
+        'socket=$STRATA_WORKER_SERVER_SOCKET"\n'
         "exec sleep 60\n"
     )
     stub.chmod(0o755)
     env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"}
     remote = RemoteWorker("gpu", LocalShellRunner(shell, env))
 
-    launched = remote.launch(port=9000, token=token, launch_id=launch_id, adopt=False)
+    launched = remote.launch(
+        port=9000, token=token, launch_id=launch_id, server_socket=server_socket, adopt=False
+    )
     try:
         assert remote.is_running() == RunningWorker(pid=launched.pid, port=9000)
         log = home / ".strata" / "worker-gpu.log"
@@ -296,7 +306,9 @@ def test_launch_command_starts_the_worker_under_a_real_shell(shell, tmp_path, to
         while "started" not in (log.read_text() if log.exists() else ""):
             assert time.monotonic() < deadline, "stub worker never wrote its log"
             time.sleep(0.05)
-        assert log.read_text().strip() == f"started launch={launch_id or ''} token={token or ''}"
+        assert log.read_text().strip() == (
+            f"started launch={launch_id or ''} token={token or ''} socket={server_socket or ''}"
+        )
     finally:
         remote.stop()
 

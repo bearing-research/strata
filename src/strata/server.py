@@ -1370,6 +1370,10 @@ async def lifespan(app: FastAPI):
     if _state._adaptive_controller:
         await _state._adaptive_controller.stop()
 
+    from strata.api.signed_listener import stop_signed_listener
+
+    await stop_signed_listener()
+
     if _state._cache_warmer:
         await _state._cache_warmer.stop()
 

@@ -1,0 +1,170 @@
+"""An SSH worker on the signed transport: it reaches the server through the socket its
+tunnel forwards back, which ends at a listener serving only the signed routes."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+import uvicorn
+
+from strata.api.signed_listener import (
+    SIGNED_PATHS,
+    signed_app,
+    signed_listener_port,
+    stop_signed_listener,
+)
+from strata.notebook.executor import CellExecutor
+from strata.notebook.models import WorkerBackendType, WorkerSpec
+from strata.notebook.parser import parse_notebook
+from strata.notebook.remote_executor import SERVER_VIA_SOCKET
+from strata.notebook.session import NotebookSession
+from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no Unix sockets")
+
+UPSTREAM = "x = [1, 2, 3]\n"
+REMOTE = (
+    "# @worker remote\n# @output_dir ckpt\n"
+    "print('epoch 0')\n"
+    "(ckpt / 'e0.bin').write_bytes(b'0' * 9)\n"
+    "total = sum(x)\n"
+)
+
+
+def _manifest_paths(manifest: object, base_url: str) -> set[str]:
+    """Each Strata route a manifest's URLs name, as a route template."""
+    found: set[str] = set()
+    if isinstance(manifest, dict):
+        for value in manifest.values():
+            found |= _manifest_paths(value, base_url)
+    elif isinstance(manifest, list):
+        for value in manifest:
+            found |= _manifest_paths(value, base_url)
+    elif isinstance(manifest, str) and manifest.startswith(base_url):
+        path = httpx.URL(manifest).path
+        found.add(re.sub(r"^/v1/builds/[^/]+/", "/v1/builds/{build_id}/", path))
+    return found
+
+
+def test_the_listener_serves_the_routes_a_manifest_names(notebook_personal_server):
+    from strata.server import get_state
+
+    manifest = get_state().url_signer.generate_build_manifest(
+        base_url=SERVER_VIA_SOCKET,
+        build_id="b1",
+        metadata={"artifact_id": "a", "version": 1},
+        input_artifacts=[("in", 1)],
+        max_output_bytes=1024,
+    )
+    named = _manifest_paths(manifest.to_dict(), SERVER_VIA_SOCKET)
+
+    served = {route.path for route in signed_app().router.routes}
+
+    assert named == SIGNED_PATHS == served
+
+
+async def test_the_listener_answers_signed_routes_only(notebook_personal_server):
+    import asyncio
+    import signal
+
+    from strata.api import signed_listener
+
+    handler = signal.getsignal(signal.SIGINT)
+    port = signed_listener_port()
+    try:
+        assert signed_listener_port() == port  # one per server
+        listener = signed_listener._running[0]
+        while not listener.started:
+            await asyncio.sleep(0.01)
+        assert signal.getsignal(signal.SIGINT) is handler  # Ctrl-C stays the server's
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
+            forged = await client.get(
+                "/v1/artifacts/download",
+                params={
+                    "artifact_id": "a",
+                    "version": "1",
+                    "build_id": "b",
+                    "expires_at": str(time.time() + 60),
+                    "signature": "forged",
+                },
+            )
+            api = await client.get("/v1/notebooks/sessions")
+            health = await client.get("/health")
+    finally:
+        await stop_signed_listener()
+
+    assert forged.status_code == 403
+    assert (api.status_code, health.status_code) == (404, 404)
+
+
+@pytest.fixture
+def server_socket(notebook_personal_server, notebook_executor_server, monkeypatch):
+    """The signed listener's app on a Unix socket, as the box's end of the forward; the
+    paths it was asked for. The worker may reach no local host: only the socket."""
+    asked: list[str] = []
+    app = signed_app()
+
+    async def recording(scope, receive, send):
+        if scope["type"] == "http":
+            asked.append(scope["path"])
+        await app(scope, receive, send)
+
+    folder = tempfile.mkdtemp(prefix="ss")  # a socket path is capped near 100 bytes
+    path = str(Path(folder) / "s.sock")
+    server = uvicorn.Server(
+        uvicorn.Config(recording, uds=path, lifespan="off", log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        assert time.monotonic() < deadline, "the socket's server did not start"
+        time.sleep(0.02)
+    monkeypatch.setenv("STRATA_WORKER_SERVER_SOCKET", path)
+    monkeypatch.delenv("STRATA_WORKER_ALLOW_LOCAL_HOSTS")
+    try:
+        yield asked
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+async def test_a_cell_runs_through_the_socket(tmp_path, notebook_executor_server, server_socket):
+    nb = create_notebook(tmp_path, "Through the socket")
+    add_cell_to_notebook(nb, "u", None)
+    write_cell(nb, "u", UPSTREAM)
+    add_cell_to_notebook(nb, "w", "u")
+    write_cell(nb, "w", REMOTE)
+    session = NotebookSession(parse_notebook(nb), nb)
+    session.refresh_environment_runtime()
+    session.notebook_state.workers = [
+        WorkerSpec(
+            name="remote",
+            backend=WorkerBackendType.EXECUTOR,
+            runtime_id="r",
+            config={
+                "url": notebook_executor_server["execute_url"],
+                "transport": "signed",
+                "strata_url": SERVER_VIA_SOCKET,
+            },
+        )
+    ]
+    executor = CellExecutor(session)
+    assert (await executor.execute_cell("u", UPSTREAM)).success
+
+    result = await executor.execute_cell("w", REMOTE)
+
+    assert result.success, result.error
+    assert result.outputs["total"]["preview"] == 6
+    assert "epoch 0" in result.stdout
+    asked = {re.sub(r"^/v1/builds/[^/]+/", "/v1/builds/{build_id}/", p) for p in server_socket}
+    assert asked == SIGNED_PATHS

@@ -755,10 +755,12 @@ class LocalNotebookOps:
         runtime_id: str | None = None,
         token_env: str | None = None,
         set_default: bool = False,
+        strata_url: str | None = None,
     ) -> WorkerListView:
         """Register (or replace by name) a notebook-scoped worker.
 
-        An ``executor`` worker requires ``url`` (its ``/v1/execute`` endpoint). With
+        An ``executor`` worker requires ``url`` (its ``/v1/execute`` endpoint); on a signed
+        transport, ``strata_url`` is the server as the worker reaches it. With
         ``set_default`` the notebook's default worker is pointed at it.
 
         Raises
@@ -799,6 +801,7 @@ class LocalNotebookOps:
                     url=url or None,
                     transport=transport,
                     token_env=token_env,
+                    strata_url=strata_url,
                 ),
             )
         except (ValidationError, ValueError) as exc:

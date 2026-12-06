@@ -128,8 +128,24 @@ def _host_is_allowlisted(host: str) -> bool:
     return host_is_allowlisted(host, _allowed_hosts())
 
 
+# The server, for a worker whose server is reached through a socket (an SSH worker's
+# reverse forward, ``STRATA_WORKER_SERVER_SOCKET``): a URL at this origin goes over the
+# socket. The name resolves nowhere, so nothing else is reached by it.
+SERVER_VIA_SOCKET = "http://strata.invalid"
+
+
+def _server_socket() -> str | None:
+    return os.environ.get("STRATA_WORKER_SERVER_SOCKET") or None
+
+
+def _via_socket(url: str) -> bool:
+    return _server_socket() is not None and url.startswith(f"{SERVER_VIA_SOCKET}/")
+
+
 def _assert_url_safe(url: str, field: str) -> None:
     """Reject manifest URLs that are scheme- or host-unsafe (see ``url_safety``)."""
+    if _via_socket(url):
+        return  # the server's own socket, not a host
     problem = url_safety_problem(
         url, f"Manifest {field}", allowed_hosts=_allowed_hosts(), allow_local=_allow_local_hosts()
     )
@@ -144,6 +160,14 @@ def _guarded_transport() -> httpx.AsyncHTTPTransport | None:
     later connection to the same rule (see ``url_safety``).
     """
     return guarded_async_transport(allowed_hosts=_allowed_hosts(), allow_local=_allow_local_hosts())
+
+
+def _manifest_client(**kwargs: Any) -> httpx.AsyncClient:
+    """A client for manifest URLs: the server's over its socket, when it has one, and any
+    other through the guard."""
+    socket_path = _server_socket()
+    mounts = {SERVER_VIA_SOCKET: httpx.AsyncHTTPTransport(uds=socket_path)} if socket_path else None
+    return httpx.AsyncClient(transport=_guarded_transport(), mounts=mounts, **kwargs)
 
 
 # Console is advisory: a cell that outruns the link keeps its own speed.
@@ -182,7 +206,7 @@ async def _drain(proc: Any, log_url: str | None) -> tuple[bytes, bytes]:
 
     async def _forward() -> None:
         assert queue is not None and log_url is not None
-        async with httpx.AsyncClient(timeout=5.0, transport=_guarded_transport()) as client:
+        async with _manifest_client(timeout=5.0) as client:
             while True:
                 item = await queue.get()
                 try:
@@ -329,9 +353,7 @@ class _OutputDirStreamer:
 
     async def run(self, stop: asyncio.Event) -> None:
         """Upload settled files until *stop* is set."""
-        async with httpx.AsyncClient(
-            timeout=self._TIMEOUT, transport=_guarded_transport()
-        ) as client:
+        async with _manifest_client(timeout=self._TIMEOUT) as client:
             while not stop.is_set():
                 try:
                     states = await asyncio.to_thread(self._states)
@@ -350,9 +372,7 @@ class _OutputDirStreamer:
         Every folder is in the answer, an empty set for one the server holds none of.
         """
         states = await asyncio.to_thread(self._states)
-        async with httpx.AsyncClient(
-            timeout=self._TIMEOUT, transport=_guarded_transport()
-        ) as client:
+        async with _manifest_client(timeout=self._TIMEOUT) as client:
             for key, state in states.items():
                 if self._due(key, state):
                     await self._upload(client, key, state)
@@ -1426,6 +1446,8 @@ def create_notebook_executor_app(
                     "mount_cache_probe": True,
                     # ``GET /v1/left-runs``: what a run whose result reached no one left.
                     "left_runs": True,
+                    # Reaches its server through the socket an SSH reverse forward makes.
+                    "server_socket": _server_socket() is not None,
                 },
             },
             "version": "1.0.0",
@@ -1747,9 +1769,7 @@ def create_notebook_executor_app(
             # Streamed with the cap checked as bytes land, so inputs are bounded by disk,
             # not memory. Content-Length, when present, rejects up front.
             max_bytes = _max_input_bytes()
-            async with httpx.AsyncClient(
-                timeout=max(timeout_seconds, 30.0), transport=_guarded_transport()
-            ) as client:
+            async with _manifest_client(timeout=max(timeout_seconds, 30.0)) as client:
                 async with client.stream("GET", download_url) as response:
                     if response.status_code != 200:
                         raise HTTPException(
@@ -1825,9 +1845,7 @@ def create_notebook_executor_app(
 
             upload_fields = output.get("fields")
             try:
-                async with httpx.AsyncClient(
-                    timeout=max(timeout_seconds, 30.0), transport=_guarded_transport()
-                ) as client:
+                async with _manifest_client(timeout=max(timeout_seconds, 30.0)) as client:
                     if isinstance(upload_fields, dict):
                         # Presigned upload straight to the object store, bypassing the server.
                         with open(bundle_path, "rb") as bundle_file:
