@@ -985,10 +985,13 @@ async def _ssh_tunnel_reconcile_loop() -> None:
     while True:
         await asyncio.sleep(_SSH_TUNNEL_RECONCILE_SECONDS)
         try:
+            from strata.api.signed_listener import running_listener_port
             from strata.notebook.routes import reconcile_worker_supervisor
 
+            # On the loop: a listener whose server stopped starts again, perhaps elsewhere.
+            port = running_listener_port()
             # ``ssh`` spawns and health probes block.
-            await asyncio.to_thread(reconcile_worker_supervisor)
+            await asyncio.to_thread(reconcile_worker_supervisor, port)
         except Exception:
             logger.exception("ssh_tunnel_reconcile_failed")
 

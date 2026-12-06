@@ -638,7 +638,7 @@ def worker_transport(worker: WorkerSpec) -> str:
 
     if url.startswith("embedded://"):
         return "embedded"
-    if transport in SIGNED_TRANSPORTS and not runtime_worker_direct(worker.name):
+    if transport in SIGNED_TRANSPORTS and not runtime_worker_direct(worker.name, url):
         return "signed"
     if url.startswith("http://") or url.startswith("https://"):
         return "direct"

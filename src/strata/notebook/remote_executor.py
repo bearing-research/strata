@@ -134,6 +134,8 @@ def _host_is_allowlisted(host: str) -> bool:
 SERVER_VIA_SOCKET = "http://strata.invalid"
 # What the listener behind the socket answers 204 to, unsigned: the path back works.
 SERVER_PING_PATH = "/v1/signed/ping"
+# Well under the supervisor's /health probe, which waits on this ping.
+_SERVER_PING_SECONDS = 1.5
 
 
 def _server_socket() -> str | None:
@@ -146,11 +148,13 @@ async def _server_reachable() -> bool | None:
     if socket_path is None:
         return None
     try:
-        async with httpx.AsyncClient(
-            transport=httpx.AsyncHTTPTransport(uds=socket_path), timeout=2.0
-        ) as client:
-            response = await client.get(f"{SERVER_VIA_SOCKET}{SERVER_PING_PATH}")
-    except httpx.HTTPError:
+        # One bound for the whole answer: the supervisor's probe of /health waits on it.
+        async with asyncio.timeout(_SERVER_PING_SECONDS):
+            async with httpx.AsyncClient(
+                transport=httpx.AsyncHTTPTransport(uds=socket_path)
+            ) as client:
+                response = await client.get(f"{SERVER_VIA_SOCKET}{SERVER_PING_PATH}")
+    except (httpx.HTTPError, TimeoutError):
         return False
     return response.status_code == 204
 

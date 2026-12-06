@@ -13,8 +13,9 @@ _lock = threading.Lock()
 _tokens: dict[str, str] = {}
 # Workers whose tunnel is not seen reaching them: nothing is sent to them.
 _withheld: set[str] = set()
-# Signed workers whose box no longer forwards back to this server: dispatched direct.
-_direct: set[str] = set()
+# Signed workers whose box no longer forwards back to this server, by name, with the url
+# of the tunnel that found it: dispatched direct.
+_direct: dict[str, str] = {}
 
 
 def set_runtime_worker_token(name: str, token: str) -> None:
@@ -43,17 +44,17 @@ def get_runtime_worker_token(name: str) -> str | None:
         return _tokens.get(name)
 
 
-def set_runtime_worker_direct(name: str) -> None:
-    """Worker *name*, registered signed, cannot reach this server: dispatch it direct
-    until its teardown (a connect again registers it as it is)."""
+def set_runtime_worker_direct(name: str, url: str) -> None:
+    """Worker *name* at *url*, registered signed, cannot reach this server: dispatch it
+    direct until it is connected again or torn down."""
     with _lock:
-        _direct.add(name)
+        _direct[name] = url
 
 
-def runtime_worker_direct(name: str) -> bool:
-    """Whether worker *name* is dispatched direct whatever its registration says."""
+def runtime_worker_direct(name: str, url: str) -> bool:
+    """Whether worker *name* at *url* is dispatched direct whatever its registration says."""
     with _lock:
-        return name in _direct
+        return _direct.get(name) == url
 
 
 def clear_runtime_worker_token(name: str) -> None:
@@ -61,4 +62,4 @@ def clear_runtime_worker_token(name: str) -> None:
     with _lock:
         _tokens.pop(name, None)
         _withheld.discard(name)
-        _direct.discard(name)
+        _direct.pop(name, None)

@@ -452,7 +452,7 @@ async def dispatch_http(
     worker_token = _resolve_worker_token(worker_spec)
     transport = str(worker_spec.config.transport or "direct").strip().lower()
     # An SSH worker whose box stopped forwarding back to this server: the direct protocol.
-    if transport in SIGNED_TRANSPORTS and not runtime_worker_direct(worker_spec.name):
+    if transport in SIGNED_TRANSPORTS and not runtime_worker_direct(worker_spec.name, executor_url):
         signed = await dispatch_signed(
             host,
             context,

@@ -18,8 +18,10 @@ import uvicorn
 from strata.api.signed_listener import (
     _GUARDED,
     SIGNED_PATHS,
+    running_listener_port,
     signed_app,
     signed_listener_port,
+    ssh_worker_server_port_from,
     stop_signed_listener,
 )
 from strata.notebook.executor import CellExecutor
@@ -199,6 +201,38 @@ async def test_a_restarted_listener_keeps_its_port(notebook_personal_server):
         await stop_signed_listener()
 
 
+async def test_the_reconcile_starts_a_stopped_listener_again(notebook_personal_server, monkeypatch):
+    """Only one that ran: the tunnels forward to it. None ran: none is started."""
+    from strata.api import signed_listener
+
+    monkeypatch.setattr(signed_listener, "_last_port", None)
+    assert running_listener_port() is None
+    assert signed_listener._running is None
+
+    port = signed_listener_port()
+    await stop_signed_listener()
+    try:
+        assert running_listener_port() == port
+        assert signed_listener._running is not None
+    finally:
+        await stop_signed_listener()
+
+
+async def test_a_listener_that_cannot_start_leaves_the_worker_direct(monkeypatch):
+    """A connect goes on without it, as on a server that runs no signed builds."""
+    import asyncio
+
+    from strata.api import signed_listener
+
+    def unbindable() -> int | None:
+        raise OSError("no ports left")
+
+    monkeypatch.setattr(signed_listener, "ssh_worker_server_port", unbindable)
+    port = ssh_worker_server_port_from(asyncio.get_running_loop())
+
+    assert await asyncio.to_thread(port) is None
+
+
 async def test_a_failed_listener_does_not_stop_the_servers_shutdown(notebook_personal_server):
     import asyncio
     import socket
@@ -283,7 +317,7 @@ async def test_a_worker_whose_forward_was_refused_runs_direct(
             },
         )
     ]
-    set_runtime_worker_direct("remote")
+    set_runtime_worker_direct("remote", notebook_executor_server["execute_url"])
     try:
         result = await CellExecutor(session).execute_cell("w", "# @worker remote\ntotal = 6\n")
     finally:

@@ -558,7 +558,15 @@ class RemoteWorkerSupervisor:
             # receive the bearer token, even while our worker is still starting up to fail
             # its bind; only the worker we launched knows this launch id.
             if self.launch_id_probe(lport) != launch_id:
+                exited = not handle.is_alive()
                 handle.terminate()
+                why = handle.error()
+                if exited and reverse is not None and _REVERSE_REFUSED in why:
+                    # ssh refuses a forward only after the tunnel answered: here, before the
+                    # launch id did.
+                    warnings.append(_ON_DIRECT.format(f"the box refused the forward ({why})"))
+                    reverse = None
+                    continue
                 raise SshWorkerError(
                     f"{name}: /health answered on remote port {running.port}, but not from "
                     f"the worker launched as pid {running.pid}; another process may hold "
@@ -641,8 +649,11 @@ class RemoteWorkerSupervisor:
         records = [self._refresh(name, active) for name, active in actives]
         return [record for record in records if record is not None]
 
-    def reconcile(self) -> list[TunnelRecord]:
+    def reconcile(self, server_port: int | None = None) -> list[TunnelRecord]:
         """Re-open every tunnel whose ``ssh -L`` exited, and refresh the others' health.
+
+        A signed tunnel whose forward back points at another port than *server_port*, the
+        signed listener's now (it started again elsewhere), is reopened to it.
 
         The server calls it every 30 s (``_ssh_tunnel_reconcile_loop``). A live forward is
         never torn down for a missed probe: a busy box may have a cell streaming through
@@ -657,7 +668,7 @@ class RemoteWorkerSupervisor:
         records: list[TunnelRecord] = []
         for name in names:
             try:
-                record = self._reconcile_one(name)
+                record = self._reconcile_one(name, server_port)
             except (SshWorkerError, OSError) as exc:
                 # One tunnel's failure leaves the others to be checked.
                 logger.warning("ssh worker %s: not reconciled: %s", name, exc)
@@ -680,7 +691,7 @@ class RemoteWorkerSupervisor:
                 return port
         raise SshWorkerError(f"{name}: no free local port that no other tunnel holds")
 
-    def _reconcile_one(self, name: str) -> TunnelRecord | None:
+    def _reconcile_one(self, name: str, server_port: int | None = None) -> TunnelRecord | None:
         with self._lock:
             active = self._tunnels.get(name)
             if active is None or name in self._pending or self._stopped.is_set():
@@ -689,11 +700,30 @@ class RemoteWorkerSupervisor:
                 return active.record  # closed until an establish, or another pass reopens it
             handle = active.handle
             alive = handle.is_alive()
+            moved = (
+                active.reverse is not None
+                and server_port is not None
+                and active.reverse[1] != server_port
+            )
+            if moved:
+                assert active.reverse is not None and server_port is not None
+                logger.warning(
+                    "ssh worker %s: the server's signed listener moved to port %d, "
+                    "reopening the tunnel",
+                    name,
+                    server_port,
+                )
+                active.reverse = (active.reverse[0], server_port)
+                active.closed_for_retry = True  # logged here, not as an ssh exit
+                alive = False
             if not alive:
                 # So no establish of this name spawns on the same local port meanwhile.
                 self._reconnecting.add(name)
         if alive:
             return self._check(name, active, handle, self._probe_live(handle, active))
+        if moved:
+            withhold_runtime_worker_token(name)  # nothing goes out through the old forward
+            handle.terminate()
         try:
             return self._respawn(name, active)
         finally:
@@ -712,20 +742,26 @@ class RemoteWorkerSupervisor:
             logger.warning("ssh worker %s: ssh exited, reopening the tunnel: %s", name, why)
         active.closed_for_retry = False
         if active.reverse is not None and _REVERSE_REFUSED in why:
-            # The box stopped allowing it (sshd's config changed): its runs go direct.
+            # The box stopped allowing it (sshd's config changed): its runs go direct. Only
+            # a refusal after the old socket was removed reaches here.
             logger.warning("ssh worker %s: the box refused the forward back: %s", name, why)
-            set_runtime_worker_direct(name)
-            active.reverse = None
-            active.record = replace(
-                active.record,
-                signed=False,
-                warnings=(
-                    *active.record.warnings,
-                    _ON_DIRECT.format(f"the box refused the forward ({why})"),
-                ),
-            )
-        if active.reverse is not None:
-            active.worker.remove_socket(active.reverse[0])  # the exited ssh's
+            with self._lock:
+                if self._tunnels.get(name) is not active:
+                    return None  # torn down meanwhile: nothing to send direct
+                set_runtime_worker_direct(name, active.record.executor_url)
+                active.reverse = None
+                active.record = replace(
+                    active.record,
+                    signed=False,
+                    warnings=(
+                        *active.record.warnings,
+                        _ON_DIRECT.format(f"the box refused the forward ({why})"),
+                    ),
+                )
+        if active.reverse is not None and not active.worker.remove_socket(active.reverse[0]):
+            # The box does not answer: a forward opened now would find the exited ssh's
+            # socket and be refused. The next pass tries again.
+            return self._check(name, active, active.handle, None, reopening=True)
         try:
             handle = self.tunnel_launcher.spawn(
                 active.record.ssh_target,

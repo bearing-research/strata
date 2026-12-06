@@ -36,6 +36,8 @@ SIGNED_PATHS = frozenset(
 )
 # An upload in flight when the server stops is not waited on for longer.
 _SHUTDOWN_GRACE_SECONDS = 5
+# A connect waits no longer for the loop to start the listener.
+_START_SECONDS = 10.0
 
 
 class _Server(uvicorn.Server):
@@ -163,7 +165,28 @@ def ssh_worker_server_port_from(loop: asyncio.AbstractEventLoop) -> Callable[[],
     async def start() -> int | None:
         return ssh_worker_server_port()
 
-    return lambda: asyncio.run_coroutine_threadsafe(start(), loop).result()
+    def port() -> int | None:
+        future = asyncio.run_coroutine_threadsafe(start(), loop)
+        try:
+            return future.result(timeout=_START_SECONDS)
+        except (OSError, TimeoutError) as exc:
+            future.cancel()
+            logger.warning("signed listener not started, the SSH worker runs direct: %r", exc)
+            return None
+
+    return port
+
+
+def running_listener_port() -> int | None:
+    """The listener's port, for the tunnels already forwarding to it: started again if its
+    server stopped. ``None`` when none was ever started, or it cannot start."""
+    if _last_port is None:
+        return None
+    try:
+        return signed_listener_port()
+    except OSError as exc:
+        logger.warning("signed listener not started again: %r", exc)
+        return None
 
 
 def ssh_worker_server_port() -> int | None:

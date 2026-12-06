@@ -136,11 +136,12 @@ def get_worker_supervisor() -> RemoteWorkerSupervisor:
     return _worker_supervisor
 
 
-def reconcile_worker_supervisor() -> None:
-    """Re-open any SSH worker tunnel that dropped; nothing until one is established."""
+def reconcile_worker_supervisor(server_port: int | None = None) -> None:
+    """Re-open any SSH worker tunnel that dropped, or whose forward back to *server_port*,
+    the signed listener, points elsewhere; nothing until one is established."""
     supervisor = _worker_supervisor
     if supervisor is not None:
-        supervisor.reconcile()
+        supervisor.reconcile(server_port)
 
 
 def shutdown_worker_supervisor() -> None:

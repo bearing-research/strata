@@ -16,7 +16,7 @@ from strata.notebook.remote_worker_supervisor import (
     server_socket_path,
 )
 from strata.notebook.worker_secrets import clear_runtime_worker_token
-from tests.notebook.test_ssh_worker import ScriptedSshRunner, _ok
+from tests.notebook.test_ssh_worker import ScriptedSshRunner, _fail, _ok
 
 
 @pytest.fixture(autouse=True)
@@ -813,12 +813,12 @@ async def test_the_server_reopens_a_dropped_tunnel(monkeypatch):
     loop = asyncio.get_running_loop()
     reconcile = routes.reconcile_worker_supervisor
 
-    def reconcile_and_tell() -> None:
+    def reconcile_and_tell(server_port=None) -> None:
         # Each pass finishes, token and all, before the test ends and clears tokens; none
         # starts once the reopen is seen.
         if respawned.is_set():
             return
-        reconcile()
+        reconcile(server_port)
         if len(launcher.spawns) > 1:
             loop.call_soon_threadsafe(respawned.set)
 
@@ -1441,7 +1441,7 @@ def test_a_forward_refused_on_a_reopen_sends_the_workers_runs_direct():
         assert launcher.reverses == [(_SOCKET, 7100), None]
         assert (rec.healthy, rec.signed) == (True, False)
         assert rec.warnings[-1].startswith("the box refused the forward (Error: remote port")
-        assert runtime_worker_direct("gpu")
+        assert runtime_worker_direct("gpu", rec.executor_url)
         spec = WorkerSpec(
             name="gpu",
             backend=WorkerBackendType.EXECUTOR,
@@ -1449,7 +1449,96 @@ def test_a_forward_refused_on_a_reopen_sends_the_workers_runs_direct():
         )
         assert worker_transport(spec) == "direct"
 
-        sup.establish("gpu", "user@box", server_port=7100, pin="none")
-        assert not runtime_worker_direct("gpu")  # registered again as it is
+        # On the same port: its url is the one sent direct.
+        sup.establish("gpu", "user@box", server_port=7100, pin="none", local_port=rec.local_port)
+        assert not runtime_worker_direct("gpu", rec.executor_url)  # registered as it is
     finally:
         clear_runtime_worker_token("gpu")
+
+
+def test_a_teardown_during_a_refused_reopen_leaves_nothing_direct():
+    """A worker removed while its reopen was refused is connected again as it is."""
+    from strata.notebook.worker_secrets import clear_runtime_worker_token, runtime_worker_direct
+
+    sup, launcher, _ = _supervisor()
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    exited = launcher.handles[-1]
+    exited.alive = False
+    exited.stderr = f"Error: remote port forwarding failed for listen path {_SOCKET}"
+    reap = exited.terminate
+
+    def removed_meanwhile() -> None:
+        exited.terminate = reap
+        sup.teardown("gpu")  # rm-ssh, as the reopen reaps the exited ssh
+
+    exited.terminate = removed_meanwhile
+    try:
+        assert sup.reconcile() == []
+
+        assert not runtime_worker_direct("gpu", rec.executor_url)
+        assert len(launcher.spawns) == 1
+    finally:
+        clear_runtime_worker_token("gpu")
+
+
+def test_a_forward_refused_before_the_launch_id_answered_runs_direct():
+    """ssh may exit on the refusal between the first /health and the launch id's."""
+    runner = _runner()
+    probes = {"n": 0}
+
+    def refused_then_ours(port):
+        probes["n"] += 1
+        if probes["n"] == 1:
+            launcher.handles[-1].alive = False
+            launcher.handles[
+                -1
+            ].stderr = f"Error: remote port forwarding failed for listen path {_SOCKET}"
+            return None
+        return _launched_id(runner)
+
+    sup, launcher, _ = _supervisor(runner, launch_id_probe=refused_then_ours)
+
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+
+    assert launcher.reverses == [(_SOCKET, 7100), None]
+    assert (rec.healthy, rec.signed) == (True, False)
+    assert rec.warnings[-1].startswith("the box refused the forward (Error: remote port")
+
+
+def test_a_box_that_does_not_answer_is_reopened_once_its_old_socket_is_gone():
+    """A forward opened over the exited ssh's socket would be refused, and taken for the
+    box no longer allowing it."""
+    sup, launcher, runner = _supervisor()
+    sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    launcher.handles[-1].alive = False
+    launcher.handles[-1].stderr = "Connection reset by peer"
+    runner.rules.insert(0, (lambda c: c.startswith("rm "), _fail("unreachable", code=255)))
+
+    sup.reconcile()
+
+    assert len(launcher.spawns) == 1
+    assert sup.get("gpu").healthy is False
+
+    runner.rules.pop(0)  # the box is back
+    sup.reconcile()
+
+    assert launcher.reverses == [(_SOCKET, 7100), (_SOCKET, 7100)]
+    rec = sup.get("gpu")
+    assert (rec.healthy, rec.signed) == (True, True)
+
+
+def test_a_listener_that_moved_gets_the_forward_back_reopened_to_it():
+    sup, launcher, _ = _supervisor()
+    sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    first = launcher.handles[-1]
+
+    sup.reconcile(7100)
+    sup.reconcile(None)
+    assert len(launcher.spawns) == 1
+
+    sup.reconcile(7200)
+
+    assert first.terminated
+    assert launcher.reverses == [(_SOCKET, 7100), (_SOCKET, 7200)]
+    rec = sup.get("gpu")
+    assert (rec.healthy, rec.signed) == (True, True)
