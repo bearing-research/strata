@@ -5947,6 +5947,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>The protocol references say which remote cells stream their console.</strong> The WebSocket
+  and notebook-protocol pages said a running remote cell's console streams and is in
+  <code>notebook_state</code>; that holds on the <code>signed</code> transport only. The workers page and SSH
+  guide now give the reason (a <code>direct</code> worker is given nowhere to send it), and the
+  guide says <code>strata.checkpoint</code> raises on a remote worker. (#1792)</li>
 <li><strong>The workers docs say what a direct or SSH worker shows while it runs.</strong> They said a
   remote cell's console streams back as it is printed, which holds only on the <code>signed</code>
   transport. On <code>direct</code>, and so on every SSH worker, the console arrives with the result
