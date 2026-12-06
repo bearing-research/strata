@@ -281,13 +281,36 @@ async def test_a_nocache_cell_is_final_before_the_next_cell_keys_on_its_bytes(
         return content_digest(self, artifact_id, version)
 
     monkeypatch.setattr(ArtifactStore, "content_digest", backfilling)
+    second = threading.Event()
+    waited: list[bool] = []
+    finalize = NotebookArtifactManager.finalize_cell_outputs
+
+    def held(self, staged):
+        if any("_cell_c1_" in s.artifact_id for s in staged):
+            # c1's row has no digest until here; c2 is keyed on it before.
+            waited.append(second.wait(timeout=10))
+        return finalize(self, staged)
+
+    monkeypatch.setattr(NotebookArtifactManager, "finalize_cell_outputs", held)
+    key_batch_cell = CellExecutor._key_batch_cell
+
+    async def keyed(self, cell_id, source):
+        try:
+            return await key_batch_cell(self, cell_id, source)
+        finally:
+            if cell_id == "c2":
+                second.set()
+
+    monkeypatch.setattr(CellExecutor, "_key_batch_cell", keyed)
 
     result = await CellExecutor(session)._run_batch(
         specs[:2], use_cache=True, batch_timeout_seconds=600.0
     )
 
+    assert waited == [True]
     assert result.completed
     assert not [a for a in backfilled if a.endswith("_cell_c1_var_x")]
+    assert session.get_artifact_manager().pending_digests == {}
 
 
 @pytest.mark.asyncio
@@ -309,6 +332,7 @@ async def test_a_nocache_cell_that_read_a_lost_output_keeps_nothing(tmp_path, mo
     assert statuses == {"c1": "persist_failed", "c2": "not_run"}
     assert _states(session, "c2", "y") == ["failed"]
     assert session.notebook_state.get_cell("c2").artifact_uris == {}
+    assert session.get_artifact_manager().pending_digests == {}
 
 
 @pytest.mark.asyncio

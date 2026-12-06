@@ -3635,7 +3635,14 @@ class CellExecutor:
         # What the cell held before: put back if these are never kept.
         held = (dict(cell.artifact_uris), cell.artifact_uri)
 
+        pending = {(s.artifact_id, s.version): s.content_sha256 for s in staged if s.content_sha256}
+
+        def settled() -> None:
+            for key in pending:
+                artifact_mgr.pending_digests.pop(key, None)
+
         def discard() -> None:
+            settled()
             artifact_mgr.discard_cell_outputs(staged + records)
             if finalize_later is not None:
                 cell.artifact_uris, cell.artifact_uri = dict(held[0]), held[1]
@@ -3661,6 +3668,7 @@ class CellExecutor:
                     if local_run is not None
                     else artifact_mgr.finalize_cell_outputs(final + records)
                 )
+                settled()
             except Exception:
                 logger.exception("Failed to store the outputs of cell %s", cell_id)
                 discard()
@@ -3685,6 +3693,7 @@ class CellExecutor:
             if not finish():
                 return False
         else:
+            artifact_mgr.pending_digests.update(pending)
             finalize_later(PendingFinal(finish=finish, discard=discard))
         # Known once staged: a cell after it in a batch names them as its inputs.
         for (var_name, _), item in zip(staged_names, staged, strict=True):

@@ -179,6 +179,9 @@ class NotebookArtifactManager:
         SQLite there unless *dialect* says otherwise (blobs stay under the directory).
         """
         self.notebook_id = notebook_id
+        # Digests of staged outputs whose finalize is pending, which record them: a
+        # cell keyed on one meanwhile reads it here, not from the bytes again.
+        self.pending_digests: dict[tuple[str, int], str] = {}
 
         if artifact_dir is None:
             artifact_dir = Path.home() / ".strata" / "notebook_artifacts" / notebook_id
