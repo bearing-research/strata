@@ -90,7 +90,8 @@ async def test_an_after_upstream_is_an_input_as_a_whole(tmp_path, reads_a):
 
 
 @pytest.mark.asyncio
-async def test_an_each_instance_does_not_record_the_collection_it_iterates(tmp_path):
+async def test_an_each_instance_records_the_collection_it_iterates(tmp_path):
+    """Its item came out of it: a copied chain lands the collection with the instance."""
     session = await _run_all(
         tmp_path,
         ("a", "python", 'items = {"x": 1, "y": 2}\nscale = 10\n'),
@@ -103,7 +104,7 @@ async def test_an_each_instance_does_not_record_the_collection_it_iterates(tmp_p
         manager.cell_artifact_id("e", "out") + "@"
     )
     assert len(instances) == 2
-    assert all(_read_names(instance) == {"scale"} for instance in instances)
+    assert all(_read_names(instance) == {"items", "scale"} for instance in instances)
 
 
 @pytest.mark.asyncio

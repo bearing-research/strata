@@ -2644,8 +2644,6 @@ class NotebookSession:
             return {}
         shadowed = analysis.shadowed_reads(cell_id)
         afters = {spec.name for spec in analysis.cells[cell_id].inputs if spec.kind == AFTER}
-        # An ``@each`` instance iterates its source but never loads it.
-        each = analysis.cells[cell_id].annotations.get("each") if variant else None
 
         refs: dict[str, str] = {}
         for upstream_id in cell.upstream_ids:
@@ -2662,8 +2660,6 @@ class NotebookSession:
             uris: list[str] = []
             for var_name, uri in upstream_cell.artifact_uris.items():
                 if var_name in unread or not (whole or var_name in wired):
-                    continue
-                if each is not None and var_name == each["source"]:
                     continue
                 read = analysis.variant_read(cell_id, upstream_id, var_name, variant)
                 if read is not None and read.fanout:
