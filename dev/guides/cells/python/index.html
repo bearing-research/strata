@@ -4753,7 +4753,8 @@ the mount of their nearest common folder, though never the root, the home folder
 notebook's folder or one above it: a mount over the notebook would key the cell on every
 other cell. A file the run wrote before reading it is its own, a folder it deletes with
 <code>shutil.rmtree</code> is not read, and the interpreter, the venv, system folders and the
-dot-folders tools keep in the home folder are left out.</p>
+dot-folders tools keep in the home folder and installed fonts are left out, as is what
+matplotlib does to build its font cache (listing font folders, starting <code>fc-list</code>).</p>
 <p>The findings show in the header pill and the run report, as mutation warnings do,
 and a cache hit shows them again. <code>subprocess_run</code> and a failed audit are notes, not
 warnings. They never block a run or change its status or key. They describe the result
