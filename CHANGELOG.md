@@ -17,10 +17,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 - **A lost remote run's folder files are kept.** A run on a worker whose result never
   comes back (a dropped SSH tunnel, a timeout, a killed worker) leaves its
-  `# @output_dir` files on the worker, which serves them at `GET /v1/left-runs`. The
-  server keeps them as the run's failed version right after the failure, or when
-  `add-ssh` connects the worker again, which reports each run it recovered. Before,
-  a `direct` worker deleted them, and a timed-out run on one kept none (#PRNUM).
+  `# @output_dir` files on the worker, which serves them at `GET /v1/left-runs` for 7
+  days. The server keeps them as the run's failed version in the background right after
+  the failure, or when `add-ssh` connects the worker again, which reports each run it
+  recovered. Before, a `direct` worker deleted them, and a timed-out run on one kept
+  none. A worker's runs now live in its user's own directory under the temp directory
+  (`STRATA_WORKER_RUNS_DIR` to move it) (#PRNUM).
 - **Cell keys as in Jupyter.** Shift+Enter runs a cell and moves to the next one,
   adding a Python cell after the last, and Alt+Enter runs it and inserts one below. The
   arrow keys leave a cell from its first or last line, and Esc selects the cell: then

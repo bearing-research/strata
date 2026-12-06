@@ -3866,26 +3866,59 @@ class CellExecutor:
             self.session.path,
             build_id,
             run,
-            functools.partial(self._collect_left_runs_quietly, worker_spec),
+            functools.partial(self._on_lost_remote_run, worker_spec, build_id, run),
         )
 
-    def collect_left_runs(self, worker_spec: Any) -> list[left_runs.Recovered]:
-        """Keep what this notebook's lost runs left on *worker_spec*'s machine."""
+    def _on_lost_remote_run(
+        self, worker_spec: Any, build_id: str, run: left_runs.RemoteRun
+    ) -> None:
+        """A tracked dispatch failed: in a thread, keep what the run left on its worker, or,
+        when that cannot be had, what it uploaded while it ran. One failed version: the
+        worker's copy holds every file the uploads do."""
+        # Taken here, so the cell path does not keep them too, nor a next run replace them.
+        received = self._received_output_files.pop(run.cell_id, None) or {}
+
+        def collect() -> None:
+            recovered = self.collect_left_runs(worker_spec, ending=build_id)
+            if any(kept.build_id == build_id for kept in recovered or ()):
+                return
+            if received:
+                manifests = {
+                    name: output_dirs.folder_manifest(run.cell_id, received.get(name, {}))
+                    for name in run.folders
+                }
+                with output_dirs.assembling(self.session.get_artifact_manager().artifact_dir):
+                    self._keep_left_run(run, manifests)
+
+        left_runs.collect_later(collect)
+
+    def collect_left_runs(
+        self,
+        worker_spec: Any,
+        *,
+        ending: str | None = None,
+        wait: float = left_runs.COLLECT_WAIT_SECONDS,
+    ) -> list[left_runs.Recovered] | None:
+        """Keep what this notebook's lost runs left on *worker_spec*'s machine; ``None``
+        when it could not be asked (``left_runs.collect``)."""
+        from strata.notebook.worker_secrets import runtime_worker_withheld
+
+        name = str(worker_spec.name)
+        if runtime_worker_withheld(name):
+            # Its tunnel reaches some other process now, which must not get the token.
+            logger.info("Lost runs on %s not collected: its tunnel does not reach it", name)
+            return None
         return left_runs.collect(
             self.session.path,
             self.session.notebook_state.id,
-            str(worker_spec.name),
+            name,
             str(worker_spec.config.url or ""),
             _resolve_worker_token(worker_spec),
             self.session.get_artifact_manager(),
             self._keep_left_run,
+            ending=ending,
+            wait=wait,
         )
-
-    def _collect_left_runs_quietly(self, worker_spec: Any) -> None:
-        try:
-            self.collect_left_runs(worker_spec)
-        except Exception:
-            logger.exception("Could not collect lost runs from worker %s", worker_spec.name)
 
     def _keep_left_run(self, run: left_runs.RemoteRun, manifests: dict[str, bytes]) -> None:
         self._keep_failed_folders(

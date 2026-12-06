@@ -7,8 +7,14 @@ registered as a ``[[workers]]`` entry so it routes like any other.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import TYPE_CHECKING
+
+logger = logging.getLogger(__name__)
+
+# How long connecting waits for a collection already underway on the notebook.
+_ADD_WAIT_SECONDS = 60.0
 
 if TYPE_CHECKING:
     from strata.notebook.left_runs import Recovered
@@ -84,13 +90,21 @@ def establish_ssh_worker(
 
 
 def collect_left_runs(session: NotebookSession, name: str) -> list[Recovered]:
-    """Keep what this notebook's runs lost on worker *name* left there (``left_runs``)."""
+    """Keep what this notebook's runs lost on worker *name* left there (``left_runs``).
+
+    Best effort: the worker is connected whatever this finds.
+    """
     from strata.notebook.executor import CellExecutor
 
     spec = next((w for w in session.notebook_state.workers if w.name == name), None)
     if spec is None:
         return []
-    return CellExecutor(session).collect_left_runs(spec)
+    try:
+        # Not for as long as a failed run's collection would: someone is waiting.
+        return CellExecutor(session).collect_left_runs(spec, wait=_ADD_WAIT_SECONDS) or []
+    except Exception:
+        logger.exception("Could not collect lost runs from worker %s", name)
+        return []
 
 
 def teardown_ssh_worker(

@@ -1836,6 +1836,7 @@ class TestR:
         monkeypatch.setattr(
             r, "is_http_executor_worker", lambda w: w.backend == WorkerBackendType.EXECUTOR
         )
+        monkeypatch.setattr(r, "worker_transport", lambda w: w.transport)
         # A run's start and end are recorded in the notebook, which these fakes have none of.
         monkeypatch.setattr(
             r, "runs", SimpleNamespace(running=_no_run_record, mint_after=_no_run_end)
@@ -2239,7 +2240,8 @@ class TestR:
 
     @pytest.mark.parametrize("transport", ["signed", "direct"])
     async def test_a_worker_is_handed_the_run(self, monkeypatch, transport):
-        """Named on any transport, and recorded under that name until its result arrives."""
+        """Named on any transport, and recorded under that name until its result arrives;
+        shown where the name is a build row's, a signed run's."""
         tracked = []
 
         def tracking_remote_run(*args, **kwargs):
@@ -2263,11 +2265,12 @@ class TestR:
         assert kwargs["cell_id"] == "c"
         assert kwargs["cell_provenance_hash"] == "prov"
         assert kwargs["language"] == "r"
-        assert kwargs["remote_build_id"] == result.remote_build_id
-        assert result.remote_build_id
+        build_id = kwargs["remote_build_id"]
+        assert build_id.startswith("nbbuild-")
+        assert result.remote_build_id == (build_id if transport == "signed" else None)
         assert tracked == [
             (
-                (worker, result.remote_build_id),
+                (worker, build_id),
                 {"cell_id": "c", "source": "src", "provenance_hash": "prov", "env_hash": "env"},
             )
         ]

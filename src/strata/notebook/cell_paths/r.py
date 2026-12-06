@@ -46,7 +46,7 @@ from strata.notebook.process_tree import is_a_deadline
 from strata.notebook.run_scope import in_thread
 from strata.notebook.table_writes import TableWriteError
 from strata.notebook.team_store import TeamPull
-from strata.notebook.workers import is_http_executor_worker, resolve_worker_spec
+from strata.notebook.workers import is_http_executor_worker, resolve_worker_spec, worker_transport
 from strata.observability.tracing import trace_span
 
 if TYPE_CHECKING:
@@ -372,7 +372,11 @@ async def run_r_cell(
             if remote is not None:
                 remote_build_id = f"nbbuild-{uuid.uuid4().hex[:12]}"
                 remote_metadata = context.remote_execution_metadata(
-                    remote, remote_build_id=remote_build_id
+                    remote,
+                    # Shown where it names a build row: a signed run's.
+                    remote_build_id=remote_build_id
+                    if worker_transport(remote) == "signed"
+                    else None,
                 )
                 with trace_span(
                     "notebook.dispatch",

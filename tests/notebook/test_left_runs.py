@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -46,14 +48,20 @@ def _manifest(session: NotebookSession) -> tuple[dict, str]:
     return json.loads(store.read_blob(artifact.id, artifact.version)), artifact.state
 
 
-def _leave_run(info: dict, files: dict[str, bytes]) -> HeldRun:
-    """A run on this machine's worker that gave its result to no one."""
+def _start_run(info: dict, files: dict[str, bytes]) -> HeldRun:
+    """A run on this machine's worker, still live."""
     run = HeldRun(runs_root())
     (run.path / RUN_INFO).write_text(json.dumps(info), encoding="utf-8")
     for rel, data in files.items():
         path = run.path / "output_dirs" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    return run
+
+
+def _leave_run(info: dict, files: dict[str, bytes]) -> HeldRun:
+    """A run on this machine's worker that gave its result to no one."""
+    run = _start_run(info, files)
     run.leave()
     return run
 
@@ -187,6 +195,7 @@ class TestCollecting:
         session = _session(tmp_path, source, notebook_executor_server["execute_url"])
 
         result = await CellExecutor(session).execute_cell("w", source)
+        left_runs.settle()
 
         assert result.remote_error_code == "TIMEOUT", result.error
         manifest, state = _manifest(session)
@@ -208,20 +217,24 @@ class TestCollecting:
         result = await CellExecutor(session).execute_cell("w", source)
 
         assert result.success, result.error
-        assert result.outputs["recorded"]["preview"] == [result.remote_build_id]
+        (recorded,) = result.outputs["recorded"]["preview"]
+        assert recorded.startswith("nbbuild-")
+        assert result.remote_build_id is None  # shown only where it names a build row
         assert left_runs.read(session.path) == {}
 
-    async def test_collecting_keeps_ours_and_clears_the_rest(
+    async def test_collecting_keeps_what_this_directory_recorded(
         self, tmp_path, notebook_executor_server
     ):
+        """A run of this notebook it did not record (a copy's; one whose result arrived as
+        the worker gave up on it) is left for the worker to remove in time."""
         session = _session(tmp_path, FOLDER_CELL, notebook_executor_server["execute_url"])
         ours = session.notebook_state.id
         kept = _leave_run(
             {"build_id": "kept", "notebook_id": ours, "cell_id": "w"},
             {"ckpt/e0.bin": b"0" * 9, "ckpt/deep/e1.bin": b"1", "undeclared/x.bin": b"x"},
         )
-        delivered = _leave_run(
-            {"build_id": "delivered", "notebook_id": ours, "cell_id": "w"}, {"ckpt/e0.bin": b"0"}
+        unrecorded = _leave_run(
+            {"build_id": "unrecorded", "notebook_id": ours, "cell_id": "w"}, {"ckpt/e0.bin": b"0"}
         )
         theirs = _leave_run(
             {"build_id": "theirs", "notebook_id": "another", "cell_id": "w"}, {"ckpt/e0.bin": b"0"}
@@ -237,7 +250,7 @@ class TestCollecting:
         assert sorted(manifest["files"]) == ["deep/e1.bin", "e0.bin"]
         assert sorted(left_runs.read(session.path)) == ["elsewhere"]
         assert not kept.path.exists()
-        assert not delivered.path.exists()
+        assert unrecorded.path.exists()
         assert theirs.path.exists()
 
     def test_a_run_still_going_stays_recorded(self, tmp_path, monkeypatch):
@@ -287,3 +300,197 @@ class TestCollecting:
 
         assert result["recovered"] == [{"build_id": "kept", "cell_id": "w", "folders": {"ckpt": 1}}]
         assert _manifest(session)[1] == "failed"
+
+    async def test_adding_the_ssh_worker_connects_whatever_collecting_finds(
+        self, tmp_path, monkeypatch, notebook_executor_server
+    ):
+        from strata.notebook.mcp_server import _connect_ssh_worker
+        from strata.notebook.session import SessionManager
+        from tests.notebook.test_ssh_worker_service import FakeSupervisor
+
+        session = _session(tmp_path, FOLDER_CELL, notebook_executor_server["execute_url"])
+        session.notebook_state.workers = []
+        sm = SessionManager()
+        sm._sessions[session.id] = session
+        monkeypatch.setattr("strata.notebook.routes.get_worker_supervisor", FakeSupervisor)
+
+        async def no_sync(*_args):
+            return None
+
+        def broken(*_args, **_kwargs):
+            raise ValueError("not JSON")
+
+        monkeypatch.setattr("strata.notebook.ws.broadcast_notebook_sync", no_sync)
+        monkeypatch.setattr(CellExecutor, "collect_left_runs", broken)
+
+        result = await _connect_ssh_worker(sm, session.id, "user@gpu-box")
+
+        assert result["recovered"] == []
+        assert [w.name for w in session.notebook_state.workers] == ["gpu-box"]
+
+
+class TestWhatTheWorkerKeeps:
+    def test_a_live_run_is_running_and_none_of_its_files_is_served(self, notebook_executor_server):
+        """A run packing or sending its result is not left yet, whatever ``in_flight`` says."""
+        base = notebook_executor_server["base_url"]
+        run = _start_run(
+            {"build_id": "live", "notebook_id": "nb", "cell_id": "w"}, {"ckpt/e0.bin": b"0"}
+        )
+        try:
+            listing = httpx.get(f"{base}/v1/left-runs").json()
+            served = httpx.get(f"{base}/v1/left-runs/{run.name}/files/ckpt/e0.bin")
+            removed = httpx.delete(f"{base}/v1/left-runs/{run.name}").json()
+        finally:
+            run.remove()
+
+        assert listing == {"runs": [], "running": ["live"]}
+        assert served.status_code == 404
+        assert removed == {"removed": False}
+
+    @pytest.mark.parametrize(
+        ("notebook_id", "age_days", "kept"),
+        [("nb", 0, True), (None, 0, False), ("nb", 8, False)],
+        ids=["collectable", "no-notebook", "expired"],
+    )
+    def test_a_left_run_no_server_can_collect_is_removed(
+        self, notebook_executor_server, notebook_id, age_days, kept
+    ):
+        run = _leave_run(
+            {"build_id": "b", "notebook_id": notebook_id, "cell_id": "w"}, {"ckpt/e0.bin": b"0"}
+        )
+        started = time.time() - age_days * 24 * 3600
+        os.utime(run.path / RUN_INFO, (started, started))
+
+        listing = httpx.get(f"{notebook_executor_server['base_url']}/v1/left-runs").json()
+
+        assert [r["id"] for r in listing["runs"]] == ([run.name] if kept else [])
+        assert run.path.exists() is kept
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+    def test_the_runs_directory_is_this_users_own(self, tmp_path, monkeypatch):
+        import tempfile
+
+        monkeypatch.delenv("STRATA_WORKER_RUNS_DIR")
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        default = tmp_path / f"strata-worker-runs-{os.getuid()}"
+        assert runs_root() == default
+
+        default.chmod(0o755)  # another user could have made it so
+        with pytest.raises(RuntimeError, match="only this user"):
+            runs_root()
+
+
+class TestCollectingSafely:
+    def test_a_worker_whose_tunnel_reaches_another_process_is_not_asked(
+        self, tmp_path, notebook_executor_server
+    ):
+        from strata.notebook.worker_secrets import (
+            clear_runtime_worker_token,
+            withhold_runtime_worker_token,
+        )
+
+        session = _session(tmp_path, FOLDER_CELL, notebook_executor_server["execute_url"])
+        kept = _leave_run(
+            {"build_id": "kept", "notebook_id": session.notebook_state.id, "cell_id": "w"},
+            {"ckpt/e0.bin": b"0"},
+        )
+        _track(session, _record("kept"))
+        withhold_runtime_worker_token("remote")
+        try:
+            found = CellExecutor(session).collect_left_runs(session.notebook_state.workers[0])
+        finally:
+            clear_runtime_worker_token("remote")
+
+        assert found is None
+        assert kept.path.exists()
+        assert list(left_runs.read(session.path)) == ["kept"]
+
+    def test_a_collection_waits_for_one_underway(
+        self, tmp_path, monkeypatch, notebook_executor_server
+    ):
+        import filelock
+
+        session = _session(tmp_path, FOLDER_CELL, notebook_executor_server["execute_url"])
+        _leave_run(
+            {"build_id": "kept", "notebook_id": session.notebook_state.id, "cell_id": "w"},
+            {"ckpt/e0.bin": b"0"},
+        )
+        _track(session, _record("kept"))
+        spec = session.notebook_state.workers[0]
+        records = left_runs.records_path(session.path)
+        underway = filelock.FileLock(records.with_name(records.name + ".collect.lock"))
+        refused = threading.Event()
+
+        class Watched(filelock.FileLock):
+            def _acquire(self) -> None:
+                super()._acquire()
+                if not self.is_locked:
+                    refused.set()
+
+        monkeypatch.setattr(left_runs.filelock, "FileLock", Watched)
+        found: list = []
+
+        with underway:
+            impatient = CellExecutor(session).collect_left_runs(spec, wait=0)
+            refused.clear()
+            waiting = threading.Thread(
+                target=lambda: found.append(CellExecutor(session).collect_left_runs(spec))
+            )
+            waiting.start()
+            assert refused.wait(timeout=30)  # it found the lock held, and goes on trying
+        waiting.join(timeout=60)
+
+        assert impatient is None
+        assert found == [[left_runs.Recovered(build_id="kept", cell_id="w", folders={"ckpt": 1})]]
+
+    def test_a_run_still_ending_on_its_worker_is_waited_for(
+        self, tmp_path, monkeypatch, notebook_executor_server
+    ):
+        """Failed here, it may still be killed or packed there: not left until it ends."""
+        session = _session(tmp_path, FOLDER_CELL, notebook_executor_server["execute_url"])
+        run = _start_run(
+            {"build_id": "ending", "notebook_id": session.notebook_state.id, "cell_id": "w"},
+            {"ckpt/e0.bin": b"0"},
+        )
+        _track(session, _record("ending"))
+        listing = left_runs._listing
+        listed: list[list[str]] = []
+
+        def then_it_ends(*args):
+            answer = listing(*args)
+            listed.append(answer["running"])
+            run.leave()
+            return answer
+
+        monkeypatch.setattr(left_runs, "_listing", then_it_ends)
+        monkeypatch.setattr(left_runs, "_ENDING_POLL_SECONDS", 0.0)
+        spec = session.notebook_state.workers[0]
+
+        recovered = CellExecutor(session).collect_left_runs(spec, ending="ending")
+
+        assert listed == [["ending"], []]
+        assert recovered == [
+            left_runs.Recovered(build_id="ending", cell_id="w", folders={"ckpt": 1})
+        ]
+
+    async def test_a_lost_signed_run_is_kept_once(
+        self, tmp_path, monkeypatch, notebook_executor_server, notebook_personal_server
+    ):
+        """Its uploads and its worker's copy are the same files: one failed version."""
+        monkeypatch.setenv("STRATA_WORKER_OUTPUT_DIR_POLL_SECONDS", "0.1")
+        source = FOLDER_CELL + (
+            "# @timeout 3\nimport time\n(ckpt / 'e0.bin').write_bytes(b'0' * 9)\ntime.sleep(60)\n"
+        )
+        session = _session(tmp_path, source, notebook_executor_server["execute_url"])
+        session.notebook_state.workers[0].config.transport = "signed"
+        session.notebook_state.workers[0].config.strata_url = notebook_personal_server["base_url"]
+
+        result = await CellExecutor(session).execute_cell("w", source)
+        left_runs.settle()
+
+        assert not result.success
+        manifest, state = _manifest(session)
+        assert state == "failed"
+        assert list(manifest["files"]) == ["e0.bin"]
+        manager = session.get_artifact_manager()
+        assert manager.artifact_store.get_artifact(manager.cell_artifact_id("w", "ckpt"), 2) is None

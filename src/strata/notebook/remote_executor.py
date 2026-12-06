@@ -6,6 +6,7 @@ import asyncio
 import codecs
 import contextlib
 import ctypes
+import getpass
 import hmac
 import json
 import logging
@@ -13,7 +14,9 @@ import math
 import os
 import re
 import shutil
+import stat
 import sys
+import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
@@ -693,13 +696,34 @@ def _worker_mount_cache() -> MountCache:
 # In a run's directory: whose run it was, for the server that collects a lost one.
 RUN_INFO = "run.json"
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
+# A left run no server has collected by then is removed: its worker's disk is not a store.
+_LEFT_RUN_SECONDS = 7 * 24 * 3600.0
 
 
 def runs_root() -> Path:
-    """Where this machine's runs keep their directories. A run whose result reached no one
-    leaves its folders' files here for the server to collect (``GET /v1/left-runs``)."""
-    root = Path.home() / ".strata" / "worker-runs"
+    """Where this machine's runs keep their directories (``STRATA_WORKER_RUNS_DIR``, or one
+    of this user's own in the temp directory). A run whose result reached no one leaves its
+    folders' files here for the server to collect (``GET /v1/left-runs``).
+
+    Per machine, not under a home an NFS cluster may share: a run is live while it holds
+    its lock, which another machine's worker could not be relied on to see.
+    """
+    configured = os.environ.get("STRATA_WORKER_RUNS_DIR")
+    if configured:
+        root = Path(configured)
+    else:
+        owner = os.getuid() if hasattr(os, "getuid") else getpass.getuser()
+        root = Path(tempfile.gettempdir()) / f"strata-worker-runs-{owner}"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        # In a shared temp directory another user could have made it first.
+        info = root.lstat()
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) & 0o077
+        ):
+            raise RuntimeError(f"{root} is not a directory only this user can use")
     return root
 
 
@@ -743,23 +767,54 @@ def _run_info(run_dir: Path) -> dict[str, str | None] | None:
     }
 
 
-def left_runs(root: Path) -> list[dict[str, Any]]:
-    """Each run under *root* whose result reached no one, with its folders' files.
+def left_runs(root: Path) -> tuple[list[dict[str, Any]], set[str]]:
+    """Each run under *root* whose result reached no one, with its folders' files; and the
+    builds of the runs still live (a result being packed or sent is not yet left).
 
-    One with no files, or not saying whose it was, is removed: nothing in it can be kept.
+    One no server can collect is removed: with no files, not saying whose notebook it
+    was, or older than ``_LEFT_RUN_SECONDS``.
     """
     found: list[dict[str, Any]] = []
+    live: set[str] = set()
+    expired = time.time() - _LEFT_RUN_SECONDS
     for name in run_names(root):
         with dead_run(root, name) as path:
             if path is None:
+                info = _run_info(root / name)
+                if info is not None and info["build_id"]:
+                    live.add(info["build_id"])
                 continue
             info = _run_info(path)
             folders = _folder_files(path)
-            if info is None or not folders:
+            if (
+                info is None
+                or not info["notebook_id"]
+                or not folders
+                or _started_at(path) < expired
+            ):
                 shutil.rmtree(path, ignore_errors=True)
                 continue
             found.append({"id": name, **info, "folders": folders})
-    return found
+    return found, live
+
+
+def _started_at(run_dir: Path) -> float:
+    try:
+        return (run_dir / RUN_INFO).stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _open_left_file(root: Path, run_id: str, folder: str, rel: str) -> Any:
+    """A left run's file, opened; ``None`` for a live run's or one that is not there."""
+    with dead_run(root, run_id) as path:
+        if path is None:
+            return None
+        # Each part is checked to be a plain name, and no link is followed.
+        try:
+            return open_tree_file(path, f"{output_dirs.OUTPUT_DIRS}/{folder}/{rel}")
+        except (OSError, UnsafeRunFile):
+            return None
 
 
 def _remove_left_run(root: Path, run_id: str) -> bool:
@@ -998,7 +1053,10 @@ def create_notebook_executor_app(
             # Set in both: the manifest env reaches the cell's own CUDA init, the process
             # env covers what the harness imports first.
             runtime_env = {**runtime_env, "CUDA_VISIBLE_DEVICES": str(gpu)}
-        run = HeldRun(runs_root())
+        root = runs_root()
+        # What no server will collect goes as runs start, as well as when one lists them.
+        await asyncio.to_thread(left_runs, root)
+        run = HeldRun(root)
         try:
             output_dir = run.path
             (output_dir / RUN_INFO).write_text(
@@ -1413,23 +1471,20 @@ def create_notebook_executor_app(
     async def list_left_runs() -> dict[str, Any]:
         """Runs whose result reached no one, kept with their folders' files, and the
         builds still running here."""
-        runs = await asyncio.to_thread(left_runs, runs_root())
-        return {"runs": runs, "running": sorted(in_flight)}
+        runs, live = await asyncio.to_thread(left_runs, runs_root())
+        return {"runs": runs, "running": sorted(live | set(in_flight))}
 
     @app.get(
         "/v1/left-runs/{run_id}/files/{folder}/{rel:path}",
         dependencies=[Depends(require_worker_token)],
     )
     async def left_run_file(run_id: str, folder: str, rel: str) -> Response:
-        """One file of a left run's ``# @output_dir`` folder."""
+        """One file of a left run's ``# @output_dir`` folder; none of a run still live."""
         if not _RUN_ID.fullmatch(run_id) or not folder.isidentifier():
             raise HTTPException(status_code=404, detail="no such file")
-        # Each part is checked to be a plain name, and no link is followed.
-        in_run = f"{output_dirs.OUTPUT_DIRS}/{folder}/{rel}"
-        try:
-            opened = await asyncio.to_thread(open_tree_file, runs_root() / run_id, in_run)
-        except (OSError, UnsafeRunFile):
-            raise HTTPException(status_code=404, detail="no such file") from None
+        opened = await asyncio.to_thread(_open_left_file, runs_root(), run_id, folder, rel)
+        if opened is None:
+            raise HTTPException(status_code=404, detail="no such file")
         size = os.fstat(opened.fileno()).st_size
 
         def chunks() -> Iterator[bytes]:

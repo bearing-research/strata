@@ -3,9 +3,9 @@
 Each run on an HTTP executor worker is recorded in ``.strata/remote_runs.json`` from its
 dispatch until its result arrives. A run whose result never came (a dropped tunnel, a
 timeout, a server restart) stays recorded, and its worker keeps the run's
-``# @output_dir`` files (``GET /v1/left-runs``). When the worker can be asked again, right
-after the failure or on ``add-ssh`` again, :func:`collect` stores those files and keeps
-each folder as a failed version of the run, as a local run's are.
+``# @output_dir`` files (``GET /v1/left-runs``). When the worker can be asked again, in a
+thread right after the failure or on ``add-ssh`` again, :func:`collect` stores those files
+and keeps each folder as a failed version of the run, as a local run's are.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import AsyncGenerator, Callable
@@ -38,12 +39,19 @@ logger = logging.getLogger(__name__)
 _LOCK_TIMEOUT_SECONDS = 30.0
 # A record this old is a run on a worker never asked again.
 _KEPT_SECONDS = 30 * 24 * 3600.0
-# Asking a worker that is gone should not hold up the failure being reported for long.
 _LIST_TIMEOUT_SECONDS = 5.0
 _FILE_TIMEOUT_SECONDS = 60.0
+# A collection waits this long for another one of the notebook's to end.
+COLLECT_WAIT_SECONDS = 600.0
+# A run that failed here may still be ending on its worker (killed, its result packed): it
+# is asked about again until it is left there, for this long.
+_ENDING_SECONDS = 60.0
+_ENDING_POLL_SECONDS = 1.0
 
 # Runs this process is still waiting on: never dropped as gone.
 _dispatching: set[str] = set()
+# Collections running in their own threads.
+_collecting: set[threading.Thread] = set()
 
 
 @dataclass(frozen=True)
@@ -104,12 +112,13 @@ async def tracked(
     notebook_dir: Path,
     build_id: str,
     run: RemoteRun,
-    collect_now: Callable[[], object],
+    on_lost: Callable[[], None],
 ) -> AsyncGenerator[None]:
     """Around one dispatch: recorded until its result arrives.
 
-    When it raises instead, *collect_now* asks the worker for what the run left there,
-    in a thread; a worker it cannot reach is asked again on ``add-ssh``.
+    When it raises instead, *on_lost* is called, on the loop and quickly: it hands the
+    collection to a thread (:func:`collect_later`). A worker that cannot be reached is
+    asked again on ``add-ssh``.
     """
     try:
         await anyio.to_thread.run_sync(_update, notebook_dir, lambda r: r.update({build_id: run}))
@@ -120,8 +129,7 @@ async def tracked(
         yield
     except BaseException:
         _dispatching.discard(build_id)
-        with anyio.CancelScope(shield=True):
-            await anyio.to_thread.run_sync(collect_now)
+        on_lost()
         raise
     _dispatching.discard(build_id)
     try:
@@ -143,6 +151,29 @@ def worker_route(executor_url: str, path: str) -> str:
     )
 
 
+def collect_later(work: Callable[[], object]) -> None:
+    """Run *work* in a thread of its own: a failed run is reported, and a cancelled one
+    ends, without waiting on its worker's files."""
+
+    def run() -> None:
+        try:
+            work()
+        except Exception:
+            logger.exception("Collecting a lost remote run failed")
+        finally:
+            _collecting.discard(thread)
+
+    thread = threading.Thread(target=run, name="strata-left-runs", daemon=True)
+    _collecting.add(thread)
+    thread.start()
+
+
+def settle(timeout: float | None = None) -> None:
+    """Wait for the collections underway."""
+    for thread in list(_collecting):
+        thread.join(timeout)
+
+
 @dataclass(frozen=True)
 class Recovered:
     """A lost run whose folders were kept: how many files each held."""
@@ -160,41 +191,66 @@ def collect(
     token: str | None,
     artifact_mgr: Any,
     keep: Callable[[RemoteRun, dict[str, bytes]], None],
-) -> list[Recovered]:
-    """Keep what this notebook's lost runs left on *worker*, and clear the rest of its runs
-    there; return the runs kept.
+    *,
+    ending: str | None = None,
+    wait: float = COLLECT_WAIT_SECONDS,
+) -> list[Recovered] | None:
+    """Keep what this notebook's lost runs left on *worker*; return the runs kept, or
+    ``None`` when the worker could not be asked.
 
-    *keep* stages a run's folder manifests as its failed versions. A run whose files
-    could not all be fetched stays on the worker for next time. Best effort: a worker
-    that cannot be asked leaves everything as it is.
+    *keep* stages a run's folder manifests as its failed versions. A run whose files could
+    not all be fetched stays on the worker for next time. *ending* is a build that failed
+    here just now: while its worker still runs it, it is asked about again.
     """
     path = records_path(notebook_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    # One collection at a time; another one underway does this one's work.
-    busy = filelock.FileLock(path.with_name(path.name + ".collect.lock"), timeout=0)
+    # One at a time: two would keep the same run twice.
+    busy = filelock.FileLock(path.with_name(path.name + ".collect.lock"), timeout=wait)
     try:
         busy.acquire()
     except filelock.Timeout:
-        return []
+        logger.info("Lost runs on %s not collected: another collection held on", worker)
+        return None
     try:
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         with httpx.Client(headers=headers, timeout=_LIST_TIMEOUT_SECONDS) as client:
-            try:
-                response = client.get(worker_route(executor_url, "/v1/left-runs"))
-            except httpx.HTTPError as exc:
-                logger.info("Could not ask worker %s for lost runs: %s", worker, exc)
-                return []
-            if response.status_code != 200:
-                logger.info(
-                    "Worker %s did not list lost runs: HTTP %d", worker, response.status_code
-                )
-                return []
-            listing = response.json()
+            deadline = time.monotonic() + _ENDING_SECONDS
+            while True:
+                listing = _listing(client, worker, executor_url)
+                if listing is None:
+                    return None
+                if (
+                    ending is None
+                    or ending not in listing["running"]
+                    or time.monotonic() >= deadline
+                ):
+                    break
+                time.sleep(_ENDING_POLL_SECONDS)
             return _collect_listed(
                 client, notebook_dir, notebook_id, worker, executor_url, artifact_mgr, keep, listing
             )
     finally:
         busy.release()
+
+
+def _listing(client: httpx.Client, worker: str, executor_url: str) -> dict[str, Any] | None:
+    try:
+        response = client.get(worker_route(executor_url, "/v1/left-runs"))
+    except httpx.HTTPError as exc:
+        logger.info("Could not ask worker %s for lost runs: %s", worker, exc)
+        return None
+    try:
+        listing = response.json() if response.status_code == 200 else None
+    except ValueError:
+        listing = None
+    if (
+        not isinstance(listing, dict)
+        or not isinstance(listing.get("runs"), list)
+        or not isinstance(listing.get("running"), list)
+    ):
+        logger.info("Worker %s did not list lost runs: HTTP %d", worker, response.status_code)
+        return None
+    return listing
 
 
 def _collect_listed(
@@ -208,33 +264,41 @@ def _collect_listed(
     listing: dict[str, Any],
 ) -> list[Recovered]:
     records = read(notebook_dir)
-    left = [run for run in listing.get("runs", []) if run.get("notebook_id") == notebook_id]
-    still_there = {str(run.get("build_id")) for run in left} | set(listing.get("running", []))
+    # Only runs this directory recorded: a copy of the notebook elsewhere has the same id,
+    # and its runs are its own. What no one collects the worker removes in time.
+    left = [
+        run
+        for run in listing["runs"]
+        if isinstance(run, dict)
+        and run.get("notebook_id") == notebook_id
+        and records.get(str(run.get("build_id"))) is not None
+        and records[str(run.get("build_id"))].worker == worker
+    ]
+    still_there = {str(run.get("build_id")) for run in listing["runs"] if isinstance(run, dict)}
+    still_there |= {str(build_id) for build_id in listing["running"]}
     recovered: list[Recovered] = []
     done: set[str] = set()
     for run in left:
         build_id = str(run.get("build_id"))
-        record = records.get(build_id)
-        if record is not None:
-            try:
-                # Its files are stored before the manifests that name them.
-                with output_dirs.assembling(artifact_mgr.artifact_dir):
-                    manifests = _fetch_folders(
-                        client, executor_url, artifact_mgr, record, run, notebook_dir
-                    )
-                    keep(record, manifests)
-            except Exception:
-                logger.exception("Could not keep what run %s left on %s", build_id, worker)
-                continue
-            recovered.append(
-                Recovered(
-                    build_id=build_id,
-                    cell_id=record.cell_id,
-                    folders={name: len(run["folders"][name]) for name in manifests},
+        record = records[build_id]
+        try:
+            # Its files are stored before the manifests that name them.
+            with output_dirs.assembling(artifact_mgr.artifact_dir):
+                manifests = _fetch_folders(
+                    client, executor_url, artifact_mgr, record, run, notebook_dir
                 )
+                keep(record, manifests)
+        except Exception:
+            logger.exception("Could not keep what run %s left on %s", build_id, worker)
+            continue
+        recovered.append(
+            Recovered(
+                build_id=build_id,
+                cell_id=record.cell_id,
+                folders={name: len(run["folders"][name]) for name in manifests},
             )
-            done.add(build_id)
-        # Kept, or a run whose result did arrive: nothing on the worker is wanted.
+        )
+        done.add(build_id)
         try:
             client.delete(worker_route(executor_url, f"/v1/left-runs/{quote(str(run['id']))}"))
         except httpx.HTTPError as exc:

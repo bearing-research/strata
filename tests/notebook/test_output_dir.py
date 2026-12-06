@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from strata.notebook import output_dirs
+from strata.notebook import left_runs, output_dirs
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.executor import CellExecutor
 from strata.notebook.parser import parse_notebook
@@ -1382,9 +1382,12 @@ class TestStreamingFromAWorker:
 
         assert not result.success
         assert result.remote_error_code == "EXECUTOR_HTTP_ERROR", result.error
+        left_runs.settle()  # kept in a thread, once the worker is asked
         manifest, state = _manifest(session, version=1)
         assert state == "failed"
         assert list(manifest["files"]) == ["e0.bin"]
+        manager = session.get_artifact_manager()
+        assert manager.artifact_store.get_artifact(manager.cell_artifact_id("w", "ckpt"), 2) is None
 
     async def test_a_run_past_its_timeout_on_the_worker_fails_as_a_timeout(
         self, tmp_path, notebook_executor_server, notebook_personal_server
@@ -1449,9 +1452,12 @@ class TestStreamingFromAWorker:
         with pytest.raises(asyncio.CancelledError):
             await run
 
+        left_runs.settle()  # kept in a thread, once the worker is asked
         manifest, state = _manifest(session, version=1)
         assert state == "failed"
         assert list(manifest["files"]) == ["e0.bin"]
+        manager = session.get_artifact_manager()
+        assert manager.artifact_store.get_artifact(manager.cell_artifact_id("w", "ckpt"), 2) is None
 
 
 class TestTheStreamer:

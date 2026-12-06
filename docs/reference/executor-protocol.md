@@ -473,7 +473,7 @@ Stops the harness running `build_id`, and every process it started, if it is sti
 
 ## `GET /v1/left-runs`
 
-What runs left on this machine when their result reached no one: the caller was gone when the cell ended (a dropped SSH tunnel), the cell timed out or failed with no bundle sent, the bundle could not be uploaded, or the worker itself died mid-run. Each run keeps its directory under `~/.strata/worker-runs` for as long as it runs, and one that ends this way keeps it, with its folders' files, until the server collects it. A run whose folders hold no files is removed instead, here or when it is next listed. The URL is the worker's execute URL with its ending replaced, and the same `Authorization` header as a dispatch.
+What runs left on this machine when their result reached no one: the caller was gone when the cell ended (a dropped SSH tunnel), the cell timed out or failed with no bundle sent, the bundle could not be uploaded, or the worker itself died mid-run. Each run keeps its directory under this user's own `strata-worker-runs-<uid>` in the temp directory (or `STRATA_WORKER_RUNS_DIR`) for as long as it runs, and one that ends this way keeps it, with its folders' files, until the server collects it. A run no server can collect is removed, when the runs are listed or a run starts: one whose folders hold no files, one whose request named no notebook, and one left more than 7 days ago. The URL is the worker's execute URL with its ending replaced, and the same `Authorization` header as a dispatch.
 
 ```json
 {
@@ -490,9 +490,9 @@ What runs left on this machine when their result reached no one: the caller was 
 }
 ```
 
-`build_id`, `notebook_id` and `cell_id` are what the run's request carried (`metadata.build_id` and `metadata.notebook_id`, which the notebook sends on every transport). `running` names the builds still running here. The notebook asks right after a run on the worker fails without a result, and when `add-ssh` connects the worker again. For each of its own runs it recorded as dispatched and never got a result for, it stores every file of each folder the cell declares and keeps the folder as a failed version, as a failed local run's is; then it removes the run. It removes its own runs it got a result for too, and leaves another notebook's alone.
+`build_id`, `notebook_id` and `cell_id` are what the run's request carried (`metadata.build_id` and `metadata.notebook_id`, which the notebook sends on every transport). `running` names the builds whose run is still live here, its result being packed or sent among them. The notebook asks in the background right after a run on the worker fails without a result, again while that run is still in `running` (for up to a minute), and when `add-ssh` connects the worker again. For each run its own directory recorded as dispatched and never got a result for, it stores every file of each folder the cell declares and keeps the folder as a failed version, as a failed local run's is; then it removes the run. Any other run it leaves alone, a copy of the notebook elsewhere having the same id. When the worker cannot be asked, or no longer has the run, a signed run keeps the files it uploaded while it ran instead: one failed version either way. It never asks through an SSH tunnel last found reaching another process.
 
-`GET /v1/left-runs/{id}/files/{folder}/{path}` answers one file's bytes, `404` for anything else (a link, a path leaving the folder). `DELETE /v1/left-runs/{id}` removes a run that is no longer running: `{"removed": true}`, or `false` when there is none by that id or it is still running.
+`GET /v1/left-runs/{id}/files/{folder}/{path}` answers one file's bytes, `404` for anything else (a link, a path leaving the folder, a run still live). `DELETE /v1/left-runs/{id}` removes a run that is no longer running: `{"removed": true}`, or `false` when there is none by that id or it is still running.
 
 ## `POST /v1/hints` (optional, for dispatchers)
 

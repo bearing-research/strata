@@ -82,6 +82,7 @@ from strata.notebook.workers import (
     is_embedded_executor_worker,
     is_http_executor_worker,
     resolve_worker_spec,
+    worker_transport,
 )
 
 if TYPE_CHECKING:
@@ -656,7 +657,10 @@ async def run_python_cell(
             )
             remote_metadata = context.remote_execution_metadata(
                 worker_spec,
-                remote_build_id=remote_build_id,
+                # Shown where it names a build row: a signed run's.
+                remote_build_id=remote_build_id
+                if worker_spec is not None and worker_transport(worker_spec) == "signed"
+                else None,
             )
 
             # Force may skip upstream materialization, so missing inputs are allowed to surface
