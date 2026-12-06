@@ -136,11 +136,12 @@ def get_worker_supervisor() -> RemoteWorkerSupervisor:
     return _worker_supervisor
 
 
-def reconcile_worker_supervisor() -> None:
-    """Re-open any SSH worker tunnel that dropped; nothing until one is established."""
+def reconcile_worker_supervisor(server_port: int | None = None) -> None:
+    """Re-open any SSH worker tunnel that dropped, or whose forward back to *server_port*,
+    the signed listener, points elsewhere; nothing until one is established."""
     supervisor = _worker_supervisor
     if supervisor is not None:
-        supervisor.reconcile()
+        supervisor.reconcile(server_port)
 
 
 def shutdown_worker_supervisor() -> None:
@@ -2538,6 +2539,7 @@ async def establish_ssh_worker_endpoint(
     import asyncio
     from dataclasses import asdict
 
+    from strata.api.signed_listener import ssh_worker_server_port_from
     from strata.notebook.ops import NotebookOpsError
     from strata.notebook.ssh_worker import SshWorkerError
     from strata.notebook.ssh_worker_service import collect_left_runs, establish_ssh_worker
@@ -2556,6 +2558,7 @@ async def establish_ssh_worker_endpoint(
             pin=req.pin,
             install=req.install,
             set_default=req.set_default,
+            server_port=ssh_worker_server_port_from(asyncio.get_running_loop()),
         )
         # What runs lost on this worker left on the box: kept as their failed versions.
         recovered = await asyncio.to_thread(collect_left_runs, session, record.name)

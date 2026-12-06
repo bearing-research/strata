@@ -13,9 +13,10 @@ import pytest
 from strata.notebook.remote_worker_supervisor import (
     RemoteWorkerSupervisor,
     SshWorkerError,
+    server_socket_path,
 )
 from strata.notebook.worker_secrets import clear_runtime_worker_token
-from tests.notebook.test_ssh_worker import ScriptedSshRunner, _ok
+from tests.notebook.test_ssh_worker import ScriptedSshRunner, _fail, _ok
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +43,10 @@ def _clear_worker_tokens():
         clear_runtime_worker_token(name)
 
 
-_INSTALLED = "worker=/usr/bin/strata-worker\nuv=/usr/bin/uv\nplatform=Linux x86_64\nversion=0.6.0\n"
+_INSTALLED = (
+    "worker=/usr/bin/strata-worker\nuv=/usr/bin/uv\nplatform=Linux x86_64\nhome=/home/u\n"
+    "version=0.6.0\n"
+)
 _MISSING = "worker=\nuv=/usr/bin/uv\nplatform=Linux x86_64\nversion=\n"
 _NO_UV = "worker=\nuv=\nplatform=Linux x86_64\nversion=\n"
 
@@ -101,10 +105,12 @@ class FakeTunnelHandle:
 class FakeTunnelLauncher:
     def __init__(self) -> None:
         self.spawns: list[tuple[str, int, int]] = []
+        self.reverses: list[tuple[str, int] | None] = []
         self.handles: list[FakeTunnelHandle] = []
 
-    def spawn(self, ssh_target, *, local_port, remote_port):
+    def spawn(self, ssh_target, *, local_port, remote_port, reverse=None):
         self.spawns.append((ssh_target, local_port, remote_port))
+        self.reverses.append(reverse)
         handle = FakeTunnelHandle()
         self.handles.append(handle)
         return handle
@@ -118,7 +124,9 @@ def _launched_id(runner) -> str | None:
     return None
 
 
-def _supervisor(runner=None, *, healthy=True, launcher=None, launch_id_probe=None):
+def _supervisor(
+    runner=None, *, healthy=True, launcher=None, launch_id_probe=None, server_socket=True
+):
     import itertools
 
     launcher = launcher or FakeTunnelLauncher()
@@ -128,6 +136,7 @@ def _supervisor(runner=None, *, healthy=True, launcher=None, launch_id_probe=Non
         tunnel_launcher=launcher,
         health_probe=lambda port: healthy() if callable(healthy) else healthy,
         launch_id_probe=launch_id_probe or (lambda port: _launched_id(the_runner)),
+        socket_probe=lambda port: server_socket,
         port_picker=lambda: next(ports),
         runner_factory=lambda target: the_runner,
     )
@@ -622,7 +631,7 @@ def test_an_establish_during_a_respawn_takes_over():
 
 def test_one_tunnel_that_cannot_reopen_does_not_stop_the_others():
     class Flaky(FakeTunnelLauncher):
-        def spawn(self, ssh_target, *, local_port, remote_port):
+        def spawn(self, ssh_target, *, local_port, remote_port, reverse=None):
             if ssh_target == "user@a" and len(self.spawns) >= 2:
                 self.spawns.append((ssh_target, local_port, remote_port))
                 raise SshWorkerError("ssh not found")
@@ -804,12 +813,12 @@ async def test_the_server_reopens_a_dropped_tunnel(monkeypatch):
     loop = asyncio.get_running_loop()
     reconcile = routes.reconcile_worker_supervisor
 
-    def reconcile_and_tell() -> None:
+    def reconcile_and_tell(server_port=None) -> None:
         # Each pass finishes, token and all, before the test ends and clears tokens; none
         # starts once the reopen is seen.
         if respawned.is_set():
             return
-        reconcile()
+        reconcile(server_port)
         if len(launcher.spawns) > 1:
             loop.call_soon_threadsafe(respawned.set)
 
@@ -1073,7 +1082,7 @@ def test_an_ssh_that_exits_fails_establish_with_its_reason():
     probes: list[int] = []
 
     class Exiting(FakeTunnelLauncher):
-        def spawn(self, ssh_target, *, local_port, remote_port):
+        def spawn(self, ssh_target, *, local_port, remote_port, reverse=None):
             handle = super().spawn(ssh_target, local_port=local_port, remote_port=remote_port)
             handle.alive = False
             handle.stderr = "bind [127.0.0.1]:55001: Address already in use"
@@ -1102,7 +1111,7 @@ def test_a_reopen_logs_why_ssh_exited_once_per_reason_in_an_outage(caplog):
     down = {"why": ""}
 
     class Box(FakeTunnelLauncher):
-        def spawn(self, ssh_target, *, local_port, remote_port):
+        def spawn(self, ssh_target, *, local_port, remote_port, reverse=None):
             handle = super().spawn(ssh_target, local_port=local_port, remote_port=remote_port)
             if down["why"]:
                 handle.alive = False
@@ -1217,3 +1226,319 @@ def test_a_reason_longer_than_the_tail_is_kept(tmp_path):
     finally:
         os.close(writer)
         reader.close()
+
+
+# the forward back to the server
+
+_SOCKET = server_socket_path("/home/u", "gpu")
+
+
+def _socket_fed(runner) -> str | None:
+    """The server socket the latest launch fed the worker over stdin, if any."""
+    for command, stdin_data in zip(reversed(runner.calls), reversed(runner.stdin_writes)):
+        if "nohup " in command:
+            fed = "read -r STRATA_WORKER_SERVER_SOCKET" in command
+            return stdin_data.splitlines()[-1] if fed else None
+    return None
+
+
+def test_a_box_that_takes_the_forward_runs_signed():
+    sup, launcher, runner = _supervisor()
+
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+
+    assert (rec.signed, rec.warnings) == (True, ())
+    assert launcher.reverses == [(_SOCKET, 7100)]
+    assert _socket_fed(runner) == _SOCKET
+
+
+def test_without_a_server_port_there_is_no_forward():
+    sup, launcher, runner = _supervisor()
+
+    rec = sup.establish("gpu", "user@box", pin="none")
+
+    assert rec.signed is False
+    assert launcher.reverses == [None]
+    assert _socket_fed(runner) is None
+
+
+def test_a_box_that_refuses_the_forward_is_connected_without_it():
+    class Refusing(FakeTunnelLauncher):
+        def spawn(self, ssh_target, *, local_port, remote_port, reverse=None):
+            handle = super().spawn(
+                ssh_target, local_port=local_port, remote_port=remote_port, reverse=reverse
+            )
+            if reverse is not None:
+                handle.alive = False
+                handle.stderr = f"Error: remote port forwarding failed for listen path {reverse[0]}"
+            return handle
+
+    launcher = Refusing()
+    sup, _, _ = _supervisor(launcher=launcher, healthy=lambda: launcher.handles[-1].alive)
+
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+
+    assert rec.signed is False
+    assert launcher.reverses == [(_SOCKET, 7100), None]
+    assert launcher.handles[0].terminated == 1
+    (warning,) = rec.warnings
+    assert warning.startswith("the box refused the forward (Error: remote port forwarding failed")
+
+
+def test_another_ssh_failure_is_not_taken_for_a_refused_forward():
+    class Failing(FakeTunnelLauncher):
+        def spawn(self, ssh_target, *, local_port, remote_port, reverse=None):
+            handle = super().spawn(
+                ssh_target, local_port=local_port, remote_port=remote_port, reverse=reverse
+            )
+            handle.alive = False
+            handle.stderr = "Permission denied (publickey)."
+            return handle
+
+    launcher = Failing()
+    sup, _, _ = _supervisor(launcher=launcher, healthy=False)
+
+    with pytest.raises(SshWorkerError, match="Permission denied"):
+        sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    assert launcher.reverses == [(_SOCKET, 7100)]
+
+
+def test_an_older_worker_on_the_box_runs_direct_and_is_reopened_so():
+    sup, launcher, _ = _supervisor(server_socket=None)
+
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    launcher.handles[-1].alive = False
+    sup.reconcile()
+
+    assert rec.signed is False
+    assert "older than this server" in rec.warnings[0]
+    assert launcher.reverses == [(_SOCKET, 7100), None]
+
+
+def test_a_box_that_does_not_say_where_its_home_is_runs_direct():
+    runner = _runner(detect=_INSTALLED.replace("home=/home/u\n", ""))
+    sup, launcher, _ = _supervisor(runner=runner)
+
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+
+    assert rec.signed is False
+    assert rec.warnings[0].startswith("the box did not say where its home is: the worker runs")
+    assert launcher.reverses == [None]
+    assert _socket_fed(runner) is None
+
+
+def test_a_reopened_tunnel_forwards_back_again_from_a_fresh_socket():
+    """sshd does not replace a socket an exited ssh left: it is removed before each."""
+    sup, launcher, runner = _supervisor()
+    sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    launcher.handles[-1].alive = False
+
+    sup.reconcile()
+
+    assert launcher.reverses == [(_SOCKET, 7100), (_SOCKET, 7100)]
+    assert [c for c in runner.calls if c.startswith("rm ")] == [f"rm -f -- {_SOCKET}"] * 2
+    assert sup.get("gpu").healthy is True
+
+
+def test_a_forward_that_does_not_reach_the_server_is_dropped():
+    sup, launcher, _ = _supervisor(server_socket=False)
+
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none", health_timeout=0.0)
+
+    assert rec.signed is False
+    assert launcher.reverses == [(_SOCKET, 7100), None]
+    assert launcher.handles[0].terminated == 1
+    assert rec.warnings[0].startswith("the forward did not reach this server")
+
+
+def test_a_forward_refused_after_the_tunnel_answered_is_dropped():
+    """ssh hears the box refuse ``-R`` after ``-L`` already answers."""
+    launcher = FakeTunnelLauncher()
+
+    def refused(port):
+        handle = launcher.handles[-1]
+        handle.alive = False
+        handle.stderr = f"Error: remote port forwarding failed for listen path {_SOCKET}"
+        return False
+
+    sup, _, _ = _supervisor(launcher=launcher)
+    sup.socket_probe = refused
+
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+
+    assert (rec.signed, launcher.reverses) == (False, [(_SOCKET, 7100), None])
+    assert rec.warnings[0].startswith("the box refused the forward (Error: remote port")
+
+
+def test_a_socket_path_fits_a_unix_socket_address():
+    """``sun_path`` holds about 100 bytes; a worker name is not capped."""
+    path = server_socket_path("/home/" + "u" * 40, "n" * 200)
+    assert len(path.encode()) < 100
+    assert path != server_socket_path("/home/" + "u" * 40, "m" * 200)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for ssh")
+@pytest.mark.parametrize("reverse", [None, ("/home/u/.strata/w.sock", 7100)], ids=["l", "l-and-r"])
+def test_the_forward_back_rides_the_same_ssh(tmp_path, monkeypatch, reverse):
+    import os
+    import time
+
+    from strata.notebook.remote_worker_supervisor import SubprocessTunnelLauncher
+
+    fake = tmp_path / "ssh"
+    fake.write_text('#!/bin/sh\necho "$@" >&2\nexit 255\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+
+    handle = SubprocessTunnelLauncher().spawn("box", local_port=1, remote_port=2, reverse=reverse)
+    deadline = time.monotonic() + 30
+    while handle.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    argv = handle.error()
+    handle.terminate()
+
+    backward = "" if reverse is None else " -R /home/u/.strata/w.sock:127.0.0.1:7100"
+    assert argv.endswith(f"-L 1:127.0.0.1:2{backward} box")
+
+
+@pytest.mark.parametrize(
+    ("features", "reachable", "expected"),
+    [
+        ({}, None, None),
+        ({"server_socket": True}, True, True),
+        ({"server_socket": True}, False, False),
+    ],
+    ids=["older-worker", "reached", "not-reached"],
+)
+def test_the_socket_probe_reads_the_workers_health(monkeypatch, features, reachable, expected):
+    import httpx
+
+    from strata.notebook.remote_worker_supervisor import _default_socket_probe
+
+    body = {"capabilities": {"features": features}, "server_reachable": reachable}
+    monkeypatch.setattr(httpx, "get", lambda url, timeout: httpx.Response(200, json=body))
+
+    assert _default_socket_probe(1) is expected
+
+
+def test_a_forward_refused_on_a_reopen_sends_the_workers_runs_direct():
+    """The box stopped allowing it: reopened without, and dispatched on the direct protocol."""
+    from strata.notebook.models import WorkerBackendType, WorkerSpec
+    from strata.notebook.worker_secrets import clear_runtime_worker_token, runtime_worker_direct
+    from strata.notebook.workers import worker_transport
+
+    sup, launcher, _ = _supervisor()
+    sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    try:
+        launcher.handles[-1].alive = False
+        launcher.handles[
+            -1
+        ].stderr = f"Error: remote port forwarding failed for listen path {_SOCKET}"
+
+        sup.reconcile()
+
+        rec = sup.get("gpu")
+        assert launcher.reverses == [(_SOCKET, 7100), None]
+        assert (rec.healthy, rec.signed) == (True, False)
+        assert rec.warnings[-1].startswith("the box refused the forward (Error: remote port")
+        assert runtime_worker_direct("gpu", rec.executor_url)
+        spec = WorkerSpec(
+            name="gpu",
+            backend=WorkerBackendType.EXECUTOR,
+            config={"url": rec.executor_url, "transport": "signed"},
+        )
+        assert worker_transport(spec) == "direct"
+
+        # On the same port: its url is the one sent direct.
+        sup.establish("gpu", "user@box", server_port=7100, pin="none", local_port=rec.local_port)
+        assert not runtime_worker_direct("gpu", rec.executor_url)  # registered as it is
+    finally:
+        clear_runtime_worker_token("gpu")
+
+
+def test_a_teardown_during_a_refused_reopen_leaves_nothing_direct():
+    """A worker removed while its reopen was refused is connected again as it is."""
+    from strata.notebook.worker_secrets import clear_runtime_worker_token, runtime_worker_direct
+
+    sup, launcher, _ = _supervisor()
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    exited = launcher.handles[-1]
+    exited.alive = False
+    exited.stderr = f"Error: remote port forwarding failed for listen path {_SOCKET}"
+    reap = exited.terminate
+
+    def removed_meanwhile() -> None:
+        exited.terminate = reap
+        sup.teardown("gpu")  # rm-ssh, as the reopen reaps the exited ssh
+
+    exited.terminate = removed_meanwhile
+    try:
+        assert sup.reconcile() == []
+
+        assert not runtime_worker_direct("gpu", rec.executor_url)
+        assert len(launcher.spawns) == 1
+    finally:
+        clear_runtime_worker_token("gpu")
+
+
+def test_a_forward_refused_before_the_launch_id_answered_runs_direct():
+    """ssh may exit on the refusal between the first /health and the launch id's."""
+    runner = _runner()
+    probes = {"n": 0}
+
+    def refused_then_ours(port):
+        probes["n"] += 1
+        if probes["n"] == 1:
+            launcher.handles[-1].alive = False
+            launcher.handles[
+                -1
+            ].stderr = f"Error: remote port forwarding failed for listen path {_SOCKET}"
+            return None
+        return _launched_id(runner)
+
+    sup, launcher, _ = _supervisor(runner, launch_id_probe=refused_then_ours)
+
+    rec = sup.establish("gpu", "user@box", server_port=7100, pin="none")
+
+    assert launcher.reverses == [(_SOCKET, 7100), None]
+    assert (rec.healthy, rec.signed) == (True, False)
+    assert rec.warnings[-1].startswith("the box refused the forward (Error: remote port")
+
+
+def test_a_box_that_does_not_answer_is_reopened_once_its_old_socket_is_gone():
+    """A forward opened over the exited ssh's socket would be refused, and taken for the
+    box no longer allowing it."""
+    sup, launcher, runner = _supervisor()
+    sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    launcher.handles[-1].alive = False
+    launcher.handles[-1].stderr = "Connection reset by peer"
+    runner.rules.insert(0, (lambda c: c.startswith("rm "), _fail("unreachable", code=255)))
+
+    sup.reconcile()
+
+    assert len(launcher.spawns) == 1
+    assert sup.get("gpu").healthy is False
+
+    runner.rules.pop(0)  # the box is back
+    sup.reconcile()
+
+    assert launcher.reverses == [(_SOCKET, 7100), (_SOCKET, 7100)]
+    rec = sup.get("gpu")
+    assert (rec.healthy, rec.signed) == (True, True)
+
+
+def test_a_listener_that_moved_gets_the_forward_back_reopened_to_it():
+    sup, launcher, _ = _supervisor()
+    sup.establish("gpu", "user@box", server_port=7100, pin="none")
+    first = launcher.handles[-1]
+
+    sup.reconcile(7100)
+    sup.reconcile(None)
+    assert len(launcher.spawns) == 1
+
+    sup.reconcile(7200)
+
+    assert first.terminated
+    assert launcher.reverses == [(_SOCKET, 7100), (_SOCKET, 7200)]
+    rec = sup.get("gpu")
+    assert (rec.healthy, rec.signed) == (True, True)

@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import secrets
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
 from strata.notebook.ssh_worker import (
@@ -26,6 +26,7 @@ from strata.notebook.ssh_worker import (
 )
 from strata.notebook.worker_secrets import (
     clear_runtime_worker_token,
+    set_runtime_worker_direct,
     set_runtime_worker_token,
     withhold_runtime_worker_token,
 )
@@ -58,6 +59,12 @@ _STDERR_TAIL = 1024
 # would otherwise grow the file for as long as the forward stays up.
 _STDERR_KEEP = 64 * 1024
 _PORT_PICKS = 20
+# What ssh prints when the box will not open a ``-R`` forward (``ExitOnForwardFailure``).
+_REVERSE_REFUSED = "remote port forwarding failed"
+_ON_DIRECT = (
+    "{}: the worker runs on the direct transport, where a cell's console and folder "
+    "files come back only with its result"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -79,9 +86,18 @@ class TunnelHandle(Protocol):
 
 
 class TunnelLauncher(Protocol):
-    """Opens an ``ssh -L`` forward from ``local_port`` to the box's ``remote_port``."""
+    """Opens an ``ssh -L`` forward from ``local_port`` to the box's ``remote_port``, and
+    with *reverse* ``(socket path, port)`` one from that socket on the box to this
+    machine's ``127.0.0.1:port``."""
 
-    def spawn(self, ssh_target: str, *, local_port: int, remote_port: int) -> TunnelHandle:
+    def spawn(
+        self,
+        ssh_target: str,
+        *,
+        local_port: int,
+        remote_port: int,
+        reverse: tuple[str, int] | None = None,
+    ) -> TunnelHandle:
         """Start the forward and return a handle to it."""
         ...
 
@@ -99,6 +115,9 @@ class TunnelRecord:
     executor_url: str  # http://127.0.0.1:{local_port}/v1/execute (the [[workers]] url)
     # What connecting found to say: an unpinned install, a worker of another version.
     warnings: tuple[str, ...] = ()
+    # The worker reaches the server through the box's end of a reverse forward, so it
+    # runs on the signed transport.
+    signed: bool = False
 
 
 class _PopenTunnelHandle:
@@ -182,7 +201,14 @@ class _PopenTunnelHandle:
 class SubprocessTunnelLauncher:
     """:class:`TunnelLauncher` that runs a real ``ssh -N -L`` forward."""
 
-    def spawn(self, ssh_target: str, *, local_port: int, remote_port: int) -> TunnelHandle:
+    def spawn(
+        self,
+        ssh_target: str,
+        *,
+        local_port: int,
+        remote_port: int,
+        reverse: tuple[str, int] | None = None,
+    ) -> TunnelHandle:
         import contextlib
         import os
         import subprocess
@@ -190,6 +216,9 @@ class SubprocessTunnelLauncher:
 
         from strata.notebook.lifeline import lifeline_command, lifeline_handoff
 
+        # A socket, not a port: sshd makes it owner-only (StreamLocalBindMask), where a
+        # port on the box's loopback is open to every user of a shared machine.
+        backward = ["-R", f"{reverse[0]}:127.0.0.1:{reverse[1]}"] if reverse is not None else []
         argv = [
             "ssh",
             "-N",  # forward only, no remote command
@@ -198,6 +227,7 @@ class SubprocessTunnelLauncher:
             *_SSH_HARDENING,
             "-L",
             f"{local_port}:127.0.0.1:{remote_port}",
+            *backward,
             ssh_target,
         ]
         # Under the lifeline so a killed server does not leave the forward holding its port.
@@ -265,6 +295,33 @@ def _default_launch_id_probe(local_port: int) -> str | None:
     return launch_id if isinstance(launch_id, str) else ""
 
 
+def _default_socket_probe(local_port: int) -> bool | None:
+    """Whether the worker's ``/health`` says the server answers it through its socket;
+    ``None`` from a worker with no socket to use (one older than this server)."""
+    import httpx
+
+    try:
+        body = httpx.get(f"http://127.0.0.1:{local_port}/health", timeout=5.0).json()
+    except (httpx.HTTPError, ValueError):
+        return False
+    if not isinstance(body, dict):
+        return False
+    capabilities = body.get("capabilities")
+    features = capabilities.get("features") if isinstance(capabilities, dict) else None
+    if not isinstance(features, dict) or features.get("server_socket") is not True:
+        return None
+    return body.get("server_reachable") is True
+
+
+def server_socket_path(home: str, name: str) -> str:
+    """The box's end of worker *name*'s reverse forward. Short: a socket path is capped
+    near 100 bytes."""
+    import hashlib
+
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+    return f"{home.rstrip('/')}/.strata/worker-{digest}.sock"
+
+
 def _pick_free_port() -> int:
     """Ask the OS for a free local TCP port (bind :0, read it back, release)."""
     import socket
@@ -284,6 +341,8 @@ class _ActiveTunnel:
     remote_port: int
     # What the launched worker's /health reports; nothing else on the box knows it.
     launch_id: str
+    # The reverse forward to the server's signed listener, opened again on each reopen.
+    reverse: tuple[str, int] | None = None
     # Another process answered through the forward: closed, until an establish.
     parked: bool = False
     # Reopens in a row that another process answered through.
@@ -305,6 +364,7 @@ class RemoteWorkerSupervisor:
     tunnel_launcher: TunnelLauncher = field(default_factory=SubprocessTunnelLauncher)
     health_probe: Callable[[int], bool] = _default_health_probe
     launch_id_probe: Callable[[int], str | None] = _default_launch_id_probe
+    socket_probe: Callable[[int], bool | None] = _default_socket_probe
     port_picker: Callable[[], int] = _pick_free_port
     runner_factory: Callable[[SshTarget], SshRunner] | None = None
     _tunnels: dict[str, _ActiveTunnel] = field(default_factory=dict, init=False)
@@ -332,12 +392,16 @@ class RemoteWorkerSupervisor:
         pin: str | None = None,
         install: bool = True,
         health_timeout: float = 10.0,
+        server_port: int | None = None,
     ) -> TunnelRecord:
         """Provision, tunnel and health-check a remote worker; return its record.
 
-        Re-establishing a ``name`` tears its previous tunnel down first; a concurrent
-        establish for the same ``name`` is rejected. Raises :class:`SshWorkerError` if
-        any step fails, after cleaning up the tunnel.
+        With *server_port*, the server's signed listener on this machine, the box gets a
+        reverse forward to it and the worker reaches the server through it (the record's
+        ``signed``); a box that refuses the forward is connected without it, and the
+        record says why. Re-establishing a ``name`` tears its previous tunnel down first;
+        a concurrent establish for the same ``name`` is rejected. Raises
+        :class:`SshWorkerError` if any step fails, after cleaning up the tunnel.
         """
         with self._lock:
             if name in self._pending:
@@ -356,6 +420,7 @@ class RemoteWorkerSupervisor:
                 pin=pin,
                 install=install,
                 health_timeout=health_timeout,
+                server_port=server_port,
             )
         finally:
             with self._lock:
@@ -373,6 +438,7 @@ class RemoteWorkerSupervisor:
         pin: str | None,
         install: bool,
         health_timeout: float,
+        server_port: int | None,
     ) -> TunnelRecord:
         """The slow body of :meth:`establish`, run with ``name`` reserved in ``_pending``.
 
@@ -409,6 +475,7 @@ class RemoteWorkerSupervisor:
                 install=install,
                 health_timeout=health_timeout,
                 warnings=warnings,
+                server_port=server_port,
             )
         except SshWorkerError as exc:
             if not warnings:
@@ -431,6 +498,7 @@ class RemoteWorkerSupervisor:
         install: bool,
         health_timeout: float,
         warnings: list[str],
+        server_port: int | None,
     ) -> TunnelRecord:
         """Install if asked, launch, tunnel and check the worker :meth:`_establish_locked_out`
         found."""
@@ -446,36 +514,88 @@ class RemoteWorkerSupervisor:
         token = token or secrets.token_urlsafe(32)
         rport = remote_port or DEFAULT_REMOTE_PORT
         launch_id = secrets.token_urlsafe(16)
-        running = worker.launch(port=rport, token=token, launch_id=launch_id, executable=executable)
-        lport = self._local_port(name, local_port)
-        handle = self.tunnel_launcher.spawn(
-            target.target, local_port=lport, remote_port=running.port
+        socket_path = (
+            server_socket_path(info.home, name) if server_port is not None and info.home else None
         )
-        if not self._await_health(lport, health_timeout, handle):
-            exited = not handle.is_alive()
-            handle.terminate()
-            if exited:
+        running = worker.launch(
+            port=rport,
+            token=token,
+            launch_id=launch_id,
+            executable=executable,
+            server_socket=socket_path,
+        )
+        lport = self._local_port(name, local_port)
+        reverse = (socket_path, server_port) if socket_path and server_port else None
+        if server_port is not None and socket_path is None:
+            warnings.append(_ON_DIRECT.format("the box did not say where its home is"))
+        while True:
+            if reverse is not None:
+                worker.remove_socket(reverse[0])
+            handle = self.tunnel_launcher.spawn(
+                target.target, local_port=lport, remote_port=running.port, reverse=reverse
+            )
+            if not self._await_health(lport, health_timeout, handle):
+                exited = not handle.is_alive()
+                handle.terminate()
+                why = handle.error() or "it wrote nothing"
+                if exited and reverse is not None and _REVERSE_REFUSED in why:
+                    # sshd's AllowStreamLocalForwarding off, or a box with no Unix sockets.
+                    warnings.append(_ON_DIRECT.format(f"the box refused the forward ({why})"))
+                    reverse = None
+                    continue
+                if exited:
+                    raise SshWorkerError(
+                        f"{name}: ssh exited before the worker's /health answered on "
+                        f"127.0.0.1:{lport}: {why}"
+                    )
+                log = worker.log_tail()
                 raise SshWorkerError(
-                    f"{name}: ssh exited before the worker's /health answered on "
-                    f"127.0.0.1:{lport}: {handle.error() or 'it wrote nothing'}"
+                    f"{name}: tunnel opened but the worker's /health didn't respond on "
+                    f"127.0.0.1:{lport} within {health_timeout}s"
+                    + (f"; ~/.strata/worker-{name}.log on the box ends:\n{log}" if log else "")
                 )
-            log = worker.log_tail()
-            raise SshWorkerError(
-                f"{name}: tunnel opened but the worker's /health didn't respond on "
-                f"127.0.0.1:{lport} within {health_timeout}s"
-                + (f"; ~/.strata/worker-{name}.log on the box ends:\n{log}" if log else "")
-            )
-        # Another listener already on the remote port would answer /health and then
-        # receive the bearer token, even while our worker is still starting up to fail
-        # its bind; only the worker we launched knows this launch id.
-        if self.launch_id_probe(lport) != launch_id:
+            # Another listener already on the remote port would answer /health and then
+            # receive the bearer token, even while our worker is still starting up to fail
+            # its bind; only the worker we launched knows this launch id.
+            if self.launch_id_probe(lport) != launch_id:
+                exited = not handle.is_alive()
+                handle.terminate()
+                why = handle.error()
+                if exited and reverse is not None and _REVERSE_REFUSED in why:
+                    # ssh refuses a forward only after the tunnel answered: here, before the
+                    # launch id did.
+                    warnings.append(_ON_DIRECT.format(f"the box refused the forward ({why})"))
+                    reverse = None
+                    continue
+                raise SshWorkerError(
+                    f"{name}: /health answered on remote port {running.port}, but not from "
+                    f"the worker launched as pid {running.pid}; another process may hold "
+                    "that port, or the box's strata-worker is older than this server "
+                    f"(see ~/.strata/worker-{name}.log on the box)"
+                )
+            if reverse is None:
+                break
+            reached = self._await_server(lport, health_timeout, handle)
+            if reached is True:
+                break
+            if reached is None:
+                # Its forward stays up, unused; a reopen goes without it.
+                warnings.append(
+                    _ON_DIRECT.format("the box's strata-worker is older than this server")
+                )
+                reverse = None
+                break
+            # ssh refuses a forward only after the tunnel answered: opened again without it.
             handle.terminate()
-            raise SshWorkerError(
-                f"{name}: /health answered on remote port {running.port}, but not from "
-                f"the worker launched as pid {running.pid}; another process may hold that "
-                "port, or the box's strata-worker is older than this server "
-                f"(see ~/.strata/worker-{name}.log on the box)"
+            why = handle.error()
+            warnings.append(
+                _ON_DIRECT.format(
+                    f"the box refused the forward ({why})"
+                    if _REVERSE_REFUSED in why
+                    else "the forward did not reach this server"
+                )
             )
+            reverse = None
 
         record = TunnelRecord(
             name=name,
@@ -486,6 +606,7 @@ class RemoteWorkerSupervisor:
             healthy=True,
             executor_url=f"http://127.0.0.1:{lport}/v1/execute",
             warnings=tuple(warnings),
+            signed=reverse is not None,
         )
         with self._lock:
             stopped = self._stopped.is_set()
@@ -500,6 +621,7 @@ class RemoteWorkerSupervisor:
                     local_port=lport,
                     remote_port=running.port,
                     launch_id=launch_id,
+                    reverse=reverse,
                 )
         if stopped:
             # The server shut down meanwhile: nothing would close this forward.
@@ -527,8 +649,11 @@ class RemoteWorkerSupervisor:
         records = [self._refresh(name, active) for name, active in actives]
         return [record for record in records if record is not None]
 
-    def reconcile(self) -> list[TunnelRecord]:
+    def reconcile(self, server_port: int | None = None) -> list[TunnelRecord]:
         """Re-open every tunnel whose ``ssh -L`` exited, and refresh the others' health.
+
+        A signed tunnel whose forward back points at another port than *server_port*, the
+        signed listener's now (it started again elsewhere), is reopened to it.
 
         The server calls it every 30 s (``_ssh_tunnel_reconcile_loop``). A live forward is
         never torn down for a missed probe: a busy box may have a cell streaming through
@@ -543,7 +668,7 @@ class RemoteWorkerSupervisor:
         records: list[TunnelRecord] = []
         for name in names:
             try:
-                record = self._reconcile_one(name)
+                record = self._reconcile_one(name, server_port)
             except (SshWorkerError, OSError) as exc:
                 # One tunnel's failure leaves the others to be checked.
                 logger.warning("ssh worker %s: not reconciled: %s", name, exc)
@@ -566,7 +691,7 @@ class RemoteWorkerSupervisor:
                 return port
         raise SshWorkerError(f"{name}: no free local port that no other tunnel holds")
 
-    def _reconcile_one(self, name: str) -> TunnelRecord | None:
+    def _reconcile_one(self, name: str, server_port: int | None = None) -> TunnelRecord | None:
         with self._lock:
             active = self._tunnels.get(name)
             if active is None or name in self._pending or self._stopped.is_set():
@@ -575,11 +700,30 @@ class RemoteWorkerSupervisor:
                 return active.record  # closed until an establish, or another pass reopens it
             handle = active.handle
             alive = handle.is_alive()
+            moved = (
+                active.reverse is not None
+                and server_port is not None
+                and active.reverse[1] != server_port
+            )
+            if moved:
+                assert active.reverse is not None and server_port is not None
+                logger.warning(
+                    "ssh worker %s: the server's signed listener moved to port %d, "
+                    "reopening the tunnel",
+                    name,
+                    server_port,
+                )
+                active.reverse = (active.reverse[0], server_port)
+                active.closed_for_retry = True  # logged here, not as an ssh exit
+                alive = False
             if not alive:
                 # So no establish of this name spawns on the same local port meanwhile.
                 self._reconnecting.add(name)
         if alive:
             return self._check(name, active, handle, self._probe_live(handle, active))
+        if moved:
+            withhold_runtime_worker_token(name)  # nothing goes out through the old forward
+            handle.terminate()
         try:
             return self._respawn(name, active)
         finally:
@@ -597,11 +741,33 @@ class RemoteWorkerSupervisor:
             active.last_exit = why
             logger.warning("ssh worker %s: ssh exited, reopening the tunnel: %s", name, why)
         active.closed_for_retry = False
+        if active.reverse is not None and _REVERSE_REFUSED in why:
+            # The box stopped allowing it (sshd's config changed): its runs go direct. Only
+            # a refusal after the old socket was removed reaches here.
+            logger.warning("ssh worker %s: the box refused the forward back: %s", name, why)
+            with self._lock:
+                if self._tunnels.get(name) is not active:
+                    return None  # torn down meanwhile: nothing to send direct
+                set_runtime_worker_direct(name, active.record.executor_url)
+                active.reverse = None
+                active.record = replace(
+                    active.record,
+                    signed=False,
+                    warnings=(
+                        *active.record.warnings,
+                        _ON_DIRECT.format(f"the box refused the forward ({why})"),
+                    ),
+                )
+        if active.reverse is not None and not active.worker.remove_socket(active.reverse[0]):
+            # The box does not answer: a forward opened now would find the exited ssh's
+            # socket and be refused. The next pass tries again.
+            return self._check(name, active, active.handle, None, reopening=True)
         try:
             handle = self.tunnel_launcher.spawn(
                 active.record.ssh_target,
                 local_port=active.local_port,
                 remote_port=active.remote_port,
+                reverse=active.reverse,
             )
         except SshWorkerError as exc:
             logger.warning("ssh worker %s: tunnel not reopened: %s", name, exc)
@@ -753,6 +919,20 @@ class RemoteWorkerSupervisor:
         for name, active in actives:
             clear_runtime_worker_token(name)
             active.handle.terminate()
+
+    def _await_server(self, local_port: int, timeout: float, handle: TunnelHandle) -> bool | None:
+        """Whether the worker reaches this server through the forward back, waited for;
+        ``None`` for a worker that cannot use one."""
+        import time
+
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            reached = self.socket_probe(local_port)
+            if reached is not False:
+                return reached
+            if time.monotonic() >= deadline or not handle.is_alive():
+                return False
+            time.sleep(_HEALTH_POLL_INTERVAL)
 
     def _await_health(self, local_port: int, timeout: float, handle: TunnelHandle) -> bool:
         import time

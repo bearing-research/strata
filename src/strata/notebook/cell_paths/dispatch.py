@@ -46,6 +46,7 @@ from strata.notebook.remote_executor import (
 )
 from strata.notebook.run_scope import in_thread
 from strata.notebook.serializer import ContentType
+from strata.notebook.worker_secrets import runtime_worker_direct
 from strata.notebook.workers import (
     SIGNED_TRANSPORTS,
     is_embedded_executor_worker,
@@ -450,7 +451,8 @@ async def dispatch_http(
     ensure_worker_reachable(worker_spec)
     worker_token = _resolve_worker_token(worker_spec)
     transport = str(worker_spec.config.transport or "direct").strip().lower()
-    if transport in SIGNED_TRANSPORTS:
+    # An SSH worker whose box stopped forwarding back to this server: the direct protocol.
+    if transport in SIGNED_TRANSPORTS and not runtime_worker_direct(worker_spec.name, executor_url):
         signed = await dispatch_signed(
             host,
             context,

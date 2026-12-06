@@ -83,11 +83,15 @@ def test_establish_honors_explicit_name(session):
 
 def test_establish_refused_in_service_mode(session, monkeypatch):
     sup = FakeSupervisor()
+    started = []
     monkeypatch.setattr(
         "strata.notebook.workers.notebook_worker_definitions_editable", lambda state: False
     )
     with pytest.raises(PermissionError):
-        establish_ssh_worker(session, sup, ssh_target="user@box")
+        establish_ssh_worker(
+            session, sup, ssh_target="user@box", server_port=lambda: started.append(1)
+        )
+    assert started == []  # no listener for a connect refused
     assert sup.established == []  # never opened an SSH connection
 
 
@@ -123,3 +127,26 @@ def test_teardown_unregistered_name_still_tears_tunnel(session):
     sup.present.add("ghost")  # a tunnel with no notebook registration
     assert teardown_ssh_worker(session, sup, "ghost") is True
     assert sup.torn_down == [("ghost", False)]
+
+
+@pytest.mark.parametrize("signed", [True, False], ids=["signed", "direct"])
+def test_a_worker_that_reaches_the_server_is_registered_signed(session, signed):
+    from dataclasses import replace
+
+    from strata.notebook.remote_executor import SERVER_VIA_SOCKET
+
+    class Supervisor(FakeSupervisor):
+        def establish(self, name, ssh_target, **kwargs):
+            self.server_port = kwargs["server_port"]
+            return replace(super().establish(name, ssh_target, **kwargs), signed=signed)
+
+    sup = Supervisor()
+
+    establish_ssh_worker(session, sup, ssh_target="user@gpu-box", server_port=lambda: 7100)
+
+    (worker,) = session.notebook_state.workers
+    assert sup.server_port == 7100
+    assert (worker.config.transport, worker.config.strata_url) == (
+        ("signed", SERVER_VIA_SOCKET) if signed else ("direct", None)
+    )
+    assert worker.runtime_id == "ssh:user@gpu-box"  # cached results stay where they were

@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 _ADD_WAIT_SECONDS = 60.0
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from strata.notebook.left_runs import Recovered
     from strata.notebook.remote_worker_supervisor import RemoteWorkerSupervisor, TunnelRecord
     from strata.notebook.session import NotebookSession
@@ -41,14 +43,21 @@ def establish_ssh_worker(
     pin: str | None = None,
     install: bool = True,
     set_default: bool = False,
+    server_port: Callable[[], int | None] | None = None,
 ) -> TunnelRecord:
     """Provision and tunnel a remote worker, register it in ``notebook.toml``; return the tunnel.
+
+    With *server_port* (``signed_listener.ssh_worker_server_port_from``), called once the
+    connect is allowed, a worker the box lets reach that port back through the tunnel runs
+    on the signed transport: its console and ``# @output_dir`` files arrive while a cell
+    runs.
 
     Raises :class:`PermissionError` before provisioning if worker definitions
     are not editable (service mode, or ``notebook_workers_editable`` off). A failed
     registration tears the tunnel down.
     """
     from strata.notebook.ops import LocalNotebookOps, NotebookOpsError
+    from strata.notebook.remote_executor import SERVER_VIA_SOCKET
     from strata.notebook.workers import (
         notebook_worker_definitions_editable,
         scratchpad_worker_refusal,
@@ -72,12 +81,14 @@ def establish_ssh_worker(
         extras=extras,
         pin=pin,
         install=install,
+        server_port=server_port() if server_port is not None else None,
     )
     try:
         LocalNotebookOps.from_session(session).add_worker(
             worker_name,
             url=record.executor_url,
-            transport="direct",
+            transport="signed" if record.signed else "direct",
+            strata_url=SERVER_VIA_SOCKET if record.signed else None,
             # Per-target runtime id keeps this worker's cached results apart from local runs.
             runtime_id=f"ssh:{record.ssh_target}",
             set_default=set_default,

@@ -23,6 +23,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   recovered. Before, a `direct` worker deleted them, and a timed-out run on one kept
   none. A worker's runs now live in its user's own directory under the temp directory
   (`STRATA_WORKER_RUNS_DIR` to move it) (#1796).
+- **SSH workers run on the signed transport.** The tunnel's `ssh` also forwards a socket
+  on the box back to a second listener on the server's machine that serves only the
+  signed build routes, so a cell on an SSH worker shows its console as it prints and
+  stores each `# @output_dir` file once it settles: a box lost mid-run keeps every file
+  that arrived. A box that refuses the forward, or an older `strata-worker`, is connected
+  on `direct` as before, and `add-ssh` says why (#1798).
 - **Cell keys as in Jupyter.** Shift+Enter runs a cell and moves to the next one,
   adding a Python cell after the last, and Alt+Enter runs it and inserts one below. The
   arrow keys leave a cell from its first or last line, and Esc selects the cell: then
