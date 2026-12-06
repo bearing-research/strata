@@ -129,7 +129,9 @@ number or true/false from any cell (a threshold, a seed), stored as JSON in 256
 bytes or less, is printed in its step's **Value** row. The source shows only a
 widget's default, and the value is what the result was built with. A string
 from any other cell is never printed: it may be a token or a model's answer.
-`strata artifact publish` lists each value the page will show beside its step.
+A text control's value is not shown either. A widget value stored before 0.12.0
+shows once the control is moved. `strata artifact publish` lists each value the
+page will show beside its step (in `--format json`, as `exposes`).
 A result stored from 0.12.0 on lists only the values its cell read, not every
 value its upstream cell stores.
 

@@ -2095,6 +2095,47 @@ class TestInputValues:
         as_text = {ref: v if isinstance(v, str) else json.dumps(v) for ref, v in shown.items()}
         assert listed == as_text
 
+    def test_publishing_lists_a_setting_as_deep_as_the_page_goes(self, tmp_path, capsys):
+        """--max-depth is the tree's; the list is what the link exposes, 25 steps down."""
+        from strata.artifact import cli
+        from strata.notebook.artifact_integration import NotebookArtifactManager
+
+        manager = NotebookArtifactManager("nb", artifact_dir=tmp_path / "artifacts")
+        previous = None
+        for i in range(14):
+            inputs = {f"strata://artifact/{previous}": previous} if previous else {}
+            stored = manager.store_cell_output(
+                cell_id=f"c{i}",
+                variable_name=f"v{i}",
+                # The deepest is a seed; the rest are no settings.
+                blob_data=b"7" if i == 0 else b"x",
+                content_type="json/object" if i == 0 else "pickle/object",
+                provenance_hash=f"{i:064d}",
+                input_versions=inputs,
+                source=f"v{i} = ...",
+            )
+            previous = f"{stored.id}@v={stored.version}"
+            if i == 0:
+                seed = previous
+        args = argparse.Namespace(
+            ref=previous,
+            artifact_dir=str(tmp_path / "artifacts"),
+            format="json",
+            title=None,
+            into=None,
+            to_url=None,
+            here=False,
+            header=None,
+            author=None,
+            max_depth=10,
+            tenant=None,
+        )
+
+        assert cli.cmd_publish(args) == 0
+
+        exposes = json.loads(capsys.readouterr().out)["exposes"]
+        assert {e["step"]: e["value"] for e in exposes if e["value"] is not None} == {seed: "7"}
+
     def test_a_chain_read_for_anything_else_carries_no_values(self, tmp_path):
         from strata.services.artifact import ArtifactService
 

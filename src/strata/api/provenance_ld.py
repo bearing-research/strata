@@ -8,7 +8,9 @@ Mapping:
 - The published artifact is the payload: a ``File`` with its digest. A bundle's Parquet
   copy is a second ``File`` with its own digest.
 - Every upstream step is a ``CreativeWork``, not a ``File``: its bytes are not in the
-  crate, and listing it as a present file would be a lie a validator cannot catch.
+  crate, and listing it as a present file would be a lie a validator cannot catch. A
+  setting small enough to show (``LineageNode.value_json``) is also a
+  ``PropertyValue`` whose ``value`` is that setting.
 - Each execution is a ``CreateAction`` (``instrument`` = cell source as
   ``SoftwareSourceCode``, ``object`` = inputs, ``result`` = output), the shape PROV-O
   and RO-Crate both expect.

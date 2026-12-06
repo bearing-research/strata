@@ -57,20 +57,24 @@ async def test_a_cell_records_only_the_widget_values_it_read(tmp_path):
             "widget",
             "alpha = slider(0, 1, step=0.1, default=0.5)\n"
             "start = slider(1950, 2020, step=5, default=1990)\n"
-            "who = dropdown(['co2', 'gdp'], default='co2')\n",
+            "who = dropdown(['co2', 'gdp'], default='co2')\n"
+            "note = text(default='hi')\n",
         ),
-        ("label", "python", "label = f'{who} since {start}'\n"),
+        ("label", "python", "label = f'{who} since {start} {note}'\n"),
         ("shout", "python", "shout = label.upper() + str(alpha)\n"),
         ("end", "python", "end = shout\n"),
     )
 
-    assert _recorded(session, "label", "label") == {"start", "who"}
+    assert _recorded(session, "label", "label") == {"start", "who", "note"}
     manager = session.get_artifact_manager()
     start = _stored(session, manager.cell_artifact_id("controls", "start"))
     label = _stored(session, manager.cell_artifact_id("label", "label"))
     # So a publication can tell a control's value from another cell's.
     assert start.params.get(WIDGET_PARAM) == "true"
     assert WIDGET_PARAM not in label.params
+    # A text box may hold anything typed into it: shown no more than another cell's string.
+    note = _stored(session, manager.cell_artifact_id("controls", "note"))
+    assert WIDGET_PARAM not in note.params
 
 
 @pytest.mark.asyncio
@@ -109,7 +113,10 @@ async def test_an_each_instance_records_the_collection_it_iterates(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_result_recorded_with_every_upstream_value_still_goes_stale(tmp_path):
-    """One stored before a cell recorded only what it read: its upstream moving is seen."""
+    """One stored before a cell recorded only what it read: its upstream moving is seen.
+
+    The behavior, not one check: the staleness walk's causality pass sees it too.
+    """
     producer = "# @nocache\nimport time\na = time.time_ns()\nb = 2\n"
     session = await _run_all(
         tmp_path,
@@ -130,6 +137,9 @@ async def test_a_result_recorded_with_every_upstream_value_still_goes_stale(tmp_
         )
 
     assert (await CellExecutor(session).execute_cell("w", producer)).success
-    session.compute_staleness()
+    # Reopened, so only the stored record can say what moved.
+    nb = session.path
+    reopened = NotebookSession(parse_notebook(nb), nb)
+    reopened.compute_staleness()
 
-    assert session.notebook_state.get_cell("r").status == "stale"
+    assert reopened.notebook_state.get_cell("r").status == "stale"

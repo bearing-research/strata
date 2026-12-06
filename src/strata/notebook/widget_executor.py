@@ -80,8 +80,9 @@ def execute_widget_cell(
                 row_count=1,
                 provenance_hash=var_provenance,
                 source=source,
-                # A control's value: a publication shows it, the setting its result was built with.
-                extra_params={WIDGET_PARAM: "true"},
+                # A control's value: a publication shows it, the setting its result was built
+                # with. Not a text box's, which may hold anything typed, a key included.
+                extra_params={WIDGET_PARAM: "true"} if descriptor.kind != "text" else None,
             )
             version = stored.version
 

@@ -655,8 +655,16 @@ def cmd_publish(args: argparse.Namespace) -> int:
         print(f"Cannot publish: {exc}")
         return 1
 
+    from strata.api.publication_bundle import PUBLICATION_MAX_DEPTH
+
+    # As deep as the page goes, whatever --max-depth says: this is what the link exposes.
+    shown = _shown_values(store, artifact, PUBLICATION_MAX_DEPTH)
+    exposed = [
+        {"step": step, "value": shown.get(step)}
+        for step in _published_steps(store, artifact, PUBLICATION_MAX_DEPTH)
+    ]
     if args.format == "json":
-        print(json.dumps(asdict(publication), indent=2))
+        print(json.dumps({**asdict(publication), "exposes": exposed}, indent=2))
         return 0
 
     requested_author = getattr(args, "author", None)
@@ -686,15 +694,13 @@ def cmd_publish(args: argparse.Namespace) -> int:
         plural = "s" if copied != 1 else ""
         print(f"Copied {copied} artifact{plural} across so the link resolves.")
     print()
-    max_depth = getattr(args, "max_depth", 10)
     print("Anyone with that link can read the artifact, its source, and the")
     print("source and environment of every step behind it, with the settings")
     print("it was built with. That is the point, and it is worth knowing")
     print("before sending the link:")
-    shown = _shown_values(store, artifact, max_depth)
-    for step in _published_steps(store, artifact, max_depth):
-        value = shown.get(step)
-        print(f"  - {step}" + (f" (shows {value})" if value is not None else ""))
+    for entry in exposed:
+        value = entry["value"]
+        print(f"  - {entry['step']}" + (f" (shows {value})" if value is not None else ""))
     if not getattr(args, "to_url", None):
         # Only a local store can be withdrawn from here, and unpublish reads the configured
         # store unless told which.
