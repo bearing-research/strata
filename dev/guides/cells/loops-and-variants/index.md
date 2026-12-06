@@ -32,6 +32,8 @@ else:
 
 After execution, `state` holds the final iteration's value and every intermediate iteration is queryable.
 
+Each iteration runs in a process of its own, so nothing but the carry passes from one to the next. When the notebook's warm pool has a process ready ([`STRATA_NOTEBOOK_WARM_POOL_SIZE`](https://bearingresearch.com/strata/dev/reference/configuration/)), an iteration runs there, with the notebook's declared dependencies already imported, and the pool replaces it as the iteration ends; otherwise it starts cold. With the default two processes, a short iteration finds the next one ready.
+
 The cell's display output (a figure, `display(...)`, a trailing expression) is what its final iteration displayed. It is saved like any Python cell's, so it is still there after a reopen, in `strata cell show` and in `strata export`. Earlier iterations' displays are not kept.
 
 ### Required directives
