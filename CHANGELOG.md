@@ -1001,11 +1001,6 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   artifact publish` lists them; another cell's string never shows. A cell's outputs
   also record only the upstream values it read: a figure reading two of a widget's
   three controls no longer lists the third. (#1789)
-- **A short cell's gutter buttons stay inside it.** The gutter's eleven buttons were taller
-  than a short cell and spilled over the next cell's gutter or the **+ Add cell** button
-  on hover, so clicking those did nothing. The gutter now shows the buttons its cell is
-  tall enough for (Run and **More actions** on a one-line cell) and puts the rest in the
-  **More actions** menu. (#PRNUM)
 - **A short cell's gutter buttons no longer cover the cells below.** The gutter's eleven
   buttons were taller than a short cell and spilled over the next cell's gutter or the
   **+ Add cell** button on hover, so clicking those did nothing. The gutter now shows the
