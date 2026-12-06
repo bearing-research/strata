@@ -4832,6 +4832,11 @@ that writes one checkpoint per epoch keeps every finished epoch. The result then
 names those files instead of carrying them, and a file the cell deleted before it
 ended is not part of the folder. On the <code>direct</code> transport the worker cannot
 reach the server, so files come back only with the result.</p>
+<p><strong>A run whose result never comes back keeps its files on the worker</strong>, on either
+transport: the cell timed out, the connection dropped, or the worker process died.
+The server asks the worker for them right after the failure and, for an
+<a href="../../../guides/compute/ssh/">SSH worker</a>, again when <code>add-ssh</code> connects it, and
+keeps the folder as the run's failed version. A machine that is gone takes them with it.</p>
 <p><strong>A cell on a remote worker can read another cell's folder.</strong> The server sends
 the folder's files as one tar input, and the worker's harness unpacks it to a
 local <code>Path</code> with the same name it has on the server before the cell runs. A

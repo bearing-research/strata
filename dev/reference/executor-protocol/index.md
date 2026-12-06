@@ -53,6 +53,7 @@ Liveness + capabilities probe. No auth.
       "locked_environments": true,
       "locked_r_environments": true,
       "mount_cache_probe": true,
+      "left_runs": true,
       "languages": ["python", "r"]
     }
   },
@@ -143,6 +144,8 @@ The two last segments of a registry path name the R the worker runs:
 An archive must hold the packages themselves, not renv's links into a package cache, which unpacking refuses. R packages built from source link the system libraries of the machine that built them, which the platform does not name, so a registry should build an image's archives on that image.
 
 **`503 Service Unavailable`** from any execution route means the worker is full: `max_concurrent` executions are in flight, or every GPU slot is taken. It carries `Retry-After` in seconds and is refused before any input is downloaded, so retrying costs the worker nothing.
+
+`left_runs: true` says the worker keeps a run's `# @output_dir` files when it could not give the run's result to anyone, and serves them through [`GET /v1/left-runs`](#get-v1left-runs).
 
 ## `POST /v1/execute` (push model - recommended)
 
@@ -467,6 +470,29 @@ the badge back to "dispatching". A running job's `position` is ignored.
 ## `POST /v1/executions/{build_id}/cancel`
 
 Stops the harness running `build_id`, and every process it started, if it is still running. A cancel that arrives while the worker is still fetching inputs or building the locked environment stops the run before the harness starts; that execution then answers 409. Answers `{"build_id": "...", "cancelled": true}`, or `"cancelled": false` when nothing by that id is running, which is a normal answer rather than an error: the cell may have finished before the cancel arrived. The server calls it when a remote cell is cancelled or times out, and `strata-pool` calls it with the machine's token when a running job is cancelled through `POST /v1/jobs/{id}/cancel`.
+
+## `GET /v1/left-runs`
+
+What runs left on this machine when their result reached no one: the caller was gone when the cell ended (a dropped SSH tunnel), the cell timed out or failed with no bundle sent, the bundle could not be uploaded, or the worker itself died mid-run. Each run keeps its directory under this user's own `strata-worker-runs-<uid>` in the temp directory (or `STRATA_WORKER_RUNS_DIR`) for as long as it runs, and one that ends this way keeps it, with its folders' files, until the server collects it. A run no server can collect is removed, when the runs are listed or a run starts: one whose folders hold no files, one whose request named no notebook, and one that wrote nothing for 7 days. The URL is the worker's execute URL with its ending replaced, and the same `Authorization` header as a dispatch.
+
+```json
+{
+  "runs": [
+    {
+      "id": "6f1c0a3e9b2d4c8e8a7f5b1d2e3c4a5b",
+      "build_id": "nbbuild-3f2a9c1b7e04",
+      "notebook_id": "3c1e...",
+      "cell_id": "ba3b7451",
+      "folders": {"ckpt": [{"path": "epoch_3.pt", "size": 104857600}]}
+    }
+  ],
+  "running": ["nbbuild-9a8b7c6d5e4f"]
+}
+```
+
+`build_id`, `notebook_id` and `cell_id` are what the run's request carried (`metadata.build_id` and `metadata.notebook_id`, which the notebook sends on every transport). `running` names the builds whose run is still live here, its result being packed or sent among them. The notebook asks in the background right after a run on the worker fails without a result, again while that run is still in `running` (for up to a minute), and when `add-ssh` connects the worker again. For each run its own directory recorded as dispatched and never got a result for, it stores every file of each folder the cell declares and keeps the folder as a failed version, as a failed local run's is; then it removes the run. Any other run it leaves alone, a copy of the notebook elsewhere having the same id. When the worker cannot be asked, or no longer has the run, a signed run keeps the files it uploaded while it ran instead: one failed version either way. It never asks through an SSH tunnel last found reaching another process.
+
+`GET /v1/left-runs/{id}/files/{folder}/{path}` answers one file's bytes, `404` for anything else (a link, a path leaving the folder, a run still live). `DELETE /v1/left-runs/{id}` removes a run that is no longer running: `{"removed": true}`, or `false` when there is none by that id or it is still running.
 
 ## `POST /v1/hints` (optional, for dispatchers)
 

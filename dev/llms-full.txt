@@ -11570,7 +11570,7 @@ strata worker rm-ssh gpu-box --server http://localhost:8765 --session <session-i
 - **The installed worker is the server's release.** It is `strata-notebook[notebook]==<the server's version>` from PyPI, as a worker should be ([Remote workers](https://bearingresearch.com/strata/dev/notebook/workers/)). A server PyPI does not have (a dev build) installs the newest release unpinned, and `add-ssh` says so. A `strata-worker` already on the box is used whatever its version; when it is not the pinned one, `add-ssh` warns and names the `uv tool install --force` that matches it. The REST route's `pin` field is the same as `--pin`.
 - **The registration outlives the tunnel.** Connecting writes a `[[workers]]` entry into `notebook.toml`, pointing at the tunnel's local port; `strata worker add-ssh` also makes it the default unless you pass `--no-default`. While the server runs, it checks each tunnel every 30 seconds and reopens one whose `ssh` exited (a laptop that slept, a network blip) on the same ports, and cells and the worker's token are sent only while `/health` through the tunnel answers as the worker it launched (a cell run while that check fails is refused, and says why). If another process answers on the box's port, the tunnel is closed and stays closed; while a tunnel reopens, an answer from this machine's freed port gets it tried again on the next check, up to three times. A worker that stopped, or a tunnel closed that way, shows as unhealthy and is not restarted: run `add-ssh` again, which also takes over a reconnect in progress. `strata worker` listings report the last check, so they answer at once. When the server stops, the tunnel closes but the entry stays, so after a restart that worker points at a dead port. Run `add-ssh` again, remove it with `strata worker rm-ssh`, or pick another default with `strata worker default`.
 - **Security.** The worker binds the box's `127.0.0.1` (never a public port) and is reachable only through the authenticated SSH tunnel. A per-worker bearer token is generated for defense-in-depth; it's held in the notebook server's memory and **never written to `notebook.toml`**. Each launch also hands the worker a one-off `launch_id` (over stdin, like the token), and Strata connects only when `/health` through the tunnel reports it, so another process already listening on the box's port never receives the token.
-- **A run's console and files come back when it ends.** An SSH worker uses the `direct` transport, on which Strata gives the worker nowhere to send console or files while the cell runs. A cell shows no console while it runs (it arrives whole with the result), and [`@output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) files come back only with the result. A box lost mid-run (a spot preemption, an OOM kill) loses both. `strata.checkpoint` / `restore` raise an error on any remote worker, so a long job there cannot checkpoint, and after a lost box the next run starts over.
+- **A run's console and files come back when it ends.** An SSH worker uses the `direct` transport, on which Strata gives the worker nowhere to send console or files while the cell runs. A cell shows no console while it runs (it arrives whole with the result), and [`@output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) files come back only with the result. A run whose result never arrives (the tunnel dropped, the worker was killed, the cell timed out) leaves its folders' files on the box, and the server keeps them as the run's failed version right after the failure, or when `add-ssh` connects the box again; `add-ssh` reports each run it recovered. A box that is gone (a spot preemption) loses them, and loses what the cell printed. `strata.checkpoint` / `restore` raise an error on any remote worker, so a long job there cannot checkpoint, and after a lost box the next run starts over.
 - **A remote cell runs on the box's filesystem.** Absolute paths in the cell resolve there, not on your machine, and a `file://` mount is refused on any remote worker, and cloud mounts use the box's own credentials. A mount's `options` may set only the [non-secret keys a shared server allows](https://bearingresearch.com/strata/dev/reference/notebook-toml/#mount-options-on-a-shared-server), so an endpoint or a profile goes in the box's `STRATA_NOTEBOOK_CREDENTIALS`. The box keeps its read-only mount copies across jobs, in `STRATA_NOTEBOOK_MOUNT_CACHE_DIR` (default `~/.strata/mount_cache`), bounded by the same two settings as the server's. Results are cached under the remote environment's identity, so they don't collide with local runs.
 
 <!-- https://bearingresearch.com/strata/dev/notebook/environment/index.md -->
@@ -15819,6 +15819,12 @@ names those files instead of carrying them, and a file the cell deleted before i
 ended is not part of the folder. On the `direct` transport the worker cannot
 reach the server, so files come back only with the result.
 
+**A run whose result never comes back keeps its files on the worker**, on either
+transport: the cell timed out, the connection dropped, or the worker process died.
+The server asks the worker for them right after the failure and, for an
+[SSH worker](https://bearingresearch.com/strata/dev/guides/compute/ssh/), again when `add-ssh` connects it, and
+keeps the folder as the run's failed version. A machine that is gone takes them with it.
+
 **A cell on a remote worker can read another cell's folder.** The server sends
 the folder's files as one tar input, and the worker's harness unpacks it to a
 local `Path` with the same name it has on the server before the cell runs. A
@@ -18126,6 +18132,7 @@ These are read by `strata-worker`, not the main server. They have no effect on a
 | `STRATA_WORKER_CONNECT_TOKEN`     | `None`               | The token `strata-worker --connect` presents to the relay as `Authorization: Bearer <token>` on its WebSocket handshake. Read once at startup and removed from the environment. Unrelated to `STRATA_WORKER_TOKEN`, which still guards each request. See [Worker relay protocol](https://bearingresearch.com/strata/dev/reference/worker-connect/). |
 | `STRATA_WORKER_MAX_INPUT_BYTES`   | `2147483648` (2 GiB) | Per-input download cap for the pull-model (`/v1/execute-manifest`). Reject inputs larger than this with 413, as soon as the count passes it. Inputs stream to disk, so this bounds disk use, not memory. |
 | `STRATA_WORKER_OUTPUT_DIR_POLL_SECONDS` | `5` | How often a worker on the `signed` transport checks a running cell's [`# @output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) folders, sending each file to the server once its size and mtime held from one check to the next. |
+| `STRATA_WORKER_RUNS_DIR` | `strata-worker-runs-<uid>` in the temp directory | Where a worker keeps each run's directory, and the [`# @output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) files of a run whose result reached no one until the server collects them ([`GET /v1/left-runs`](https://bearingresearch.com/strata/dev/reference/executor-protocol/#get-v1left-runs)). It must be this user's own directory, and is made `0700`; one machine's, not a home shared over NFS. |
 | `STRATA_WORKER_ALLOWED_HOSTS`     | _(empty)_            | Comma-separated hosts whose manifest URLs skip the private-address check, e.g. `build.internal,.svc.cluster.local`. A leading dot is a suffix (anchored on the dot, so `.example.com` does not match `evil-example.com`); anything else must match exactly. Matched on the name, so listing a host is trust in whoever controls its DNS. Prefer this over `STRATA_WORKER_ALLOW_LOCAL_HOSTS` in production. |
 | `STRATA_WORKER_ALLOW_LOCAL_HOSTS` | `false`              | Bypass the private-address check for **every** host. For tests and local dev with 127.0.0.1 build servers; in production name the hosts with `STRATA_WORKER_ALLOWED_HOSTS` instead. Setting both gives the wholesale bypass. |
 | `STRATA_WORKER_MAX_CONCURRENT`    | unlimited            | Executions the worker runs at once; one more is refused with 503 and `Retry-After`. Same as `--max-concurrent`, which wins. |
@@ -20259,6 +20266,7 @@ Liveness + capabilities probe. No auth.
       "locked_environments": true,
       "locked_r_environments": true,
       "mount_cache_probe": true,
+      "left_runs": true,
       "languages": ["python", "r"]
     }
   },
@@ -20349,6 +20357,8 @@ The two last segments of a registry path name the R the worker runs:
 An archive must hold the packages themselves, not renv's links into a package cache, which unpacking refuses. R packages built from source link the system libraries of the machine that built them, which the platform does not name, so a registry should build an image's archives on that image.
 
 **`503 Service Unavailable`** from any execution route means the worker is full: `max_concurrent` executions are in flight, or every GPU slot is taken. It carries `Retry-After` in seconds and is refused before any input is downloaded, so retrying costs the worker nothing.
+
+`left_runs: true` says the worker keeps a run's `# @output_dir` files when it could not give the run's result to anyone, and serves them through [`GET /v1/left-runs`](#get-v1left-runs).
 
 ## `POST /v1/execute` (push model - recommended)
 
@@ -20673,6 +20683,29 @@ the badge back to "dispatching". A running job's `position` is ignored.
 ## `POST /v1/executions/{build_id}/cancel`
 
 Stops the harness running `build_id`, and every process it started, if it is still running. A cancel that arrives while the worker is still fetching inputs or building the locked environment stops the run before the harness starts; that execution then answers 409. Answers `{"build_id": "...", "cancelled": true}`, or `"cancelled": false` when nothing by that id is running, which is a normal answer rather than an error: the cell may have finished before the cancel arrived. The server calls it when a remote cell is cancelled or times out, and `strata-pool` calls it with the machine's token when a running job is cancelled through `POST /v1/jobs/{id}/cancel`.
+
+## `GET /v1/left-runs`
+
+What runs left on this machine when their result reached no one: the caller was gone when the cell ended (a dropped SSH tunnel), the cell timed out or failed with no bundle sent, the bundle could not be uploaded, or the worker itself died mid-run. Each run keeps its directory under this user's own `strata-worker-runs-<uid>` in the temp directory (or `STRATA_WORKER_RUNS_DIR`) for as long as it runs, and one that ends this way keeps it, with its folders' files, until the server collects it. A run no server can collect is removed, when the runs are listed or a run starts: one whose folders hold no files, one whose request named no notebook, and one that wrote nothing for 7 days. The URL is the worker's execute URL with its ending replaced, and the same `Authorization` header as a dispatch.
+
+```json
+{
+  "runs": [
+    {
+      "id": "6f1c0a3e9b2d4c8e8a7f5b1d2e3c4a5b",
+      "build_id": "nbbuild-3f2a9c1b7e04",
+      "notebook_id": "3c1e...",
+      "cell_id": "ba3b7451",
+      "folders": {"ckpt": [{"path": "epoch_3.pt", "size": 104857600}]}
+    }
+  ],
+  "running": ["nbbuild-9a8b7c6d5e4f"]
+}
+```
+
+`build_id`, `notebook_id` and `cell_id` are what the run's request carried (`metadata.build_id` and `metadata.notebook_id`, which the notebook sends on every transport). `running` names the builds whose run is still live here, its result being packed or sent among them. The notebook asks in the background right after a run on the worker fails without a result, again while that run is still in `running` (for up to a minute), and when `add-ssh` connects the worker again. For each run its own directory recorded as dispatched and never got a result for, it stores every file of each folder the cell declares and keeps the folder as a failed version, as a failed local run's is; then it removes the run. Any other run it leaves alone, a copy of the notebook elsewhere having the same id. When the worker cannot be asked, or no longer has the run, a signed run keeps the files it uploaded while it ran instead: one failed version either way. It never asks through an SSH tunnel last found reaching another process.
+
+`GET /v1/left-runs/{id}/files/{folder}/{path}` answers one file's bytes, `404` for anything else (a link, a path leaving the folder, a run still live). `DELETE /v1/left-runs/{id}` removes a run that is no longer running: `{"removed": true}`, or `false` when there is none by that id or it is still running.
 
 ## `POST /v1/hints` (optional, for dispatchers)
 

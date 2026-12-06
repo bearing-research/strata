@@ -6191,6 +6191,11 @@ without a URL or a config, to find the server. The server does not read
 <td>How often a worker on the <code>signed</code> transport checks a running cell's <a href="../annotations/python/#output_dir"><code># @output_dir</code></a> folders, sending each file to the server once its size and mtime held from one check to the next.</td>
 </tr>
 <tr>
+<td><code>STRATA_WORKER_RUNS_DIR</code></td>
+<td><code>strata-worker-runs-&lt;uid&gt;</code> in the temp directory</td>
+<td>Where a worker keeps each run's directory, and the <a href="../annotations/python/#output_dir"><code># @output_dir</code></a> files of a run whose result reached no one until the server collects them (<a href="../executor-protocol/#get-v1left-runs"><code>GET /v1/left-runs</code></a>). It must be this user's own directory, and is made <code>0700</code>; one machine's, not a home shared over NFS.</td>
+</tr>
+<tr>
 <td><code>STRATA_WORKER_ALLOWED_HOSTS</code></td>
 <td><em>(empty)</em></td>
 <td>Comma-separated hosts whose manifest URLs skip the private-address check, e.g. <code>build.internal,.svc.cluster.local</code>. A leading dot is a suffix (anchored on the dot, so <code>.example.com</code> does not match <code>evil-example.com</code>); anything else must match exactly. Matched on the name, so listing a host is trust in whoever controls its DNS. Prefer this over <code>STRATA_WORKER_ALLOW_LOCAL_HOSTS</code> in production.</td>
