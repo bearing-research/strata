@@ -454,7 +454,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   start when none is. The worker evaluates `@loop_until` where the cold harness does, in
   the body's window. A warm worker no longer gives a run a checkpoint channel its host
   does not read: `strata.checkpoint` in a loop iteration refuses, warm or cold, where a
-  warm run dropped it. (#PRNUM)
+  warm run dropped it. (#1795)
 
 - **A single cell run's files sit beside the notebook's store, so a stored output is
   renamed in, not copied.** A Python cell run as the server's own user kept its files in
