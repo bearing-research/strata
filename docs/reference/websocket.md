@@ -90,7 +90,7 @@ All messages are JSON with this shape:
 | -------------------- | ------------------------------------ | ------------------------------------------ |
 | `variant_set_active` | `{ "group": "...", "name": "..." }`  | Switch the active variant in a group       |
 | `variant_add`        | `{ "group": "...", "author": "..." }` | Add a new variant cell, cloning the active. `author` is optional |
-| `widget_update`      | `{ "cell_id": "...", "values": { "<name>": <value> } }` | Set widget control value(s); re-materializes + stales downstream |
+| `widget_update`      | `{ "cell_id": "...", "values": { "<name>": <value> } }` | Set widget control value(s); re-materializes + stales downstream. Sent while this widget's own update runs, the values wait and the newest are applied when it ends; sent while another run holds the notebook, it is refused with `notebook_busy` and the kept `widget_values` |
 
 ## Server → client messages
 
@@ -178,7 +178,7 @@ A cell run as an upstream inside another cell's run may get its console and resu
 
 | Type    | Payload              | Description    |
 | ------- | -------------------- | -------------- |
-| `error` | `{ "error": "...", "code": "...", "cell_id": "...", "held_by": "..." }` | A request could not be served. Only `error` is always present; see [the `error` frame](notebook-protocol.md#the-error-frame) for the codes. A run refused because another run holds the notebook has `code: "notebook_busy"` and the refused `cell_id`, so a client that showed the cell running can put it back |
+| `error` | `{ "error": "...", "code": "...", "cell_id": "...", "held_by": "...", "widget_values": {...} }` | A request could not be served. Only `error` is always present; see [the `error` frame](notebook-protocol.md#the-error-frame) for the codes. A run refused because another run holds the notebook has `code: "notebook_busy"` and the refused `cell_id`, so a client that showed the cell running can put it back |
 
 ## Sequence numbers
 

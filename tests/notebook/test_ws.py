@@ -3383,7 +3383,9 @@ async def test_busy_widget_update_leaves_the_stored_value_alone(tmp_path):
             execution_state,
             session.id,
         )
-        assert busy_fake.frames_of("error"), "a busy notebook must say so"
+        (refusal,) = busy_fake.frames_of("error")
+        # With the values kept, so the client puts its controls back.
+        assert refusal["payload"]["widget_values"] == {"alpha": 0.25}
     finally:
         blocker.cancel()
         async with execution_state.control_lock:
@@ -3392,6 +3394,118 @@ async def test_busy_widget_update_leaves_the_stored_value_alone(tmp_path):
     # The refused value is nowhere: not on disk, not on the live cell.
     assert load_runtime_state(session.path).cells["controls"].widget_values == {"alpha": 0.25}
     assert session.notebook_state.get_cell("controls").widget_values == {"alpha": 0.25}
+
+
+@pytest.mark.asyncio
+async def test_a_widget_moved_while_its_update_runs_ends_at_the_newest_value(tmp_path, monkeypatch):
+    """Moves made while the widget's own update runs wait, and only the newest is applied
+    once it ends: nothing is refused, and the stored value is the control's."""
+    from strata.notebook import ws
+    from strata.notebook.models import CellLanguage
+    from strata.notebook.runtime_state import load_runtime_state
+    from strata.notebook.session import NotebookSession
+    from strata.notebook.ws import _handle_widget_update
+
+    nb = create_notebook(tmp_path, "Moving Widget")
+    add_cell_to_notebook(nb, "controls", None)
+    session = NotebookSession(parse_notebook(nb), nb)
+    session.refresh_environment_runtime()
+    controls = session.notebook_state.get_cell("controls")
+    controls.language = CellLanguage.WIDGET
+    controls.source = "alpha = slider(0, 1, default=0.5)\nbeta = slider(0, 1, default=0.5)"
+    session._analyze_and_build_dag()
+    session.environment_sync_state = "ready"
+
+    applied: list[dict] = []
+    gate = asyncio.Event()
+    real_apply = ws.apply_widget_values
+
+    async def gated_apply(session, cell_id, coerced, execution_state, notebook_id):
+        applied.append(dict(coerced))
+        if len(applied) == 1:
+            await gate.wait()  # the first update is still running
+        return await real_apply(session, cell_id, coerced, execution_state, notebook_id)
+
+    monkeypatch.setattr(ws, "apply_widget_values", gated_apply)
+
+    fake, execution_state = _make_fake_ws(session)
+    for values in ({"alpha": 0.25}, {"alpha": 0.5, "beta": 0.1}, {"alpha": 0.75}):
+        await _handle_widget_update(
+            cast(WebSocket, fake),
+            session,
+            {"cell_id": "controls", "values": values},
+            execution_state,
+            session.id,
+        )
+        await asyncio.sleep(0)
+    gate.set()
+    await _drain_execution(execution_state)
+
+    assert fake.frames_of("error") == []
+    # One run for the first move, one for the newest of the rest.
+    assert applied == [{"alpha": 0.25}, {"alpha": 0.75, "beta": 0.1}]
+    stored = {"alpha": 0.75, "beta": 0.1}
+    assert load_runtime_state(session.path).cells["controls"].widget_values == stored
+    mgr = session.get_artifact_manager()
+    art = mgr.artifact_store.get_latest_version(
+        f"nb_{session.notebook_state.id}_cell_controls_var_alpha"
+    )
+    assert json.loads(mgr.load_artifact_data(art.id, art.version)) == 0.75
+    # The notebook is free again, and a later move runs at once.
+    assert execution_state.widget_cell is None
+    assert execution_state.widget_pending == {}
+
+
+@pytest.mark.asyncio
+async def test_a_move_waiting_when_the_widgets_run_stops_puts_every_control_back(
+    tmp_path, monkeypatch
+):
+    """Stopping the run drops the waiting move, and every client hears the kept values,
+    so no control shows a value the notebook never applied."""
+    from strata.notebook import ws
+    from strata.notebook.models import CellLanguage
+    from strata.notebook.runtime_state import load_runtime_state
+    from strata.notebook.session import NotebookSession
+    from strata.notebook.ws import _handle_widget_update, cancel_cell_run
+
+    nb = create_notebook(tmp_path, "Stopped Widget")
+    add_cell_to_notebook(nb, "controls", None)
+    session = NotebookSession(parse_notebook(nb), nb)
+    session.refresh_environment_runtime()
+    controls = session.notebook_state.get_cell("controls")
+    controls.language = CellLanguage.WIDGET
+    controls.source = "alpha = slider(0, 1, default=0.5)"
+    session._analyze_and_build_dag()
+    session.environment_sync_state = "ready"
+
+    started = asyncio.Event()
+
+    async def never_ends(session, cell_id, coerced, execution_state, notebook_id):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(ws, "apply_widget_values", never_ends)
+    mover, execution_state = _make_fake_ws(session)
+    watcher, _ = _make_fake_ws(session)
+    for values in ({"alpha": 0.25}, {"alpha": 0.75}):
+        await _handle_widget_update(
+            cast(WebSocket, mover),
+            session,
+            {"cell_id": "controls", "values": values},
+            execution_state,
+            session.id,
+        )
+        await started.wait()
+
+    assert await cancel_cell_run(session, "controls", session.id)
+
+    for fake in (mover, watcher):
+        (dropped,) = fake.frames_of("error")
+        assert dropped["payload"]["code"] == "widget_not_applied"
+        assert dropped["payload"]["cell_id"] == "controls"
+        assert dropped["payload"]["widget_values"] == {}
+    assert load_runtime_state(session.path).cells.get("controls") is None
+    assert execution_state.widget_pending == {}
 
 
 @pytest.mark.asyncio

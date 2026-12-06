@@ -504,9 +504,11 @@ export interface ErrorPayload {
     | 'cell_locked'
     | 'read_only'
     | 'insufficient_scope'
+    | 'widget_not_applied'
     | null
   cell_id?: string | null
   held_by?: string | null
+  widget_values?: Record<string, unknown> | null
 }
 
 export interface ImpactPreviewPayload {
