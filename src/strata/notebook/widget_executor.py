@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from vestigo.provenance import derive_subkey
 
 from strata.notebook.widget_analyzer import analyze_widget_cell, descriptor_provenance
+from strata.services.artifact import WIDGET_PARAM
 
 if TYPE_CHECKING:
     from strata.notebook.executor_host import ExecutorHost
@@ -79,6 +80,8 @@ def execute_widget_cell(
                 row_count=1,
                 provenance_hash=var_provenance,
                 source=source,
+                # A control's value: a publication shows it, the setting its result was built with.
+                extra_params={WIDGET_PARAM: "true"},
             )
             version = stored.version
 

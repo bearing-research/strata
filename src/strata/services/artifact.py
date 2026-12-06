@@ -7,6 +7,7 @@ access and shapes the response; the service walks the graph.
 from __future__ import annotations
 
 import json
+import math
 from typing import TYPE_CHECKING, NamedTuple
 
 from vestigo.provenance import parse_transform_spec
@@ -86,6 +87,7 @@ class BuildMetadata(NamedTuple):
     snapshot_at: str | None = None
     snapshot_valid_until: str | None = None
     content_type: str = ""
+    widget: bool = False
 
 
 def _build_metadata(transform_spec: str | None) -> BuildMetadata:
@@ -111,29 +113,45 @@ def _build_metadata(transform_spec: str | None) -> BuildMetadata:
         snapshot_at=params.get("sql_snapshot_at") or None,
         snapshot_valid_until=params.get("sql_snapshot_valid_until") or None,
         content_type=str(params.get("content_type") or ""),
+        widget=params.get(WIDGET_PARAM) == "true",
     )
 
+
+# The transform param marking a widget control's value (set by the notebook executor).
+WIDGET_PARAM = "widget"
 
 # Past this, a JSON value is a result, not a setting a reader of the chain needs to see.
 VALUE_MAX_BYTES = 256
 
 
+def _not_finite(constant: str) -> float:
+    raise ValueError(constant)
+
+
 def _small_value(
     store: ArtifactStore, artifact: ArtifactVersion, meta: BuildMetadata
 ) -> str | None:
-    """A small JSON value's text (a threshold, a seed, a widget's setting), else ``None``."""
-    if meta.content_type != "json/object":
+    """The JSON text of a setting a published chain may show, else ``None``.
+
+    A widget control's value, or any cell's number or boolean (a threshold, a seed). A
+    string from another cell may be a token or a model's answer, so it is never shown.
+    """
+    if meta.content_type != "json/object" or not 0 < (artifact.byte_size or 0) <= VALUE_MAX_BYTES:
         return None
-    size = store.blob_size(artifact.id, artifact.version)
-    if size is None or size > VALUE_MAX_BYTES:
-        return None
-    blob = store.read_blob(artifact.id, artifact.version)
+    # A page view is no use of the value: it must not keep it from retention.
+    blob = store.read_blob(artifact.id, artifact.version, note_use=False)
     if blob is None:
         return None
     try:
-        return json.dumps(json.loads(blob), ensure_ascii=False)
+        value = json.loads(blob, parse_constant=_not_finite)
     except (UnicodeDecodeError, ValueError):
         return None
+    # A float past the double range parses as infinity, which no JSON document holds.
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if not meta.widget and not isinstance(value, bool | int | float):
+        return None
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _fetch_time(meta: BuildMetadata, url: str) -> float | None:

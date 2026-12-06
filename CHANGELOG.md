@@ -989,6 +989,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   `PropertyValue` in the crate. A cell's outputs also record only the upstream values
   it read: a figure reading two of a widget's three controls no longer lists the third.
   (#PRNUM)
+- **A publication shows the settings its result was built with.** The page and its
+  RO-Crate printed each upstream step's source, which for a widget is its default, so a
+  figure made with the slider at 1995 cited a source saying 1990. A widget control's
+  value, or a number or true/false from any cell, stored in 256 bytes or less, now
+  shows in its step's Value row and as a `PropertyValue` in the crate, and `strata
+  artifact publish` lists them; another cell's string never shows. A cell's outputs
+  also record only the upstream values it read: a figure reading two of a widget's
+  three controls no longer lists the third, and an `@each` instance no longer lists
+  the collection it iterates. (#PRNUM)
 - **A cell reading a table an earlier cell writes no longer fails under Run All or
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
   so a read of a table a cell before it in the batch writes (`# @write_table`) found no

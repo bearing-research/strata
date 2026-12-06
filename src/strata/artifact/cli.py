@@ -686,11 +686,15 @@ def cmd_publish(args: argparse.Namespace) -> int:
         plural = "s" if copied != 1 else ""
         print(f"Copied {copied} artifact{plural} across so the link resolves.")
     print()
+    max_depth = getattr(args, "max_depth", 10)
     print("Anyone with that link can read the artifact, its source, and the")
-    print("source and environment of every step behind it. That is the point,")
-    print("and it is worth knowing before sending the link:")
-    for step in _published_steps(store, artifact, getattr(args, "max_depth", 10)):
-        print(f"  - {step}")
+    print("source and environment of every step behind it, with the settings")
+    print("it was built with. That is the point, and it is worth knowing")
+    print("before sending the link:")
+    shown = _shown_values(store, artifact, max_depth)
+    for step in _published_steps(store, artifact, max_depth):
+        value = shown.get(step)
+        print(f"  - {step}" + (f" (shows {value})" if value is not None else ""))
     if not getattr(args, "to_url", None):
         # Only a local store can be withdrawn from here, and unpublish reads the configured
         # store unless told which.
@@ -703,6 +707,28 @@ def cmd_publish(args: argparse.Namespace) -> int:
         print()
         print(f"Withdraw it with: {shlex.join([*command, publication.token or publication.id])}")
     return 0
+
+
+def _shown_values(
+    store: ArtifactStore, artifact: ArtifactVersion, max_depth: int
+) -> dict[str, str]:
+    """Each step whose value the page prints, ``id@v=N`` to its JSON text."""
+    from strata.services.artifact import ArtifactService
+
+    lineage = ArtifactService().build_lineage(
+        store,
+        artifact=artifact,
+        artifact_id=artifact.id,
+        version=artifact.version,
+        tenant_filter=None,
+        max_depth=max_depth,
+        values=True,
+    )
+    return {
+        f"{node.artifact_id}@v={node.version}": node.value_json
+        for node in lineage.nodes
+        if node.value_json is not None
+    }
 
 
 def _published_steps(store: ArtifactStore, artifact: ArtifactVersion, max_depth: int) -> list[str]:

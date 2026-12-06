@@ -191,9 +191,11 @@ def build_crate(
             }
         )
         if node.value_json is not None:
-            # A small value is shipped, as what it is: after the prune, which drops "" and [].
+            # After the prune, which drops "" and []. A list or object goes as its JSON
+            # text: as JSON-LD, an object would be read as a node and its keys as terms.
+            value = json.loads(node.value_json)
             entity["@type"] = ["CreativeWork", "PropertyValue"]
-            entity["value"] = json.loads(node.value_json)
+            entity["value"] = value if not isinstance(value, list | dict) else node.value_json
         graph.append(entity)
 
     # Table inputs and unresolved leaves are referenced by ``_inputs_for``, so

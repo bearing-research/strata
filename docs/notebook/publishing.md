@@ -124,11 +124,14 @@ the link will expose before you use it.
 
 Upstream **data** is not served, with one exception. The page describes the
 steps; only the published artifact's own bytes are downloadable, at
-`/p/<token>/data`. The exception is a small value: an input stored as JSON in
-256 bytes or less (a threshold, a seed, a widget's setting) is printed in its
-step's **Value** row, because the source shows only a widget's default and the
-value is what the result was built with. A step lists only the values it read,
-not every value its upstream cell stores.
+`/p/<token>/data`. The exception is a setting: a widget control's value, or a
+number or true/false from any cell (a threshold, a seed), stored as JSON in 256
+bytes or less, is printed in its step's **Value** row. The source shows only a
+widget's default, and the value is what the result was built with. A string
+from any other cell is never printed: it may be a token or a model's answer.
+`strata artifact publish` lists each value the page will show beside its step.
+A result stored from 0.12.0 on lists only the values its cell read, not every
+value its upstream cell stores.
 
 Those bytes are served as data, never as a page. A PNG, Arrow, JSON or Markdown
 artifact is served under its own type; any other declared type (HTML or SVG, for
@@ -206,7 +209,8 @@ inputs, made this".
 Upstream steps are `CreativeWork` entities, **not** files, and they are not
 listed under `hasPart`. Their bytes are deliberately not in the crate, and
 declaring files that are not there is a claim no validator would catch. A small
-value the page prints is also a `PropertyValue`, with the value as its `value`.
+value the page prints is also a `PropertyValue`, with the value as its `value`
+(a list or an object as its JSON text, so it is not read as a node).
 An input past the depth limit is still named, as a stub saying the recorded
 chain stops there, so no reference dangles.
 
