@@ -243,11 +243,17 @@ const { view, setDoc } = useCodemirror(editorEl, {
     emit('go', props.cell.id, step, 'edit')
     return true
   },
-  onLeave: () => cellEl.value?.focus(),
+  onLeave: () => selectSelf(),
 })
 
 // The cell root takes focus out of the editor (Esc): there, keys act on cells.
 const cellEl = ref<HTMLElement | null>(null)
+// By Esc or the arrows, not a click on an output: only then do keys act on cells.
+const selected = ref(false)
+function selectSelf() {
+  selected.value = true
+  cellEl.value?.focus()
+}
 const editorShown = computed(
   () =>
     !folded.value &&
@@ -276,15 +282,17 @@ onUnmounted(
       return true
     },
     select: () => {
-      cellEl.value?.focus()
+      selectSelf()
       cellEl.value?.scrollIntoView({ block: 'nearest' })
     },
   }),
 )
 
 function onCellKeydown(e: KeyboardEvent) {
-  // Only on the selected cell itself: not in its editor, inputs or buttons.
-  if (e.target !== cellEl.value || e.ctrlKey || e.metaKey || e.altKey) return
+  // Only on the selected cell itself: not in its editor, inputs or buttons, nor
+  // behind a dialog.
+  if (!selected.value || e.target !== cellEl.value || e.ctrlKey || e.metaKey || e.altKey) return
+  if (document.querySelector('[aria-modal="true"]')) return
   const id = props.cell.id
   const act: Record<string, () => void> = {
     Enter: () => (e.shiftKey ? emit('runAdvance', id) : editCell(id, 'end')),
@@ -839,6 +847,7 @@ function outputKey(output: CellOutput, index: number): string {
       {
         'cell-prompt': cell.language === 'prompt',
         'cell-markdown': cell.language === 'markdown',
+        selected,
       },
     ]"
     data-testid="notebook-cell"
@@ -846,6 +855,7 @@ function outputKey(output: CellOutput, index: number): string {
     ref="cellEl"
     tabindex="-1"
     @keydown="onCellKeydown"
+    @blur="selected = false"
   >
     <!-- Left gutter -->
     <div class="cell-gutter">
@@ -1606,8 +1616,11 @@ function outputKey(output: CellOutput, index: number): string {
   transition: border-color 0.2s;
 }
 
-/* Selected, out of its editor: keys act on cells. */
+/* Selected, out of its editor: keys act on cells. A click only focuses it. */
 .cell:focus {
+  outline: none;
+}
+.cell.selected:focus {
   outline: 2px solid var(--accent-primary);
   outline-offset: 1px;
 }

@@ -265,6 +265,42 @@ def test_add_cell_before(tmp_path, target):
     assert ids == expected
 
 
+def test_a_cell_added_last_after_deletes_is_last(tmp_path):
+    """Appending once reused a deleted cell's order and landed above the last cell."""
+    notebook_dir = create_notebook(tmp_path, "Append Test")
+    for cell_id in ("a", "b", "c", "d"):
+        add_cell_to_notebook(notebook_dir, cell_id)
+    remove_cell_from_notebook(notebook_dir, "a")
+    remove_cell_from_notebook(notebook_dir, "b")
+
+    add_cell_to_notebook(notebook_dir, "new")
+
+    assert [c.id for c in parse_notebook(notebook_dir).cells] == ["c", "d", "new"]
+
+
+@pytest.mark.parametrize(
+    ("placement", "expected"),
+    [
+        ({"before_cell_id": "tied2"}, ["c", "tied1", "new", "tied2", "d"]),
+        ({"after_cell_id": "tied1"}, ["c", "tied1", "new", "tied2", "d"]),
+        ({"before_cell_id": "tied1"}, ["c", "new", "tied1", "tied2", "d"]),
+    ],
+)
+def test_a_cell_added_between_tied_cells_goes_between_them(tmp_path, placement, expected):
+    notebook_dir = create_notebook(tmp_path, "Tie Test")
+    for cell_id in ("c", "tied1", "tied2", "d"):
+        add_cell_to_notebook(notebook_dir, cell_id)
+    path = notebook_dir / "notebook.toml"
+    data = tomllib.loads(path.read_text())
+    for cell in data["cells"]:
+        cell["order"] = {"c": 1, "tied1": 2, "tied2": 2, "d": 3}[cell["id"]]
+    path.write_text(tomli_w.dumps(data))
+
+    add_cell_to_notebook(notebook_dir, "new", **placement)
+
+    assert [c.id for c in parse_notebook(notebook_dir).cells] == expected
+
+
 def test_remove_cell():
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)

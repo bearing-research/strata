@@ -7,7 +7,6 @@ export interface RunHandlers {
   onRerun?: () => void
   /** Alt+Enter: run, then a new cell below. */
   onRunInsert?: () => void
-  /** An arrow key past the editor's first or last line. */
   /** The cursor left the editor's first or last line; false when there is no cell there. */
   onEdge?: (step: -1 | 1) => boolean
   /** Esc with nothing left to undo in the selection: out of the editor, to the cell. */

@@ -42,7 +42,7 @@ const groups = [
 
 <template>
   <div v-if="visible" class="shortcuts-overlay" @click="emit('close')">
-    <div class="shortcuts-dialog" @click.stop>
+    <div class="shortcuts-dialog" role="dialog" aria-modal="true" @click.stop>
       <div class="shortcuts-header">
         <h2>Keyboard Shortcuts</h2>
         <button class="shortcuts-close" aria-label="Close" @click="emit('close')"><X /></button>
