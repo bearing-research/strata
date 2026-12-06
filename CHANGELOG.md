@@ -969,7 +969,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   `No module named '_nb_client'`: its class is the run's client module, which those load
   no copy of. The serializer now loads it when a stored value needs it, and a prompt
   shows the handle as `Artifact(strata://artifact/...)`. Reading its data in a test says
-  to read it in an upstream cell, as a test's other `strata` calls do. (#PRNUM)
+  to read it in an upstream cell, as a test's other `strata` calls do. (#1793)
 - **The protocol references say which remote cells stream their console.** The WebSocket
   and notebook-protocol pages said a running remote cell's console streams and is in
   `notebook_state`; that holds on the `signed` transport only. The workers page and SSH
