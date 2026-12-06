@@ -167,7 +167,8 @@ class TestTheWorker:
         }
         served = httpx.get(f"{base}/v1/left-runs/{run['id']}/files/ckpt/e0.bin")
         assert served.content == b"0" * 9
-        assert httpx.delete(f"{base}/v1/left-runs/{run['id']}").json() == {"removed": True}
+        removed = httpx.delete(f"{base}/v1/left-runs/{run['id']}")
+        assert removed.json() == {"removed": True}
         assert httpx.get(f"{base}/v1/left-runs").json()["runs"] == []
         assert list(runs_root().iterdir()) == []
 
