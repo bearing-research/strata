@@ -56,7 +56,8 @@ const InspectPanel = defineAsyncComponent(() => import('./InspectPanel.vue'))
 const TestsPanel = defineAsyncComponent(() => import('./TestsPanel.vue'))
 const CheckpointsPanel = defineAsyncComponent(() => import('./CheckpointsPanel.vue'))
 
-const props = defineProps<{ cell: Cell }>()
+// First or last on screen: the arrows there move the cursor, not to another cell.
+const props = defineProps<{ cell: Cell; isFirst?: boolean; isLast?: boolean }>()
 const emit = defineEmits<{
   run: [cellId: string]
   rerun: [cellId: string]
@@ -237,7 +238,11 @@ const { view, setDoc } = useCodemirror(editorEl, {
   onRun: () => emit('runAdvance', props.cell.id),
   onRerun: () => emit('rerun', props.cell.id),
   onRunInsert: () => emit('runInsert', props.cell.id),
-  onEdge: (step) => emit('go', props.cell.id, step, 'edit'),
+  onEdge: (step) => {
+    if (step < 0 ? props.isFirst : props.isLast) return false
+    emit('go', props.cell.id, step, 'edit')
+    return true
+  },
   onLeave: () => cellEl.value?.focus(),
 })
 

@@ -1773,6 +1773,32 @@ def test_add_cell_bad_after_is_400(client, tmp_path):
     assert response.status_code == 400, response.text
 
 
+def test_add_cell_before_the_first(client, tmp_path):
+    """A cell added before the first is first, in one call."""
+    notebook_dir = create_notebook(tmp_path, "Add Before Test")
+    add_cell_to_notebook(notebook_dir, "c1")
+    session_id = open_session_id(client, notebook_dir)
+
+    response = client.post(f"/v1/notebooks/{session_id}/cells", json={"before_cell_id": "c1"})
+    assert response.status_code == 200, response.text
+    added = response.json()["id"]
+    cells = client.get(f"/v1/notebooks/{session_id}/cells").json()["cells"]
+    assert [c["id"] for c in cells] == [added, "c1"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"before_cell_id": "ghost"}, {"after_cell_id": "c1", "before_cell_id": "c1"}],
+)
+def test_add_cell_bad_before_is_400(client, tmp_path, body):
+    notebook_dir = create_notebook(tmp_path, "Add Before Bad Test")
+    add_cell_to_notebook(notebook_dir, "c1")
+    session_id = open_session_id(client, notebook_dir)
+
+    response = client.post(f"/v1/notebooks/{session_id}/cells", json=body)
+    assert response.status_code == 400, response.text
+
+
 def test_rest_cell_crud_broadcasts_to_ws_spectators(client, tmp_path):
     """REST add / edit / reorder / delete each push a ``notebook_state`` frame to WS watchers.
 

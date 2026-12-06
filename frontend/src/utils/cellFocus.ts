@@ -29,13 +29,21 @@ export function registerCellFocus(id: string, handle: CellFocusHandle): () => vo
 export function editCell(id: string, at: Edge = 'start'): void {
   const handle = handles.get(id)
   if (!handle) {
-    pending = { id, at }
+    const request = { id, at }
+    pending = request
+    // A cell added mounts on Vue's next flush, a microtask; one that has not by
+    // then (hidden, or gone) must not take the cursor whenever it shows.
+    setTimeout(() => {
+      if (pending === request) pending = null
+    }, 0)
     return
   }
+  pending = null
   if (!handle.edit(at)) handle.select()
 }
 
 export function selectCell(id: string): void {
+  pending = null
   handles.get(id)?.select()
 }
 

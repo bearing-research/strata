@@ -251,6 +251,20 @@ def test_add_cell_after():
         assert cell_ids.index(cell1_5_id) < cell_ids.index(cell2_id)
 
 
+@pytest.mark.parametrize("target", ["cell-1", "cell-2"])
+def test_add_cell_before(tmp_path, target):
+    notebook_dir = create_notebook(tmp_path, "Add Cell Before Test")
+    add_cell_to_notebook(notebook_dir, "cell-1")
+    add_cell_to_notebook(notebook_dir, "cell-2")
+
+    add_cell_to_notebook(notebook_dir, "new", before_cell_id=target)
+
+    ids = [c.id for c in parse_notebook(notebook_dir).cells]
+    expected = ["cell-1", "cell-2"]
+    expected.insert(expected.index(target), "new")
+    assert ids == expected
+
+
 def test_remove_cell():
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)

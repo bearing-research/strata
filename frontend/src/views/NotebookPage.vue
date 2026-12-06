@@ -621,6 +621,8 @@ const renderedIds = computed(() => renderedCells.value.map((c) => c.id))
 
 /** Shift+Enter: run, then on to the next cell, adding a Python cell after the last. */
 async function runAndAdvance(cellId: string) {
+  // As the Run button: nothing runs while the environment changes, so nothing moves.
+  if (environmentMutationActive.value) return
   void runCell(cellId)
   const next = neighborCell(renderedIds.value, cellId, 1) ?? (await addCell())
   if (next) editCell(next)
@@ -628,6 +630,7 @@ async function runAndAdvance(cellId: string) {
 
 /** Alt+Enter: run, then a new cell below. */
 async function runAndInsert(cellId: string) {
+  if (environmentMutationActive.value) return
   void runCell(cellId)
   await insertBelow(cellId)
 }
@@ -638,13 +641,8 @@ async function insertBelow(cellId: string) {
 }
 
 async function insertAbove(cellId: string) {
-  const order = orderedCells.value.map((c) => c.id)
-  const before = neighborCell(order, cellId, -1)
-  // No API inserts first: add after the first cell, then swap it up.
-  const added = await addCell(before ?? cellId)
-  if (!added) return
-  if (!before) await moveCell(added, 'up')
-  editCell(added)
+  const added = await addCell(undefined, undefined, cellId)
+  if (added) editCell(added)
 }
 
 function goToCell(cellId: string, step: -1 | 1, mode: 'edit' | 'select') {
@@ -910,9 +908,11 @@ function goHome() {
         <!-- Cells -->
         <div class="cells-panel" data-testid="notebook-cells-panel">
           <CellEditor
-            v-for="cell in renderedCells"
+            v-for="(cell, index) in renderedCells"
             :key="cell.id"
             :cell="cell"
+            :is-first="index === 0"
+            :is-last="index === renderedCells.length - 1"
             @run="runCell"
             @rerun="rerunCell"
             @run-advance="runAndAdvance"

@@ -875,12 +875,14 @@ def add_cell_to_notebook(
     after_cell_id: str | None = None,
     language: str = "python",
     author: str | None = None,
+    before_cell_id: str | None = None,
 ) -> None:
     """Add a new cell to the notebook.
 
     Args:
         after_cell_id: Cell to insert after; None appends.
         author: Who is adding it; None records nobody.
+        before_cell_id: Cell to insert before, instead of after one.
     """
     notebook_dir = Path(notebook_dir)
     notebook_toml_path = notebook_dir / "notebook.toml"
@@ -891,7 +893,12 @@ def add_cell_to_notebook(
     # Midpoint to the next cell: ``X.order + 0.5`` ties when two inserts target the
     # same parent, and stable sort then puts the second after the first insert.
     cells_data = toml_data.get("cells", [])
-    if after_cell_id:
+    before = next((c for c in cells_data if before_cell_id and c.get("id") == before_cell_id), None)
+    if before is not None:
+        before_order = before.get("order", 0)
+        earlier = [c.get("order", 0) for c in cells_data if c.get("order", 0) < before_order]
+        order = before_order - 1.0 if not earlier else (max(earlier) + before_order) / 2.0
+    elif after_cell_id:
         idx = next((i for i, c in enumerate(cells_data) if c.get("id") == after_cell_id), None)
         if idx is not None:
             after_order = cells_data[idx].get("order", 0)

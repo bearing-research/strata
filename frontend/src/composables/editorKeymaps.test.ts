@@ -99,10 +99,15 @@ test('an arrow leaves the cell only from its first or last line', () => {
     [doc.length, 'ArrowDown', true],
     [doc.length, 'ArrowUp', false],
   ] as const) {
-    const view = viewOf(doc, cursor, { onEdge: (step) => steps.push(step) })
+    const view = viewOf(doc, cursor, { onEdge: (step) => steps.push(step) > 0 })
     assert.equal(binding(view.state, key).run?.(view as never), leaves, `${key} at ${cursor}`)
   }
   assert.deepEqual(steps, [-1, 1])
+})
+
+test('with no cell past the edge, the editor keeps the arrow', () => {
+  const view = viewOf('a = 1', 3, { onEdge: () => false })
+  assert.equal(binding(view.state, 'ArrowUp').run?.(view as never), false)
 })
 
 test('Esc clears a selection before it leaves the editor', () => {

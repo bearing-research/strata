@@ -8,7 +8,8 @@ export interface RunHandlers {
   /** Alt+Enter: run, then a new cell below. */
   onRunInsert?: () => void
   /** An arrow key past the editor's first or last line. */
-  onEdge?: (step: -1 | 1) => void
+  /** The cursor left the editor's first or last line; false when there is no cell there. */
+  onEdge?: (step: -1 | 1) => boolean
   /** Esc with nothing left to undo in the selection: out of the editor, to the cell. */
   onLeave?: () => void
 }
@@ -31,8 +32,7 @@ function atEdge(view: EditorView, step: -1 | 1): boolean {
 export function editorKeymaps(handlers: RunHandlers): Extension[] {
   const edge = (step: -1 | 1) => (view: EditorView) => {
     if (!handlers.onEdge || !atEdge(view, step)) return false
-    handlers.onEdge(step)
-    return true
+    return handlers.onEdge(step)
   }
   return [
     Prec.high(

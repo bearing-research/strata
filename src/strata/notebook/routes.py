@@ -619,6 +619,7 @@ class AddCellRequest(BaseModel):
     """Request to add a new cell."""
 
     after_cell_id: str | None = None
+    before_cell_id: str | None = None
     language: CellLanguage = CellLanguage.PYTHON
     # Credit for an unauthenticated caller. Ignored in service mode, where the
     # principal answers and a self-declared name would be a claim.
@@ -2967,12 +2968,14 @@ async def add_cell(notebook_id: str, session: SessionDep, req: AddCellRequest) -
 
     # Before the try, so the 400 isn't masked as a 500 by the catch-all
     # (as in LocalNotebookOps.add_cell).
-    if req.after_cell_id is not None and not any(
-        c.id == req.after_cell_id for c in session.notebook_state.cells
+    if req.after_cell_id is not None and req.before_cell_id is not None:
+        raise HTTPException(status_code=400, detail="give after_cell_id or before_cell_id")
+    for field, target in (
+        ("after_cell_id", req.after_cell_id),
+        ("before_cell_id", req.before_cell_id),
     ):
-        raise HTTPException(
-            status_code=400, detail=f"after_cell_id {req.after_cell_id!r} not found"
-        )
+        if target is not None and not any(c.id == target for c in session.notebook_state.cells):
+            raise HTTPException(status_code=400, detail=f"{field} {target!r} not found")
 
     try:
         if req.language == CellLanguage.SQL:
@@ -2985,6 +2988,7 @@ async def add_cell(notebook_id: str, session: SessionDep, req: AddCellRequest) -
             req.after_cell_id,
             language=req.language,
             author=resolve_author(req.author),
+            before_cell_id=req.before_cell_id,
         )
 
         session.reload()

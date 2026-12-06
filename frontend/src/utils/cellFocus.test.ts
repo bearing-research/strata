@@ -45,6 +45,25 @@ test('a cell added before it mounts is edited when it does', () => {
   assert.deepEqual(again.calls, [])
 })
 
+test('a request for a cell that does not mount by the next task lapses', async () => {
+  editCell('hidden', 'start')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const later = recorder()
+  registerCellFocus('hidden', later.handle)()
+  assert.deepEqual(later.calls, [])
+})
+
+test('moving on drops a request for a cell not yet mounted', () => {
+  editCell('slow', 'start')
+  const other = recorder()
+  const offOther = registerCellFocus('other', other.handle)
+  selectCell('other')
+  const slow = recorder()
+  registerCellFocus('slow', slow.handle)()
+  offOther()
+  assert.deepEqual(slow.calls, [])
+})
+
 test('an unmounted cell lets go of its handle, but not of a newer one', () => {
   const first = recorder()
   const offFirst = registerCellFocus('x', first.handle)
