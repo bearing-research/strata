@@ -24,8 +24,9 @@ and ++alt+arrow-up++ / ++alt+arrow-down++ move the current line.
 
 ## A selected cell
 
-After ++escape++, or a click on a cell outside its editor, the cell is selected
-(outlined) and keys act on cells, as in Jupyter's command mode:
+After ++escape++ the cell is selected (outlined) and keys act on cells, as in
+Jupyter's command mode; the arrows below keep a cell selected. A click on a cell's
+output does not select it, so the arrows there still scroll the page:
 
 | Shortcut | Action |
 |----------|--------|
