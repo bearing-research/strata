@@ -5947,6 +5947,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>After the Install button finishes, the cell says so.</strong> A cell that failed on a
+  missing package kept its "Missing package" line and an active Install button after
+  the install succeeded, until it ran again, so the "Installed X. Re-run the cell to
+  continue." hint never showed. A finished install (from the button or the Environment
+  panel, by any spelling of the name) now replaces the offer with that hint on every
+  cell that asked for the package, in every open tab. A cell that failed this way under
+  Run All or <code>strata run</code> now gets the offer too; only a cell run alone did. (#1785)</li>
 <li><strong>A cell reading a table an earlier cell writes no longer fails under Run All or
   <code>strata run</code>.</strong> A batch resolves its cells' <code># @table</code> reads before any of them runs,
   so a read of a table a cell before it in the batch writes (<code># @write_table</code>) found no
