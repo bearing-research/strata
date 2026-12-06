@@ -144,6 +144,13 @@ _NATIVE_MODULES = frozenset(
     module for module, *_ in _NATIVE_READERS + _NATIVE_WRITERS + _NATIVE_REMOVERS
 )
 
+# Work that sets the environment up, unrecorded: each module's import and the calls named.
+# matplotlib builds its font cache on first import, and again when a cached font is gone,
+# listing the machine's font folders and starting ``fc-list``.
+_ENVIRONMENT_CALLS: dict[str, tuple[str, ...]] = {
+    "matplotlib.font_manager": ("_load_fontmanager",),
+}
+
 # What a dataset's discovery skips in a folder (pyarrow's ``ignore_prefixes``): ``_SUCCESS``,
 # ``.crc`` files are a writer's bookkeeping, not data read. A Delta table's log says which
 # of its files are the table, so it is read.
@@ -433,6 +440,8 @@ def recording() -> Generator[Observed]:
         sys.meta_path.insert(0, _WrapOnImport())
         for module in _NATIVE_MODULES & set(sys.modules):
             _wrap_natives(module)
+        for module in _ENVIRONMENT_CALLS.keys() & set(sys.modules):
+            _hush_environment_calls(module)
         _installed = True
     observed = Observed()
     _current = observed
@@ -618,10 +627,11 @@ def _is_finder(finder: Any) -> bool:
 
 class _WrapOnImport:
     """A ``sys.meta_path`` finder that finds nothing itself: it wraps a native reader's or
-    writer's module's entry points once the finder after it has loaded the module."""
+    writer's module's entry points once the finder after it has loaded the module, and
+    has an environment module (``_ENVIRONMENT_CALLS``) imported unrecorded."""
 
     def find_spec(self, name: str, path: Any, target: Any = None) -> Any:
-        if name not in _NATIVE_MODULES:
+        if name not in _NATIVE_MODULES and name not in _ENVIRONMENT_CALLS:
             return None
         for finder in sys.meta_path:
             find = getattr(finder, "find_spec", None)
@@ -640,7 +650,8 @@ class _WrapOnImport:
 
 
 class _WrappingLoader:
-    """*loader*, wrapping *name*'s native entry points once it has run the module."""
+    """*loader*, wrapping *name*'s native entry points once it has run the module. An
+    environment module runs unrecorded, and its environment calls are wrapped to."""
 
     def __init__(self, loader: Any, name: str) -> None:
         self._loader, self._name = loader, name
@@ -653,8 +664,34 @@ class _WrappingLoader:
         return create(spec) if create is not None else None
 
     def exec_module(self, module: Any) -> None:
-        self._loader.exec_module(module)
+        observed = _current
+        if observed is not None and self._name in _ENVIRONMENT_CALLS:
+            with observed.hushed():
+                self._loader.exec_module(module)
+        else:
+            self._loader.exec_module(module)
         _wrap_natives(self._name)
+        _hush_environment_calls(self._name)
+
+
+def _hush_environment_calls(module_name: str) -> None:
+    """Have *module_name*'s environment calls run unrecorded."""
+    module = sys.modules.get(module_name)
+    for attribute in _ENVIRONMENT_CALLS.get(module_name, ()):
+        target = getattr(module, attribute, None)
+        # Already hushed, by this copy or another: its code is ``hushed`` below.
+        if target is None or getattr(getattr(target, "__code__", None), "co_name", "") == "hushed":
+            continue
+
+        @functools.wraps(target)
+        def hushed(*args: Any, _target: Any = target, **kwargs: Any) -> Any:
+            observed = _current
+            if observed is None:
+                return _target(*args, **kwargs)
+            with observed.hushed():
+                return _target(*args, **kwargs)
+
+        setattr(module, attribute, hushed)
 
 
 def _home(*parts: str) -> str:
@@ -679,6 +716,9 @@ def _system_roots() -> list[str]:
         "/Library",
         _home("Library", "Caches"),
         _home("Library", "Preferences"),
+        # Installed fonts: a plot reads the one it draws with.
+        _home("Library", "Fonts"),
+        "/usr/local/share/fonts",
     ]
     roots.extend(
         os.environ[key] for key in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME") if key in os.environ

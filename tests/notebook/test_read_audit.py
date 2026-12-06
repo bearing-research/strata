@@ -215,6 +215,64 @@ class TestTheRecord:
         # A root the lock keys (a local package's) is declared.
         assert _report(observed, scope={"package_roots": [str(site_packages)]}) == {}
 
+    @pytest.mark.parametrize("loaded", ["in the cell", "before the run"])
+    def test_matplotlibs_font_cache_build_is_the_environments(self, data, tmp_path, loaded):
+        """It builds on first import, and again when a cached font is gone: it lists font
+        folders and starts ``fc-list``, none of it the cell's reads. In a process of its
+        own, so the stand-in matplotlib replaces no loaded one."""
+        site_packages = tmp_path / "site-packages"
+        (site_packages / "matplotlib").mkdir(parents=True)
+        (site_packages / "matplotlib" / "__init__.py").write_text("")
+        (site_packages / "matplotlib" / "font_manager.py").write_text(
+            textwrap.dedent(f"""
+                import os, subprocess, sys
+
+                def _load_fontmanager():
+                    os.listdir({str(data)!r})
+                    subprocess.run([sys.executable, "-c", "pass"], check=True)
+
+                fontManager = _load_fontmanager()
+
+                def findfont():
+                    return _load_fontmanager()  # a cached font is gone: rebuild
+            """)
+        )
+        early = "import matplotlib.font_manager" if loaded == "before the run" else ""
+        script = textwrap.dedent(f"""
+            import importlib.util, json, os, sys
+            sys.path.insert(0, {str(site_packages)!r})
+            {early}
+            spec = importlib.util.spec_from_file_location("audit", {read_audit.__file__!r})
+            audit = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(audit)
+            with audit.recording() as observed:
+                import matplotlib.font_manager
+                matplotlib.font_manager.findfont()
+                os.listdir({str(data.parent)!r})
+            findings = audit.report(
+                observed, source="", mounts={{}}, run_dir="/x",
+                scope={{"package_roots": [{str(site_packages)!r}]}},
+            )
+            print(json.dumps({{f["code"]: f["items"] for f in findings}}))
+        """)
+        out = subprocess.run(
+            [sys.executable, "-I", "-c", script], capture_output=True, text=True, check=True
+        )
+
+        # The cell's own listing after the import is still its finding.
+        assert out.stdout.strip() == f'{{"undeclared_listing": ["{data.parent}"]}}'
+
+    def test_an_installed_font_is_not_the_cells_input(self, data, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        fonts = tmp_path / "Library" / "Fonts"
+        fonts.mkdir(parents=True)
+        (fonts / "Mine.ttf").write_bytes(b"font")
+        with recording() as observed:
+            (fonts / "Mine.ttf").read_bytes()
+            (data / "a.txt").read_text()
+
+        assert _report(observed) == {"undeclared_read": [str(data / "a.txt")]}
+
     def test_past_the_cap_the_record_says_it_is_partial(self, data, monkeypatch):
         monkeypatch.setattr(read_audit, "PATH_CAP", 1)
         with recording() as observed:

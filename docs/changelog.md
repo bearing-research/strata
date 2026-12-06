@@ -967,6 +967,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   panel, by any spelling of the name) now replaces the offer with that hint on every
   cell that asked for the package, in every open tab. A cell that failed this way under
   Run All or `strata run` now gets the offer too; only a cell run alone did. (#1785)
+- **A cell's first matplotlib import no longer reports the font cache build as its reads.**
+  matplotlib builds its font cache on its first import (and again when a cached font is
+  gone), listing the machine's font folders, reading their fonts and starting `fc-list`
+  (and `system_profiler` on macOS), and the read audit reported all of it as the cell's,
+  advising a mount over `~/.fonts`. That build now runs unrecorded, and a font installed
+  in `~/Library/Fonts` or `/usr/local/share/fonts` is no read of the cell's either. (#1786)
 - **A cell reading a table an earlier cell writes no longer fails under Run All or
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
   so a read of a table a cell before it in the batch writes (`# @write_table`) found no
