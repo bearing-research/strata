@@ -7,13 +7,36 @@ const emit = defineEmits<{ close: [] }>()
 
 const history = historyShortcuts(/Mac|iPhone|iPad/.test(navigator.platform))
 
-const shortcuts = [
-  { keys: 'Shift + Enter', description: 'Run cell' },
-  { keys: 'Mod + Shift + Enter', description: 'Rerun cell (bypass cache)' },
-  { keys: '?', description: 'Show keyboard shortcuts' },
-  { keys: 'Esc', description: 'Close modal' },
-  { keys: history.undo, description: 'Undo (in editor)' },
-  { keys: history.redo, description: 'Redo (in editor)' },
+const groups = [
+  {
+    title: 'Editing a cell',
+    shortcuts: [
+      { keys: 'Shift + Enter', description: 'Run, then go to the next cell (adds one at the end)' },
+      { keys: 'Alt + Enter', description: 'Run, then insert a cell below' },
+      { keys: 'Mod + Shift + Enter', description: 'Rerun (bypass cache)' },
+      { keys: 'Up / Down', description: 'From the first or last line: the previous or next cell' },
+      { keys: 'Esc', description: 'Leave the editor, selecting the cell' },
+      { keys: history.undo, description: 'Undo' },
+      { keys: history.redo, description: 'Redo' },
+    ],
+  },
+  {
+    title: 'A cell selected',
+    shortcuts: [
+      { keys: 'Enter', description: 'Edit the cell' },
+      { keys: 'Shift + Enter', description: 'Run, then go to the next cell' },
+      { keys: 'A', description: 'Insert a cell above' },
+      { keys: 'B', description: 'Insert a cell below' },
+      { keys: 'Up / Down', description: 'Select the previous or next cell (also K / J)' },
+    ],
+  },
+  {
+    title: 'Anywhere else',
+    shortcuts: [
+      { keys: '?', description: 'Show keyboard shortcuts' },
+      { keys: 'Esc', description: 'Close modal' },
+    ],
+  },
 ]
 </script>
 
@@ -24,9 +47,14 @@ const shortcuts = [
         <h2>Keyboard Shortcuts</h2>
         <button class="shortcuts-close" aria-label="Close" @click="emit('close')"><X /></button>
       </div>
-      <table class="shortcuts-table">
+      <table v-for="group in groups" :key="group.title" class="shortcuts-table">
+        <caption>
+          {{
+            group.title
+          }}
+        </caption>
         <tbody>
-          <tr v-for="s in shortcuts" :key="s.keys">
+          <tr v-for="s in group.shortcuts" :key="s.keys">
             <td class="shortcut-keys">
               <kbd v-for="(part, i) in s.keys.split(' + ')" :key="i">
                 <span v-if="i > 0" class="key-separator">+</span>
@@ -61,7 +89,7 @@ const shortcuts = [
   border-radius: 12px;
   padding: 24px;
   min-width: 360px;
-  max-width: 480px;
+  max-width: 560px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 
@@ -93,6 +121,18 @@ const shortcuts = [
 .shortcuts-table {
   width: 100%;
   border-collapse: collapse;
+}
+
+.shortcuts-table + .shortcuts-table {
+  margin-top: 12px;
+}
+
+.shortcuts-table caption {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 4px;
 }
 
 .shortcuts-table tr {

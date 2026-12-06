@@ -9,8 +9,11 @@ On macOS, read ++ctrl++ as ++cmd++ in the shortcuts below.
 
 | Shortcut | Action |
 |----------|--------|
-| ++shift+enter++ | Run the current cell |
-| ++ctrl+shift+enter++ | Rerun the current cell, bypassing the cache |
+| ++shift+enter++ | Run the cell, then go to the next one (adding a Python cell after the last) |
+| ++alt+enter++ | Run the cell, then insert a cell below it |
+| ++ctrl+shift+enter++ | Rerun the cell, bypassing the cache; the cursor stays |
+| ++arrow-up++ / ++arrow-down++ | On the first or last line: the end of the previous cell, or the start of the next |
+| ++escape++ | Leave the editor, selecting the cell (a selection is cleared first) |
 | ++ctrl+z++ | Undo |
 | ++ctrl+y++ (++cmd+shift+z++ on macOS) | Redo |
 | ++ctrl+a++ | Select all |
@@ -18,6 +21,20 @@ On macOS, read ++ctrl++ as ++cmd++ in the shortcuts below.
 The editor also carries CodeMirror's default keymap: ++ctrl+slash++ toggles a
 comment, ++ctrl+bracket-left++ / ++ctrl+bracket-right++ change indentation,
 and ++alt+arrow-up++ / ++alt+arrow-down++ move the current line.
+
+## A selected cell
+
+After ++escape++, or a click on a cell outside its editor, the cell is selected
+(outlined) and keys act on cells, as in Jupyter's command mode:
+
+| Shortcut | Action |
+|----------|--------|
+| ++enter++ | Edit the cell |
+| ++shift+enter++ | Run the cell, then go to the next one |
+| ++a++ / ++b++ | Insert a cell above / below, and edit it |
+| ++arrow-up++ / ++arrow-down++ (or ++k++ / ++j++) | Select the previous / next cell |
+
+A folded cell, or a widget showing no source, is selected rather than edited.
 
 ## Notebook shortcuts
 
@@ -44,7 +61,7 @@ its name:
 | **Rerun** | Rerun cell, bypassing the cache |
 | **Cancel running cell** | Cancel the running cell (replaces **Run** and **Rerun** while it runs) |
 | **Move up** / **Move down** | Move cell up / down |
-| **Add cell below** | Add cell below |
+| **Add cell below** | Add cell below, with the cursor in it |
 | **Duplicate cell** | Duplicate cell |
 | **Delete cell** | Delete cell |
 | **Collapse cell** / **Expand cell** | Collapse / expand cell |
@@ -62,13 +79,11 @@ These operations exist in the UI but don't have dedicated keyboard shortcuts
 yet. Use the buttons:
 
 - **Run all / rerun all cells** (**▶ Run All** and **↻ Rerun All** in the header)
-- **Add cell** (`+` in the cell gutter adds below; **Add cell** in the header
-  appends a cell of the kind you pick). There is no "add above".
+- **Add a cell of another kind** (**Add cell** in the header appends a cell of
+  the kind you pick; the keys add Python cells)
 - **Delete cell** (use `×` in the cell gutter; it deletes immediately, with no
   confirmation, and does nothing when only one cell is left)
 - **Reorder cells** (use `▲` / `▼` in the gutter; there is no drag to reorder)
-- **Navigate cells** (no arrow-key navigation between cells; click to
-  focus, or use the editor `↑` / `↓` to move the cursor within a cell)
 
 This list is intentionally explicit so you know what's wired up
 versus what's still UI-only. Missing bindings are usually a one-line

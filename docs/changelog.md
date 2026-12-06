@@ -17,6 +17,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **Cell keys as in Jupyter.** Shift+Enter runs a cell and moves to the next one,
+  adding a Python cell after the last, and Alt+Enter runs it and inserts one below. The
+  arrow keys leave a cell from its first or last line, and Esc selects the cell: then
+  A / B insert a cell above or below, the arrows (or K / J) move between cells and
+  Enter edits. All are listed in the shortcuts dialog (`?`). (#PRNUM)
 - **A notebook's own store is capped, and `strata gc` prunes it now.** The sweep that
   keeps each cell output's newest few values (on a server's open, at the end of
   `strata run` and of a local `strata cell run`) now also holds `.strata/artifacts` to

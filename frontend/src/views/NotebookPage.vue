@@ -11,6 +11,7 @@ import KeyboardShortcutsModal from '../components/KeyboardShortcutsModal.vue'
 import OverflowMenu from '../components/OverflowMenu.vue'
 import ThemeToggle from '../components/ThemeToggle.vue'
 import { useStrata } from '../composables/useStrata'
+import { editCell, neighborCell, selectCell } from '../utils/cellFocus'
 import { embedSnippet } from '../utils/embedSnippet'
 import { editorChrome, editorQuery, isFramed } from '../utils/framed'
 import { BASE_PATH } from '../utils/strataBase'
@@ -615,6 +616,44 @@ async function rerunCell(cellId: string) {
   executeRerunWebSocket(cellId)
 }
 
+// Keyboard moves between the cells on screen, in their order.
+const renderedIds = computed(() => renderedCells.value.map((c) => c.id))
+
+/** Shift+Enter: run, then on to the next cell, adding a Python cell after the last. */
+async function runAndAdvance(cellId: string) {
+  void runCell(cellId)
+  const next = neighborCell(renderedIds.value, cellId, 1) ?? (await addCell())
+  if (next) editCell(next)
+}
+
+/** Alt+Enter: run, then a new cell below. */
+async function runAndInsert(cellId: string) {
+  void runCell(cellId)
+  await insertBelow(cellId)
+}
+
+async function insertBelow(cellId: string) {
+  const added = await addCell(cellId)
+  if (added) editCell(added)
+}
+
+async function insertAbove(cellId: string) {
+  const order = orderedCells.value.map((c) => c.id)
+  const before = neighborCell(order, cellId, -1)
+  // No API inserts first: add after the first cell, then swap it up.
+  const added = await addCell(before ?? cellId)
+  if (!added) return
+  if (!before) await moveCell(added, 'up')
+  editCell(added)
+}
+
+function goToCell(cellId: string, step: -1 | 1, mode: 'edit' | 'select') {
+  const next = neighborCell(renderedIds.value, cellId, step)
+  if (!next) return
+  if (mode === 'edit') editCell(next, step < 0 ? 'end' : 'start')
+  else selectCell(next)
+}
+
 async function runAll() {
   await executeNotebookRunAllWebSocket()
 }
@@ -876,8 +915,12 @@ function goHome() {
             :cell="cell"
             @run="runCell"
             @rerun="rerunCell"
+            @run-advance="runAndAdvance"
+            @run-insert="runAndInsert"
+            @go="goToCell"
             @delete="removeCell"
-            @add-below="addCell"
+            @add-below="insertBelow"
+            @add-above="insertAbove"
             @duplicate="duplicateCell"
             @move-up="(id) => moveCell(id, 'up')"
             @move-down="(id) => moveCell(id, 'down')"
