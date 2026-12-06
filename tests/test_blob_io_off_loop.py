@@ -468,22 +468,23 @@ async def test_a_scan_build_hashes_its_blob_off_the_loop(served, temp_warehouse,
     )
     state.streams.register(stream_state)
     on_loop: list[bool] = []
-    blob_digest = store.blob_digest
+    open_reader = store.blob_store.open_blob_reader
 
     def recording(*args, **kwargs):
+        # Every read of the blob, the hash among them.
         try:
             asyncio.get_running_loop()
             on_loop.append(True)
         except RuntimeError:
             on_loop.append(False)
-        return blob_digest(*args, **kwargs)
+        return open_reader(*args, **kwargs)
 
-    monkeypatch.setattr(store, "blob_digest", recording)
+    monkeypatch.setattr(store.blob_store, "open_blob_reader", recording)
 
     await state.scan_builds.build_identity_artifact(state, stream_state)
 
     assert store.get_artifact("scanned", version).state == "ready"
-    assert on_loop == [False]
+    assert on_loop and not any(on_loop)
 
 
 async def test_a_named_build_is_ready_only_with_its_name(served, runner, tmp_path, monkeypatch):
