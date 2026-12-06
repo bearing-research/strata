@@ -6176,6 +6176,11 @@ without a URL or a config, to find the server. The server does not read
 <td>Reported as <code>launch_id</code> in <code>/health</code>. Strata sets it, over stdin, on a worker it <a href="../../notebook/workers/#run-cells-on-a-machine-you-can-ssh-to">launches over SSH</a> and connects only when the worker answering through the tunnel reports it; there is no reason to set it yourself.</td>
 </tr>
 <tr>
+<td><code>STRATA_WORKER_SERVER_SOCKET</code></td>
+<td><code>None</code></td>
+<td>A Unix socket the worker reaches its server through: manifest URLs at <code>http://strata.invalid</code> go over it. Strata sets it, over stdin, on a worker it <a href="../../guides/compute/ssh/">launches over SSH</a>, to the box's end of the tunnel's <code>ssh -R</code>; there is no reason to set it yourself.</td>
+</tr>
+<tr>
 <td><code>STRATA_WORKER_CONNECT_TOKEN</code></td>
 <td><code>None</code></td>
 <td>The token <code>strata-worker --connect</code> presents to the relay as <code>Authorization: Bearer &lt;token&gt;</code> on its WebSocket handshake. Read once at startup and removed from the environment. Unrelated to <code>STRATA_WORKER_TOKEN</code>, which still guards each request. See <a href="../worker-connect/">Worker relay protocol</a>.</td>

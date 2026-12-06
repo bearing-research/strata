@@ -54,12 +54,14 @@ Liveness + capabilities probe. No auth.
       "locked_r_environments": true,
       "mount_cache_probe": true,
       "left_runs": true,
+      "server_socket": false,
       "languages": ["python", "r"]
     }
   },
   "version": "1.0.0",
   "uptime_seconds": 42.5,
   "launch_id": null,
+  "server_reachable": null,
   "active_executions": 0,
   "max_concurrent": 2,
   "gpu_slots": 2,
@@ -88,6 +90,8 @@ A cell runs with the worker's environment minus the worker's own secrets: `strat
 `locked_r_environments: true` says the worker restores an R cell's lock, the notebook's `renv.lock`, when the request carries one ([below](#the-r-environment-block)). It works like `locked_environments`: Strata sends the R block only to a worker that advertises it, and the reference worker reports it only when its `Rscript` can load `renv`.
 
 `mount_cache_probe: true` says the worker answers [`POST /v1/mount-cache/cached`](#post-v1mount-cachecached-optional) with how much of a read-only mount its own cache holds, so the notebook can show that share before a cell runs there. Strata asks only a worker that advertises it; for any other, the share shows as unknown.
+
+`server_socket: true` says the worker reaches the server through a Unix socket (`STRATA_WORKER_SERVER_SOCKET`): every manifest URL at `http://strata.invalid` goes over it, and no other host is dialed for one. Strata sets it on a worker it [launches over SSH](https://bearingresearch.com/strata/dev/guides/compute/ssh/), whose tunnel forwards that socket back to a listener on the server's machine serving only the signed routes, and registers the worker on the `signed` transport with `strata_url = "http://strata.invalid"` once `/health` says the server answers through it: `server_reachable` is whether `GET /v1/signed/ping` over the socket answered `204` just now (`null` with no socket).
 
 ### The `environment` block
 
