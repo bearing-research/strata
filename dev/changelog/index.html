@@ -4995,6 +4995,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Cell keys as in Jupyter.</strong> Shift+Enter runs a cell and moves to the next one,
+  adding a Python cell after the last, and Alt+Enter runs it and inserts one below. The
+  arrow keys leave a cell from its first or last line, and Esc selects the cell: then
+  A / B insert a cell above or below, the arrows (or K / J) move between cells and
+  Enter edits. All are listed in the shortcuts dialog (<code>?</code>). Adding a cell over REST takes
+  a <code>before_cell_id</code>, so a cell goes first in one call. (#1790)</li>
 <li><strong>A notebook's own store is capped, and <code>strata gc</code> prunes it now.</strong> The sweep that
   keeps each cell output's newest few values (on a server's open, at the end of
   <code>strata run</code> and of a local <code>strata cell run</code>) now also holds <code>.strata/artifacts</code> to

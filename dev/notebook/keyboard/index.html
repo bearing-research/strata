@@ -3816,6 +3816,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-selected-cell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A selected cell
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#notebook-shortcuts" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4196,6 +4207,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-selected-cell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A selected cell
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#notebook-shortcuts" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4273,11 +4295,23 @@ show the shortcuts modal.</p>
 <tbody>
 <tr>
 <td><span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-enter">Enter</kbd></span></td>
-<td>Run the current cell</td>
+<td>Run the cell, then go to the next one (adding a Python cell after the last)</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-alt">Alt</kbd><span>+</span><kbd class="key-enter">Enter</kbd></span></td>
+<td>Run the cell, then insert a cell below it</td>
 </tr>
 <tr>
 <td><span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-enter">Enter</kbd></span></td>
-<td>Rerun the current cell, bypassing the cache</td>
+<td>Rerun the cell, bypassing the cache; the cursor stays</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-arrow-up">Up</kbd></span> / <span class="keys"><kbd class="key-arrow-down">Down</kbd></span></td>
+<td>On the first or last line: the end of the previous cell, or the start of the next</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-escape">Esc</kbd></span></td>
+<td>Leave the editor, selecting the cell (a selection is cleared first)</td>
 </tr>
 <tr>
 <td><span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-z">Z</kbd></span></td>
@@ -4296,6 +4330,37 @@ show the shortcuts modal.</p>
 <p>The editor also carries CodeMirror's default keymap: <span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-slash">/</kbd></span> toggles a
 comment, <span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-bracket-left">[</kbd></span> / <span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-bracket-right">]</kbd></span> change indentation,
 and <span class="keys"><kbd class="key-alt">Alt</kbd><span>+</span><kbd class="key-arrow-up">Up</kbd></span> / <span class="keys"><kbd class="key-alt">Alt</kbd><span>+</span><kbd class="key-arrow-down">Down</kbd></span> move the current line.</p>
+<h2 id="a-selected-cell">A selected cell<a class="headerlink" href="#a-selected-cell" title="Permanent link">&para;</a></h2>
+<p>After <span class="keys"><kbd class="key-escape">Esc</kbd></span> the cell is selected (outlined) and keys act on cells, as in
+Jupyter's command mode; the arrows below keep a cell selected. A click on a cell's
+output does not select it, so the arrows there still scroll the page:</p>
+<table>
+<thead>
+<tr>
+<th>Shortcut</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="keys"><kbd class="key-enter">Enter</kbd></span></td>
+<td>Edit the cell</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-enter">Enter</kbd></span></td>
+<td>Run the cell, then go to the next one</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-a">A</kbd></span> / <span class="keys"><kbd class="key-b">B</kbd></span></td>
+<td>Insert a cell above / below, and edit it</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-arrow-up">Up</kbd></span> / <span class="keys"><kbd class="key-arrow-down">Down</kbd></span> (or <span class="keys"><kbd class="key-k">K</kbd></span> / <span class="keys"><kbd class="key-j">J</kbd></span>)</td>
+<td>Select the previous / next cell</td>
+</tr>
+</tbody>
+</table>
+<p>A folded cell, or a widget showing no source, is selected rather than edited.</p>
 <h2 id="notebook-shortcuts">Notebook shortcuts<a class="headerlink" href="#notebook-shortcuts" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -4366,7 +4431,7 @@ its name:</p>
 </tr>
 <tr>
 <td><strong>Add cell below</strong></td>
-<td>Add cell below</td>
+<td>Add cell below, with the cursor in it</td>
 </tr>
 <tr>
 <td><strong>Duplicate cell</strong></td>
@@ -4404,13 +4469,11 @@ its name:</p>
 yet. Use the buttons:</p>
 <ul>
 <li><strong>Run all / rerun all cells</strong> (<strong>▶ Run All</strong> and <strong>↻ Rerun All</strong> in the header)</li>
-<li><strong>Add cell</strong> (<code>+</code> in the cell gutter adds below; <strong>Add cell</strong> in the header
-  appends a cell of the kind you pick). There is no "add above".</li>
+<li><strong>Add a cell of another kind</strong> (<strong>Add cell</strong> in the header appends a cell of
+  the kind you pick; the keys add Python cells)</li>
 <li><strong>Delete cell</strong> (use <code>×</code> in the cell gutter; it deletes immediately, with no
   confirmation, and does nothing when only one cell is left)</li>
 <li><strong>Reorder cells</strong> (use <code>▲</code> / <code>▼</code> in the gutter; there is no drag to reorder)</li>
-<li><strong>Navigate cells</strong> (no arrow-key navigation between cells; click to
-  focus, or use the editor <code>↑</code> / <code>↓</code> to move the cursor within a cell)</li>
 </ul>
 <p>This list is intentionally explicit so you know what's wired up
 versus what's still UI-only. Missing bindings are usually a one-line

@@ -6878,11 +6878,12 @@ a cell or an environment job.</p>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="p">{</span>
 <a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a><span class="w">  </span><span class="nt">"after_cell_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional-cell-id"</span><span class="p">,</span>
-<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="w">  </span><span class="nt">"language"</span><span class="p">:</span><span class="w"> </span><span class="s2">"python"</span><span class="p">,</span>
-<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="w">  </span><span class="nt">"author"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional-name"</span>
-<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="p">}</span>
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="w">  </span><span class="nt">"before_cell_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional-cell-id"</span><span class="p">,</span>
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="w">  </span><span class="nt">"language"</span><span class="p">:</span><span class="w"> </span><span class="s2">"python"</span><span class="p">,</span>
+<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="w">  </span><span class="nt">"author"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional-name"</span>
+<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a><span class="p">}</span>
 </code></pre></div>
-<p><code>language</code> may be <code>python</code>, <code>prompt</code>, <code>markdown</code>, <code>sql</code>, <code>r</code>, or <code>widget</code>. Defaults to <code>python</code>. An <code>after_cell_id</code> the notebook does not have is a <code>400</code>. <code>author</code> is honored only without principal auth, as on <a href="#update-cell-source">Update Cell Source</a>.</p>
+<p><code>language</code> may be <code>python</code>, <code>prompt</code>, <code>markdown</code>, <code>sql</code>, <code>r</code>, or <code>widget</code>. Defaults to <code>python</code>. The cell goes after <code>after_cell_id</code>, before <code>before_cell_id</code>, or at the end; giving both, or an id the notebook does not have, is a <code>400</code>. <code>author</code> is honored only without principal auth, as on <a href="#update-cell-source">Update Cell Source</a>.</p>
 <h3 id="update-cell-source">Update cell source<a class="headerlink" href="#update-cell-source" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>PUT /v1/notebooks/{session_id}/cells/{cell_id}
 </code></pre></div>
