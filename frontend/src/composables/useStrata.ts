@@ -936,12 +936,14 @@ async function addCell(
   notebookId: string,
   afterCellId?: string,
   language?: string,
+  beforeCellId?: string,
 ): Promise<AddCellResponse> {
   const resp = await fetchWithTimeout(`${STRATA_BASE}/v1/notebooks/${notebookId}/cells`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       after_cell_id: afterCellId || null,
+      ...(beforeCellId ? { before_cell_id: beforeCellId } : {}),
       ...(language ? { language } : {}),
     }),
   })

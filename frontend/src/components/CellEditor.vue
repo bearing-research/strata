@@ -27,6 +27,7 @@ import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
 import { useCodemirror } from '../composables/useCodemirror'
 import { useNotebook } from '../stores/notebook'
 import { cellReads } from '../utils/cellReads'
+import { editCell, registerCellFocus } from '../utils/cellFocus'
 import CellArtifactStrip from './CellArtifactStrip.vue'
 import DataTable from './DataTable.vue'
 import HtmlOutput from './HtmlOutput.vue'
@@ -55,12 +56,17 @@ const InspectPanel = defineAsyncComponent(() => import('./InspectPanel.vue'))
 const TestsPanel = defineAsyncComponent(() => import('./TestsPanel.vue'))
 const CheckpointsPanel = defineAsyncComponent(() => import('./CheckpointsPanel.vue'))
 
-const props = defineProps<{ cell: Cell }>()
+// First or last on screen: the arrows there move the cursor, not to another cell.
+const props = defineProps<{ cell: Cell; isFirst?: boolean; isLast?: boolean }>()
 const emit = defineEmits<{
   run: [cellId: string]
   rerun: [cellId: string]
   delete: [cellId: string]
   addBelow: [cellId: string]
+  addAbove: [cellId: string]
+  runAdvance: [cellId: string]
+  runInsert: [cellId: string]
+  go: [cellId: string, step: -1 | 1, mode: 'edit' | 'select']
   duplicate: [cellId: string]
   moveUp: [cellId: string]
   moveDown: [cellId: string]
@@ -229,9 +235,79 @@ const { view, setDoc } = useCodemirror(editorEl, {
   initialDoc: props.cell.source,
   language: props.cell.language,
   onUpdate: (doc) => updateSource(props.cell.id, doc),
-  onRun: () => emit('run', props.cell.id),
+  onRun: () => emit('runAdvance', props.cell.id),
   onRerun: () => emit('rerun', props.cell.id),
+  onRunInsert: () => emit('runInsert', props.cell.id),
+  onEdge: (step) => {
+    if (step < 0 ? props.isFirst : props.isLast) return false
+    emit('go', props.cell.id, step, 'edit')
+    return true
+  },
+  onLeave: () => selectSelf(),
 })
+
+// The cell root takes focus out of the editor (Esc): there, keys act on cells.
+const cellEl = ref<HTMLElement | null>(null)
+// By Esc or the arrows, not a click on an output: only then do keys act on cells.
+const selected = ref(false)
+function selectSelf() {
+  selected.value = true
+  cellEl.value?.focus()
+}
+const editorShown = computed(
+  () =>
+    !folded.value &&
+    (props.cell.language !== 'widget' || widgetShowSource.value) &&
+    props.cell.language !== 'markdown',
+)
+onUnmounted(
+  registerCellFocus(props.cell.id, {
+    edit: (at) => {
+      const reveal = props.cell.language === 'markdown' && !folded.value
+      if (!reveal && !editorShown.value) return false
+      const place = () => {
+        const v = view.value
+        if (!v) return
+        v.dispatch({ selection: { anchor: at === 'start' ? 0 : v.state.doc.length } })
+        v.focus()
+        cellEl.value?.scrollIntoView({ block: 'nearest' })
+      }
+      // At once when it shows, or a key typed next lands in the cell left. A markdown
+      // editor shows, and a cell just added mounts, on the next tick.
+      if (view.value && !(reveal && isMarkdownPreviewing.value)) place()
+      else {
+        isMarkdownPreviewing.value = false
+        setTimeout(place, 0)
+      }
+      return true
+    },
+    select: () => {
+      selectSelf()
+      cellEl.value?.scrollIntoView({ block: 'nearest' })
+    },
+  }),
+)
+
+function onCellKeydown(e: KeyboardEvent) {
+  // Only on the selected cell itself: not in its editor, inputs or buttons, nor
+  // behind a dialog.
+  if (!selected.value || e.target !== cellEl.value || e.ctrlKey || e.metaKey || e.altKey) return
+  if (document.querySelector('[aria-modal="true"]')) return
+  const id = props.cell.id
+  const act: Record<string, () => void> = {
+    Enter: () => (e.shiftKey ? emit('runAdvance', id) : editCell(id, 'end')),
+    a: () => emit('addAbove', id),
+    b: () => emit('addBelow', id),
+    ArrowUp: () => emit('go', id, -1, 'select'),
+    k: () => emit('go', id, -1, 'select'),
+    ArrowDown: () => emit('go', id, 1, 'select'),
+    j: () => emit('go', id, 1, 'select'),
+  }
+  const run = act[e.key.length === 1 ? e.key.toLowerCase() : e.key]
+  if (!run) return
+  e.preventDefault()
+  run()
+}
 
 watch(
   () => props.cell.source,
@@ -771,10 +847,15 @@ function outputKey(output: CellOutput, index: number): string {
       {
         'cell-prompt': cell.language === 'prompt',
         'cell-markdown': cell.language === 'markdown',
+        selected,
       },
     ]"
     data-testid="notebook-cell"
     :data-cell-id="cell.id"
+    ref="cellEl"
+    tabindex="-1"
+    @keydown="onCellKeydown"
+    @blur="selected = false"
   >
     <!-- Left gutter -->
     <div class="cell-gutter">
@@ -1533,6 +1614,15 @@ function outputKey(output: CellOutput, index: number): string {
   margin-bottom: 8px;
   background: var(--bg-elevated);
   transition: border-color 0.2s;
+}
+
+/* Selected, out of its editor: keys act on cells. A click only focuses it. */
+.cell:focus {
+  outline: none;
+}
+.cell.selected:focus {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
 }
 .cell:hover {
   border-color: var(--accent-lavender);

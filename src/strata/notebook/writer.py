@@ -875,12 +875,14 @@ def add_cell_to_notebook(
     after_cell_id: str | None = None,
     language: str = "python",
     author: str | None = None,
+    before_cell_id: str | None = None,
 ) -> None:
     """Add a new cell to the notebook.
 
     Args:
         after_cell_id: Cell to insert after; None appends.
         author: Who is adding it; None records nobody.
+        before_cell_id: Cell to insert before, instead of after one.
     """
     notebook_dir = Path(notebook_dir)
     notebook_toml_path = notebook_dir / "notebook.toml"
@@ -888,23 +890,16 @@ def add_cell_to_notebook(
     with open(notebook_toml_path, "rb") as f:
         toml_data = tomllib.load(f)
 
-    # Midpoint to the next cell: ``X.order + 0.5`` ties when two inserts target the
-    # same parent, and stable sort then puts the second after the first insert.
-    cells_data = toml_data.get("cells", [])
-    if after_cell_id:
-        idx = next((i for i, c in enumerate(cells_data) if c.get("id") == after_cell_id), None)
-        if idx is not None:
-            after_order = cells_data[idx].get("order", 0)
-            next_order = None
-            for other in cells_data:
-                other_order = other.get("order", 0)
-                if other_order > after_order and (next_order is None or other_order < next_order):
-                    next_order = other_order
-            order = after_order + 1.0 if next_order is None else (after_order + next_order) / 2.0
-        else:
-            order = len(cells_data)
+    # As the parser lists them: by order, ties kept in file order.
+    cells_data = sorted(toml_data.get("cells", []), key=lambda c: c.get("order", 0))
+    ids = [c.get("id") for c in cells_data]
+    if before_cell_id in ids:
+        index = ids.index(before_cell_id)
+    elif after_cell_id in ids:
+        index = ids.index(after_cell_id) + 1
     else:
-        order = len(cells_data)
+        index = len(cells_data)
+    order = _order_at(cells_data, index)
 
     cell_filename = f"{cell_id}.{EXTENSION_BY_LANGUAGE[CellLanguage(language)]}"
     cells_dir = notebook_dir / "cells"
@@ -927,14 +922,28 @@ def add_cell_to_notebook(
         # Both: an added, unedited cell was last changed by whoever added it.
         entry["created_by"] = author
         entry["updated_by"] = author
-    cells_data.append(entry)
-
-    cells_data.sort(key=lambda c: c.get("order", 0))
+    cells_data.insert(index, entry)
 
     toml_data["cells"] = cells_data
     toml_data["updated_at"] = datetime.now(tz=UTC)
 
     _write_notebook_toml_atomic(notebook_toml_path, toml_data)
+
+
+def _order_at(cells_data: list[dict], index: int) -> float:
+    """An order from the cells either side of *index* in the sorted *cells_data*.
+
+    Between tied neighbors it ties with both; the cell is written between them, and the
+    parser's stable sort keeps the file's order.
+    """
+    orders = [c.get("order", 0) for c in cells_data]
+    if not orders:
+        return 0
+    if index == 0:
+        return orders[0] - 1.0
+    if index == len(orders):
+        return orders[-1] + 1.0
+    return (orders[index - 1] + orders[index]) / 2.0
 
 
 @refuses_while_held

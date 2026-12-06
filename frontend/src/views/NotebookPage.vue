@@ -11,6 +11,7 @@ import KeyboardShortcutsModal from '../components/KeyboardShortcutsModal.vue'
 import OverflowMenu from '../components/OverflowMenu.vue'
 import ThemeToggle from '../components/ThemeToggle.vue'
 import { useStrata } from '../composables/useStrata'
+import { editCell, neighborCell, selectCell } from '../utils/cellFocus'
 import { embedSnippet } from '../utils/embedSnippet'
 import { editorChrome, editorQuery, isFramed } from '../utils/framed'
 import { BASE_PATH } from '../utils/strataBase'
@@ -615,6 +616,62 @@ async function rerunCell(cellId: string) {
   executeRerunWebSocket(cellId)
 }
 
+// Keyboard moves between the cells on screen, in their order.
+const renderedIds = computed(() => renderedCells.value.map((c) => c.id))
+
+/** Shift+Enter: run, then on to the next cell, adding a Python cell after the last. */
+async function runAndAdvance(cellId: string) {
+  // As the Run button: nothing runs while the environment changes, so nothing moves.
+  if (environmentMutationActive.value) return
+  void runCell(cellId)
+  const next = neighborCell(renderedIds.value, cellId, 1)
+  if (next) {
+    editCell(next)
+    return
+  }
+  // A second press before the first add returns would add another cell.
+  if (appending) return
+  appending = true
+  try {
+    const added = await addCell()
+    if (added) editAdded(cellId, added)
+  } finally {
+    appending = false
+  }
+}
+let appending = false
+
+/** Into a cell just added, unless the cursor went elsewhere during the round trip. */
+function editAdded(from: string, added: string) {
+  const at = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-cell-id]')
+  if (at && at.dataset.cellId !== from) return
+  editCell(added)
+}
+
+/** Alt+Enter: run, then a new cell below. */
+async function runAndInsert(cellId: string) {
+  if (environmentMutationActive.value) return
+  void runCell(cellId)
+  await insertBelow(cellId)
+}
+
+async function insertBelow(cellId: string) {
+  const added = await addCell(cellId)
+  if (added) editAdded(cellId, added)
+}
+
+async function insertAbove(cellId: string) {
+  const added = await addCell(undefined, undefined, cellId)
+  if (added) editAdded(cellId, added)
+}
+
+function goToCell(cellId: string, step: -1 | 1, mode: 'edit' | 'select') {
+  const next = neighborCell(renderedIds.value, cellId, step)
+  if (!next) return
+  if (mode === 'edit') editCell(next, step < 0 ? 'end' : 'start')
+  else selectCell(next)
+}
+
 async function runAll() {
   await executeNotebookRunAllWebSocket()
 }
@@ -871,13 +928,19 @@ function goHome() {
         <!-- Cells -->
         <div class="cells-panel" data-testid="notebook-cells-panel">
           <CellEditor
-            v-for="cell in renderedCells"
+            v-for="(cell, index) in renderedCells"
             :key="cell.id"
             :cell="cell"
+            :is-first="index === 0"
+            :is-last="index === renderedCells.length - 1"
             @run="runCell"
             @rerun="rerunCell"
+            @run-advance="runAndAdvance"
+            @run-insert="runAndInsert"
+            @go="goToCell"
             @delete="removeCell"
-            @add-below="addCell"
+            @add-below="insertBelow"
+            @add-above="insertAbove"
             @duplicate="duplicateCell"
             @move-up="(id) => moveCell(id, 'up')"
             @move-down="(id) => moveCell(id, 'down')"

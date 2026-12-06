@@ -173,15 +173,20 @@ function sessionId(): string | undefined {
 
 // --- Cell mutations (always go through backend when connected) -------------
 
-async function addCell(afterId?: CellId, language?: string) {
+/** Add a cell after *afterId* (else at the end); its id, or undefined when that failed. */
+async function addCell(
+  afterId?: CellId,
+  language?: string,
+  beforeId?: CellId,
+): Promise<CellId | undefined> {
   const sid = sessionId()
-  if (!sid) return
+  if (!sid) return undefined
   const strata = useStrata()
   try {
-    const data = await strata.addCell(sid, afterId, language)
+    const data = await strata.addCell(sid, afterId, language, beforeId)
     // The POST broadcasts `notebook_state` to this tab too, possibly before
     // it returns, so the frame may have inserted the cell already.
-    if (notebook.cells.some((c) => c.id === data.id)) return
+    if (notebook.cells.some((c) => c.id === data.id)) return data.id
     const newCell: Cell = {
       id: data.id,
       source: data.source || '',
@@ -211,13 +216,17 @@ async function addCell(afterId?: CellId, language?: string) {
       inputs: [],
       isLeaf: false,
     }
-    const idx = afterId
-      ? notebook.cells.findIndex((c) => c.id === afterId) + 1
-      : notebook.cells.length
+    const idx = beforeId
+      ? notebook.cells.findIndex((c) => c.id === beforeId)
+      : afterId
+        ? notebook.cells.findIndex((c) => c.id === afterId) + 1
+        : notebook.cells.length
     notebook.cells.splice(idx, 0, newCell)
     notebook.updatedAt = Date.now()
+    return data.id
   } catch (err) {
     console.error('Failed to add cell:', err)
+    return undefined
   }
 }
 

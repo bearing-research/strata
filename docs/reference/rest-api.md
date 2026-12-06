@@ -431,12 +431,13 @@ POST /v1/notebooks/{session_id}/cells
 ```json
 {
   "after_cell_id": "optional-cell-id",
+  "before_cell_id": "optional-cell-id",
   "language": "python",
   "author": "optional-name"
 }
 ```
 
-`language` may be `python`, `prompt`, `markdown`, `sql`, `r`, or `widget`. Defaults to `python`. An `after_cell_id` the notebook does not have is a `400`. `author` is honored only without principal auth, as on [Update Cell Source](#update-cell-source).
+`language` may be `python`, `prompt`, `markdown`, `sql`, `r`, or `widget`. Defaults to `python`. The cell goes after `after_cell_id`, before `before_cell_id`, or at the end; giving both, or an id the notebook does not have, is a `400`. `author` is honored only without principal auth, as on [Update Cell Source](#update-cell-source).
 
 ### Update cell source
 

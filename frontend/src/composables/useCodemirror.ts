@@ -14,7 +14,7 @@ import { bracketMatching, StreamLanguage } from '@codemirror/language'
 import { r as rLegacyMode } from '@codemirror/legacy-modes/mode/r'
 import { closeBrackets } from '@codemirror/autocomplete'
 import type { CellLanguage } from '../types/notebook'
-import { editorKeymaps } from './editorKeymaps'
+import { editorKeymaps, type RunHandlers } from './editorKeymaps'
 import { editorTheme } from './editorThemes'
 import { useTheme } from './useTheme'
 
@@ -24,9 +24,7 @@ export function useCodemirror(
     initialDoc?: string
     language?: CellLanguage
     onUpdate?: (doc: string) => void
-    onRun?: () => void
-    onRerun?: () => void
-  } = {},
+  } & RunHandlers = {},
 ) {
   const view = ref<EditorView | null>(null)
   let suppressNextUpdate = false

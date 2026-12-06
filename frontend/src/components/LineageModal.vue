@@ -26,7 +26,7 @@ function formatMs(ms: number): string {
 
 <template>
   <div v-if="lineageOpen" class="lineage-overlay" @click.self="closeLineage">
-    <div class="lineage-modal">
+    <div class="lineage-modal" role="dialog" aria-modal="true">
       <header class="lineage-header">
         <span class="lineage-title">Lineage · {{ lineageTitle }}</span>
         <button class="lineage-close" aria-label="Close" @click="closeLineage"><X /></button>
