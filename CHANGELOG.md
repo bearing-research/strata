@@ -976,7 +976,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   busy, but the control kept the new value, so it showed one value while the outputs
   used another, with nothing stale. Such a change now waits, and the newest value is
   applied when the run ends. A change refused because another cell is running puts the
-  control back to the value the notebook kept. (#PRNUM)
+  control back to the value the notebook kept. (#1787)
 - **A cell reading a table an earlier cell writes no longer fails under Run All or
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
   so a read of a table a cell before it in the batch writes (`# @write_table`) found no
