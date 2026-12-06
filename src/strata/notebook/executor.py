@@ -3574,9 +3574,13 @@ class CellExecutor:
                 )
                 staged_names.append((var_name, content_type))
                 if keep_run_files and isinstance(blob_data, RunFile):
-                    # An input a later cell changes in place is put back from it.
+                    # An input a later cell changes in place is put back from it. Copied on
+                    # Windows, as a single run's: an open link keeps the store's file.
                     artifact_mgr.copy_blob(
-                        staged[-1].artifact_id, staged[-1].version, blob_data.path, link=True
+                        staged[-1].artifact_id,
+                        staged[-1].version,
+                        blob_data.path,
+                        link=os.name != "nt",
                     )
                 if isinstance(blob_data, bytes):
                     staged_outputs[var_name] = StagedOutput(

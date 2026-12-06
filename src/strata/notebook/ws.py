@@ -132,6 +132,13 @@ class NotebookExecutionState:
     # ``widget_pending`` and is applied when the update (and its live cascade) ends.
     widget_cell: str | None = None
     widget_pending: dict[str, Any] = field(default_factory=dict)
+    # Batch cells started and not yet reported: a cell's result comes once its outputs are
+    # final, so the next one may have started meanwhile.
+    in_flight: list[str] = field(default_factory=list)
+
+    def executing(self) -> set[str]:
+        """The cells a staleness recompute leaves running."""
+        return {cell for cell in (self.running_cell, *self.in_flight) if cell is not None}
 
     def next_sequence(self) -> int:
         """Increment and return the outbound message sequence number."""
@@ -168,17 +175,19 @@ def runs_in_flight() -> bool:
     return any(notebook_has_active_execution(nid) for nid in list(_notebook_execution_state))
 
 
-async def cells_under_run(notebook_id: str) -> tuple[str | None, set[str]]:
-    """The notebook's running cell, and the cells an edit must refuse: it and the requested.
+async def cells_under_run(notebook_id: str) -> tuple[set[str], set[str]]:
+    """The notebook's running cells (:meth:`NotebookExecutionState.executing`), and the
+    cells an edit must refuse: the running cell and the requested.
 
     What ``cell_source_update`` checks, for the edits that arrive another way (REST, MCP).
     """
     state = _notebook_execution_state.get(notebook_id)
     if state is None:
-        return None, set()
+        return set(), set()
     async with state.control_lock:
         running, requested = state.running_cell, state.requested_cell
-    return running, {cell for cell in (running, requested) if cell is not None}
+        executing = state.executing()
+    return executing, {cell for cell in (running, requested) if cell is not None}
 
 
 _notebook_inspect_managers: dict[str, InspectManager] = {}
@@ -1994,9 +2003,7 @@ async def _handle_cell_source_update(
         session._run_annotation_validation()
 
         # Leave a running cell as running
-        staleness_map = await session.compute_staleness_async(
-            executing=execution_state.running_cell
-        )
+        staleness_map = await session.compute_staleness_async(executing=execution_state.executing())
 
         dag_edges = session.dag.serialize_edges() if session.dag else []
 
@@ -2100,9 +2107,7 @@ async def _handle_variant_set_active(
 
     try:
         session.set_variant_active(group, variant_name)
-        staleness_map = await session.compute_staleness_async(
-            executing=execution_state.running_cell
-        )
+        staleness_map = await session.compute_staleness_async(executing=execution_state.executing())
 
         dag_edges = session.dag.serialize_edges() if session.dag else []
         from strata.notebook.module_export import build_module_export_plan
@@ -2197,9 +2202,7 @@ async def _handle_variant_add(
 
     try:
         session.add_variant(group, author=resolve_author(payload.get("author")))
-        staleness_map = await session.compute_staleness_async(
-            executing=execution_state.running_cell
-        )
+        staleness_map = await session.compute_staleness_async(executing=execution_state.executing())
 
         # A new cell: dag_update only updates existing cells and would drop
         # it, so send the full notebook_state.
@@ -2731,9 +2734,8 @@ async def _run_partition_batch(
     """
     cells_by_id = {c.id: c for c in cells_in_run}
     # Announced running by the harness's cell_start, its result not yet in.
-    # Started and not yet reported: a cell's result comes once its outputs are final, so
-    # the next one may have started meanwhile.
-    in_flight: list[str] = []
+    in_flight = execution_state.in_flight
+    in_flight.clear()
 
     async def _start(cell_id: str) -> None:
         cell = cells_by_id.get(cell_id)
@@ -2811,13 +2813,15 @@ async def _run_partition_batch(
             on_cell_start=_start,
         )
     except asyncio.CancelledError:
-        for cell_id in in_flight:
+        for cell_id in list(in_flight):
             await _set_cell_idle(session, notebook_id, execution_state.next_sequence(), cell_id)
+        in_flight.clear()
         raise
     # A harness that died mid-cell sent no result for it, nor a batch for a cell that ran on
     # outputs never kept: they did not run.
-    for cell_id in in_flight:
+    for cell_id in list(in_flight):
         await _set_cell_idle(session, notebook_id, next_notebook_sequence(notebook_id), cell_id)
+    in_flight.clear()
     return batch_result
 
 

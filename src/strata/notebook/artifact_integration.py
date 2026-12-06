@@ -142,15 +142,11 @@ def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFi
 
 
 def hash_blob(store: ArtifactStore, artifact_id: str, version: int) -> str:
-    """The sha256 of a stored blob, read in chunks."""
-    reader = store.open_blob_reader(artifact_id, version)
-    if reader is None:
+    """The sha256 of a stored blob: bookkeeping, not a use of it (``blob_digest``)."""
+    digest = store.blob_digest(artifact_id, version)
+    if digest is None:
         raise ValueError(f"No bytes stored for {artifact_id}@v={version}")
-    digest = hashlib.sha256()
-    with reader as source:
-        while chunk := source.read(1 << 20):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return digest
 
 
 @dataclass(frozen=True)

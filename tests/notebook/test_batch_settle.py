@@ -3,6 +3,7 @@ path (#1717): the next cell runs while they are hashed and made durable."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from pathlib import Path
 
@@ -153,3 +154,137 @@ async def test_outputs_that_cannot_be_made_final_end_the_batch_there(tmp_path, m
     assert kept == []
     assert session.notebook_state.get_cell("c1").artifact_uris == {}
     assert session.notebook_state.get_cell("c2").artifact_uris == {}
+    # Nor recorded as a run that kept them.
+    assert session.notebook_state.get_cell("c2").last_provenance_hash is None
+
+
+def _refuse(monkeypatch, artifact_suffix: str) -> None:
+    finalize = NotebookArtifactManager.finalize_cell_outputs
+
+    def refusing(self, staged):
+        if any(item.artifact_id.endswith(artifact_suffix) for item in staged):
+            raise ValueError("the disk is full")
+        return finalize(self, staged)
+
+    monkeypatch.setattr(NotebookArtifactManager, "finalize_cell_outputs", refusing)
+
+
+def _states(session, cell_id: str, var: str) -> list[str]:
+    store = session.get_artifact_manager().artifact_store
+    prefix = f"nb_{session.notebook_state.id}_cell_{cell_id}_var_{var}"
+    return [v.state for v in store.list_versions_by_id_prefix(prefix) if v.id == prefix]
+
+
+@pytest.mark.asyncio
+async def test_a_cell_that_does_not_read_the_failed_one_keeps_its_outputs(tmp_path, monkeypatch):
+    """It ran once, on nothing lost: Run All must not run it again."""
+    cells = [
+        ("c1", "x = [1, 2, 3]\n"),
+        ("c2", "w = 7\n"),
+        ("c3", "y = x + [4]\n"),
+        ("c4", "z = len(y) + w\n"),
+    ]
+    session = _make_session_with_cells(tmp_path, cells)
+    specs = _populate_consumed_vars([_cell_spec(c, s) for c, s in cells], session)
+    _refuse(monkeypatch, "_cell_c1_var_x")
+    told: list[str] = []
+
+    async def reported(result) -> None:
+        told.append(result.cell_id)
+
+    result = await CellExecutor(session)._run_batch(
+        specs[:3], use_cache=True, batch_timeout_seconds=600.0, on_cell_event=reported
+    )
+
+    statuses = {r.cell_id: r.status for r in result.cell_results}
+    assert statuses == {"c1": "persist_failed", "c2": "ok", "c3": "not_run"}
+    assert told == ["c1", "c2"]
+    assert _state(session, "c2", "w") == "ready"
+    assert session.notebook_state.get_cell("c2").last_provenance_hash is not None
+    assert session.notebook_state.get_cell("c3").last_provenance_hash is None
+
+
+@pytest.mark.asyncio
+async def test_a_persist_that_fails_after_staging_leaves_nothing_building(tmp_path, monkeypatch):
+    session, executor, specs = _batch(tmp_path)
+    store_console = CellExecutor._store_console_outputs
+
+    def failing(self, cell_id, *args, **kwargs):
+        if cell_id == "c1":
+            raise OSError("the database is locked")
+        return store_console(self, cell_id, *args, **kwargs)
+
+    monkeypatch.setattr(CellExecutor, "_store_console_outputs", failing)
+
+    result = await executor._run_batch(specs[:2], use_cache=True, batch_timeout_seconds=600.0)
+
+    assert not result.completed
+    assert _states(session, "c1", "x") == ["failed"]
+    assert session.notebook_state.get_cell("c1").artifact_uris == {}
+
+
+@pytest.mark.asyncio
+async def test_a_stop_while_outputs_are_made_final_still_settles_them(tmp_path, monkeypatch):
+    """Each staged output ends ready or failed, never left building."""
+    cells = [
+        ("a", "x = [1]\n"),
+        ("b", "y = x + [2]\n"),
+        ("c", "z = y + [3]\n"),
+        ("d", "n = len(z)\n"),
+    ]
+    session = _make_session_with_cells(tmp_path, cells)
+    specs = _populate_consumed_vars([_cell_spec(c, s) for c, s in cells], session)
+    entered, release = threading.Event(), threading.Event()
+    hash_blob = executor_module.hash_blob
+
+    def held(store, artifact_id, version):
+        if artifact_id.endswith("_cell_b_var_y"):
+            entered.set()
+            release.wait(timeout=30)
+        return hash_blob(store, artifact_id, version)
+
+    monkeypatch.setattr(executor_module, "hash_blob", held)
+    run = asyncio.ensure_future(
+        CellExecutor(session)._run_batch(specs[:3], use_cache=True, batch_timeout_seconds=600.0)
+    )
+    # Until c's outputs are staged behind b's and the harness has said it is done.
+    for _ in range(600):
+        if entered.is_set() and _states(session, "c", "z") == ["building"]:
+            break
+        await asyncio.sleep(0.05)
+    assert _states(session, "c", "z") == ["building"]
+    await asyncio.sleep(1.0)
+    run.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    assert _states(session, "b", "y") == ["ready"]
+    assert _states(session, "c", "z") == ["ready"]
+
+
+@pytest.mark.asyncio
+async def test_a_nocache_cell_is_final_before_the_next_cell_keys_on_its_bytes(
+    tmp_path, monkeypatch
+):
+    """A value that outlives its key is read by its digest: hashed once, at its store."""
+    from vestigo.store import ArtifactStore
+
+    cells = [("c1", "# @nocache\nx = [1, 2, 3]\n"), ("c2", "y = x + [4]\n"), ("c3", "z = len(y)\n")]
+    session = _make_session_with_cells(tmp_path, cells)
+    specs = _populate_consumed_vars([_cell_spec(c, s) for c, s in cells], session)
+    backfilled: list[str] = []
+    content_digest = ArtifactStore.content_digest
+
+    def backfilling(self, artifact_id, version):
+        backfilled.append(artifact_id)
+        return content_digest(self, artifact_id, version)
+
+    monkeypatch.setattr(ArtifactStore, "content_digest", backfilling)
+
+    result = await CellExecutor(session)._run_batch(
+        specs[:2], use_cache=True, batch_timeout_seconds=600.0
+    )
+
+    assert result.completed
+    assert not [a for a in backfilled if a.endswith("_cell_c1_var_x")]

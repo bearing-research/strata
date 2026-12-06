@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
 from strata.notebook.annotations import parse_annotations
+from strata.notebook.dag import upstream_that_failed
 from strata.notebook.executor import (
     DEFAULT_CELL_TIMEOUT_SECONDS,
     BatchCellResult,
@@ -26,7 +27,6 @@ from strata.notebook.harness_user import LocalExecutionRefused, resolve_harness_
 from strata.notebook.models import CellStaleness, CellStatus, StalenessReason
 
 if TYPE_CHECKING:
-    from strata.notebook.dag import NotebookDag
     from strata.notebook.executor import CellExecutor
     from strata.notebook.session import NotebookSession
 
@@ -51,27 +51,6 @@ class RunAllSteps(Protocol):
         """Say *cell_id* did not run because what it reads from failed; a frontend that
         shows why marks it (:func:`mark_blocked`)."""
         ...
-
-
-def upstream_that_failed(dag: NotebookDag | None, cell_id: str, failed: set[str]) -> str | None:
-    """The failed cell this one reads from, directly or through others.
-
-    Run All walks display order, not topological order, so a consumer can precede
-    its producer.
-    """
-    if dag is None or not failed:
-        return None
-    seen: set[str] = set()
-    queue = list(dag.cell_upstream.get(cell_id, []))
-    while queue:
-        upstream_id = queue.pop()
-        if upstream_id in seen:
-            continue
-        seen.add(upstream_id)
-        if upstream_id in failed:
-            return upstream_id
-        queue.extend(dag.cell_upstream.get(upstream_id, []))
-    return None
 
 
 def mark_blocked(session: NotebookSession, cell_id: str) -> None:

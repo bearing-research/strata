@@ -130,6 +130,24 @@ class TestSourceUpdates:
         assert cell is not None and cell.source == "x = 1\n"
         assert (session.path / "cells" / "c1.py").read_text() == "x = 1\n"
 
+    async def test_an_edit_leaves_a_batch_cell_settling_its_outputs_running(self, connected):
+        """c1's code is done and its outputs are being made final while c2 runs (#1717): it
+        is running until its result comes."""
+        session, _socket, state = connected
+        state.running_cell = "c2"
+        state.in_flight = ["c1", "c2"]
+        session.mark_cell_running("c1")
+        session.mark_cell_running("c2")
+
+        await ws._handle_cell_source_update(
+            _Socket(), session, {"cell_id": "c1", "source": "x = 2\n"}, state, session.id
+        )
+
+        assert [cell.status for cell in session.notebook_state.cells] == [
+            CellStatus.RUNNING,
+            CellStatus.RUNNING,
+        ]
+
 
 async def test_a_run_that_raises_is_an_error_and_its_readers_go_stale(connected, monkeypatch):
     session, socket, state = connected

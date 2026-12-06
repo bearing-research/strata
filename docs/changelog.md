@@ -469,9 +469,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   #1717's measurement. Run as the server's own user, the batch now keeps its files
   beside the store's, renames each output in, and hashes it, syncs it and makes it
   current in the background, in the order the cells ran, while the cells after it run
-  on the value in memory. A cell
-  shows ready once its outputs are current. One whose outputs cannot be kept ends the
-  batch there: the cells after it keep nothing and stay to run again. Strata pins
+  on the value in memory. A cell shows ready once its outputs are current. When one's
+  outputs cannot be kept, it fails, and the cells that read it keep nothing and are
+  blocked; the others keep theirs, as they ran once. A `# @nocache` cell's outputs are
+  made current before the next cell starts, which keys on their digest. Strata pins
   vestigo 0.9.1, whose adopt can defer its fsync. (#PRNUM)
 
 - **A loop cell's iterations start in warm processes.** Each iteration started a cold
