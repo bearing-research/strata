@@ -307,6 +307,7 @@ so a client has to handle it on every message it sends:
 | `code`    | no             | Machine-readable class, when the error has one       |
 | `cell_id` | no             | The cell concerned, on `notebook_busy`, `cell_busy` and `cell_locked` |
 | `held_by` | no             | Who changed the cell, on `cell_locked`               |
+| `widget_values` | no       | On `widget_not_applied`, and on `notebook_busy` refusing a `widget_update`: the values the widget keeps, to put its controls back |
 
 Branch on `code`, never on the text of `error`. The codes:
 
@@ -318,6 +319,7 @@ Branch on `code`, never on the text of `error`. The codes:
 | `cell_locked`        | `held_by` changed the cell moments ago; resend with `force` to take it over |
 | `read_only`          | The message is not allowed in app view                         |
 | `insufficient_scope` | The connection's scopes do not cover the request               |
+| `widget_not_applied` | Sent to every client: a widget's move that waited on its running update was dropped because the run stopped. `cell_id` is the widget, `widget_values` the values it keeps |
 
 An error carrying no `code` is a plain failure with no machine-readable class;
 the key is absent rather than null, so test for presence. The shape is defined

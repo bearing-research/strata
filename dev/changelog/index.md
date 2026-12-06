@@ -973,6 +973,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   (and `system_profiler` on macOS), and the read audit reported all of it as the cell's,
   advising a mount over `~/.fonts`. That build now runs unrecorded, and a font installed
   in `~/Library/Fonts` or `/usr/local/share/fonts` is no read of the cell's either. (#1786)
+- **A widget control moved while its update runs ends at its newest value.** A second
+  change made while the widget (or its live cascade) was still running was refused as
+  busy, but the control kept the new value, so it showed one value while the outputs
+  used another, with nothing stale. Such a change now waits, and the newest value is
+  applied when the run ends. A change refused because another cell is running puts the
+  control back to the value the notebook kept. (#1787)
 - **A cell reading a table an earlier cell writes no longer fails under Run All or
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
   so a read of a table a cell before it in the batch writes (`# @write_table`) found no

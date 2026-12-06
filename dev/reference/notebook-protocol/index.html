@@ -4884,6 +4884,11 @@ so a client has to handle it on every message it sends:</p>
 <td>no</td>
 <td>Who changed the cell, on <code>cell_locked</code></td>
 </tr>
+<tr>
+<td><code>widget_values</code></td>
+<td>no</td>
+<td>On <code>widget_not_applied</code>, and on <code>notebook_busy</code> refusing a <code>widget_update</code>: the values the widget keeps, to put its controls back</td>
+</tr>
 </tbody>
 </table>
 <p>Branch on <code>code</code>, never on the text of <code>error</code>. The codes:</p>
@@ -4918,6 +4923,10 @@ so a client has to handle it on every message it sends:</p>
 <tr>
 <td><code>insufficient_scope</code></td>
 <td>The connection's scopes do not cover the request</td>
+</tr>
+<tr>
+<td><code>widget_not_applied</code></td>
+<td>Sent to every client: a widget's move that waited on its running update was dropped because the run stopped. <code>cell_id</code> is the widget, <code>widget_values</code> the values it keeps</td>
 </tr>
 </tbody>
 </table>

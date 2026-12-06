@@ -5011,7 +5011,7 @@
 <tr>
 <td><code>widget_update</code></td>
 <td><code>{ "cell_id": "...", "values": { "&lt;name&gt;": &lt;value&gt; } }</code></td>
-<td>Set widget control value(s); re-materializes + stales downstream</td>
+<td>Set widget control value(s); re-materializes + stales downstream. Sent while this widget's own update runs, the values wait and the newest are applied when it ends; sent while another run holds the notebook, it is refused with <code>notebook_busy</code> and the kept <code>widget_values</code></td>
 </tr>
 </tbody>
 </table>
@@ -5269,7 +5269,7 @@
 <tbody>
 <tr>
 <td><code>error</code></td>
-<td><code>{ "error": "...", "code": "...", "cell_id": "...", "held_by": "..." }</code></td>
+<td><code>{ "error": "...", "code": "...", "cell_id": "...", "held_by": "...", "widget_values": {...} }</code></td>
 <td>A request could not be served. Only <code>error</code> is always present; see <a href="../notebook-protocol/#the-error-frame">the <code>error</code> frame</a> for the codes. A run refused because another run holds the notebook has <code>code: "notebook_busy"</code> and the refused <code>cell_id</code>, so a client that showed the cell running can put it back</td>
 </tr>
 </tbody>

@@ -4299,6 +4299,12 @@ control's current value is stored as a content-addressed artifact, so:</p>
 <li><strong>Changing a control</strong> re-materializes its value and marks downstream cells
   <strong>stale</strong> - the same signal as editing an upstream cell. Run the stale cells
   (or accept the cascade) to propagate the change.</li>
+<li><strong>A change made while the widget's own update runs waits</strong>, and when that
+  update (and, in live mode, its downstream runs) ends, only the newest value is
+  applied: moving a slider three steps quickly runs it for the first and the last.
+  While you keep moving it, the notebook stays busy with it. A change made while
+  another cell runs is refused, and one still waiting when you stop the run is
+  dropped; either way the control goes back to the value the notebook kept.</li>
 <li><strong>Returning a control to a previous value is a cache hit</strong> - downstream cells
   that already computed for that value don't recompute.</li>
 <li>The <strong>declaration</strong> (<code>slider(0, 1, …)</code>) is the committed cell file,
