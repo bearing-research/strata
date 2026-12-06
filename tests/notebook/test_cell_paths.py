@@ -2545,7 +2545,6 @@ def _batch_prov(*, nocache=False):
         prepared=None,
         local_packages=None,
     )
-    prov.rekeyed = lambda: prov
     return prov
 
 
@@ -2620,8 +2619,8 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         seen.tokens.append(timeout)
         yield "token"
 
-    async def compute_provenance(*_args):
-        return _batch_prov()
+    async def prepare_cell(*_args):
+        return batch.BatchPrepared(provenance=_batch_prov(), mount_manifest={}, table_manifest={})
 
     async def pull_from_team_store(**_kwargs):
         return None
@@ -2642,7 +2641,7 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         "harness_env": dict,
         "harness_fields": lambda: {"work_dir": "work"},
         "run_token": run_token,
-        "compute_provenance": compute_provenance,
+        "prepare_cell": prepare_cell,
         "canonical_output": lambda _cell, var, _hash: seen.outputs.get(var),
         "input_refs": lambda _cell: {},
         "moved": lambda _cell: ({}, {}),
@@ -2961,7 +2960,12 @@ class TestBatchCacheCheck:
 
         answer = await self._check(host, context, tmp_path)
 
-        assert answer == {"cache_hit": False, "provenance_hash": "prov"}
+        assert answer == {
+            "cache_hit": False,
+            "provenance_hash": "prov",
+            "mount_manifest": {},
+            "table_manifest": {},
+        }
         assert seen.cell.cache_hit is False
 
     async def test_a_hit_replays_its_displays(self, tmp_path):
@@ -3016,15 +3020,21 @@ class TestBatchCacheCheck:
         assert answer["replaces_console"] is replaces
         assert seen.recorded == [("c", "prov")]
 
-    async def test_a_provenance_failure_is_a_miss(self, tmp_path):
-        async def raises(*_args):
-            raise RuntimeError("no")
+    async def test_a_cell_that_cannot_be_prepared_does_not_run(self, tmp_path):
+        """As a single run: inputs it cannot have (a mount, a table, its key) fail it."""
 
-        host, context, _ = _batch_fakes(tmp_path, compute_provenance=raises)
+        async def refused(*_args):
+            return "Mount preparation failed: no"
+
+        host, context, _ = _batch_fakes(tmp_path, prepare_cell=refused)
 
         answer = await self._check(host, context, tmp_path, provenance={})
 
-        assert answer == {"cache_hit": False, "provenance_hash": ""}
+        assert answer == {
+            "cache_hit": False,
+            "provenance_hash": "",
+            "error": "Mount preparation failed: no",
+        }
 
     async def test_a_team_pull_is_read_back_as_a_hit(self, tmp_path):
         pull = object()

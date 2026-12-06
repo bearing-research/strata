@@ -27,8 +27,7 @@ from strata.notebook.models import CellStaleness, CellStatus, StalenessReason
 
 if TYPE_CHECKING:
     from strata.notebook.dag import NotebookDag
-    from strata.notebook.executor import CellExecutor, _CellProvenance
-    from strata.notebook.mounts import ResolvedMount
+    from strata.notebook.executor import CellExecutor
     from strata.notebook.session import NotebookSession
 
 logger = logging.getLogger(__name__)
@@ -184,14 +183,14 @@ async def run_batch(
     """Run *cells* in one harness (``CellExecutor.execute_batch``), each told to
     *on_cell_event* as its result is recorded.
 
-    A cell whose mounts, tables or provenance cannot be prepared is not sent: it is told
-    as a ``cell_error`` after the batch, and the result counts it a failure. A cell that
-    reads it is not sent either, but left ``not_run``, so :func:`run_all` blocks it rather
-    than the harness running it on the refused cell's last value.
+    Each cell's mounts, tables and key are prepared at its cache check, once the cells
+    before it ran, as a single run of it then would be. A cell whose spec cannot be made
+    is not sent: it is told as a ``cell_error`` after the batch, and the result counts it
+    a failure. A cell that reads it is not sent either, but left ``not_run``, so
+    :func:`run_all` blocks it rather than the harness running it on the refused cell's
+    last value.
     """
     specs: list[dict[str, Any]] = []
-    provenance: dict[str, _CellProvenance] = {}
-    # A failed mount becomes a per-cell error (as in single-cell), not an abort of the batch.
     refused: list[tuple[str, str]] = []
     held: list[str] = []
     for cell in cells:
@@ -199,14 +198,10 @@ async def run_batch(
             held.append(cell.id)
             continue
         try:
-            spec = await _batch_spec(executor, cell, provenance)
+            specs.append(_batch_spec(executor, cell))
         except Exception as exc:
-            # One cell's failure to prepare, as a single run reports it, not the batch's.
-            spec = f"{type(exc).__name__}: {exc}"
-        if isinstance(spec, str):
-            refused.append((cell.id, spec))
-        else:
-            specs.append(spec)
+            # One cell's failure, as a single run reports it, not the batch's.
+            refused.append((cell.id, f"{type(exc).__name__}: {exc}"))
 
     if specs:
         result = await executor.execute_batch(
@@ -217,7 +212,6 @@ async def run_batch(
             cell_timeout_seconds=cell_timeout_seconds,
             on_cell_event=on_cell_event,
             on_cell_start=on_cell_start,
-            provenance=provenance,
         )
     else:
         result = BatchExecutionResult(cell_results=[], completed=True)
@@ -238,49 +232,10 @@ async def run_batch(
     return result
 
 
-async def _batch_spec(
-    executor: CellExecutor,
-    cell: Any,
-    provenance: dict[str, _CellProvenance],
-) -> dict[str, Any] | str:
-    """*cell*'s spec for a batch, its provenance put in *provenance*; or why it cannot
-    run in one."""
+def _batch_spec(executor: CellExecutor, cell: Any) -> dict[str, Any]:
+    """*cell*'s spec for a batch: what does not change while the cells before it run."""
     annotations = parse_annotations(cell.source, cell.language)
     effective_env = executor._resolve_effective_runtime_env(cell.id, annotations.env)
-
-    # Batched cells may have RO mounts (never RW); materialize them.
-    mount_specs = executor._resolve_cell_mount_specs(cell.id, cell.source)
-    mount_manifest: dict[str, dict[str, str]] = {}
-    resolved_mounts: dict[str, ResolvedMount] = {}
-    executor.forget_moved(cell.id)
-    if mount_specs:
-        try:
-            # Not the resolver directly: ``_prepare_mounts`` loads credentials first.
-            resolved_mounts = await executor._prepare_mounts(mount_specs, cell.id)
-        except Exception as exc:
-            return f"Mount preparation failed: {exc}"
-        mount_manifest = {
-            name: {"local_path": str(rm.local_path), "mode": rm.spec.mode.value}
-            for name, rm in resolved_mounts.items()
-        }
-
-    # Resolved once, so the snapshots pinned for the run are the ones its outputs are
-    # keyed and recorded on. Its input hashes are taken at its cache check, once the
-    # cells before it have persisted.
-    prov = await executor._compute_cell_provenance(
-        cell.id, cell.source, annotations=annotations, mount_specs=mount_specs
-    )
-    # On the mounts as prepared above, the listing the run reads.
-    prov = prov.over_mounts(resolved_mounts)
-    provenance[cell.id] = prov
-
-    # Pin declared lake tables to snapshots, as single-cell does.
-    table_manifest: dict[str, dict[str, Any]] = {}
-    if annotations.tables:
-        try:
-            table_manifest = executor._manifest_tables(annotations.tables, prov.table_snapshots)
-        except RuntimeError as exc:
-            return f"Mount preparation failed: {exc}"
 
     return {
         "cell_id": cell.id,
@@ -294,8 +249,6 @@ async def _batch_spec(
         # Inputs the cell changes in place and passes on, as single-cell has them.
         "mutation_defines": sorted(cell.mutation_defines or []),
         "env": effective_env,
-        "mount_manifest": mount_manifest,
-        "table_manifest": table_manifest,
         # Same url as single-cell; not ``_ambient_strata_url()``, which may be the team store.
         "strata_url": executor._cell_strata_url(),
         "strata_unserved": executor._unserved(),

@@ -3951,7 +3951,6 @@ class TestNoInterpreterRunsNoCellCode:
             "source": session.notebook_state.cells[1].source,
             "consumed_vars": [],
             "env": {},
-            "mount_manifest": {},
             "source_hash": "",
             "env_hash": "",
         }

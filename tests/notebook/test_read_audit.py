@@ -1161,7 +1161,6 @@ class TestARun:
                 "source": source,
                 "consumed_vars": [],
                 "env": {},
-                "mount_manifest": {},
                 "source_hash": "",
                 "env_hash": "",
             }

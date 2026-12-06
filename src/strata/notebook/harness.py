@@ -488,8 +488,6 @@ def _run_one_batched_cell(
     inputs: list[str] = list(cell.get("inputs") or [])
     mutation_defines: set[str] = set(cell.get("mutation_defines") or [])
     cell_env: dict = cell.get("env") or {}
-    mount_manifest: dict = cell.get("mount_manifest") or {}
-    table_manifest: dict = cell.get("table_manifest") or {}
     source_hash: str = cell.get("source_hash", "")
     env_hash: str = cell.get("env_hash", "")
 
@@ -504,8 +502,6 @@ def _run_one_batched_cell(
     view: dict[str, Any] = {name: namespace[name] for name in inputs if name in namespace}
     # Kept: the functions it defines read it as their globals.
     views.append(view)
-    inject_mounts({"mounts": mount_manifest}, view)
-    inject_tables({"tables": table_manifest}, view)
     ambient_client = None
 
     try:
@@ -534,6 +530,11 @@ def _run_one_batched_cell(
                     {"cell_id": cell_id, "error": response["error"]},
                 )
                 return ("cell_error", "cell_error")
+
+            # Prepared at the check, after the cells before it ran: what the key is over.
+            mount_manifest: dict = response.get("mount_manifest") or {}
+            inject_mounts({"mounts": mount_manifest}, view)
+            inject_tables({"tables": response.get("table_manifest") or {}}, view)
 
             if response.get("cache_hit"):
                 # Parent has already materialized blobs into cell_output_dir.
@@ -764,8 +765,9 @@ def execute_batch(
 ) -> None:
     """Execute a sequence of cells in one Python process.
 
-    ``cells`` is ``[{cell_id, source, consumed_vars, inputs, env, mount_manifest,
-    source_hash, env_hash}, ...]`` in notebook order. ``upstream_inputs`` seeds the
+    ``cells`` is ``[{cell_id, source, consumed_vars, inputs, env, source_hash,
+    env_hash}, ...]`` in notebook order; each cell's ``cache_check`` response carries
+    its ``mount_manifest`` and ``table_manifest``. ``upstream_inputs`` seeds the
     shared namespace (same shape ``deserialize_inputs`` reads). Streams frames to
     ``frame_out``, reads responses from ``resp_in``, and returns after
     ``batch_end``; the caller closes the pipes.

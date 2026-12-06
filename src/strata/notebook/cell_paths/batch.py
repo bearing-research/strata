@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import anyio
 
+from strata.auth.run_tokens import extend_run_token
 from strata.notebook import runs
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
@@ -101,6 +102,16 @@ class BatchExecutionResult:
 
 
 @dataclass(frozen=True)
+class BatchPrepared:
+    """A batched cell made ready at its cache check: its key, and the mounts and table
+    snapshots it reads, which the key is over."""
+
+    provenance: _CellProvenance
+    mount_manifest: dict[str, dict[str, str]]
+    table_manifest: dict[str, dict[str, Any]]
+
+
+@dataclass(frozen=True)
 class BatchContext:
     """What a batch's run asks of the executor, and nothing else."""
 
@@ -108,7 +119,7 @@ class BatchContext:
     harness_env: Callable[..., dict[str, str] | None]
     harness_fields: Callable[..., dict[str, Any]]
     run_token: Callable[..., Any]
-    compute_provenance: Callable[..., Awaitable[_CellProvenance]]
+    prepare_cell: Callable[[str, str], Awaitable[BatchPrepared | str]]
     canonical_output: Callable[..., Any]
     input_refs: Callable[[str], dict[str, str]]
     moved: Callable[[str], tuple[dict[str, int | None], dict[str, int]]]
@@ -184,7 +195,6 @@ async def run_batch(
     cell_timeout_seconds: float,
     on_cell_event: Callable[[BatchCellResult], Awaitable[None]] | None = None,
     on_cell_start: Callable[[str], Awaitable[None]] | None = None,
-    provenance: Mapping[str, _CellProvenance] | None = None,
 ) -> BatchExecutionResult:
     """Run a sequence of cells in one harness subprocess (see ``execute_batch``).
 
@@ -333,8 +343,27 @@ async def run_batch(
                 }
 
                 try:
-                    end_reason, failed_cell_id = await asyncio.wait_for(
-                        batch_service_loop(
+                    async with asyncio.timeout(batch_timeout_seconds) as deadline:
+
+                        def hold() -> Callable[[], None]:
+                            """Stop the deadline; the call returned starts it again."""
+                            when = deadline.when()
+                            began = loop.time()
+                            deadline.reschedule(None)
+
+                            def release() -> None:
+                                held = loop.time() - began
+                                if when is not None:
+                                    deadline.reschedule(when + held)
+                                if run_token is not None:
+                                    extend_run_token(run_token, held)
+
+                            return release
+
+                        # The parent's time (a cell's mounts downloading, say) is not the
+                        # cells': ``_serviced`` holds the deadline through it.
+                        watchdog_state["hold_deadline"] = hold
+                        end_reason, failed_cell_id = await batch_service_loop(
                             host,
                             context,
                             frame_reader,
@@ -347,14 +376,13 @@ async def run_batch(
                                 str(spec.get("cell_id", "")): str(spec.get("source", ""))
                                 for spec in cell_specs
                             },
-                            provenance=dict(provenance or {}),
+                            # Each cell's key, as its cache check prepared it, for its persist.
+                            provenance={},
                             use_cache=use_cache,
                             on_cell_event=on_cell_event,
                             on_cell_start=on_cell_start,
                             watchdog_state=watchdog_state,
-                        ),
-                        timeout=batch_timeout_seconds,
-                    )
+                        )
                     completed = end_reason == "complete"
                 except Exception as exc:
                     completed = False
@@ -453,14 +481,19 @@ async def batch_service_loop(
     async def _serviced[T](request: Awaitable[T]) -> T:
         """Await the parent's answer to a harness request off the cell's clock.
 
-        The time is the parent's (cache lookup, store write), so the window
-        start moves forward by it; otherwise a slow cache check under load
-        times out a cell whose code has not started.
+        The time is the parent's (cache lookup, a cell's mounts, store write), so the
+        window start moves forward by it and the batch's deadline waits it out;
+        otherwise a slow cache check under load times out a cell whose code has not
+        started.
         """
         began = time.time()
+        hold = watchdog_state.get("hold_deadline") if watchdog_state is not None else None
+        release = hold() if hold is not None else None
         try:
             return await request
         finally:
+            if release is not None:
+                release()
             if watchdog_state is not None and watchdog_state.get("active_started_at"):
                 watchdog_state["active_started_at"] += time.time() - began
 
@@ -856,35 +889,37 @@ async def batch_service_cache_check(
 ) -> dict[str, Any]:
     """Service a ``cache_check`` request from the batch harness.
 
-    On a hit, writes cached blobs to ``batch_tmpdir/<cell_id>/{var}{ext}`` and
-    sets ``cell.artifact_uris`` and ``display_outputs`` as single-cell does. The
-    provenance checked replaces the cell's entry in *provenance*, for its persist.
+    The cell is prepared now (``BatchContext.prepare_cell``), over its inputs as the cells
+    before it left them: its key, put in *provenance* for its persist, and on a miss the
+    mounts and tables it reads. On a hit, writes cached blobs to
+    ``batch_tmpdir/<cell_id>/{var}{ext}`` and sets ``cell.artifact_uris`` and
+    ``display_outputs`` as single-cell does.
     """
     cell = host.notebook_state.get_cell(cell_id)
     if cell is None:
-        return {"cache_hit": False, "provenance_hash": ""}
+        return {"cache_hit": False, "provenance_hash": "", "error": f"No cell {cell_id}"}
 
     # The partition's source, not the session's: a mid-batch edit must not decide whether
     # this run is a hit.
     source = executed_sources.get(cell_id, cell.source)
-    base = provenance.get(cell_id)
-    try:
-        # Over the inputs as they are now: the cells before it in the batch persisted.
-        prov = (
-            base.rekeyed()
-            if base is not None
-            else await context.compute_provenance(cell_id, source)
-        )
-    except Exception as exc:
-        logger.warning("Batch cache_check provenance failed for %s: %s", cell_id, exc)
-        return {"cache_hit": False, "provenance_hash": ""}
+    prepared = await context.prepare_cell(cell_id, source)
+    if isinstance(prepared, str):
+        # As a single run: a cell whose inputs cannot be had does not run.
+        return {"cache_hit": False, "provenance_hash": "", "error": prepared}
+    prov = prepared.provenance
     provenance[cell_id] = prov
+    miss = {
+        "cache_hit": False,
+        "provenance_hash": prov.provenance_hash,
+        "mount_manifest": prepared.mount_manifest,
+        "table_manifest": prepared.table_manifest,
+    }
 
     provenance_hash = prov.provenance_hash
     # ``# @nocache`` marks an effect the artifact doesn't capture (a write, a POST, a
     # clock read); Run All must not serve it from cache either.
     if not use_cache or prov.annotations.nocache:
-        return {"cache_hit": False, "provenance_hash": provenance_hash}
+        return miss
 
     cell_output_dir = batch_tmpdir / cell_id
     cell_output_dir.mkdir(parents=True, exist_ok=True)
@@ -961,7 +996,7 @@ async def batch_service_cache_check(
     # without one, or any cached display, there is nothing to serve, so run it.
     cached_console = host.resolve_cached_console(cell_id, provenance_hash)
     if not consumed_vars and not cached_displays and cached_console is None:
-        return {"cache_hit": False, "provenance_hash": provenance_hash}
+        return miss
 
     cached_outputs = materialize_batch_cache_hit(
         host, context, cell, cell_id, provenance_hash, consumed_vars, cell_output_dir
@@ -974,11 +1009,11 @@ async def batch_service_cache_check(
                 host, context, cell, cell_id, provenance_hash, consumed_vars, cell_output_dir
             )
     if cached_outputs is None:
-        return {"cache_hit": False, "provenance_hash": provenance_hash}
+        return miss
     refusal = await context.restore_gone_tables(cell_id, source)
     if refusal is not None:
         # The harness fails the cell: running it would append to a table still there.
-        return {"cache_hit": False, "provenance_hash": provenance_hash, "error": refusal}
+        return {**miss, "error": refusal}
 
     cell.cache_hit = True
     if cached_display_models:

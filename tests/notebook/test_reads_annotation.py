@@ -144,7 +144,6 @@ def test_run_all_follows_a_declared_read(tmp_path):
             "source": source,
             "consumed_vars": sorted(consumed.get(cell_id, set())),
             "env": {},
-            "mount_manifest": {},
             "source_hash": "",
             "env_hash": "",
         }

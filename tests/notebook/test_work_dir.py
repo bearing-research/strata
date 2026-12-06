@@ -96,7 +96,6 @@ class TestEveryHarnessRunsInWork:
                 "source": source,
                 "consumed_vars": [],
                 "env": {},
-                "mount_manifest": {},
                 "source_hash": "",
                 "env_hash": "",
             }
@@ -178,7 +177,6 @@ class TestAPathBesideTheNotebook:
             "source": MISSING,
             "consumed_vars": [],
             "env": {},
-            "mount_manifest": {},
             "source_hash": "",
             "env_hash": "",
         }

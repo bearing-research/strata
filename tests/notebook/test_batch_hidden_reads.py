@@ -36,7 +36,6 @@ def _specs(session: NotebookSession, cells: list[tuple[str, str]] = CELLS) -> li
             "consumed_vars": sorted(consumed.get(cell_id, set())),
             "references": sorted(session.notebook_state.get_cell(cell_id).references),
             "env": {},
-            "mount_manifest": {},
             "source_hash": "",
             "env_hash": "",
         }

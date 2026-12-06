@@ -76,7 +76,6 @@ async def test_a_run_all_batch(tmp_path):
         "source": SOURCE,
         "consumed_vars": [],
         "env": {},
-        "mount_manifest": {},
         "source_hash": "",
         "env_hash": "",
     }

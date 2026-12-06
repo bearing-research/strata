@@ -108,3 +108,13 @@ def test_a_cell_does_not_carry_its_members_admin_scopes(server, temp_warehouse):
         # Not found rather than forbidden: hide_forbidden_as_not_found is on by default.
         assert server.get(stream_url, headers=_token(token)).status_code == 404
     assert server.get(stream_url, headers=_proxy("ana", "admin:*")).status_code == 200
+
+
+def test_an_extended_token_lives_past_its_first_expiry():
+    """A batch's deadline waits out the parent's work, and its token waits as long."""
+    with run_token(ANA, "s1", -run_tokens._EXPIRY_MARGIN_SECONDS - 1) as token:
+        assert run_tokens.grant_for(token) is None  # past its expiry and margin
+
+        run_tokens.extend_run_token(token, 120.0)
+
+        assert run_tokens.grant_for(token) is not None
