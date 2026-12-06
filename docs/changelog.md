@@ -972,7 +972,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   gone), listing the machine's font folders, reading their fonts and starting `fc-list`
   (and `system_profiler` on macOS), and the read audit reported all of it as the cell's,
   advising a mount over `~/.fonts`. That build now runs unrecorded, and a font installed
-  in `~/Library/Fonts` or `/usr/local/share/fonts` is no read of the cell's either. (#PRNUM)
+  in `~/Library/Fonts` or `/usr/local/share/fonts` is no read of the cell's either. (#1786)
 - **A cell reading a table an earlier cell writes no longer fails under Run All or
   `strata run`.** A batch resolves its cells' `# @table` reads before any of them runs,
   so a read of a table a cell before it in the batch writes (`# @write_table`) found no
