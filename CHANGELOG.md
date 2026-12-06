@@ -28,7 +28,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   signed build routes, so a cell on an SSH worker shows its console as it prints and
   stores each `# @output_dir` file once it settles: a box lost mid-run keeps every file
   that arrived. A box that refuses the forward, or an older `strata-worker`, is connected
-  on `direct` as before, and `add-ssh` says why (#PRNUM).
+  on `direct` as before, and `add-ssh` says why (#1798).
 - **Cell keys as in Jupyter.** Shift+Enter runs a cell and moves to the next one,
   adding a Python cell after the last, and Alt+Enter runs it and inserts one below. The
   arrow keys leave a cell from its first or last line, and Esc selects the cell: then
