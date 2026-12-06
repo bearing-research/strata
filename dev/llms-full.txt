@@ -719,12 +719,15 @@ the end, no `display()` needed: the harness auto-displays it.
 | Action | How |
 | --- | --- |
 | Run cell | ++shift+enter++ or **Run** button in gutter |
-| Add cell | **Add cell below** button in gutter, or **Add cell** in the header |
-| Delete cell | **Delete cell** button in gutter |
-| Duplicate cell | **Duplicate cell** button in gutter |
-| Move cell | **Move up** / **Move down** buttons in gutter |
+| Add cell | **Add cell below** in the gutter, or **Add cell** in the header |
+| Delete cell | **Delete cell** in the gutter |
+| Duplicate cell | **Duplicate cell** in the gutter |
+| Move cell | **Move up** / **Move down** in the gutter |
 | Change cell kind | Not editable - delete and re-add with the new kind |
 | Keyboard help | Press ++question++ |
+
+A short cell's gutter shows its first action (Run, for a code cell) and **More
+actions** (`⋯`); the other actions are in that menu.
 
 ## What's next
 
@@ -21069,7 +21072,9 @@ A folded cell, or a widget showing no source, is selected rather than edited.
 ## Cell actions (buttons)
 
 These are icons in the cell gutter, visible on hover. Each one's tooltip gives
-its name:
+its name. The gutter shows the ones its cell is tall enough for, in this order;
+the rest are in **More actions** (`⋯`), which is tinted while one of them (a
+collapsed cell, an open panel) is on:
 
 | Button | Action |
 |--------|--------|
@@ -21078,8 +21083,8 @@ its name:
 | **Cancel running cell** | Cancel the running cell (replaces **Run** and **Rerun** while it runs) |
 | **Move up** / **Move down** | Move cell up / down |
 | **Add cell below** | Add cell below, with the cursor in it |
-| **Duplicate cell** | Duplicate cell |
 | **Delete cell** | Delete cell |
+| **Duplicate cell** | Duplicate cell |
 | **Collapse cell** / **Expand cell** | Collapse / expand cell |
 | **Inspect inputs** | Inspect cell inputs (REPL) |
 | **Unit tests** | Unit tests (Python cells) |

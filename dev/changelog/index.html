@@ -5990,6 +5990,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   artifact publish</code> lists them; another cell's string never shows. A cell's outputs
   also record only the upstream values it read: a figure reading two of a widget's
   three controls no longer lists the third. (#1789)</li>
+<li><strong>A short cell's gutter buttons no longer cover the cells below.</strong> The gutter's eleven
+  buttons were taller than a short cell and spilled over the next cell's gutter or the
+  <strong>+ Add cell</strong> button on hover, so clicking those did nothing. The gutter now shows the
+  buttons its cell is tall enough for (its first action and <strong>More actions</strong> on a one-line or folded
+  cell) and puts the rest in the <strong>More actions</strong> menu. (#1791)</li>
 <li><strong>A cell reading a table an earlier cell writes no longer fails under Run All or
   <code>strata run</code>.</strong> A batch resolves its cells' <code># @table</code> reads before any of them runs,
   so a read of a table a cell before it in the batch writes (<code># @write_table</code>) found no

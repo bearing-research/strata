@@ -353,12 +353,15 @@ the end, no `display()` needed: the harness auto-displays it.
 | Action | How |
 | --- | --- |
 | Run cell | ++shift+enter++ or **Run** button in gutter |
-| Add cell | **Add cell below** button in gutter, or **Add cell** in the header |
-| Delete cell | **Delete cell** button in gutter |
-| Duplicate cell | **Duplicate cell** button in gutter |
-| Move cell | **Move up** / **Move down** buttons in gutter |
+| Add cell | **Add cell below** in the gutter, or **Add cell** in the header |
+| Delete cell | **Delete cell** in the gutter |
+| Duplicate cell | **Duplicate cell** in the gutter |
+| Move cell | **Move up** / **Move down** in the gutter |
 | Change cell kind | Not editable - delete and re-add with the new kind |
 | Keyboard help | Press ++question++ |
+
+A short cell's gutter shows its first action (Run, for a code cell) and **More
+actions** (`⋯`); the other actions are in that menu.
 
 ## What's next
 

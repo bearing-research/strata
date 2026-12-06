@@ -54,7 +54,9 @@ A folded cell, or a widget showing no source, is selected rather than edited.
 ## Cell actions (buttons)
 
 These are icons in the cell gutter, visible on hover. Each one's tooltip gives
-its name:
+its name. The gutter shows the ones its cell is tall enough for, in this order;
+the rest are in **More actions** (`⋯`), which is tinted while one of them (a
+collapsed cell, an open panel) is on:
 
 | Button | Action |
 |--------|--------|
@@ -63,8 +65,8 @@ its name:
 | **Cancel running cell** | Cancel the running cell (replaces **Run** and **Rerun** while it runs) |
 | **Move up** / **Move down** | Move cell up / down |
 | **Add cell below** | Add cell below, with the cursor in it |
-| **Duplicate cell** | Duplicate cell |
 | **Delete cell** | Delete cell |
+| **Duplicate cell** | Duplicate cell |
 | **Collapse cell** / **Expand cell** | Collapse / expand cell |
 | **Inspect inputs** | Inspect cell inputs (REPL) |
 | **Unit tests** | Unit tests (Python cells) |
