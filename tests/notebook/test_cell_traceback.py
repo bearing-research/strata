@@ -184,7 +184,6 @@ class TestEveryPathAgrees:
             "source": STATEMENT_LAST,
             "consumed_vars": [],
             "env": {},
-            "mount_manifest": {},
             "source_hash": "",
             "env_hash": "",
         }
@@ -204,7 +203,6 @@ def _spec(cell_id: str, source: str, consumed: list[str] | None = None) -> dict:
         "source": source,
         "consumed_vars": consumed or [],
         "env": {},
-        "mount_manifest": {},
         "source_hash": "",
         "env_hash": "",
     }

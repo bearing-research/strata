@@ -109,6 +109,14 @@ def run_token(
         _meters.pop(key, None)
 
 
+def extend_run_token(token: str, seconds: float) -> None:
+    """Keep *token* live *seconds* longer: its run's deadline moved by as much."""
+    key = _digest(token)
+    grant = _live.get(key)
+    if grant is not None:
+        _live[key] = replace(grant, expires_at=grant.expires_at + seconds)
+
+
 def grant_for(token: str) -> RunGrant | None:
     """The live run's grant, or ``None`` once its run has ended or expired."""
     grant = _live.get(_digest(token))

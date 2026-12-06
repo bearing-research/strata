@@ -229,7 +229,6 @@ def test_cold_open_restores_a_silent_leaf_run_in_a_batch(tmp_path: Path):
             "source": cell.source,
             "consumed_vars": sorted(session.dag.consumed_variables.get(cell.id, set())),
             "env": {},
-            "mount_manifest": {},
             "source_hash": "",
             "env_hash": "",
         }

@@ -350,8 +350,8 @@ class TestRunAllBatching:
                 assert c1["payload"]["outputs"]["value"]["preview"] == "batched"
 
     def test_run_all_mount_failure_emits_per_cell_error_not_batch_abort(self, setup):
-        """A failed mount on one cell is a per-cell error broadcast; the rest of the batch runs,
-        rather than the whole run dying before any frame.
+        """A failed mount on one cell is a per-cell error broadcast; the cells after it that
+        do not read it still run, rather than the whole run dying before any frame.
         """
         client, tmp = setup
         nb = (
@@ -366,10 +366,9 @@ class TestRunAllBatching:
         with open_notebook_session(client, nb.path) as (sid, _session):
             with ws_connect(client, sid) as ws:
                 ws.run_all()
-                # Mount failures broadcast after batch successes: c_good lands first, then
-                # c_bad's synthetic error. Read until c_bad's error; messages_of_type then
-                # finds c_good's earlier output in the buffer.
-                ws.receive_until("cell_error", cell_id="c_bad")
+                # c_bad fails as its turn comes (its mount is prepared then), and Run All
+                # goes on to c_good, which does not read it.
+                ws.receive_until("cell_output", cell_id="c_good")
 
                 errors = {m["payload"]["cell_id"] for m in ws.messages_of_type("cell_error")}
                 outputs = {m["payload"]["cell_id"] for m in ws.messages_of_type("cell_output")}

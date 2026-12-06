@@ -55,6 +55,7 @@ from strata.notebook.cell_paths.batch import (
     BatchCellResult,
     BatchContext,
     BatchExecutionResult,
+    BatchKeyed,
     run_batch,
 )
 from strata.notebook.cell_paths.batch import _drain_stream as _drain_stream
@@ -358,10 +359,6 @@ class _CellProvenance:
         """The same provenance for one fan-out instance, over the inputs it reads."""
         return self._rehashed(instance=instance)
 
-    def rekeyed(self) -> _CellProvenance:
-        """The same provenance over what the upstreams publish now, and their runs."""
-        return self._rehashed(afters_now=True)
-
     def over_mounts(self, prepared: Mapping[str, ResolvedMount]) -> _CellProvenance:
         """The same provenance over the mounts as a run prepared them, the listing it reads.
 
@@ -376,7 +373,7 @@ class _CellProvenance:
             return replace(self, prepared=prepared)
         return replace(self._rehashed(mount_fingerprints=fingerprints), prepared=prepared)
 
-    def _rehashed(self, *, afters_now: bool = False, **changes: Any) -> _CellProvenance:
+    def _rehashed(self, **changes: Any) -> _CellProvenance:
         changed = replace(self, **changes)
         key = cell_key(
             changed.session,
@@ -386,7 +383,7 @@ class _CellProvenance:
             env_hash=changed.env_hash,
             instance=changed.instance,
             # Otherwise one run reads one run of each cell it is after.
-            afters=None if afters_now else changed.after_fingerprints,
+            afters=changed.after_fingerprints,
         )
         return replace(
             changed,
@@ -639,17 +636,15 @@ class CellExecutor:
         cell_timeout_seconds: float = DEFAULT_CELL_TIMEOUT_SECONDS,
         on_cell_event: Callable[[BatchCellResult], Awaitable[None]] | None = None,
         on_cell_start: Callable[[str], Awaitable[None]] | None = None,
-        provenance: Mapping[str, _CellProvenance] | None = None,
     ) -> BatchExecutionResult:
         """Execute a sequence of cells in one harness subprocess.
 
-        ``cell_specs`` are in notebook order, each with ``cell_id``, ``source``,
-        ``env`` and a resolved ``mount_manifest``; the caller partitions the
-        notebook. ``use_cache=False`` is rerun-all. ``on_cell_event`` is awaited
-        as each ``BatchCellResult`` is recorded, so frames stream in real time;
-        ``on_cell_start`` is awaited with a cell's id as the harness starts it.
-        ``provenance`` is each cell's, as the caller resolved it to pin the spec's
-        inputs; a cell without one is resolved at its cache check. Inside a run
+        ``cell_specs`` are in notebook order, each with ``cell_id``, ``source`` and
+        ``env``; the caller partitions the notebook. Each cell's mounts, tables and key
+        are prepared at its cache check. ``use_cache=False`` is rerun-all.
+        ``on_cell_event`` is awaited as each ``BatchCellResult`` is recorded, so frames
+        stream in real time; ``on_cell_start`` is awaited with a cell's id as the harness
+        starts it. Inside a run
         (:meth:`one_run`) each cell the batch ran counts as executed, so a later
         single-cell consumer does not run a ``# @nocache`` producer again.
         """
@@ -660,7 +655,6 @@ class CellExecutor:
             cell_timeout_seconds=cell_timeout_seconds,
             on_cell_event=on_cell_event,
             on_cell_start=on_cell_start,
-            provenance=provenance,
         )
         if self._run_scope is not None:
             # As _execute_cell: only a success is kept, so a failed cell runs again on request.
@@ -4587,13 +4581,51 @@ class CellExecutor:
     # Run-all batching
     # ------------------------------------------------------------------
 
+    async def _key_batch_cell(self, cell_id: str, source: str) -> BatchKeyed | str:
+        """A batched cell's key and table snapshots, as a single run of it now would have
+        them: once the cells before it in the batch ran. Or why it cannot run."""
+        try:
+            annotations = self._annotations(cell_id, source)
+            mount_specs = self._resolve_cell_mount_specs(cell_id, source)
+            self.forget_moved(cell_id)
+            prov = await self._compute_cell_provenance(
+                cell_id, source, annotations=annotations, mount_specs=mount_specs
+            )
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        try:
+            # The snapshots it is keyed on, which it reads.
+            tables = self._manifest_tables(annotations.tables, prov.table_snapshots)
+        except RuntimeError as exc:
+            return str(exc)  # as a single run says it
+        return BatchKeyed(provenance=prov, table_manifest=tables)
+
+    async def _mount_batch_cell(
+        self, prov: _CellProvenance
+    ) -> tuple[_CellProvenance, dict[str, dict[str, str]]] | str:
+        """A batched cell's mounts, prepared on its miss as a single run prepares them; its
+        key over the listing it reads. Or why they cannot be had."""
+        if not prov.mount_specs:
+            return prov, {}
+        try:
+            # Not the resolver directly: ``_prepare_mounts`` loads credentials first.
+            prepared = await self._prepare_mounts(prov.mount_specs, prov.cell_id)
+        except Exception as exc:
+            return f"Mount preparation failed: {exc}"
+        manifest = {
+            name: {"local_path": str(rm.local_path), "mode": rm.spec.mode.value}
+            for name, rm in prepared.items()
+        }
+        return prov.over_mounts(prepared), manifest
+
     def _batch_context(self) -> BatchContext:
         return BatchContext(
             harness_path=self.harness_path,
             harness_env=self._harness_env,
             harness_fields=self._harness_fields,
             run_token=self._run_token,
-            compute_provenance=self._compute_cell_provenance,
+            key_cell=self._key_batch_cell,
+            mount_cell=self._mount_batch_cell,
             canonical_output=self._canonical_output,
             input_refs=self._input_refs,
             moved=self._moved,
@@ -4617,7 +4649,6 @@ class CellExecutor:
         cell_timeout_seconds: float = DEFAULT_CELL_TIMEOUT_SECONDS,
         on_cell_event: Callable[[BatchCellResult], Awaitable[None]] | None = None,
         on_cell_start: Callable[[str], Awaitable[None]] | None = None,
-        provenance: Mapping[str, _CellProvenance] | None = None,
     ) -> BatchExecutionResult:
         """Run a sequence of cells in one harness subprocess (see ``cell_paths/batch.py``)."""
         return await run_batch(
@@ -4629,7 +4660,6 @@ class CellExecutor:
             cell_timeout_seconds=cell_timeout_seconds,
             on_cell_event=on_cell_event,
             on_cell_start=on_cell_start,
-            provenance=provenance,
         )
 
 

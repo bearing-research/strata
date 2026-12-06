@@ -488,7 +488,6 @@ class TestBatch:
                 "source": source,
                 "consumed_vars": sorted(session.dag.consumed_variables.get(cell_id, set())),
                 "env": {},
-                "mount_manifest": {},
                 "source_hash": "",
                 "env_hash": "",
             }

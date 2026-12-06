@@ -518,8 +518,6 @@ async def test_run_all_both_contributes_to_the_team_and_is_served_by_it(
                 "consumed_vars": sorted(dag.consumed_variables.get(cell_id, set()) if dag else ()),
                 "references": [],
                 "env": {},
-                "mount_manifest": {},
-                "table_manifest": {},
                 "source_hash": "",
                 "env_hash": "",
             }

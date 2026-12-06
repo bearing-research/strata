@@ -61,11 +61,29 @@ executor.session = SimpleNamespace(
     id="s",
     path=work,
     venv_python=Path(sys.executable),
-    notebook_state=SimpleNamespace(get_cell=lambda _cell_id: None, scratchpad=False),
+    notebook_state=SimpleNamespace(
+        get_cell=lambda _cell_id: SimpleNamespace(source=source, upstream_ids=[]),
+        scratchpad=False,
+    ),
 )
 executor._tables_moved = {}
 executor.served = None
-spec = {"cell_id": "c1", "source": source, "env": {}, "mount_manifest": {}}
+
+
+async def keyed(_cell_id, _source):
+    from strata.notebook.cell_paths.batch import BatchKeyed
+
+    key = SimpleNamespace(provenance_hash="p", annotations=SimpleNamespace(nocache=False))
+    return BatchKeyed(provenance=key, table_manifest={})
+
+
+async def mounted(prov):
+    return prov, {}
+
+
+executor._key_batch_cell = keyed
+executor._mount_batch_cell = mounted
+spec = {"cell_id": "c1", "source": source, "env": {}}
 asyncio.run(executor._run_batch([spec], use_cache=False, batch_timeout_seconds=600.0))
 """,
     "warm_pool_worker": """

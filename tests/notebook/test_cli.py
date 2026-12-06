@@ -1177,21 +1177,22 @@ class TestRunBatches:
     def test_a_cell_that_cannot_be_prepared_blocks_what_reads_it(
         self, tmp_path, monkeypatch, capsys
     ):
-        from strata.notebook import run_all
 
         notebook_dir = _build_notebook(
             tmp_path,
             cells=[("c1", "x = 1", None), ("c2", "y = x + 1", "c1"), ("c3", "z = 3", "c2")],
         )
         _mk_fake_venv(notebook_dir)
-        real = run_all._batch_spec
+        from strata.notebook.executor import CellExecutor
 
-        async def unprepared(executor, cell, provenance):
-            if cell.id == "c1":
-                raise RuntimeError("catalog down")
-            return await real(executor, cell, provenance)
+        real = CellExecutor._key_batch_cell
 
-        monkeypatch.setattr(run_all, "_batch_spec", unprepared)
+        async def unprepared(self, cell_id, source):
+            if cell_id == "c1":
+                return "RuntimeError: catalog down"
+            return await real(self, cell_id, source)
+
+        monkeypatch.setattr(CellExecutor, "_key_batch_cell", unprepared)
 
         code, report = self._report(notebook_dir, capsys)
 

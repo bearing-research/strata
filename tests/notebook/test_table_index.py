@@ -192,23 +192,32 @@ class TestATableCell:
         assert _index(session) == recorded
 
     @pytest.mark.asyncio
-    async def test_a_run_all_batch_keys_on_the_snapshot_it_pinned(self, tmp_path, monkeypatch):
-        """A table that moves while the batch runs does not rekey what the pinned one made."""
+    @pytest.mark.parametrize("moved", ["before-its-check", "after-its-check"])
+    async def test_a_run_all_batch_keys_on_the_snapshot_it_reads(
+        self, tmp_path, monkeypatch, moved
+    ):
+        """A batched cell pins its table at its cache check, as a single run then would:
+        a table moved before it is read as moved; one moved after does not rekey it."""
         from strata.notebook import ws
 
         table, uri = _warehouse(tmp_path)
         source = f"# @table events {uri}\nsnap = events_snapshot\n"
         session = _session(tmp_path, {"c1": source, "c2": "n = snap\n"})
-        pinned = table.current_snapshot().snapshot_id
+        before = table.current_snapshot().snapshot_id
         executor = CellExecutor(session)
         check = batch_path.batch_service_cache_check
 
-        async def moved_first(*args, **kwargs):
-            with table.catalog:
-                table.append(pa.table({"id": pa.array([3], type=pa.int64())}))
-            return await check(*args, **kwargs)
+        async def moving(*args, **kwargs):
+            if moved == "before-its-check":
+                with table.catalog:
+                    table.append(pa.table({"id": pa.array([3], type=pa.int64())}))
+            answer = await check(*args, **kwargs)
+            if moved == "after-its-check":
+                with table.catalog:
+                    table.append(pa.table({"id": pa.array([3], type=pa.int64())}))
+            return answer
 
-        monkeypatch.setattr(batch_path, "batch_service_cache_check", moved_first)
+        monkeypatch.setattr(batch_path, "batch_service_cache_check", moving)
         notebook_id = session.notebook_state.id
         batch = await ws._run_partition_batch(
             session=session,
@@ -220,15 +229,19 @@ class TestATableCell:
         )
 
         assert [r.status for r in batch.cell_results] == ["ok"]
-        assert table.current_snapshot().snapshot_id != pinned
+        now = table.current_snapshot().snapshot_id
+        assert now != before
+        pinned = now if moved == "before-its-check" else before
+        assert batch.cell_results[0].outputs["snap"]["preview"] == pinned
         assert _index(session)["c1"][0]["snapshot_id"] == pinned
         stored = session.get_artifact_manager().artifact_store.get_latest_version(
             f"nb_{notebook_id}_cell_c1_var_snap"
         )
         assert stored is not None
         assert str(pinned) in json.loads(stored.input_versions).values()
-        # Keyed on what it read, so the moved table leaves it out of date.
-        assert session.compute_staleness()["c1"].status.value != "ready"
+        # Keyed on what it read: ready if that is the table now, else out of date.
+        ready = session.compute_staleness()["c1"].status.value == "ready"
+        assert ready is (moved == "before-its-check")
 
     @pytest.mark.asyncio
     async def test_a_loop_cache_hit_records_its_reads(self, tmp_path):

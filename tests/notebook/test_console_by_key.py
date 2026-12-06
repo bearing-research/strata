@@ -246,7 +246,6 @@ class TestOtherCellPaths:
                     "source": cell.source,
                     "consumed_vars": sorted(session.dag.consumed_variables.get(cell.id, set())),
                     "env": {},
-                    "mount_manifest": {},
                     "source_hash": "",
                     "env_hash": "",
                 }

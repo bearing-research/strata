@@ -101,7 +101,6 @@ def test_batch_display_that_is_a_variable_reuses_its_payload(batch_pipes):
             "source": "import pandas as pd\ndf = pd.DataFrame({'a': [1, 2, 3]})\ndf",
             "consumed_vars": ["df"],
             "env": {},
-            "mount_manifest": {},
             "source_hash": "src-c1",
             "env_hash": "env",
         },
@@ -145,7 +144,6 @@ def test_batch_runs_two_cells_with_cache_miss_then_persist(batch_pipes):
             "source": "x = 41",
             "consumed_vars": ["x"],
             "env": {},
-            "mount_manifest": {},
             "source_hash": "src-c1",
             "env_hash": "env",
         },
@@ -155,7 +153,6 @@ def test_batch_runs_two_cells_with_cache_miss_then_persist(batch_pipes):
             "inputs": ["x"],
             "consumed_vars": ["y"],
             "env": {},
-            "mount_manifest": {},
             "source_hash": "src-c2",
             "env_hash": "env",
         },
@@ -229,21 +226,18 @@ def test_batch_ends_on_cell_error(batch_pipes):
             "source": "x = 1",
             "consumed_vars": ["x"],
             "env": {},
-            "mount_manifest": {},
         },
         {
             "cell_id": "c2",
             "source": "raise RuntimeError('boom')",
             "consumed_vars": [],
             "env": {},
-            "mount_manifest": {},
         },
         {
             "cell_id": "c3",
             "source": "z = 99",
             "consumed_vars": ["z"],
             "env": {},
-            "mount_manifest": {},
         },
     ]
 
@@ -302,7 +296,6 @@ def test_batch_cache_hit_loads_from_disk_and_continues(batch_pipes, tmp_path):
             "source": "x = 41",  # differs from the cached value, so a load is visible
             "consumed_vars": ["x"],
             "env": {},
-            "mount_manifest": {},
         },
         {
             "cell_id": "c2",
@@ -310,7 +303,6 @@ def test_batch_cache_hit_loads_from_disk_and_continues(batch_pipes, tmp_path):
             "inputs": ["x"],
             "consumed_vars": ["y"],
             "env": {},
-            "mount_manifest": {},
         },
     ]
 
@@ -370,14 +362,12 @@ def test_display_capture_reinstalls_per_cell(batch_pipes):
             "source": "display(Markdown('cell A'))\n",
             "consumed_vars": [],
             "env": {},
-            "mount_manifest": {},
         },
         {
             "cell_id": "c2",
             "source": "display(Markdown('cell B'))\n",
             "consumed_vars": [],
             "env": {},
-            "mount_manifest": {},
         },
     ]
 
@@ -418,7 +408,6 @@ def test_display_filenames_use_serializer_convention(batch_pipes):
             "source": "display(Markdown('hello'))\n",
             "consumed_vars": [],
             "env": {},
-            "mount_manifest": {},
         },
     ]
 
@@ -463,14 +452,12 @@ def test_mount_name_save_restore(batch_pipes, tmp_path):
             "source": "data = 'user value'",
             "consumed_vars": ["data"],
             "env": {},
-            "mount_manifest": {},
         },
         {
             "cell_id": "c2",
             "source": "from pathlib import Path; saw_path = isinstance(data, Path)",
             "consumed_vars": ["saw_path"],
             "env": {},
-            "mount_manifest": {"data": {"local_path": str(mount_dir), "mode": "ro"}},
         },
         {
             "cell_id": "c3",
@@ -478,7 +465,6 @@ def test_mount_name_save_restore(batch_pipes, tmp_path):
             "inputs": ["data"],
             "consumed_vars": ["still_user"],
             "env": {},
-            "mount_manifest": {},
         },
     ]
 
@@ -491,7 +477,15 @@ def test_mount_name_save_restore(batch_pipes, tmp_path):
             break
         frames.append(frame)
         if frame["type"] == "cache_check":
-            _send_response(resp_w, {"cache_hit": False, "provenance_hash": "p"})
+            # The mount comes with the cell's check, prepared just before it runs.
+            mounts = (
+                {"data": {"local_path": str(mount_dir), "mode": "ro"}}
+                if frame["payload"]["cell_id"] == "c2"
+                else {}
+            )
+            _send_response(
+                resp_w, {"cache_hit": False, "provenance_hash": "p", "mount_manifest": mounts}
+            )
         elif frame["type"] == "persist":
             _send_response(resp_w, {"ok": True, "uri": "strata://test"})
         elif frame["type"] == "batch_end":
@@ -544,7 +538,6 @@ def test_batch_surfaces_rds_input_as_first_consumer_cell_error(batch_pipes):
             "source": "x = 1",
             "consumed_vars": ["x"],
             "env": {},
-            "mount_manifest": {},
         },
         # c2 references `fit`: the first cell to hit the tainted error.
         {
@@ -552,7 +545,6 @@ def test_batch_surfaces_rds_input_as_first_consumer_cell_error(batch_pipes):
             "source": "score = fit + 1",
             "consumed_vars": ["score"],
             "env": {},
-            "mount_manifest": {},
         },
         # c3 must NOT start once c2 errors.
         {
@@ -560,7 +552,6 @@ def test_batch_surfaces_rds_input_as_first_consumer_cell_error(batch_pipes):
             "source": "y = 2",
             "consumed_vars": ["y"],
             "env": {},
-            "mount_manifest": {},
         },
     ]
 
@@ -622,7 +613,6 @@ def test_batch_word_boundary_avoids_spurious_taint(batch_pipes):
             "source": "unfit_data = 1\nfitness = unfit_data + 1",
             "consumed_vars": ["unfit_data", "fitness"],
             "env": {},
-            "mount_manifest": {},
         },
     ]
 
@@ -665,8 +655,6 @@ def test_batch_injects_ambient_client(batch_pipes):
             "source": "client_type = type(strata).__name__",
             "consumed_vars": ["client_type"],
             "env": {},
-            "mount_manifest": {},
-            "table_manifest": {},
             "strata_url": "http://127.0.0.1:8765",
             "source_hash": "src-c1",
             "env_hash": "env",
@@ -717,7 +705,6 @@ def test_batch_warns_on_inplace_mutation_of_input(batch_pipes):
             "consumed_vars": ["df"],
             "references": [],
             "env": {},
-            "mount_manifest": {},
             "source_hash": "src-make",
             "env_hash": "env",
         },
@@ -728,7 +715,6 @@ def test_batch_warns_on_inplace_mutation_of_input(batch_pipes):
             "consumed_vars": [],
             "references": ["df"],
             "env": {},
-            "mount_manifest": {},
             "source_hash": "src-mutate",
             "env_hash": "env",
         },
@@ -799,14 +785,12 @@ def test_batch_seeds_upstream_inputs_under_the_shared_env(batch_pipes, monkeypat
             "source": "x = 1",
             "consumed_vars": ["x"],
             "env": {"STRATA_BATCH_PROBE": "1", "STRATA_CELL_PRIVATE": "only-c1"},
-            "mount_manifest": {},
         },
         {
             "cell_id": "c2",
             "source": "y = 2",
             "consumed_vars": ["y"],
             "env": {"STRATA_BATCH_PROBE": "1"},
-            "mount_manifest": {},
         },
     ]
 
@@ -836,14 +820,12 @@ def test_a_cells_sys_exit_ends_the_batch_as_its_error(batch_pipes):
             "source": "import sys\nsys.exit(3)",
             "consumed_vars": [],
             "env": {},
-            "mount_manifest": {},
         },
         {
             "cell_id": "c2",
             "source": "z = 99",
             "consumed_vars": ["z"],
             "env": {},
-            "mount_manifest": {},
         },
     ]
     thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
@@ -870,7 +852,7 @@ def test_a_cells_sys_exit_ends_the_batch_as_its_error(batch_pipes):
 
 def _closing_cells(closing: str) -> list[dict]:
     """c1 replaces its client's close with *closing*; c2 runs after it."""
-    base = {"env": {}, "mount_manifest": {}, "table_manifest": {}, "env_hash": "env"}
+    base = {"env": {}, "env_hash": "env"}
     return [
         {
             **base,
@@ -962,7 +944,6 @@ def test_a_style_one_cell_uses_does_not_restyle_the_next(batch_pipes):
             "source": source,
             "consumed_vars": [],
             "env": {"MPLBACKEND": "Agg"},
-            "mount_manifest": {},
         }
 
     cells = [

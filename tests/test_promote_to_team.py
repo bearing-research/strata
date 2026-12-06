@@ -938,14 +938,14 @@ class TestAmbientPromoteWiring:
         """
         import inspect
 
-        from strata.notebook import run_all
+        from strata.notebook.executor import CellExecutor
 
-        source = inspect.getsource(run_all._batch_spec)
+        source = inspect.getsource(CellExecutor._mount_batch_cell)
 
         assert "_mount_resolver.prepare_mounts(" not in source, (
             "run-all resolves mounts without a credential resolver"
         )
-        assert "executor._prepare_mounts(" in source
+        assert "self._prepare_mounts(" in source
 
     @pytest.mark.parametrize("path", ["harness", "pool_worker"])
     def test_both_execution_paths_hand_it_to_the_client(self, path, monkeypatch):

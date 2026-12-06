@@ -109,7 +109,6 @@ async def test_run_all_batch_reads_the_wired_producer(tmp_path: Path, other: str
         "source": reader,
         "consumed_vars": [],
         "env": {},
-        "mount_manifest": {},
         "source_hash": "",
         "env_hash": "",
     }

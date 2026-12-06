@@ -981,6 +981,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A batched cell is keyed on its inputs as the cells before it left them.** Run All and
+  `strata run` prepared every batched cell's mounts and `@table` snapshots before any of
+  them ran. A cell that read a directory or table an earlier cell in the batch wrote to,
+  without declaring the write, was keyed on what was there before, and a later run could
+  be served the wrong result. Each cell is now keyed at its cache check, and its mounts
+  prepared on a miss, as a single run of it would be; the batch's timeout waits out that
+  time. A cell whose inputs cannot be prepared ends the batch as a failure, as a
+  single run fails, and Run All goes on from it. (#1797)
 - **A cell's tests, the inspect REPL and a prompt cell can read a `strata.put` handle.**
   A value a cell kept from `strata.put` failed to load anywhere but a cell run, with
   `No module named '_nb_client'`: its class is the run's client module, which those load

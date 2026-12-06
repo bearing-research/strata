@@ -36,7 +36,6 @@ def _cell_spec(
     source: str,
     *,
     env: dict[str, str] | None = None,
-    mount_manifest: dict[str, dict[str, str]] | None = None,
 ) -> dict:
     """Build a batch cell-spec for tests."""
     return {
@@ -44,7 +43,6 @@ def _cell_spec(
         "source": source,
         "consumed_vars": [],  # filled in below from the session
         "env": dict(env or {}),
-        "mount_manifest": dict(mount_manifest or {}),
         "source_hash": "",
         "env_hash": "",
     }
@@ -692,3 +690,35 @@ async def test_nocache_runs_every_time_in_a_batch_too(tmp_path: Path):
     hits = {r.cell_id: r.cache_hit for r in second.cell_results}
     assert hits["c1"] is False, "a @nocache cell was served from cache inside Run All"
     assert hits["c2"] is True, "the ordinary cell should still cache, or this proves nothing"
+
+
+@pytest.mark.asyncio
+async def test_preparing_a_cell_does_not_count_against_the_batch(tmp_path: Path, monkeypatch):
+    """A cell's mounts download at its check: that time is the parent's, not the cells'."""
+    from strata.auth import run_tokens
+
+    session = _make_session_with_cells(tmp_path, [("c1", "x = 1\n"), ("c2", "y = x\n")])
+    specs = _populate_consumed_vars(
+        [_cell_spec("c1", "x = 1\n"), _cell_spec("c2", "y = x\n")], session
+    )
+    executor = CellExecutor(session)
+    key = executor._key_batch_cell
+    extended: list[float] = []
+    extend = run_tokens.extend_run_token
+    monkeypatch.setattr(
+        batch, "extend_run_token", lambda token, s: (extended.append(s), extend(token, s))
+    )
+
+    async def slow(cell_id, source):
+        if cell_id == "c1":
+            await asyncio.sleep(9.0)  # past the whole batch's bound below
+        return await key(cell_id, source)
+
+    executor._key_batch_cell = slow
+
+    # Room for the harness to start and run both cells, not for the wait as well.
+    result = await executor.execute_batch(specs, batch_timeout_seconds=8.0)
+
+    assert [r.status for r in result.cell_results] == ["ok", "ok"]
+    assert result.completed
+    assert max(extended) >= 9.0  # the wait itself: the run's token lives as long

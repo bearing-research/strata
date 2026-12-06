@@ -2748,7 +2748,8 @@ async def _run_partition_batch(
         if result.cell_id == in_flight:
             in_flight = None
         else:
-            # Never started (a mount failure): so the frontend sees idle, running, ready in order.
+            # Never started (its spec refused before the batch): so the frontend sees idle,
+            # running, ready in order.
             execution_state.running_cell = result.cell_id
             session.mark_cell_running(result.cell_id)
             await _broadcast_message(

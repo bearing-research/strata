@@ -99,7 +99,6 @@ def _batch_specs(session: NotebookSession, source: str) -> list[dict]:
             "source": source,
             "consumed_vars": sorted(session.dag.consumed_variables.get("w", set())),
             "env": {},
-            "mount_manifest": {},
             "source_hash": "",
             "env_hash": "",
         }
