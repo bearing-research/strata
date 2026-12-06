@@ -453,8 +453,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   harness, which loaded the interpreter, the harness and the notebook's dependencies
   again every time. An iteration now runs on a warm pool worker when one is ready, a
   fresh process as before with its imports already loaded, and falls back to a cold
-  start when none is; the pool starts the next worker while the iteration runs. The
-  worker evaluates `@loop_until` where the cold harness does, in the body's window. (#PRNUM)
+  start when none is. The worker evaluates `@loop_until` where the cold harness does, in
+  the body's window. A warm worker no longer gives a run a checkpoint channel its host
+  does not read: `strata.checkpoint` in a loop iteration refuses, warm or cold, where a
+  warm run dropped it. (#PRNUM)
 
 - **A single cell run's files sit beside the notebook's store, so a stored output is
   renamed in, not copied.** A Python cell run as the server's own user kept its files in

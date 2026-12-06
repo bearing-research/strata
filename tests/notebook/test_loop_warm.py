@@ -65,3 +65,21 @@ async def test_loop_until_stops_an_iteration_on_a_warm_worker(tmp_path, warm_poo
     ran = await _ran(tmp_path, warm_pool, source)
 
     assert [script for _, script in ran] == ["pool_worker.py"]
+
+
+async def test_a_checkpoint_in_a_warm_iteration_refuses_as_a_cold_one_does(tmp_path, warm_pool):
+    source = "# @loop max_iter=2 carry=state\nstrata.checkpoint(state=state)\n"
+    session = _session(tmp_path, source)
+    pool = await warm_pool(session)
+    executor = CellExecutor(session, pool)
+    await executor.execute_cell("seed", SEED)
+    await warm_again(pool)
+
+    result = await executor.execute_cell("loop", source)
+
+    # Nothing reads a loop's events; a warm worker dropped them, and the run went on.
+    assert not result.success
+    # Iteration 0 is the warm one: the pool's one worker is ready as the loop starts.
+    assert (result.error or "").startswith(
+        "Loop cell iter 0 failed: RuntimeError: strata.checkpoint() needs a local Python cell run"
+    ), result.error

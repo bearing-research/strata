@@ -196,12 +196,15 @@ def _inject_client(manifest: dict, namespace: dict[str, Any], protocol_stream: A
         promote_url=manifest.get("strata_promote_url") or None,
         inputs=input_uris,
         unserved=manifest.get("strata_unserved") or None,
+        # Only when the host reads it: else its events would be dropped unread.
         channel=_channel.over_stream(
             manifest,
             protocol_stream,
             serialize=_ser.serialize_value,
             deserialize=_ser.deserialize_value,
-        ),
+        )
+        if manifest.get("events")
+        else None,
     )
     namespace["strata"] = client
     return client

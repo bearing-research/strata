@@ -3165,6 +3165,26 @@ class TestLoopCellExecution:
         assert result.execution_method == "loop"
 
     @pytest.mark.asyncio
+    async def test_a_carry_that_cannot_be_stored_says_why(self, loop_notebook):
+        """The cold harness's serialization error reads as a warm worker's does."""
+        from strata.notebook.writer import write_cell
+
+        notebook_dir, session = loop_notebook
+        loop_source = "# @loop max_iter=2 carry=state\nstate = (n for n in range(3))\n"
+        write_cell(notebook_dir, "loop", loop_source)
+        session.reload()
+
+        executor = CellExecutor(session)
+        await executor.execute_cell("seed", "state = {'n': 0, 'history': []}")
+        result = await executor.execute_cell("loop", loop_source)
+
+        assert not result.success
+        assert "iter 0 did not produce carry variable 'state': " in (result.error or ""), (
+            result.error
+        )
+        assert "generator" in (result.error or ""), result.error
+
+    @pytest.mark.asyncio
     async def test_a_carry_updated_in_place_threads_through(self, loop_notebook):
         """Mutating the carry instead of rebinding it still hands the new value on."""
         from strata.notebook.writer import write_cell
