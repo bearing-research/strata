@@ -2651,15 +2651,20 @@ def test_a_strata_put_handle_loads_where_no_client_module_is(tmp_path):
         text=True,
         check=True,
     )
-    read = _BY_PATH + (
-        "ser = load('serializer.py', '_nb_serializer')\n"
-        "value = ser.deserialize_value('pickle/object', Path(sys.argv[2]))\n"
-        "print(type(value).__name__, value.uri)\n"
-    )
+    # What a prompt cell reads it with: its text, from a process that loads the serializer.
     loaded = subprocess.run(
-        [sys.executable, "-c", read, str(package), str(stored / made.stdout.strip())],
+        [
+            sys.executable,
+            str(package / "object_text_harness.py"),
+            "pickle/object",
+            str(stored / made.stdout.strip()),
+            "200",
+        ],
         capture_output=True,
         text=True,
     )
     assert loaded.returncode == 0, loaded.stderr
-    assert loaded.stdout.split() == ["Artifact", "strata://artifact/nb_x_kept@v=3"]
+    assert json.loads(loaded.stdout) == {
+        "type": "Artifact",
+        "text": "Artifact(strata://artifact/nb_x_kept@v=3)",
+    }

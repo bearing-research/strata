@@ -27,6 +27,8 @@ _RUNDIR = Path(__file__).resolve().parent
 
 # A run's ``strata`` is the server's client; a test run has none.
 _NO_CLIENT = "NameError: name 'strata' is not defined"
+# A ``strata.put`` handle read here (notebook_client.Artifact.to_arrow).
+_NO_CLIENT_TO_READ = "has no strata client to read it with"
 _NO_CLIENT_HINT = (
     "A cell's tests have no ambient `strata` client, so they cannot scan or read "
     "artifacts through the notebook's server. Do that in an upstream cell and test "
@@ -130,7 +132,7 @@ def pytest_runtest_logreport(report) -> None:  # noqa: ANN001 - pytest Report
             text = f"{text}\n\n--- Captured stdout ---\n{report.capstdout.rstrip()}"
         if report.capstderr:
             text = f"{text}\n\n--- Captured stderr ---\n{report.capstderr.rstrip()}"
-        if _NO_CLIENT in text:
+        if _NO_CLIENT in text or _NO_CLIENT_TO_READ in text:
             text = f"{text}\n\n{_NO_CLIENT_HINT}"
     _phase_reports.setdefault(report.nodeid, {})[report.when] = (report.outcome, text)
 

@@ -29,6 +29,7 @@ import pickle
 import struct
 import sys
 import tarfile
+import threading
 from collections.abc import Callable, Iterable
 from enum import StrEnum
 from pathlib import Path
@@ -243,13 +244,17 @@ class _Unpickler(pickle.Unpickler):
     def find_class(self, module: str, name: str) -> Any:
         # A ``strata.put`` handle's class is the harness's client module, which a cell's
         # tests, the inspect REPL and a prompt cell's text load no copy of.
-        if module == _CLIENT_MODULE and module not in sys.modules:
-            _load_client_module()
+        if module == _CLIENT_MODULE:
+            # Held for the check too: the module is in sys.modules while it loads.
+            with _CLIENT_LOCK:
+                if module not in sys.modules:
+                    _load_client_module()
         return super().find_class(module, name)
 
 
 # The name harness.py and pool_worker.py load notebook_client.py under.
 _CLIENT_MODULE = "_nb_client"
+_CLIENT_LOCK = threading.Lock()
 
 
 def _load_client_module() -> None:
