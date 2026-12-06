@@ -20,7 +20,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   arrow keys leave a cell from its first or last line, and Esc selects the cell: then
   A / B insert a cell above or below, the arrows (or K / J) move between cells and
   Enter edits. All are listed in the shortcuts dialog (`?`). Adding a cell over REST takes
-  a `before_cell_id`, so a cell goes first in one call. (#PRNUM)
+  a `before_cell_id`, so a cell goes first in one call. (#1790)
 - **A notebook's own store is capped, and `strata gc` prunes it now.** The sweep that
   keeps each cell output's newest few values (on a server's open, at the end of
   `strata run` and of a local `strata cell run`) now also holds `.strata/artifacts` to
