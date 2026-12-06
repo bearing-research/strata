@@ -964,6 +964,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A cell's tests, the inspect REPL and a prompt cell can read a `strata.put` handle.**
+  A value a cell kept from `strata.put` failed to load anywhere but a cell run, with
+  `No module named '_nb_client'`: its class is the run's client module, which those load
+  no copy of. The serializer now loads it when a stored value needs it. (#PRNUM)
 - **The protocol references say which remote cells stream their console.** The WebSocket
   and notebook-protocol pages said a running remote cell's console streams and is in
   `notebook_state`; that holds on the `signed` transport only. The workers page and SSH

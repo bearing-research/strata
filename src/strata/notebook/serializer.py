@@ -240,6 +240,33 @@ class _Unpickler(pickle.Unpickler):
         with _code_scope.get()():
             return super().load()
 
+    def find_class(self, module: str, name: str) -> Any:
+        # A ``strata.put`` handle's class is the harness's client module, which a cell's
+        # tests, the inspect REPL and a prompt cell's text load no copy of.
+        if module == _CLIENT_MODULE and module not in sys.modules:
+            _load_client_module()
+        return super().find_class(module, name)
+
+
+# The name harness.py and pool_worker.py load notebook_client.py under.
+_CLIENT_MODULE = "_nb_client"
+
+
+def _load_client_module() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        _CLIENT_MODULE, Path(__file__).parent / "notebook_client.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[_CLIENT_MODULE] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(_CLIENT_MODULE, None)
+        raise
+
 
 def _unpickle(data: bytes) -> Any:
     return _Unpickler(io.BytesIO(data)).load()
