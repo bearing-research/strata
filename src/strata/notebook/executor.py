@@ -3358,6 +3358,7 @@ class CellExecutor:
         displayed: Collection[str] = (),
         finalize_later: Callable[[PendingFinal], None] | None = None,
         keep_run_files: bool = False,
+        hash_now: bool = False,
     ) -> bool:
         """Persist consumed output variables as artifacts; True iff all were stored.
 
@@ -3387,7 +3388,9 @@ class CellExecutor:
         is left (hashing the renamed files, the finalize that makes them durable and
         current) goes to it as a :class:`PendingFinal`: True then says they were staged.
         With *keep_run_files*, a file renamed in is linked back from the store, for a
-        batch harness that reads it again.
+        batch harness that reads it again. With *hash_now*, each is hashed as it is
+        staged though its finalize is handed on: a by-content output's digest is read by
+        the next cell's key.
         """
         cell = self.session.notebook_state.get_cell(cell_id)
         if cell is None or self.session.dag is None:
@@ -3537,7 +3540,11 @@ class CellExecutor:
             try:
                 # A table write reads the value whole anyway.
                 blob_data: bytes | RunFile = (
-                    _run_file(output_dir, output_file.name, hashed=finalize_later is None)
+                    _run_file(
+                        output_dir,
+                        output_file.name,
+                        hashed=finalize_later is None or hash_now,
+                    )
                     if consume_files
                     and var_name not in written
                     and output_file.name not in displayed

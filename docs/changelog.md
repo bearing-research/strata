@@ -472,7 +472,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   on the value in memory. A cell shows ready once its outputs are current. When one's
   outputs cannot be kept, it fails, and the cells that read it keep nothing and are
   blocked; the others keep theirs, as they ran once. A `# @nocache` cell's outputs are
-  made current before the next cell starts, which keys on their digest. Strata pins
+  hashed as they are stored, since the next cell keys on their digest. Strata pins
   vestigo 0.9.1, whose adopt can defer its fsync. (#1799)
 
 - **A loop cell's iterations start in warm processes.** Each iteration started a cold

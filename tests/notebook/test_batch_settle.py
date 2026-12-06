@@ -288,3 +288,108 @@ async def test_a_nocache_cell_is_final_before_the_next_cell_keys_on_its_bytes(
 
     assert result.completed
     assert not [a for a in backfilled if a.endswith("_cell_c1_var_x")]
+
+
+@pytest.mark.asyncio
+async def test_a_nocache_cell_that_read_a_lost_output_keeps_nothing(tmp_path, monkeypatch):
+    cells = [
+        ("c1", "x = [1, 2, 3]\n"),
+        ("c2", "# @nocache\ny = x + [4]\n"),
+        ("c3", "z = len(y)\n"),
+    ]
+    session = _make_session_with_cells(tmp_path, cells)
+    specs = _populate_consumed_vars([_cell_spec(c, s) for c, s in cells], session)
+    _refuse(monkeypatch, "_cell_c1_var_x")
+
+    result = await CellExecutor(session)._run_batch(
+        specs[:2], use_cache=True, batch_timeout_seconds=600.0
+    )
+
+    statuses = {r.cell_id: r.status for r in result.cell_results}
+    assert statuses == {"c1": "persist_failed", "c2": "not_run"}
+    assert _states(session, "c2", "y") == ["failed"]
+    assert session.notebook_state.get_cell("c2").artifact_uris == {}
+
+
+@pytest.mark.asyncio
+async def test_a_run_whose_records_cannot_be_written_is_still_reported(tmp_path, monkeypatch):
+    """Its outputs are final: it ran, and Run All must not run it again."""
+    session, executor, specs = _batch(tmp_path)
+    persist_displays = session.persist_display_outputs
+
+    def failing(cell_id, displays):
+        if cell_id == "c1":
+            raise OSError("runtime.json cannot be written")
+        return persist_displays(cell_id, displays)
+
+    monkeypatch.setattr(session, "persist_display_outputs", failing)
+    told: list[tuple[str, str]] = []
+
+    async def reported(result) -> None:
+        told.append((result.cell_id, result.status))
+
+    result = await executor._run_batch(
+        specs[:2], use_cache=True, batch_timeout_seconds=600.0, on_cell_event=reported
+    )
+
+    assert result.completed
+    assert told == [("c1", "ok"), ("c2", "ok")]
+    assert _state(session, "c1", "x") == "ready"
+
+
+@pytest.mark.asyncio
+async def test_a_stop_ends_the_running_code_before_the_outputs_before_it_are_final(
+    tmp_path, monkeypatch
+):
+    import os
+
+    pid_file = tmp_path / "pid"
+    cells = [
+        ("c1", "x = [1, 2, 3]\n"),
+        (
+            "c2",
+            "import os, pathlib, time\n"
+            f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+            "while True:\n"
+            "    time.sleep(0.05)\n"
+            "y = x\n",
+        ),
+        ("c3", "z = len(y)\n"),
+    ]
+    session = _make_session_with_cells(tmp_path, cells)
+    specs = _populate_consumed_vars([_cell_spec(c, s) for c, s in cells], session)
+    release = threading.Event()
+    hash_blob = executor_module.hash_blob
+
+    def held(store, artifact_id, version):
+        if artifact_id.endswith("_cell_c1_var_x"):
+            release.wait(timeout=60)
+        return hash_blob(store, artifact_id, version)
+
+    monkeypatch.setattr(executor_module, "hash_blob", held)
+    run = asyncio.ensure_future(
+        CellExecutor(session)._run_batch(specs[:2], use_cache=True, batch_timeout_seconds=600.0)
+    )
+    try:
+        for _ in range(600):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            await asyncio.sleep(0.05)
+        pid = int(pid_file.read_text())
+        run.cancel()
+
+        # c1's outputs are still being made final; c2's code is stopped meanwhile.
+        alive = True
+        for _ in range(400):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            await asyncio.sleep(0.05)
+        assert not alive
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+    assert _states(session, "c1", "x") == ["ready"]

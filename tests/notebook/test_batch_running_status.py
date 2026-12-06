@@ -217,3 +217,25 @@ async def test_a_batched_cell_edited_while_it_waits_is_not_shown_ready(tmp_path,
     assert not [text for text in edit.raw_sent if "cell_busy" in text]
     assert session.notebook_state.get_cell("sink").status == CellStatus.STALE
     assert _statuses(sent, "sink")[-1] == "stale"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_that_raises_leaves_no_cell_in_flight(tmp_path, monkeypatch):
+    """Or every later staleness pass leaves the cell running."""
+    from strata.notebook.ws import NotebookExecutionState, _execute_run_all
+
+    session = _session(tmp_path, _TWO)
+
+    async def run(on_cell_start):
+        await on_cell_start("first")
+        raise RuntimeError("the result could not be told")
+
+    _fake_batch(monkeypatch, run)
+    _capture(monkeypatch)
+    state = NotebookExecutionState()
+
+    with pytest.raises(RuntimeError):
+        await _execute_run_all(None, session, ["first", "second"], state, session.id)
+
+    assert state.in_flight == []
+    assert state.executing() == set()

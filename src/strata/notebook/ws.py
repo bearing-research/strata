@@ -2815,13 +2815,15 @@ async def _run_partition_batch(
     except asyncio.CancelledError:
         for cell_id in list(in_flight):
             await _set_cell_idle(session, notebook_id, execution_state.next_sequence(), cell_id)
-        in_flight.clear()
         raise
+    finally:
+        # Or every later recompute leaves them running.
+        cells_left = list(in_flight)
+        in_flight.clear()
     # A harness that died mid-cell sent no result for it, nor a batch for a cell that ran on
     # outputs never kept: they did not run.
-    for cell_id in list(in_flight):
+    for cell_id in cells_left:
         await _set_cell_idle(session, notebook_id, next_notebook_sequence(notebook_id), cell_id)
-    in_flight.clear()
     return batch_result
 
 
