@@ -960,6 +960,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **The workers docs say what a direct or SSH worker shows while it runs.** They said a
+  remote cell's console streams back as it is printed, which holds only on the `signed`
+  transport. On `direct`, and so on every SSH worker, the console arrives with the result
+  and a lost run loses it; the SSH guide also says `@output_dir` files come back only with
+  the result and a box lost mid-run starts the next run over. (#PRNUM)
 - **After the Install button finishes, the cell says so.** A cell that failed on a
   missing package kept its "Missing package" line and an active Install button after
   the install succeeded, until it ran again, so the "Installed X. Re-run the cell to
