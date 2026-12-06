@@ -2540,7 +2540,7 @@ async def establish_ssh_worker_endpoint(
 
     from strata.notebook.ops import NotebookOpsError
     from strata.notebook.ssh_worker import SshWorkerError
-    from strata.notebook.ssh_worker_service import establish_ssh_worker
+    from strata.notebook.ssh_worker_service import collect_left_runs, establish_ssh_worker
 
     supervisor = get_worker_supervisor()
     try:
@@ -2557,6 +2557,8 @@ async def establish_ssh_worker_endpoint(
             install=req.install,
             set_default=req.set_default,
         )
+        # What runs lost on this worker left on the box: kept as their failed versions.
+        recovered = await asyncio.to_thread(collect_left_runs, session, record.name)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc) or "Forbidden")
     except (SshWorkerError, NotebookOpsError) as exc:
@@ -2566,7 +2568,11 @@ async def establish_ssh_worker_endpoint(
     except Exception:
         logger.exception("Internal server error")
         raise HTTPException(status_code=500, detail="Internal server error")
-    return {"worker": asdict(record), **await _serialize_worker_catalog(session)}
+    return {
+        "worker": asdict(record),
+        "recovered": [asdict(run) for run in recovered],
+        **await _serialize_worker_catalog(session),
+    }
 
 
 @router.delete("/{notebook_id}/workers/ssh/{worker_name}")

@@ -30,6 +30,7 @@ from strata.notebook import console_relay, output_dirs, output_file_relay
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.cell_paths.context import RemoteExecutionError
 from strata.notebook.credentials import CredentialResolver
+from strata.notebook.left_runs import worker_route
 from strata.notebook.local_runs import LocalRun
 from strata.notebook.models import CellLanguage, MountSpec, WorkerBackendType
 from strata.notebook.mounts import ResolvedMount, ensure_writable, parse_mount_uri
@@ -490,10 +491,12 @@ async def dispatch_http(
 
     metadata = {
         "protocol_version": EXECUTOR_PROTOCOL_VERSION,
-        "build_id": f"notebook-{uuid.uuid4().hex[:12]}",
+        # The run's own name, so what a lost run leaves on the worker is found as its.
+        "build_id": remote_build_id or f"notebook-{uuid.uuid4().hex[:12]}",
         "tenant": None,
         "principal": None,
         "origin": context.origin,
+        "notebook_id": host.notebook_state.id,
         # Names the cell's frames in a traceback. Beside ``params``, which feed the hash.
         "cell_id": cell_id,
         # What the run stores, so only those are checked for sharing an object.
@@ -1088,21 +1091,7 @@ async def dispatch_signed(
 
 def cancel_url(executor_url: str, build_id: str) -> str:
     """Map an executor base URL to the cancel endpoint for one execution."""
-    parsed = urlparse(executor_url)
-    path = parsed.path or ""
-    for suffix in ("/v1/execute-manifest", "/v1/notebook-execute", "/v1/execute"):
-        if path.endswith(suffix):
-            path = path[: -len(suffix)]
-            break
-    base = path.rstrip("/")
-    return urlunparse(
-        parsed._replace(
-            path=f"{base}/v1/executions/{build_id}/cancel",
-            params="",
-            query="",
-            fragment="",
-        )
-    )
+    return worker_route(executor_url, f"/v1/executions/{build_id}/cancel")
 
 
 async def cancel_remote_execution(

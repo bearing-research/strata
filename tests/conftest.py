@@ -206,6 +206,17 @@ def _home_is_a_temp_dir(tmp_path_factory, monkeypatch):
     # ``tmp_path`` is left empty.
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    # A worker's runs default to the shared temp directory, which tests in parallel share.
+    monkeypatch.setenv("STRATA_WORKER_RUNS_DIR", str(home / "worker-runs"))
+
+
+@pytest.fixture(autouse=True)
+def _lost_runs_collected():
+    """A lost remote run is collected in a thread: it ends with the test that lost it."""
+    yield
+    from strata.notebook import left_runs
+
+    left_runs.settle(timeout=120)
 
 
 @pytest.fixture(autouse=True)

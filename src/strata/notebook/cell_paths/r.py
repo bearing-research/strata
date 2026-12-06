@@ -11,6 +11,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -77,6 +78,7 @@ class RContext:
     parse_result: Callable[..., CellExecutionResult]
     collect_output_dirs_off_loop: Callable[..., Awaitable[Any]]
     keep_failed_output_dirs: Callable[..., None]
+    tracking_remote_run: Callable[..., AbstractAsyncContextManager[None]]
     store_outputs: Callable[..., bool]
     push_to_team_store: Callable[..., Awaitable[None]]
     store_result_displays: Callable[..., None]
@@ -368,13 +370,13 @@ async def run_r_cell(
             )
             result_output_dir = output_dir
             if remote is not None:
-                remote_build_id = (
-                    f"nbbuild-{uuid.uuid4().hex[:12]}"
-                    if worker_transport(remote) == "signed"
-                    else None
-                )
+                remote_build_id = f"nbbuild-{uuid.uuid4().hex[:12]}"
                 remote_metadata = context.remote_execution_metadata(
-                    remote, remote_build_id=remote_build_id
+                    remote,
+                    # Shown where it names a build row: a signed run's.
+                    remote_build_id=remote_build_id
+                    if worker_transport(remote) == "signed"
+                    else None,
                 )
                 with trace_span(
                     "notebook.dispatch",
@@ -383,8 +385,18 @@ async def run_r_cell(
                     notebook_id=notebook_id,
                     cell_id=cell_id,
                 ):
-                    # Around its code (``runs``).
-                    async with runs.running(host.path, cell_id):
+                    # Around its code (``runs``); recorded until its result arrives.
+                    async with (
+                        runs.running(host.path, cell_id),
+                        context.tracking_remote_run(
+                            remote,
+                            remote_build_id,
+                            cell_id=cell_id,
+                            source=source,
+                            provenance_hash=provenance_hash,
+                            env_hash=env_hash,
+                        ),
+                    ):
                         (
                             result,
                             result_output_dir,

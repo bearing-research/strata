@@ -2070,6 +2070,9 @@ def worker_add_ssh_main(args: argparse.Namespace) -> int:
         print(f"connected {worker.get('name')} → {worker.get('ssh_target')}")
         for warning in worker.get("warnings") or ():
             print(f"  {_yellow('warning')}: {warning}")
+        for run in data.get("recovered") or ():
+            folders = ", ".join(f"{n} ({c} files)" for n, c in sorted(run["folders"].items()))
+            print(f"  recovered cell {run['cell_id']}'s lost run {run['build_id']}: {folders}")
     return 0
 
 

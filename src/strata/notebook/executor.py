@@ -14,6 +14,7 @@ source-as-transform. The two share only the artifact store
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import hashlib
 import json
@@ -45,7 +46,7 @@ from vestigo.provenance import derive_subkey, run_output_key
 # image). Batch frames are small dicts.
 from vestigo.store import ArtifactVersion, StagedVersion
 
-from strata.notebook import each, output_dirs
+from strata.notebook import each, left_runs, output_dirs
 from strata.notebook.analyzer import imported_names
 from strata.notebook.annotation_validation import blocking_diagnostic
 from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_annotations
@@ -222,6 +223,7 @@ from strata.notebook.team_store import (
 from strata.notebook.workers import (
     get_worker_execution_error,
     is_embedded_executor_worker,
+    is_http_executor_worker,
     one_policy_read,
     read_worker_policy,
     resolve_worker_spec,
@@ -1223,6 +1225,7 @@ class CellExecutor:
             parse_result=self._parse_result,
             collect_output_dirs_off_loop=self._collect_output_dirs_off_loop,
             keep_failed_output_dirs=self._keep_failed_output_dirs,
+            tracking_remote_run=self._tracking_remote_run,
             store_outputs=self._store_outputs,
             stored_vars=self._stored_vars,
             close_open_run=self._close_open_run,
@@ -1721,6 +1724,7 @@ class CellExecutor:
             parse_result=self._parse_result,
             collect_output_dirs_off_loop=self._collect_output_dirs_off_loop,
             keep_failed_output_dirs=self._keep_failed_output_dirs,
+            tracking_remote_run=self._tracking_remote_run,
             store_outputs=self._store_outputs,
             push_to_team_store=self._push_to_team_store,
             store_result_displays=self._store_result_displays,
@@ -3725,11 +3729,13 @@ class CellExecutor:
         collected: bytes | Exception | None = None,
         output_key: str | None = None,
         computation_key: str | None = None,
+        listed: bool = True,
     ) -> StagedVersion:
         """Keep a ``# @output_dir`` folder's files and stage its manifest as the output.
 
         *collected* is the folder already collected by :meth:`_collect_output_dirs`.
         *output_key* replaces the output's derived key (a ``# @stochastic`` run's).
+        *listed*: the folder's listing goes in the run's display.
         """
         artifact_mgr = self.session.get_artifact_manager()
         if isinstance(collected, Exception):
@@ -3739,7 +3745,10 @@ class CellExecutor:
             if collected is not None
             else self._collect_output_dir(cell_id, name, output_dir)
         )
-        self._folder_listings.setdefault(cell_id, {})[name] = output_dirs.listing(name, manifest)
+        if listed:
+            self._folder_listings.setdefault(cell_id, {})[name] = output_dirs.listing(
+                name, manifest
+            )
         return artifact_mgr.stage_cell_output(
             cell_id=cell_id,
             variable_name=name,
@@ -3782,13 +3791,41 @@ class CellExecutor:
         names = self._annotations(cell_id, source).output_dirs
         if not names:
             return
+        self._keep_failed_folders(
+            cell_id,
+            source,
+            provenance_hash,
+            env_hash,
+            self._input_refs(cell_id),
+            {name: (collected or {}).get(name) for name in names},
+            output_dir=output_dir,
+            variant=variant,
+        )
+
+    def _keep_failed_folders(
+        self,
+        cell_id: str,
+        source: str,
+        provenance_hash: str,
+        env_hash: str,
+        input_versions: dict[str, str],
+        folders: dict[str, bytes | Exception | None],
+        *,
+        output_dir: Path | None = None,
+        variant: str | None = None,
+        listed: bool = True,
+    ) -> None:
+        """Stage each folder (collected, or ``None`` to collect it now) as a failed version.
+
+        *listed*: the folder's listing goes in the run's display, which a run kept later,
+        from its worker, has no more (a next run's would show it instead).
+        """
         artifact_mgr = self.session.get_artifact_manager()
-        input_versions = self._input_refs(cell_id)
         cell = self.session.notebook_state.get_cell(cell_id)
         # The definition key is per language, as every other artifact of the cell has it.
         language = cell.language if cell is not None else "python"
         source_hash = compute_source_hash(source, language)
-        for name in names:
+        for name, collected in folders.items():
             try:
                 staged = self._stage_output_dir(
                     cell_id,
@@ -3800,11 +3837,114 @@ class CellExecutor:
                     source=source,
                     env_hash=env_hash,
                     variant=variant,
-                    collected=(collected or {}).get(name),
+                    collected=collected,
+                    listed=listed,
                 )
                 artifact_mgr.discard_cell_outputs([staged])
             except Exception:
                 logger.exception("Failed to keep output folder %s of failed %s", name, cell_id)
+
+    def _tracking_remote_run(
+        self,
+        worker_spec: Any,
+        build_id: str | None,
+        *,
+        cell_id: str,
+        source: str,
+        provenance_hash: str,
+        env_hash: str,
+        variant: str | None = None,
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """Around a dispatch to an HTTP worker: recorded until its result arrives, so what
+        a lost run leaves there is kept (``left_runs``). Only a cell with folders: a lost
+        run leaves nothing else."""
+        if build_id is None or worker_spec is None or not is_http_executor_worker(worker_spec):
+            return contextlib.nullcontext()
+        folders = self._annotations(cell_id, source).output_dirs
+        if not folders:
+            return contextlib.nullcontext()
+        run = left_runs.RemoteRun(
+            worker=str(worker_spec.name),
+            cell_id=cell_id,
+            folders=list(folders),
+            source=source,
+            provenance_hash=provenance_hash,
+            env_hash=env_hash,
+            input_versions=self._input_refs(cell_id, variant),
+            variant=variant,
+        )
+        return left_runs.tracked(
+            self.session.path,
+            build_id,
+            run,
+            functools.partial(self._on_lost_remote_run, worker_spec, build_id, run),
+        )
+
+    def _on_lost_remote_run(
+        self, worker_spec: Any, build_id: str, run: left_runs.RemoteRun
+    ) -> None:
+        """A tracked dispatch failed: in a thread, keep what the run left on its worker, or,
+        when that cannot be had, what it uploaded while it ran. One failed version: the
+        worker's copy holds every file the uploads do."""
+        # Taken here, so the cell path does not keep them too, nor a next run replace them.
+        received = self._received_output_files.pop(run.cell_id, None) or {}
+
+        def collect() -> None:
+            recovered = self.collect_left_runs(worker_spec, ending=build_id)
+            if any(kept.build_id == build_id for kept in recovered or ()):
+                return
+            if received:
+                manifests = {
+                    name: output_dirs.folder_manifest(run.cell_id, received.get(name, {}))
+                    for name in run.folders
+                }
+                with output_dirs.assembling(self.session.get_artifact_manager().artifact_dir):
+                    self._keep_left_run(run, manifests)
+                # Kept once: what the worker may still hold is not kept again when it is
+                # asked later. Uploads go as files settle, so it holds little more.
+                left_runs.forget(self.session.path, build_id)
+
+        left_runs.collect_later(collect)
+
+    def collect_left_runs(
+        self,
+        worker_spec: Any,
+        *,
+        ending: str | None = None,
+        wait: float = left_runs.COLLECT_WAIT_SECONDS,
+    ) -> list[left_runs.Recovered] | None:
+        """Keep what this notebook's lost runs left on *worker_spec*'s machine; ``None``
+        when it could not be asked (``left_runs.collect``)."""
+        from strata.notebook.worker_secrets import runtime_worker_withheld
+
+        name = str(worker_spec.name)
+        if runtime_worker_withheld(name):
+            # Its tunnel reaches some other process now, which must not get the token.
+            logger.info("Lost runs on %s not collected: its tunnel does not reach it", name)
+            return None
+        return left_runs.collect(
+            self.session.path,
+            self.session.notebook_state.id,
+            name,
+            str(worker_spec.config.url or ""),
+            _resolve_worker_token(worker_spec),
+            self.session.get_artifact_manager(),
+            self._keep_left_run,
+            ending=ending,
+            wait=wait,
+        )
+
+    def _keep_left_run(self, run: left_runs.RemoteRun, manifests: dict[str, bytes]) -> None:
+        self._keep_failed_folders(
+            run.cell_id,
+            run.source,
+            run.provenance_hash,
+            run.env_hash,
+            run.input_versions,
+            dict(manifests),
+            variant=run.variant,
+            listed=False,
+        )
 
     def _write_cell_tables(
         self, table_writes: list[TableWriteSpec], outputs: dict[str, StagedOutput]

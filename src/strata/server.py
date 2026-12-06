@@ -737,6 +737,8 @@ def _should_warn_unset_signing_secret(config: StrataConfig) -> bool:
 # Long enough to stay clear of startup work, short enough that a server
 # restarted often still sweeps.
 _FIRST_ARTIFACT_GC_DELAY_SECONDS = 60.0
+# How long shutdown waits for lost remote runs being collected (``left_runs.settle``).
+_LEFT_RUNS_SETTLE_SECONDS = 30.0
 
 
 async def _artifact_gc_loop(store, interval_seconds: float, policy: dict[str, Any]) -> None:
@@ -1370,6 +1372,11 @@ async def lifespan(app: FastAPI):
 
     if _state._cache_warmer:
         await _state._cache_warmer.stop()
+
+    from strata.notebook import left_runs
+
+    # A lost run's collection under way gets a moment; one cut short is collected later.
+    await asyncio.to_thread(left_runs.settle, _LEFT_RUNS_SETTLE_SECONDS)
 
     await _graceful_shutdown(_state)
 

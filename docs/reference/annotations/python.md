@@ -359,6 +359,12 @@ names those files instead of carrying them, and a file the cell deleted before i
 ended is not part of the folder. On the `direct` transport the worker cannot
 reach the server, so files come back only with the result.
 
+**A run whose result never comes back keeps its files on the worker**, on either
+transport: the cell timed out, the connection dropped, or the worker process died.
+The server asks the worker for them right after the failure and, for an
+[SSH worker](../../guides/compute/ssh.md), again when `add-ssh` connects it, and
+keeps the folder as the run's failed version. A machine that is gone takes them with it.
+
 **A cell on a remote worker can read another cell's folder.** The server sends
 the folder's files as one tar input, and the worker's harness unpacks it to a
 local `Path` with the same name it has on the server before the cell runs. A

@@ -281,6 +281,26 @@ def test_cli_worker_add_ssh_passes_the_pin_and_prints_warnings(monkeypatch, caps
     assert "warning: old box" in capsys.readouterr().out
 
 
+def test_cli_worker_add_ssh_names_the_runs_it_recovered(monkeypatch, capsys):
+    class FakeOps:
+        def __init__(self, server, session):
+            pass
+
+        def add_ssh_worker(self, target, **kwargs):
+            recovered = [{"build_id": "nbbuild-1", "cell_id": "w", "folders": {"ckpt": 3}}]
+            return {"worker": {"name": "gpu", "ssh_target": target}, "recovered": recovered}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("strata.notebook.ops.RemoteNotebookOps", FakeOps)
+    argv = ["worker", "add-ssh", "u@b", "--server", "http://s", "--session", "s"]
+
+    assert main([*argv, "--format", "human"]) == 0
+
+    assert "recovered cell w's lost run nbbuild-1: ckpt (3 files)" in capsys.readouterr().out
+
+
 def test_remote_add_ssh_worker_error_raises():
     ops = _ssh_ops(lambda req: httpx.Response(400, json={"detail": "key auth failed"}))
     with pytest.raises(NotebookOpsError, match="key auth failed"):

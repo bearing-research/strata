@@ -642,7 +642,7 @@ async def _connect_ssh_worker(
     from dataclasses import asdict
 
     from strata.notebook.routes import get_worker_supervisor
-    from strata.notebook.ssh_worker_service import establish_ssh_worker
+    from strata.notebook.ssh_worker_service import collect_left_runs, establish_ssh_worker
 
     session = _live_session(session_manager, session_id)
     record = await asyncio.to_thread(
@@ -654,11 +654,16 @@ async def _connect_ssh_worker(
         install=install,
         set_default=set_default,
     )
+    recovered = await asyncio.to_thread(collect_left_runs, session, record.name)
     await _sync_and_broadcast(session_id, session)
     await _agent_note(
         session_id, "mcp", f"connected ssh worker {record.name} → {record.ssh_target}"
     )
-    return {"worker": asdict(record), **_list_workers(session_manager, session_id)}
+    return {
+        "worker": asdict(record),
+        "recovered": [asdict(run) for run in recovered],
+        **_list_workers(session_manager, session_id),
+    }
 
 
 async def _disconnect_ssh_worker(

@@ -14,6 +14,7 @@ import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,7 +25,6 @@ from vestigo.provenance import derive_subkey
 
 from strata.notebook import runs
 from strata.notebook.annotations import parse_annotations
-from strata.notebook.artifact_integration import run_directory
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
     OutputNotSaved,
@@ -73,6 +73,7 @@ from strata.notebook.process_tree import is_a_deadline
 from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.read_audit import UNDECLARED_IMPORT, UNDECLARED_LISTING, UNDECLARED_READ
 from strata.notebook.run_channel import CHECKPOINTS_DIR, EVENTS_FD_ENV
+from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import RunScope, in_thread
 from strata.notebook.serializer import ContentType
 from strata.notebook.table_writes import TableWriteError
@@ -141,6 +142,7 @@ class PythonContext:
     parse_result: Callable[..., CellExecutionResult]
     collect_output_dirs_off_loop: Callable[..., Awaitable[Any]]
     keep_failed_output_dirs: Callable[..., None]
+    tracking_remote_run: Callable[..., AbstractAsyncContextManager[None]]
     store_outputs: Callable[..., bool]
     # What a run stores, as known before it runs (``CellExecutor._stored_vars``).
     stored_vars: Callable[..., list[str]]
@@ -646,14 +648,19 @@ async def run_python_cell(
             run_directory(run_parent) as result_tmpdir,
         ):
             output_dir = Path(tmpdir)
+            # Every remote run is named: a signed one's build, and on any worker the run
+            # recorded until its result arrives (``left_runs``).
             remote_build_id = (
                 f"nbbuild-{uuid.uuid4().hex[:12]}"
-                if worker_spec is not None and worker_transport(worker_spec) == "signed"
+                if worker_spec is not None and is_http_executor_worker(worker_spec)
                 else None
             )
             remote_metadata = context.remote_execution_metadata(
                 worker_spec,
-                remote_build_id=remote_build_id,
+                # Shown where it names a build row: a signed run's.
+                remote_build_id=remote_build_id
+                if worker_spec is not None and worker_transport(worker_spec) == "signed"
+                else None,
             )
 
             # Force may skip upstream materialization, so missing inputs are allowed to surface
@@ -754,7 +761,18 @@ async def run_python_cell(
                 restore = None
 
             # Around its code: a cell after it reads whatever this run leaves.
-            async with runs.running(host.path, cell_id):
+            async with (
+                runs.running(host.path, cell_id),
+                context.tracking_remote_run(
+                    worker_spec,
+                    remote_build_id,
+                    cell_id=cell_id,
+                    source=source,
+                    provenance_hash=provenance_hash,
+                    env_hash=env_hash,
+                    variant=fanout_variant,
+                ),
+            ):
                 (
                     result,
                     result_output_dir,

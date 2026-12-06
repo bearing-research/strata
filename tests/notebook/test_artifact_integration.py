@@ -1000,7 +1000,7 @@ class TestRunDirectories:
     """A run's directory beside the store goes with the run; a crashed run's, by a sweep."""
 
     def test_a_run_leaves_nothing(self, manager):
-        from strata.notebook.artifact_integration import run_directory
+        from strata.notebook.run_dirs import run_directory
 
         runs = manager.run_dir_parent()
         with run_directory(runs) as path:
@@ -1010,7 +1010,7 @@ class TestRunDirectories:
 
     def test_the_sweep_removes_a_dead_runs_directory_not_a_live_one(self, manager):
         """Dead is a lock nobody holds, whatever its process id once was."""
-        from strata.notebook.artifact_integration import run_directory
+        from strata.notebook.run_dirs import run_directory
 
         runs = manager.run_dir_parent()
         dead = runs / "dead"
@@ -1024,5 +1024,6 @@ class TestRunDirectories:
             manager.prune(keep_superseded=None, min_idle_seconds=0)
 
             assert sorted(p.name for p in runs.iterdir()) == sorted(
-                [live.name, f"{live.name}.lock"]
+                [live.name, f"{live.name}.lock", f"{live.name}.use.lock"]
             )
+        assert list(runs.iterdir()) == []  # its locks go with it
