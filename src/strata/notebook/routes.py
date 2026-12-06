@@ -2538,7 +2538,7 @@ async def establish_ssh_worker_endpoint(
     import asyncio
     from dataclasses import asdict
 
-    from strata.api.signed_listener import ssh_worker_server_port
+    from strata.api.signed_listener import ssh_worker_server_port_from
     from strata.notebook.ops import NotebookOpsError
     from strata.notebook.ssh_worker import SshWorkerError
     from strata.notebook.ssh_worker_service import collect_left_runs, establish_ssh_worker
@@ -2557,7 +2557,7 @@ async def establish_ssh_worker_endpoint(
             pin=req.pin,
             install=req.install,
             set_default=req.set_default,
-            server_port=ssh_worker_server_port(),
+            server_port=ssh_worker_server_port_from(asyncio.get_running_loop()),
         )
         # What runs lost on this worker left on the box: kept as their failed versions.
         recovered = await asyncio.to_thread(collect_left_runs, session, record.name)

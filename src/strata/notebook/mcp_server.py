@@ -641,7 +641,7 @@ async def _connect_ssh_worker(
     import asyncio
     from dataclasses import asdict
 
-    from strata.api.signed_listener import ssh_worker_server_port
+    from strata.api.signed_listener import ssh_worker_server_port_from
     from strata.notebook.routes import get_worker_supervisor
     from strata.notebook.ssh_worker_service import collect_left_runs, establish_ssh_worker
 
@@ -654,7 +654,7 @@ async def _connect_ssh_worker(
         name=name,
         install=install,
         set_default=set_default,
-        server_port=ssh_worker_server_port(),
+        server_port=ssh_worker_server_port_from(asyncio.get_running_loop()),
     )
     recovered = await asyncio.to_thread(collect_left_runs, session, record.name)
     await _sync_and_broadcast(session_id, session)

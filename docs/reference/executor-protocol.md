@@ -61,6 +61,7 @@ Liveness + capabilities probe. No auth.
   "version": "1.0.0",
   "uptime_seconds": 42.5,
   "launch_id": null,
+  "server_reachable": null,
   "active_executions": 0,
   "max_concurrent": 2,
   "gpu_slots": 2,
@@ -90,7 +91,7 @@ A cell runs with the worker's environment minus the worker's own secrets: `strat
 
 `mount_cache_probe: true` says the worker answers [`POST /v1/mount-cache/cached`](#post-v1mount-cachecached-optional) with how much of a read-only mount its own cache holds, so the notebook can show that share before a cell runs there. Strata asks only a worker that advertises it; for any other, the share shows as unknown.
 
-`server_socket: true` says the worker reaches the server through a Unix socket (`STRATA_WORKER_SERVER_SOCKET`): every manifest URL at `http://strata.invalid` goes over it, and no other host is dialed for one. Strata sets it on a worker it [launches over SSH](../guides/compute/ssh.md), whose tunnel forwards that socket back to a listener on the server's machine serving only the signed routes, and registers the worker on the `signed` transport with `strata_url = "http://strata.invalid"` once `/health` says so.
+`server_socket: true` says the worker reaches the server through a Unix socket (`STRATA_WORKER_SERVER_SOCKET`): every manifest URL at `http://strata.invalid` goes over it, and no other host is dialed for one. Strata sets it on a worker it [launches over SSH](../guides/compute/ssh.md), whose tunnel forwards that socket back to a listener on the server's machine serving only the signed routes, and registers the worker on the `signed` transport with `strata_url = "http://strata.invalid"` once `/health` says the server answers through it: `server_reachable` is whether `GET /v1/signed/ping` over the socket answered `204` just now (`null` with no socket).
 
 ### The `environment` block
 

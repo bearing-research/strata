@@ -19,6 +19,7 @@ import anyio.to_thread
 import httpx
 
 from strata.notebook.models import NotebookState, WorkerBackendType, WorkerSpec
+from strata.notebook.worker_secrets import runtime_worker_direct
 from strata.notebook.worker_store import NotebookWorkerStore, get_notebook_worker_store
 
 logger = logging.getLogger(__name__)
@@ -637,7 +638,7 @@ def worker_transport(worker: WorkerSpec) -> str:
 
     if url.startswith("embedded://"):
         return "embedded"
-    if transport in SIGNED_TRANSPORTS:
+    if transport in SIGNED_TRANSPORTS and not runtime_worker_direct(worker.name):
         return "signed"
     if url.startswith("http://") or url.startswith("https://"):
         return "direct"

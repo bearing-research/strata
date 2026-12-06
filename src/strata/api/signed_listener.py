@@ -10,12 +10,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
+import os
 import socket
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from typing import Any
+from urllib.parse import parse_qs
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+
+logger = logging.getLogger(__name__)
 
 # The paths ``signed_urls`` mints; each route checks its own signature.
 SIGNED_PATHS = frozenset(
@@ -37,9 +44,33 @@ class _Server(uvicorn.Server):
         yield  # the main server's to handle
 
 
+# The prefixes of ``SIGNED_PATHS``: what is not under one is not served (404).
+_GUARDED = ("/v1/artifacts/", "/v1/builds/")
+
+
+class _SignedOnly:
+    """Refuse a request that carries no signature. Finalize takes an unsigned call from a
+    principal on the main port, which has none here (and no origin check either)."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"].startswith(_GUARDED):
+            query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+            if "signature" not in query or "expires_at" not in query:
+                refused = JSONResponse(
+                    {"detail": "only signed requests are served here"}, status_code=403
+                )
+                await refused(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def signed_app() -> FastAPI:
-    """An app with the signed routes and nothing else."""
+    """An app with the signed routes, a ping, and nothing else."""
     from strata.api.routers.builds import router
+    from strata.notebook.remote_executor import SERVER_PING_PATH
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     app.router.routes.extend(
@@ -47,10 +78,19 @@ def signed_app() -> FastAPI:
         for route in router.routes
         if isinstance(route, APIRoute) and route.path in SIGNED_PATHS
     )
+
+    @app.get(SERVER_PING_PATH, status_code=204)
+    def ping() -> Response:
+        """A worker's check that its path back reaches this server."""
+        return Response(status_code=204)
+
+    app.add_middleware(_SignedOnly)
     return app
 
 
 _running: tuple[_Server, asyncio.Task[None], socket.socket] | None = None
+# Bound again on a restart: the tunnels already open forward to it.
+_last_port: int | None = None
 
 
 def signed_listener_port() -> int:
@@ -58,19 +98,29 @@ def signed_listener_port() -> int:
 
     No await between the check and the start, so two callers on the loop share one.
     """
-    global _running
+    global _running, _last_port
     loop = asyncio.get_running_loop()
     if _running is not None:
         _, task, sock = _running
         if not task.done() and task.get_loop() is loop:
             return int(sock.getsockname()[1])
+        if task.done() and not task.cancelled() and task.exception() is not None:
+            logger.warning("signed listener stopped, starting it again: %s", task.exception())
         sock.close()  # its server exited, or ran on a loop that is gone
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name != "nt":
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        sock.bind(("127.0.0.1", 0))
+        try:
+            sock.bind(("127.0.0.1", _last_port or 0))
+        except OSError:
+            if not _last_port:
+                raise
+            sock.bind(("127.0.0.1", 0))  # another process took it meanwhile
     except OSError:
         sock.close()
         raise
+    _last_port = int(sock.getsockname()[1])
     config = uvicorn.Config(
         signed_app(),
         lifespan="off",
@@ -95,8 +145,25 @@ async def stop_signed_listener() -> None:
         sock.close()  # a dead loop's, from an earlier lifespan
         return
     server.should_exit = True
-    with contextlib.suppress(asyncio.CancelledError):
+    try:
         await task
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        # The rest of the server's shutdown still runs.
+        logger.exception("signed listener failed")
+    finally:
+        sock.close()  # uvicorn closes its own server, not a socket it was handed
+
+
+def ssh_worker_server_port_from(loop: asyncio.AbstractEventLoop) -> Callable[[], int | None]:
+    """:func:`ssh_worker_server_port` for a thread to call, started on *loop*: so a connect
+    refused before it provisions anything starts no listener."""
+
+    async def start() -> int | None:
+        return ssh_worker_server_port()
+
+    return lambda: asyncio.run_coroutine_threadsafe(start(), loop).result()
 
 
 def ssh_worker_server_port() -> int | None:

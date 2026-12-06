@@ -132,10 +132,27 @@ def _host_is_allowlisted(host: str) -> bool:
 # reverse forward, ``STRATA_WORKER_SERVER_SOCKET``): a URL at this origin goes over the
 # socket. The name resolves nowhere, so nothing else is reached by it.
 SERVER_VIA_SOCKET = "http://strata.invalid"
+# What the listener behind the socket answers 204 to, unsigned: the path back works.
+SERVER_PING_PATH = "/v1/signed/ping"
 
 
 def _server_socket() -> str | None:
     return os.environ.get("STRATA_WORKER_SERVER_SOCKET") or None
+
+
+async def _server_reachable() -> bool | None:
+    """Whether the server answers through the socket; ``None`` with no socket."""
+    socket_path = _server_socket()
+    if socket_path is None:
+        return None
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.AsyncHTTPTransport(uds=socket_path), timeout=2.0
+        ) as client:
+            response = await client.get(f"{SERVER_VIA_SOCKET}{SERVER_PING_PATH}")
+    except httpx.HTTPError:
+        return False
+    return response.status_code == 204
 
 
 def _via_socket(url: str) -> bool:
@@ -1453,6 +1470,8 @@ def create_notebook_executor_app(
             "version": "1.0.0",
             "uptime_seconds": max(0.0, time.time() - started_at),
             "launch_id": launch_id,
+            # Whether the server answers through that socket now; ``None`` with none.
+            "server_reachable": await _server_reachable(),
             "active_executions": active_executions,
             # So a caller can plan rather than discover the limit by 503. ``None`` = unlimited.
             "max_concurrent": max_concurrent,

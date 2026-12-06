@@ -12,6 +12,7 @@ The worker binds remote-localhost only and is reached over the SSH tunnel.
 from __future__ import annotations
 
 import json
+import logging
 import shlex
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
@@ -33,6 +34,8 @@ _SSH_HARDENING: tuple[str, ...] = (
 )
 
 # Remote state (pidfile, log) lives here so a re-run can adopt a live worker.
+logger = logging.getLogger(__name__)
+
 _REMOTE_STATE_DIR = "~/.strata"
 _INSTALL_TIMEOUT = 600.0
 
@@ -353,6 +356,15 @@ class RemoteWorker:
         if pid is None:
             raise SshWorkerError(f"remote worker launch returned no pid: {res.stdout!r}")
         return RunningWorker(pid=pid, port=port)
+
+    def remove_socket(self, path: str) -> None:
+        """Remove what an earlier tunnel's ``ssh -R`` left at *path*. ``sshd`` binds that
+        socket under its own ``StreamLocalBindUnlink`` (off by default), so a leftover one
+        would refuse the next forward. Best effort: the forward says if it is refused."""
+        try:
+            self.runner.run(f"rm -f -- {shlex.quote(path)}", timeout=30)
+        except SshWorkerError as exc:
+            logger.info("could not remove %s on the box: %s", path, exc)
 
     def stop(self) -> bool:
         """Stop the recorded worker and remove its pidfile; return whether one ran."""

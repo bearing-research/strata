@@ -83,11 +83,15 @@ def test_establish_honors_explicit_name(session):
 
 def test_establish_refused_in_service_mode(session, monkeypatch):
     sup = FakeSupervisor()
+    started = []
     monkeypatch.setattr(
         "strata.notebook.workers.notebook_worker_definitions_editable", lambda state: False
     )
     with pytest.raises(PermissionError):
-        establish_ssh_worker(session, sup, ssh_target="user@box")
+        establish_ssh_worker(
+            session, sup, ssh_target="user@box", server_port=lambda: started.append(1)
+        )
+    assert started == []  # no listener for a connect refused
     assert sup.established == []  # never opened an SSH connection
 
 
@@ -138,7 +142,7 @@ def test_a_worker_that_reaches_the_server_is_registered_signed(session, signed):
 
     sup = Supervisor()
 
-    establish_ssh_worker(session, sup, ssh_target="user@gpu-box", server_port=7100)
+    establish_ssh_worker(session, sup, ssh_target="user@gpu-box", server_port=lambda: 7100)
 
     (worker,) = session.notebook_state.workers
     assert sup.server_port == 7100
