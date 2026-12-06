@@ -717,8 +717,8 @@ def test_around_body_wraps_the_cells_own_code_alone(monkeypatch):
 
     monkeypatch.setattr(harness, "_exec_with_display", body)
     monkeypatch.setattr(
-        harness,
-        "_eval_loop_until",
+        harness._traceback,
+        "eval_loop_until",
         lambda expr, namespace: log.append(("loop_until", bool(inside))) or {},
     )
     outputs, *_ = harness.execute_cell(
@@ -801,7 +801,7 @@ def test_a_sys_exit_in_loop_until_is_the_loops_error():
 
     namespace: dict = {}
     exec("import sys\ndef done():\n    sys.exit(0)\n", namespace)
-    state = harness._eval_loop_until("done()", namespace)
+    state = harness._traceback.eval_loop_until("done()", namespace)
     assert state["until_reached"] is False
     assert "the @loop_until predicate exited with status 0" in state["error"], state
 
@@ -818,7 +818,7 @@ def test_a_loop_until_error_whose_str_raises_is_still_reported():
         "    raise Unreadable()\n",
         namespace,
     )
-    state = harness._eval_loop_until("check()", namespace)
+    state = harness._traceback.eval_loop_until("check()", namespace)
     assert state["error"] == (
         "@loop_until evaluation failed: Unreadable: <exception str() failed>"
     ), state

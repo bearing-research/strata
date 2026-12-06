@@ -186,3 +186,29 @@ def _frames_alone(exc: BaseException, *, cell_only: bool) -> str:
         return "Traceback (most recent call last):\n" + "".join(frames.format())
 
     return safely(read, "")
+
+
+def eval_loop_until(expr: str, namespace: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate ``@loop_until`` in the cell namespace, after the body, in its window.
+
+    Returns ``until_reached`` (bool) and, if compiling or evaluating fails, an
+    ``error`` message, which the parent reports as the cell's failure.
+    """
+    try:
+        code = compile(expr, "<loop_until>", "eval")
+    except SyntaxError as exc:
+        return {
+            "until_reached": False,
+            "error": f"@loop_until syntax error: {exc.msg}",
+        }
+
+    try:
+        with exit_fails_the_cell("the @loop_until predicate"):
+            result = eval(code, namespace)  # noqa: S307 (the user declares the predicate)
+    except Exception as exc:
+        return {
+            "until_reached": False,
+            "error": f"@loop_until evaluation failed: {error_text(exc)}",
+        }
+
+    return {"until_reached": bool(result)}

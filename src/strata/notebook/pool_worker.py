@@ -339,10 +339,18 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
                     observed = audit.enter_context(_audit.recording())
                 elif code is not None:
                     observed.cell_starts(code.imported)
+                loop_config = manifest.get("loop") or {}
+                loop_until_expr = (
+                    loop_config.get("until_expr") if isinstance(loop_config, dict) else None
+                )
+                loop_state: dict[str, Any] | None = None
                 with display_capture.capture_side_effects(), _code.anchored(code):
                     _display_value = _exec_with_display(
                         source, namespace, manifest.get("strata_cell_id")
                     )
+                    # In the body's window, as the cold harness's execute_cell has it.
+                    if loop_until_expr is not None:
+                        loop_state = _traceback.eval_loop_until(loop_until_expr, namespace)
             code_reads = code.finish() if code is not None else None
 
         sys.stdout = old_stdout
@@ -410,6 +418,7 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
             "read_audit": read_audit,
             "code_reads": code_reads,
             "build_env": build_env_identity(),
+            **({"loop": loop_state} if loop_state is not None else {}),
         }
 
     except BaseException as e:

@@ -4320,7 +4320,7 @@ class CellExecutor:
         )
 
     # ------------------------------------------------------------------
-    # Loop cell execution (sequential, fresh subprocess per iteration)
+    # Loop cell execution (sequential, a fresh process per iteration)
     # ------------------------------------------------------------------
 
     async def _execute_loop_cell(
@@ -4356,6 +4356,7 @@ class CellExecutor:
                 write_manifest=self._write_manifest,
                 run_token=self._run_token,
                 run_harness=self._run_harness,
+                pool=self.pool if self.pool is not None else self.session.warm_pool,
                 input_refs=self._input_refs,
                 write_cell_tables=self._write_cell_tables,
                 store_display_outputs=self._store_display_outputs,

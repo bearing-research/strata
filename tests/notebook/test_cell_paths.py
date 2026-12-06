@@ -927,6 +927,7 @@ class TestLoop:
             "write_manifest": lambda *_args, **_kwargs: Path("manifest.json"),
             "run_token": run_token,
             "run_harness": harness_times_out,
+            "pool": None,
             "input_refs": unused,
             "write_cell_tables": unused,
             "store_display_outputs": unused,
