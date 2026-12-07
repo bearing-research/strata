@@ -1289,8 +1289,9 @@ async def batch_service_persist(
                 str(output.get("file") or "") for output in payload.get("display_outputs") or []
             },
             finalize_later=finals.append if finals is not None else None,
-            # A by-content upstream (``@nocache``): the next key reads its digest.
-            hash_now=prov.annotations.nocache,
+            # A by-content upstream (``@nocache``): the next key reads its digest. Not
+            # when finalized now: that hashes it, off the loop.
+            hash_now=prov.annotations.nocache and finals is not None,
         )
     except (UnsafeRunFile, TableWriteError, OutputNotSaved) as exc:
         return {"ok": False, "error": str(exc)}

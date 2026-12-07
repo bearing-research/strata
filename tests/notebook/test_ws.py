@@ -581,7 +581,33 @@ async def test_cell_execute_uses_warm_pool_when_available(notebook_session, monk
             "mutation_warnings": [],
         }
 
-    async def fake_store_outputs(self, cell_id, *args, **kwargs):
+    async def fake_store_outputs(
+        self,
+        cell_id,
+        output_dir,
+        provenance_hash,
+        input_hashes,
+        *,
+        source_hash="",
+        source="",
+        env_hash="",
+        variant=None,
+        # Mirrors ``_stage_outputs``: a stub with an outdated signature turns any added
+        # keyword into "the cell errored", far from the actual cause.
+        build_env="",
+        build_duration_ms=0.0,
+        hardware=None,
+        collected=None,
+        local_run=None,
+        stochastic=False,
+        run_outputs=None,
+        stage_records=None,
+        consume_files=False,
+        displayed=(),
+        finalize_later=None,
+        keep_run_files=False,
+        hash_now=False,
+    ):
         return True
 
     monkeypatch.setattr(
