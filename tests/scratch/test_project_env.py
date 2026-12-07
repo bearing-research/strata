@@ -272,6 +272,77 @@ def test_an_active_environment_is_attached_unless_it_is_stratas_own(tmp_path):
     assert detect(tmp_path, {"VIRTUAL_ENV": sys.prefix}).mode == "owned"
 
 
+def _repo(root: Path, *projects: str) -> Path:
+    """A repository with no Python project at its root, and *projects* as folders."""
+    (root / ".git").mkdir(parents=True)
+    for name in projects:
+        _pyproject(root / name, name, extra="\n[tool.poetry]\n")
+    return root
+
+
+def test_a_repository_whose_python_project_is_one_folder_runs_in_its_environment(tmp_path):
+    root = _repo(tmp_path / "repo", "backend")
+    (root / "frontend").mkdir()
+    (root / "frontend" / "package.json").write_text("{}")
+    _venv(root / "backend" / ".venv")
+
+    found = detect(root, {})
+
+    assert (found.mode, found.how) == ("attached", ".venv")
+    assert found.python == venv_python(root / "backend" / ".venv")
+    # A project made at the root later, or a second folder project, is detected again.
+    assert root / "pyproject.toml" in found.watched
+    assert root in found.watched
+    assert root / "backend" / "pyproject.toml" in found.watched
+
+
+def test_a_uv_folder_project_is_planned_and_named_from_its_folder(tmp_path):
+    root = _repo(tmp_path / "repo")
+    backend = root / "backend"
+    _pyproject(backend, "backend", extra="\n[tool.uv]\npackage = false\n")
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    subprocess.run(["uv", "sync", "-q", "--offline"], cwd=backend, check=True, env=env)
+
+    found = detect(root, {})
+
+    assert (found.mode, found.how, found.anchor) == ("attached", "uv", backend)
+    assert found.python == venv_python(backend / ".venv")
+    assert backend / "uv.lock" in found.watched
+    # A refused install names the folder, where `uv add` works.
+    refused = ProjectEnvBackend(_scratchpad(root), found).add("numpy", timeout=1)
+    assert f"`uv add numpy` in {backend}" in (refused.error or "")
+
+
+@pytest.mark.parametrize(
+    ("projects", "notebook", "at_root"),
+    [
+        (("backend", "worker"), None, None),
+        (("analysis",), "analysis", None),
+        (("benchmarks",), None, "setup.py"),
+        (("benchmarks",), None, "requirements.txt"),
+    ],
+    ids=["two projects", "a notebook", "setup.py at the root", "requirements at the root"],
+)
+def test_no_single_python_folder_leaves_the_scratchpad_its_own(
+    tmp_path, projects, notebook, at_root
+):
+    root = _repo(tmp_path / "repo", *projects)
+    for name in projects:
+        _venv(root / name / ".venv")
+    if notebook is not None:
+        (root / notebook / "notebook.toml").write_text("")
+    if at_root is not None:
+        (root / at_root).write_text("")
+
+    assert detect(root, {}).mode == "owned"
+
+
+def test_a_folder_project_without_an_environment_leaves_the_scratchpad_its_own(tmp_path):
+    root = _repo(tmp_path / "repo", "backend")
+    found = detect(root, {})
+    assert (found.mode, found.anchor) == ("owned", root)
+
+
 def test_the_override_wins_and_is_never_synced(tmp_path):
     _pyproject(tmp_path, extra="\n[tool.uv]\n")
     found = detect(tmp_path, {PYTHON_OVERRIDE: "/opt/py/bin/python"})
@@ -414,6 +485,47 @@ def test_the_record_chooses_the_backend(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_server")
+async def test_a_scratchpad_at_a_repositorys_root_imports_its_folder_project(
+    tmp_path, monkeypatch, manager
+):
+    """logicbuild's shape: the agent starts at the root, the package is in ``backend/``."""
+    monkeypatch.delenv(PYTHON_OVERRIDE, raising=False)
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    root = _repo(tmp_path / "repo", "backend")
+    site = _venv(root / "backend" / ".venv")
+    (site / "projmod.py").write_text("VALUE = 7\n")
+    (site / "test_packages.pth").write_text(sysconfig.get_path("purelib") + "\n")
+    manager.open_notebook(_scratchpad(root))
+
+    out = await mcp_server._scratch_run(manager, "import projmod\nprint(projmod.VALUE)")
+
+    assert out["status"] == "ok", str(out)
+    assert out["stdout"].split() == ["7"]
+    assert mcp_server._scratchpad(manager)["environment"]["project_python"] == str(
+        venv_python(root / "backend" / ".venv")
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
+async def test_a_folder_project_that_will_not_sync_is_named_in_the_fix(
+    tmp_path, monkeypatch, manager
+):
+    monkeypatch.delenv(PYTHON_OVERRIDE, raising=False)
+    root = _repo(tmp_path / "repo")
+    backend = root / "backend"
+    _pyproject(backend, "backend", extra="\n[tool.uv]\n")
+    (backend / "uv.lock").write_text("not a lock")
+    manager.open_notebook(_scratchpad(root))
+
+    out = await mcp_server._scratch_run(manager, "x = 1")
+
+    assert out["status"] == "error"
+    assert out["fix"].startswith(f"fix the project's environment in {backend} ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
 async def test_a_scratchpad_runs_its_cells_in_its_projects_environment(project, manager):
     sm = manager
     session = sm.open_notebook(_scratchpad(project))
@@ -425,6 +537,7 @@ async def test_a_scratchpad_runs_its_cells_in_its_projects_environment(project, 
         "mode": "attached",
         "attach": str(venv_python(project / ".venv")),
         "found_by": ".venv",
+        "project": str(project),
     }
     assert "scratchpad_environment" not in (session.path / "notebook.toml").read_text()
 

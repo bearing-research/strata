@@ -20,7 +20,7 @@ import sys
 import threading
 import tomllib
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -95,7 +95,13 @@ class ProjectEnv:
         """What :func:`write_record` keeps of it."""
         if self.python is None:
             return {"mode": self.mode, "found_by": self.how}
-        return {"mode": self.mode, "attach": str(self.python), "found_by": self.how}
+        return {
+            "mode": self.mode,
+            "attach": str(self.python),
+            "found_by": self.how,
+            # Where the project's own commands run: a folder below the root, at times.
+            "project": str(self.anchor),
+        }
 
 
 # Runtime state: it follows the machine and the launch, so not ``notebook.toml``.
@@ -158,7 +164,38 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
         return ProjectEnv(
             anchor, "attached", venv_python(anchor / ".venv"), ".venv", watched=watched
         )
+    child = _only_child_project(anchor)
+    if child is not None:
+        # A repository whose Python project is one folder (``backend/``): its environment.
+        found = detect(child, environ)
+        if found.mode == "attached":
+            # The root's listing too: a second project there is detected again.
+            both = (*watched, anchor, *found.watched)
+            return replace(found, watched=tuple(dict.fromkeys(both)))
     return ProjectEnv(anchor, "owned", None, "no project environment", watched=watched)
+
+
+# A Python project at the root, by the files that describe one.
+_ROOT_PROJECT = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")
+
+
+def _only_child_project(anchor: Path) -> Path | None:
+    """The one folder directly below *anchor* holding a ``pyproject.toml``, when *anchor*
+    is no Python project; never a hidden one or a notebook, whose ``pyproject.toml`` is
+    its own."""
+    if any((anchor / name).is_file() for name in _ROOT_PROJECT):
+        return None
+    try:
+        children = [
+            d
+            for d in anchor.iterdir()
+            if not d.name.startswith(".")
+            and (d / "pyproject.toml").is_file()
+            and not (d / "notebook.toml").is_file()
+        ]
+    except OSError:
+        return None
+    return children[0] if len(children) == 1 else None
 
 
 def _locked_root(anchor: Path) -> Path:
@@ -810,7 +847,8 @@ class ProjectEnvBackend:
         package = " ".join(packages)
         described = self.described()
         if described.get("found_by") == "uv":
-            fix = f"`uv {verb} {package}` in {self.notebook_dir.parent}"
+            where = described.get("project") or self.notebook_dir.parent
+            fix = f"`uv {verb} {package}` in {where}"
         elif described.get("attach"):
             fix = f"{verb} it there ({described['attach']})"
         else:
