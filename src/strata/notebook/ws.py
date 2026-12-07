@@ -13,7 +13,7 @@ import logging
 import time
 import uuid
 import weakref
-from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from functools import cache
@@ -510,7 +510,7 @@ async def recheck_inputs(session: NotebookSession, *, hash_mounts: bool) -> None
     changed; with *hash_mounts*, a large mount starts its background hash.
 
     Not under a run, which recomputes when it ends, nor under an environment change,
-    whose end recomputes too. A run that starts during the walk stays running.
+    whose end recomputes too. A run that starts during the walk is its own to announce.
     """
     if (
         session.closed
@@ -519,15 +519,39 @@ async def recheck_inputs(session: NotebookSession, *, hash_mounts: bool) -> None
     ):
         return
     previous = session.capture_cell_state_snapshot()
-    staleness_map = await session.compute_staleness_async(hash_mounts=hash_mounts)
+    marks = session.running_marks()
+    staleness_map = await session.compute_staleness_async(
+        _RunningNow(session.id), hash_mounts=hash_mounts
+    )
     if session.closed:
         return
-    execution_state = _notebook_execution_state.get(session.id)
-    for cell_id in execution_state.executing() if execution_state is not None else ():
-        # Started while the walk ran, so the walk gave it a verdict: it is running.
-        session.mark_cell_running(cell_id)
-        staleness_map.pop(cell_id, None)
+    for cell_id, count in session.running_marks().items():
+        if marks.get(cell_id) != count:
+            # Its run began during the walk, so the verdict may predate it; the run
+            # broadcasts its own status and recomputes when it ends.
+            staleness_map.pop(cell_id, None)
     await _broadcast_changed_staleness(session, session.id, previous, staleness_map)
+
+
+class _RunningNow(Collection[str]):
+    """The notebook's running cells when asked, not when made: a walk off the loop asks
+    as it writes its verdicts, so a run that began meanwhile keeps its status."""
+
+    def __init__(self, notebook_id: str) -> None:
+        self._notebook_id = notebook_id
+
+    def _now(self) -> set[str]:
+        state = _notebook_execution_state.get(self._notebook_id)
+        return state.executing() if state is not None else set()
+
+    def __contains__(self, cell_id: object) -> bool:
+        return cell_id in self._now()
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._now())
+
+    def __len__(self) -> int:
+        return len(self._now())
 
 
 async def _checked_inputs(session: NotebookSession, *, hash_mounts: bool) -> None:

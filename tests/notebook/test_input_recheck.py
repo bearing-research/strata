@@ -217,6 +217,66 @@ async def test_a_run_that_starts_during_a_check_stays_running(session, monkeypat
     await _disconnect(socket, task)
 
 
+async def test_a_run_that_begins_inside_the_walk_keeps_its_status(session, monkeypatch):
+    """The walk asks which cells run as it writes its verdicts, not as it starts."""
+    opened, data = session
+    (data / "zones.csv").write_text("id,name\n1,a\n2,b\n")
+    state = ws._notebook_execution_state.setdefault(opened.id, ws.NotebookExecutionState())
+    walk = opened._compute_staleness_locked
+
+    def run_begins(*args, **kwargs):
+        state.running_cell = "c1"
+        opened.mark_cell_running("c1")
+        return walk(*args, **kwargs)
+
+    monkeypatch.setattr(opened, "_compute_staleness_locked", run_begins)
+    await ws.recheck_inputs(opened, hash_mounts=False)
+    state.running_cell = None
+
+    assert opened.notebook_state.get_cell("c1").status == CellStatus.RUNNING
+
+
+async def test_a_run_that_fails_during_a_check_stays_failed(session, monkeypatch):
+    """A failed run broadcasts its error before it lets go of the cell: the check must
+    not take the cell it still holds for one running."""
+    opened, data = session
+    (data / "zones.csv").write_text("id,name\n1,a\n2,b\n")
+    compute = opened.compute_staleness_async
+    state = ws._notebook_execution_state.setdefault(opened.id, ws.NotebookExecutionState())
+
+    async def run_fails(executing=None, *, hash_mounts=True):
+        state.running_cell = "c1"
+        opened.mark_cell_running("c1")
+        opened.mark_cell_error("c1")
+        return await compute(executing, hash_mounts=hash_mounts)
+
+    monkeypatch.setattr(opened, "compute_staleness_async", run_fails)
+    await ws.recheck_inputs(opened, hash_mounts=False)
+    state.running_cell = None
+
+    assert opened.notebook_state.get_cell("c1").status == CellStatus.ERROR
+
+
+async def test_a_run_over_before_the_check_reports_gets_no_frame_from_it(session, monkeypatch):
+    """Its verdict predates the run: the run's own frames are the last word."""
+    opened, data = session
+    (data / "zones.csv").write_text("id,name\n1,a\n2,b\n")
+    compute = opened.compute_staleness_async
+
+    async def then_a_run(executing=None, *, hash_mounts=True):
+        verdicts = await compute(executing, hash_mounts=hash_mounts)
+        opened.mark_cell_running("c1")
+        opened.mark_cell_error("c1")
+        return verdicts
+
+    monkeypatch.setattr(opened, "compute_staleness_async", then_a_run)
+    socket, task = await _connect(opened)
+    await _until(lambda: ws._input_checks[opened.id].done())
+
+    assert "stale" not in socket.told("c1")
+    await _disconnect(socket, task)
+
+
 async def test_a_closed_session_stops_its_checks(session, monkeypatch):
     monkeypatch.setattr(ws, "_INPUT_RECHECK_SECONDS", 0.05)
     opened, _ = session
