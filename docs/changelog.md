@@ -17,6 +17,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **Each cell's entry is its own file, so two branches that add a cell merge.** A cell's
+  language, place and overrides move from `notebook.toml`'s `[[cells]]` list to
+  `cells/<id>.toml` beside its source. Its `order` is a key that sorts between any two
+  others, so adding or moving a cell writes that cell's files alone, and `updated_at` is
+  no longer stored. A notebook with a `[[cells]]` list moves it to entries on open, the
+  same files on every machine, keeping `notebook.toml`'s comments. (#1812)
 - **A lost remote run's folder files are kept.** A run on a worker whose result never
   comes back (a dropped SSH tunnel, a timeout, a killed worker) leaves its
   `# @output_dir` files on the worker, which serves them at `GET /v1/left-runs` until
