@@ -12,6 +12,7 @@ import tomllib
 import pytest
 
 from strata.notebook.authorship import LOCAL_AUTHOR, clean_author, resolve_author
+from strata.notebook.parser import load_cell_entries, load_cell_metas
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
 
@@ -21,8 +22,7 @@ def notebook(tmp_path):
 
 
 def _cells(notebook):
-    with open(notebook / "notebook.toml", "rb") as f:
-        return {c["id"]: c for c in tomllib.load(f).get("cells", [])}
+    return {c["id"]: c for c in load_cell_entries(notebook)}
 
 
 class TestResolving:
@@ -144,7 +144,7 @@ class TestItReachesTheView:
 class TestRoundTrip:
     def test_write_notebook_toml_keeps_the_fields(self, notebook):
         """It rebuilds each cell entry field by field, so a field it does not list is erased."""
-        from strata.notebook.models import CellMeta, NotebookToml
+        from strata.notebook.models import NotebookToml
         from strata.notebook.writer import write_notebook_toml
 
         add_cell_to_notebook(notebook, "c1", None, author="agent:claude")
@@ -155,7 +155,7 @@ class TestRoundTrip:
             notebook_id=raw["notebook_id"],
             name=raw["name"],
             created_at=raw["created_at"],
-            cells=[CellMeta(**c) for c in raw["cells"]],
+            cells=load_cell_metas(notebook),
         )
         write_notebook_toml(notebook, round_tripped)
 
@@ -247,21 +247,17 @@ class TestConcurrentStructuralEdit:
         assert cells["c1"]["updated_by"] == "local"
 
 
-class TestUpdatedAtStaysStructural:
-    def test_an_author_change_does_not_move_updated_at(self, notebook):
-        """`updated_at` moves on structural edits only. The discover list sorts
-        by it, so bumping it on an author change would reorder notebooks every
-        time the browser and an agent take turns on a cell."""
+class TestAnAuthorChangeStaysInTheCellsEntry:
+    def test_notebook_toml_is_untouched(self, notebook):
+        """The browser and an agent taking turns on a cell change no file the notebook
+        shares, so two branches doing it merge."""
         add_cell_to_notebook(notebook, "c1", None, author="local")
-        with open(notebook / "notebook.toml", "rb") as f:
-            before = tomllib.load(f)["updated_at"]
+        before = (notebook / "notebook.toml").read_bytes()
 
         write_cell(notebook, "c1", "x = 1", author="agent:claude")
 
-        with open(notebook / "notebook.toml", "rb") as f:
-            after = tomllib.load(f)
-        assert after["cells"][0]["updated_by"] == "agent:claude"
-        assert after["updated_at"] == before
+        assert _cells(notebook)["c1"]["updated_by"] == "agent:claude"
+        assert (notebook / "notebook.toml").read_bytes() == before
 
 
 class TestTheEditFrameCarriesIt:

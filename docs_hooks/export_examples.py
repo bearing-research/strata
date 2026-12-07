@@ -18,7 +18,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-import tomllib
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -89,9 +88,10 @@ def on_pre_build(config):
 
 def source_fingerprint(notebook_dir: Path) -> str:
     """The cells' files and sources, in the notebook's order: what a recorded run showed."""
-    toml = tomllib.loads((notebook_dir / "notebook.toml").read_text(encoding="utf-8"))
+    from strata.notebook.parser import load_cell_entries
+
     digest = hashlib.sha256()
-    for cell in toml.get("cells", []):
+    for cell in load_cell_entries(notebook_dir):
         digest.update(cell["file"].encode() + b"\0")
         # Line endings as Git checks them out vary by platform; the source does not.
         source = (notebook_dir / "cells" / cell["file"]).read_bytes().replace(b"\r\n", b"\n")

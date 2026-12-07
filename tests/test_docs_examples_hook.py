@@ -71,9 +71,9 @@ def test_a_page_with_no_recorded_run_says_it_shows_the_code_only() -> None:
 
 def _notebook(root: Path, source: str) -> Path:
     (root / "cells").mkdir(parents=True)
-    (root / "notebook.toml").write_text(
-        'cells = [{ id = "a", file = "a.py", language = "python", order = 0 }]\n',
-        encoding="utf-8",
+    (root / "notebook.toml").write_text('notebook_id = "nb"\nname = "nb"\n', encoding="utf-8")
+    (root / "cells" / "a.toml").write_text(
+        'file = "a.py"\nlanguage = "python"\norder = "a0"\n', encoding="utf-8"
     )
     (root / "cells" / "a.py").write_text(source, encoding="utf-8")
     return root

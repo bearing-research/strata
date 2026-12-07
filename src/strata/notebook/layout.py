@@ -108,9 +108,9 @@ def cell_entry_paths(notebook_dir: Path) -> list[Path]:
 
 
 def notebook_updated_at(notebook_dir: Path) -> datetime:
-    """When the notebook's committed structure last changed on this machine: the later
-    of ``notebook.toml``'s and ``cells/``'s modification times. Not stored, since a
-    stored time is a line every two branches change."""
+    """When the notebook's committed files last changed on this machine: the later of
+    ``notebook.toml``'s and ``cells/``'s modification times, so a source edit counts.
+    Not stored, since a stored time is a line every two branches change."""
     notebook_dir = Path(notebook_dir)
     times = [
         path.stat().st_mtime
