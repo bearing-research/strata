@@ -351,6 +351,13 @@ wins over a server catalog of the same name, as a notebook's workers do.
   server's catalogs only.
 - A server in service mode ignores them, and a cell whose connection names one
   fails saying so: on a shared server the operator configures the catalogs.
+- The UI edits them under **Notebook settings → Catalogs**. It refuses a
+  property that holds a secret, since this file is committed: a name containing
+  `secret`, `token`, `password`, `account-key` or `connection-string`,
+  pyiceberg's `credential`, an `Authorization` header (`header.Authorization`),
+  or a URI with a password in it (`postgresql://user:password@host/db`).
+  `strata_credential` names a credential instead. Two names that differ only in
+  case are refused too: DuckDB folds them into one.
 
 ## `[[variant_group]]` - Active-variant pointers
 

@@ -5063,6 +5063,13 @@ wins over a server catalog of the same name, as a notebook's workers do.</p>
   server's catalogs only.</li>
 <li>A server in service mode ignores them, and a cell whose connection names one
   fails saying so: on a shared server the operator configures the catalogs.</li>
+<li>The UI edits them under <strong>Notebook settings → Catalogs</strong>. It refuses a
+  property that holds a secret, since this file is committed: a name containing
+  <code>secret</code>, <code>token</code>, <code>password</code>, <code>account-key</code> or <code>connection-string</code>,
+  pyiceberg's <code>credential</code>, an <code>Authorization</code> header (<code>header.Authorization</code>),
+  or a URI with a password in it (<code>postgresql://user:password@host/db</code>).
+  <code>strata_credential</code> names a credential instead. Two names that differ only in
+  case are refused too: DuckDB folds them into one.</li>
 </ul>
 <h2 id="variant_group-active-variant-pointers"><code>[[variant_group]]</code> - Active-variant pointers<a class="headerlink" href="#variant_group-active-variant-pointers" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">[[variant_group]]</span>

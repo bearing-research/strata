@@ -8439,6 +8439,8 @@ FROM lake.taxi.trips t JOIN raw USING (zone)
 GROUP BY t.zone
 ```
 
+In the UI, a DuckDB connection's form under **Notebook settings → Connections** has a catalog field and a checkbox per mount; **Catalogs** beside it edits the notebook's `[catalogs.<name>]`. A query that names a mount the connection does not list fails with DuckDB's missing-table error, and Strata adds that the name is a mount of the cell its connection does not list. A `write=true` cell reads no mounts, listed or not, and its error says that instead.
+
 A SQL catalog (`type = "sql"`) is one PyIceberg keeps in a database, the one `@write_table` creates for a warehouse URI such as `file:///root/lake#taxi.zone_month` (`/root/lake/catalog.db`). DuckDB cannot attach one, so each table the query names is a view over its metadata file at the snapshot the cell's provenance folds. A query reads it as `<catalog>.<namespace>.<table>`, but an `AT (VERSION => ...)` or `AT (TIMESTAMP => ...)` of its own on such a table fails, since a view has no versions. Rows in the database are kept per catalog name, and `@write_table` names its warehouse's catalog `strata`, so the block that reads it is `[catalogs.strata]`. Under any other name, its tables do not exist:
 
 ```toml
@@ -17401,6 +17403,13 @@ wins over a server catalog of the same name, as a notebook's workers do.
   server's catalogs only.
 - A server in service mode ignores them, and a cell whose connection names one
   fails saying so: on a shared server the operator configures the catalogs.
+- The UI edits them under **Notebook settings → Catalogs**. It refuses a
+  property that holds a secret, since this file is committed: a name containing
+  `secret`, `token`, `password`, `account-key` or `connection-string`,
+  pyiceberg's `credential`, an `Authorization` header (`header.Authorization`),
+  or a URI with a password in it (`postgresql://user:password@host/db`).
+  `strata_credential` names a credential instead. Two names that differ only in
+  case are refused too: DuckDB folds them into one.
 
 ## `[[variant_group]]` - Active-variant pointers
 
@@ -19256,6 +19265,28 @@ Returns:
   "cells": [...]
 }
 ```
+
+### Replace notebook catalogs
+
+```
+PUT /v1/notebooks/{session_id}/catalogs
+```
+
+```json
+{
+  "catalogs": {
+    "lake": {"type": "glue", "glue.id": "123456789012", "strata_credential": "lake-ro"}
+  }
+}
+```
+
+Replaces the [`[catalogs.<name>]`](https://bearingresearch.com/strata/dev/reference/notebook-toml/#notebook-catalogs) blocks;
+an empty object deletes them all. Values keep their TOML types. Refused with
+`400`: a name that is not an identifier (letters, digits and underscores, not
+starting with a digit) or differs from another only in case, a property with no
+name, and a property that holds a secret (see the linked section);
+`strata_credential` names a server credential instead.
+Returns `{"catalogs": {...}, "cells": [...]}`.
 
 ### Enumerate connection schema
 

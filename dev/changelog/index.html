@@ -6007,6 +6007,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   connected, the session reads its cells' declared inputs (mounts, <code>@fetch</code>, <code>@table</code>,
   <code>@dataset</code>) again as the page connects and every minute, off the event loop, and
   broadcasts the cells whose staleness changed. (#1811)</li>
+<li><strong>A DuckDB connection's form sets its catalog and mounts, and an unlisted mount is
+  named.</strong> The connection form under Notebook settings has a catalog field and a checkbox
+  per mount; a Catalogs section edits <code>[catalogs.&lt;name&gt;]</code> (<code>PUT
+  /v1/notebooks/{id}/catalogs</code>), refusing a property that holds a secret. A query that
+  names a mount of the cell its connection does not list fails with a line saying so.
+  (#1813)</li>
 <li><strong>An install leaves SQL, prompt and widget cells as they were.</strong> None of them runs in
   the notebook's environment, and none of their own keys folds it, but the key staleness
   compares did: after a dependency install they read "stale: environment changed", and
