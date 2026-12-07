@@ -149,7 +149,14 @@ output goes to `.strata-scratch/.strata/server.log`; it keeps remote-mount copie
 and shared environments under `~/.strata`, as a personal server does.
 Cells read the project read-only as `project` (`project / "data.csv"`).
 
-Cells run in the project's own environment when it has one: the one `uv run
+Cells run in the project's own environment when it has one. A pixi project's (a
+`pixi.toml`, or a `[tool.pixi]` table) is one of its installed pixi environments:
+the active `pixi shell`'s, else `default`, else the only one installed; with several
+installed and none `default`, or none installed, `run` refuses and says why, and the
+scratchpad never runs `pixi install`. Its conda packages are part of what cells are
+keyed on, so installing a library with no Python metadata (BLAS, say) reruns them.
+Cells get `CONDA_PREFIX` and the environment's `bin` on `PATH` (an editable pandas
+rebuilds with its `cython` on import), but its activation scripts do not run. Otherwise it is the one `uv run
 python` would use there, found by uv's dry run, which creates nothing. A project
 is uv's when its workspace root has a `uv.lock` or its `pyproject.toml` has a
 `[tool.uv]` table. The scratchpad never syncs it: when uv says the environment is
@@ -166,7 +173,7 @@ way: what is installed there imports, and the project's commands are named in th
 folder. Anything else (no environment, a project in another language, no
 project) gets one of its own, `.strata-scratch/.venv`, where `add_dependency`
 works; in the project's, it is refused with the project's command (`uv add
-numpy`). The cells' interpreter is `.strata-scratch/.venv-overlay`, which adds the
+numpy`, `pixi add numpy`). The cells' interpreter is `.strata-scratch/.venv-overlay`, which adds the
 project's site-packages and only those of `pyarrow`, `orjson` and `cloudpickle`
 the project lacks (at Strata's minimum version, without their dependencies), so
 the project's versions win; a project whose own is older than Strata needs is

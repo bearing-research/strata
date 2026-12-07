@@ -7,6 +7,7 @@ to anyone who can run a cell.
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -223,6 +224,23 @@ class TestInItsEnvironment:
 
         assert env["PATH"] == f"{tmp_path / 'env' / 'bin'}{os.pathsep}/usr/bin"
         assert env["HF_TOKEN"] == "hf_x"
+
+    @pytest.mark.parametrize("conda", [False, True], ids=["a venv", "a conda environment"])
+    def test_a_scratchpad_overlays_project_scripts_follow_its_own(self, tmp_path, conda):
+        """An editable meson build an import starts runs the project's cython and ninja."""
+        from strata.notebook.env import OVERLAY_STATE
+
+        python = self._venv(tmp_path)
+        project = tmp_path / "project" / "bin"
+        project.mkdir(parents=True)
+        if conda:
+            (tmp_path / "project" / "conda-meta").mkdir()
+        (tmp_path / "env" / OVERLAY_STATE).write_text(json.dumps({"project_scripts": str(project)}))
+
+        env = in_environment({"PATH": "/usr/bin"}, python)
+
+        assert env["PATH"].split(os.pathsep) == [str(python.parent), str(project), "/usr/bin"]
+        assert env.get("CONDA_PREFIX") == (str(tmp_path / "project") if conda else None)
 
     def test_an_interpreter_in_no_environment_changes_nothing(self):
         assert in_environment(None, "python") is None

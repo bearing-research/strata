@@ -1054,6 +1054,15 @@ def probe_environment(
                     watched[str(dist.locate_file(listed))] = False
         distributions.add(entry)
 
+    # A conda environment's packages (pixi's): a library with no Python metadata (BLAS, a
+    # compiler runtime) changes what a cell computes too. The overlay's base is that prefix.
+    conda_meta = os.path.join(sys.base_prefix, "conda-meta")
+    try:
+        conda = sorted(n[:-5] for n in os.listdir(conda_meta) if n.endswith(".json"))
+        watched[conda_meta] = True
+    except OSError:
+        conda = None
+
     user = site.getusersitepackages()
     watched[user] = True
     # Loaded before the cell: a top-level one found on the path, which the anchor could
@@ -1083,6 +1092,8 @@ def probe_environment(
         "base": base_candidates(anchor, names),
         "warm": kept,
     }
+    if conda is not None:
+        identity["conda"] = conda
     return {
         "identity": identity,
         "observed": {p: [mode, watch_state(p, mode)] for p, mode in watched.items()},

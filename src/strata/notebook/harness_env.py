@@ -116,8 +116,29 @@ def in_environment(env: dict[str, str] | None, python: str | Path) -> dict[str, 
     for name in _SERVER_UV_NAMES:
         active.pop(name, None)
     active["VIRTUAL_ENV"] = str(scripts.parent)
-    active["PATH"] = os.pathsep.join(filter(None, [str(scripts), active.get("PATH", "")]))
+    project = _project_scripts(scripts.parent)
+    path = [str(scripts), *([str(project)] if project else []), active.get("PATH", "")]
+    active["PATH"] = os.pathsep.join(filter(None, path))
+    if project is not None:
+        # A conda environment's (pixi's): Windows keeps its interpreter at the root.
+        prefix = project if (project / "conda-meta").is_dir() else project.parent
+        if (prefix / "conda-meta").is_dir():
+            active["CONDA_PREFIX"] = str(prefix)
     return active
+
+
+def _project_scripts(venv: Path) -> Path | None:
+    """The scripts of the project environment a scratchpad's overlay *venv* runs on, after
+    its own on ``PATH``: what an import may start (an editable meson build's cython, ninja)."""
+    import json
+
+    from strata.notebook.env import OVERLAY_STATE
+
+    try:
+        found = json.loads((venv / OVERLAY_STATE).read_text()).get("project_scripts")
+    except (OSError, ValueError):
+        return None
+    return Path(found) if isinstance(found, str) else None
 
 
 def configured_allowlist() -> list[str]:
