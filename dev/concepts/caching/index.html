@@ -4198,12 +4198,12 @@ cell above keeps what it saved. Captured from a real run, not a mock-up.</em></p
 </tr>
 <tr>
 <td>Environment lockfile hash</td>
-<td>Yes</td>
-<td>Different packages = different result</td>
+<td>Python and R cells</td>
+<td>Different packages = different result. A SQL, prompt or widget cell does not run in the environment, so an install leaves it as it was</td>
 </tr>
 <tr>
 <td>Env vars the cell declares (<code>@env</code>) or reads by name</td>
-<td>Yes</td>
+<td>Python and R cells</td>
 <td>A different setting can change the result</td>
 </tr>
 <tr>

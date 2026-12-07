@@ -19,7 +19,7 @@ The DAG is rebuilt automatically on every cell source change.
 
 When you run a cell, this happens:
 
-1. **Compute provenance hash**: a digest over the cell's definition key (its source with whitespace and comments dropped), the environment hash, the outputs of the upstream cells it reads, and its declared outside inputs (mounts, tables, fetches, datasets); see [How caching works](https://bearingresearch.com/strata/dev/concepts/caching/#caching-and-provenance)
+1. **Compute provenance hash**: a digest over the cell's definition key (its source with whitespace and comments dropped), the environment hash (for a Python or R cell, which runs in the environment), the outputs of the upstream cells it reads, and its declared outside inputs (mounts, tables, fetches, datasets); see [How caching works](https://bearingresearch.com/strata/dev/concepts/caching/#caching-and-provenance)
 2. **Cache check**: Look up the hash in the artifact store → return immediately on hit
 3. **Resolve inputs**: Load upstream variable artifacts into a temp directory
 4. **Execute**: Spawn a subprocess running the cell harness in the notebook's

@@ -4292,7 +4292,7 @@
 <h2 id="cell-execution-flow">Cell execution flow<a class="headerlink" href="#cell-execution-flow" title="Permanent link">&para;</a></h2>
 <p>When you run a cell, this happens:</p>
 <ol>
-<li><strong>Compute provenance hash</strong>: a digest over the cell's definition key (its source with whitespace and comments dropped), the environment hash, the outputs of the upstream cells it reads, and its declared outside inputs (mounts, tables, fetches, datasets); see <a href="../caching/#caching-and-provenance">How caching works</a></li>
+<li><strong>Compute provenance hash</strong>: a digest over the cell's definition key (its source with whitespace and comments dropped), the environment hash (for a Python or R cell, which runs in the environment), the outputs of the upstream cells it reads, and its declared outside inputs (mounts, tables, fetches, datasets); see <a href="../caching/#caching-and-provenance">How caching works</a></li>
 <li><strong>Cache check</strong>: Look up the hash in the artifact store → return immediately on hit</li>
 <li><strong>Resolve inputs</strong>: Load upstream variable artifacts into a temp directory</li>
 <li><strong>Execute</strong>: Spawn a subprocess running the cell harness in the notebook's
