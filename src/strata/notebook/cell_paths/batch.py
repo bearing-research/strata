@@ -29,6 +29,7 @@ from strata.notebook.cell_paths.context import (
 from strata.notebook.cell_paths.context import artifact_content_type as _artifact_content_type
 from strata.notebook.cell_paths.context import no_interpreter_message as _no_interpreter_message
 from strata.notebook.cell_paths.module_export import write_module_export_outputs
+from strata.notebook.dag import upstream_that_failed
 from strata.notebook.env import moved_input
 from strata.notebook.execution_result import hit_console
 from strata.notebook.harness_env import in_environment
@@ -53,11 +54,13 @@ from strata.notebook.process_tree import (
 )
 from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.read_audit import ReadFinding
+from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import RunScope, in_thread
 from strata.notebook.table_writes import TableWriteError
 from strata.notebook.team_store import TeamPull
 
 if TYPE_CHECKING:
+    from strata.notebook.artifact_integration import PendingFinal
     from strata.notebook.executor import _CellProvenance
     from strata.notebook.executor_host import ExecutorHost
 
@@ -131,6 +134,8 @@ class BatchContext:
     pull_from_team_store: Callable[..., Awaitable[Any]]
     push_to_team_store: Callable[..., Awaitable[None]]
     store_outputs: Callable[..., bool]
+    # Where a run whose files the store takes keeps them (``run_dir_parent``).
+    run_dir_parent: Callable[[], Path]
     store_console_outputs: Callable[..., Any]
     store_display_outputs: Callable[..., Any]
     write_input_file: Callable[..., bool]
@@ -214,17 +219,25 @@ async def run_batch(
         # cache hits), so only a direct batch call gets here.
         return _refused_batch(cell_specs, str(exc))
 
-    batch_tmpdir = Path(
-        tempfile.mkdtemp(
-            prefix=f"strata_batch_{uuid.uuid4().hex[:8]}_",
-            dir=str(host.path / ".strata"),
+    # Outputs are renamed into the store only when cells run as this server's user, as in
+    # single-cell; then the batch's files sit beside the store's blobs.
+    consume_files = harness_user is None
+    dir_scope = ExitStack()
+    batch_tmpdir = (
+        dir_scope.enter_context(run_directory(context.run_dir_parent()))
+        if consume_files
+        else Path(
+            tempfile.mkdtemp(
+                prefix=f"strata_batch_{uuid.uuid4().hex[:8]}_",
+                dir=str(host.path / ".strata"),
+            )
         )
     )
     manifest_path = batch_tmpdir / "batch_manifest.json"
 
-    # Pipe pairs: frame_r/w (harness -> parent), resp_r/w (parent -> harness).
-    frame_r, frame_w = os.pipe()
-    resp_r, resp_w = os.pipe()
+    # Pipe pairs: frame_r/w (harness -> parent), resp_r/w (parent -> harness), made in the
+    # try below, whose finally removes the directory.
+    frame_r = frame_w = resp_r = resp_w = -1
 
     cell_results: dict[str, BatchCellResult] = {}
     for spec in cell_specs:
@@ -238,6 +251,8 @@ async def run_batch(
 
     with ExitStack() as token_scope:
         try:
+            frame_r, frame_w = os.pipe()
+            resp_r, resp_w = os.pipe()
             # Leaving the scope by any exception, cancellation included, stops the
             # harness's process tree and its drains before the files below go: none may
             # leave the user's code running, unreaped.
@@ -384,6 +399,7 @@ async def run_batch(
                             on_cell_event=on_cell_event,
                             on_cell_start=on_cell_start,
                             watchdog_state=watchdog_state,
+                            consume_files=consume_files,
                         )
                     completed = end_reason == "complete"
                 except Exception as exc:
@@ -431,6 +447,7 @@ async def run_batch(
                     except OSError:
                         pass
             shutil.rmtree(batch_tmpdir, ignore_errors=True)
+            dir_scope.close()
 
     return BatchExecutionResult(
         cell_results=list(cell_results.values()),
@@ -438,6 +455,24 @@ async def run_batch(
         failed_cell_id=failed_cell_id,
         end_reason=end_reason,
     )
+
+
+async def _discard(finals: list[PendingFinal]) -> None:
+    """Fail staged outputs, all of them whatever cancels arrive meanwhile."""
+    if finals:
+        await in_thread(lambda: [pending.discard() for pending in finals])
+
+
+async def _through_cancels(task: asyncio.Future[None]) -> None:
+    """Wait for *task* to end, through cancels too; one that came is raised after."""
+    cancel: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError as exc:
+            cancel = exc
+    if cancel is not None:
+        raise cancel
 
 
 async def batch_service_loop(
@@ -454,12 +489,19 @@ async def batch_service_loop(
     on_cell_event: Callable[[BatchCellResult], Awaitable[None]] | None = None,
     on_cell_start: Callable[[str], Awaitable[None]] | None = None,
     watchdog_state: dict[str, Any] | None = None,
+    consume_files: bool = False,
 ) -> tuple[str, str | None]:
     """Read frames and service requests until ``batch_end``.
 
     Returns ``(end_reason, failed_cell_id)``. ``on_cell_event`` is awaited
     after each ``BatchCellResult`` is recorded, ``on_cell_start`` on each
     ``cell_start``.
+
+    A persisted cell's outputs are finalized off the harness's path (#1717): it goes on
+    to the next cell while they are hashed and made durable, in order, and each cell's
+    result is recorded once its outputs are current. When a cell's cannot be finalized,
+    the cells that read it, which ran on a value never kept, keep nothing and stay
+    ``not_run`` (Run All blocks them); the others are kept, as they ran once.
     """
     active_cell_id: str | None = None
     end_reason = "subprocess_died"
@@ -471,14 +513,87 @@ async def batch_service_loop(
     # Cells whose code started (a cache miss) and has not ended (``runs``).
     running: set[str] = set()
 
-    async def _record(cell_id: str, result: BatchCellResult) -> None:
+    # Each cell's result, recorded in batch order once the outputs before it are final.
+    settled: asyncio.Task[None] | None = None
+    # The cells whose outputs could not be finalized, in order.
+    unsettled: list[str] = []
+    # Those and the cells that read them: what the store does not keep.
+    lost: set[str] = set()
+    # The wiring the batch runs: an edit meanwhile builds another DAG.
+    dag = host.dag
+    # Stopped: the settles left are not offered to the team (a push may be slow).
+    stopping = False
+
+    async def _settle(
+        cell_id: str,
+        result: BatchCellResult,
+        finals: list[PendingFinal] | None,
+        kept: Callable[[bool], Awaitable[None]] | None,
+    ) -> None:
+        if finals is not None and upstream_that_failed(dag, cell_id, lost) is not None:
+            # It ran on a value never kept: none of its outputs is.
+            await _discard(finals)
+            lost.add(cell_id)
+            return
+        for pending in finals or []:
+            if not await anyio.to_thread.run_sync(pending.finish):
+                unsettled.append(cell_id)
+                lost.add(cell_id)
+                result = BatchCellResult(
+                    cell_id=cell_id,
+                    status="persist_failed",
+                    error=STORE_FAILED,
+                    stdout=result.stdout,
+                    stderr=result.stderr,
+                    mutation_warnings=result.mutation_warnings,
+                    read_audit=result.read_audit,
+                    duration_ms=result.duration_ms,
+                )
+                break
+        else:
+            if kept is not None:
+                try:
+                    await kept(not stopping)
+                except Exception:
+                    # Its outputs are final: it ran, whatever its records say.
+                    logger.exception("Could not record the run of cell %s", cell_id)
+        cell_results[cell_id] = result
+        if on_cell_event is not None:
+            await on_cell_event(result)
+
+    def _then(
+        cell_id: str,
+        result: BatchCellResult,
+        finals: list[PendingFinal] | None,
+        kept: Callable[[bool], Awaitable[None]] | None = None,
+    ) -> None:
+        nonlocal settled
+        before = settled
+
+        async def step() -> None:
+            if before is not None:
+                await before
+            try:
+                await _settle(cell_id, result, finals, kept)
+            except Exception:
+                # The cells after it still settle.
+                logger.exception("Could not settle the outputs of cell %s", cell_id)
+
+        settled = asyncio.ensure_future(step())
+
+    async def _record(
+        cell_id: str,
+        result: BatchCellResult,
+        finals: list[PendingFinal] | None = None,
+        kept: Callable[[bool], Awaitable[None]] | None = None,
+    ) -> None:
+        """*finals*: a persisted run's outputs (it may store none), not a hit or a failure;
+        *kept*: what it records once they are final."""
         if cell_id in running:
             # Before the result is applied: a cell after this one keys on the run's end.
             running.discard(cell_id)
             await runs.mint_after(host.path, cell_id)
-        cell_results[cell_id] = result
-        if on_cell_event is not None:
-            await on_cell_event(result)
+        _then(cell_id, result, finals, kept)
 
     async def _serviced[T](request: Awaitable[T]) -> T:
         """Await the parent's answer to a harness request off the cell's clock.
@@ -604,17 +719,27 @@ async def batch_service_loop(
                 )
                 send_response(response)
             elif ftype == "persist":
-                response = await _serviced(
-                    batch_service_persist(
-                        host,
-                        context,
-                        payload,
-                        batch_tmpdir,
-                        executed_sources=executed_sources,
-                        provenance=provenance,
+                finals: list[PendingFinal] = []
+                try:
+                    response = await _serviced(
+                        batch_service_persist(
+                            host,
+                            context,
+                            payload,
+                            batch_tmpdir,
+                            executed_sources=executed_sources,
+                            provenance=provenance,
+                            consume_files=consume_files,
+                            finals=finals,
+                        )
                     )
-                )
+                except BaseException:
+                    # Staged and not recorded: nothing else would finish or fail them.
+                    await _discard(finals)
+                    raise
                 cell_id_pl = payload["cell_id"]
+                # Parent-side only: not for the harness.
+                kept = response.pop("kept", None)
                 if response.get("ok"):
                     # What was stored, as single-cell does: the harness's metadata names files
                     # with no artifact behind them, and a failed display store is an empty list.
@@ -632,6 +757,8 @@ async def batch_service_loop(
                             read_audit=payload.get("read_audit") or [],
                             duration_ms=payload.get("duration_ms"),
                         ),
+                        finals,
+                        kept,
                     )
                 else:
                     # Persist rejected: the harness sees persist_err and ends with
@@ -696,12 +823,29 @@ async def batch_service_loop(
                 end_reason = payload.get("reason", "complete")
                 failed_cell_id = payload.get("failed_cell_id")
                 break
+        if settled is not None:
+            # The parent's time, as a persist's: not the cells'. Shielded: a stop now
+            # still finishes or fails every output staged (the finally waits).
+            await _serviced(asyncio.shield(settled))
+    except BaseException:
+        stopping = True
+        if settled is not None and not settled.done() and watchdog_state is not None:
+            # The user's code stops now, not once the outputs before it are final.
+            with anyio.CancelScope(shield=True):
+                await terminate_subprocess_tree(watchdog_state["proc"])
+        raise
     finally:
         # A cell whose harness died, timed out or was stopped mid-run ended too.
         with anyio.CancelScope(shield=True):
             for cell_id in sorted(running):
                 await runs.mint_after(host.path, cell_id)
+            # What ran before it is kept, as when each was final before the next ran.
+            if settled is not None:
+                await _through_cancels(settled)
 
+    if unsettled:
+        # Before any failure the harness saw: it ran on.
+        return "persist_failed", unsettled[0]
     return end_reason, failed_cell_id
 
 
@@ -1066,11 +1210,17 @@ async def batch_service_persist(
     *,
     executed_sources: dict[str, str],
     provenance: dict[str, _CellProvenance],
+    consume_files: bool = False,
+    finals: list[PendingFinal] | None = None,
 ) -> dict[str, Any]:
     """Service a ``persist`` request from the batch harness.
 
     Uses the single-cell chain (``write_module_export_outputs``,
-    ``_store_outputs``, ``_store_display_outputs``).
+    ``_store_outputs``, ``_store_display_outputs``). With *consume_files*, its output
+    files are renamed into the store. With *finals*, the outputs' finalize is put there
+    (``PendingFinal``), and what a run records once its outputs are stored (the team
+    push, its provenance and displays) is the answer's ``kept``, for the caller to await
+    once they are final.
     """
     cell_id = payload.get("cell_id", "")
     cell = host.notebook_state.get_cell(cell_id)
@@ -1132,6 +1282,15 @@ async def batch_service_persist(
             env_hash=env_hash,
             stochastic=prov.annotations.stochastic or moved is not None,
             run_outputs=payload.get("outputs"),
+            consume_files=consume_files,
+            keep_run_files=consume_files,
+            # Stored after the outputs, from the same files a display can reuse.
+            displayed={
+                str(output.get("file") or "") for output in payload.get("display_outputs") or []
+            },
+            finalize_later=finals.append if finals is not None else None,
+            # A by-content upstream (``@nocache``): the next key reads its digest.
+            hash_now=prov.annotations.nocache,
         )
     except (UnsafeRunFile, TableWriteError, OutputNotSaved) as exc:
         return {"ok": False, "error": str(exc)}
@@ -1176,35 +1335,42 @@ async def batch_service_persist(
             mutation_warnings=payload.get("mutation_warnings") or [],
         )
 
-    # Offer it to the team, as a single run does. Inert unless configured, and it
-    # swallows its own failures: a shared-cache problem must not fail a finished cell.
-    await context.push_to_team_store(
-        cell_id=cell_id,
-        source=executed_source,
-        records_key=provenance_hash if not prov.annotations.nocache and moved is None else None,
-    )
+    records_key = provenance_hash if not prov.annotations.nocache and moved is None else None
+    reads = prov.reads(*context.moved(cell_id))
 
-    # Record provenance + execution as single-cell does.
-    try:
-        host.record_successful_execution_provenance(
-            cell_id,
-            kept_hash,
-            source_hash,
-            env_hash,
-            table_reads=prov.table_reads,
-            reads=prov.reads(*context.moved(cell_id)),
-            key_parts=prov.key_parts if moved is None else moved_parts(prov.key_parts, moved),
-        )
-    except Exception:
-        logger.exception("Batch could not record the run of cell %s", cell_id)
+    async def kept(push: bool = True) -> None:
+        """What a single run records of a run whose outputs are stored: none of it for
+        outputs the store does not keep. Without *push*, nothing is offered the team."""
+        # Offer it to the team, as a single run does. Inert unless configured, and it
+        # swallows its own failures: a shared-cache problem must not fail a finished cell.
+        if push:
+            await context.push_to_team_store(
+                cell_id=cell_id, source=executed_source, records_key=records_key
+            )
+        try:
+            host.record_successful_execution_provenance(
+                cell_id,
+                kept_hash,
+                source_hash,
+                env_hash,
+                table_reads=prov.table_reads,
+                reads=reads,
+                key_parts=prov.key_parts if moved is None else moved_parts(prov.key_parts, moved),
+            )
+        except Exception:
+            logger.exception("Batch could not record the run of cell %s", cell_id)
+        # So a later cache check finds rich CellOutput objects. The dispatcher does this
+        # too, but direct execute_batch calls (tests, REPL) need it here.
+        if persisted_displays:
+            cell.display_outputs = [CellOutput(**d) for d in persisted_displays]
+            cell.display_output = cell.display_outputs[-1]
+        # Persist to runtime.json, as single-cell does, or the display is lost on reopen.
+        host.persist_display_outputs(cell_id, persisted_displays or None)
 
-    # So a later cache check finds rich CellOutput objects. The dispatcher does this too,
-    # but direct execute_batch calls (tests, REPL) need it here.
-    if persisted_displays:
-        cell.display_outputs = [CellOutput(**d) for d in persisted_displays]
-        cell.display_output = cell.display_outputs[-1]
-    # Persist to runtime.json, as single-cell does, or the display is lost on reopen.
-    host.persist_display_outputs(cell_id, persisted_displays or None)
-
+    if finals is None:
+        await kept()
     uri = cell.artifact_uri or ""
-    return {"ok": True, "uri": uri, "display_outputs": persisted_displays}
+    answer: dict[str, Any] = {"ok": True, "uri": uri, "display_outputs": persisted_displays}
+    if finals is not None:
+        answer["kept"] = kept
+    return answer

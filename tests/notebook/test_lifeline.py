@@ -65,6 +65,8 @@ executor.session = SimpleNamespace(
         get_cell=lambda _cell_id: SimpleNamespace(source=source, upstream_ids=[]),
         scratchpad=False,
     ),
+    get_artifact_manager=lambda: SimpleNamespace(run_dir_parent=lambda: work / ".strata"),
+    dag=None,
 )
 executor._tables_moved = {}
 executor.served = None

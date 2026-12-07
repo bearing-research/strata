@@ -461,6 +461,18 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **Run All's batch stores each output once, and makes it final while the next cell
+  runs.** A batched cell's outputs were read back, written to the store again with an
+  fsync, and hashed before the next cell could start: 11.6 s for a 2.8 GB frame in
+  #1717's measurement. Run as the server's own user, the batch now keeps its files
+  beside the store's, renames each output in, and hashes it, syncs it and makes it
+  current in the background, in the order the cells ran, while the cells after it run
+  on the value in memory. A cell shows ready once its outputs are current. When one's
+  outputs cannot be kept, it fails, and the cells that read it keep nothing and are
+  blocked; the others keep theirs, as they ran once. A `# @nocache` cell's outputs are
+  hashed as they are stored, since the next cell keys on their digest. Strata pins
+  vestigo 0.9.1, whose adopt can defer its fsync. (#1799)
+
 - **A loop cell's iterations start in warm processes.** Each iteration started a cold
   harness, which loaded the interpreter, the harness and the notebook's dependencies
   again every time. An iteration now runs on a warm pool worker when one is ready, a

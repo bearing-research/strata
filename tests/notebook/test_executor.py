@@ -273,9 +273,9 @@ class TestCellExecutor:
         adopted: list[Path] = []
         real_adopt = LocalBlobStore.adopt_blob_file
 
-        def spy(self, artifact_id, version, source_path):
+        def spy(self, artifact_id, version, source_path, *, durable=True):
             adopted.append(Path(source_path))
-            return real_adopt(self, artifact_id, version, source_path)
+            return real_adopt(self, artifact_id, version, source_path, durable=durable)
 
         monkeypatch.setattr(LocalBlobStore, "adopt_blob_file", spy)
 

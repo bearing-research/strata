@@ -69,8 +69,12 @@ def published(session: ExecutorHost, analysis: cg.Analysis) -> Callable[[str], c
     def ref(artifact: Any, by_content: bool) -> cg.OutputRef:
         digest = None
         if by_content:
-            # Recorded at finalize; backfilled once if absent.
-            digest = artifact.content_sha256 or store.content_digest(artifact.id, artifact.version)
+            # Recorded at finalize (pending until then); backfilled once if absent.
+            digest = (
+                artifact.content_sha256
+                or manager.pending_digests.get((artifact.id, artifact.version))
+                or store.content_digest(artifact.id, artifact.version)
+            )
         return cg.OutputRef(cg.Provenance(artifact.provenance_hash), digest)
 
     def from_uri(uri: str, by_content: bool) -> cg.OutputRef | cg.Unavailable:

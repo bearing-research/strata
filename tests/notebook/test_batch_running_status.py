@@ -90,8 +90,10 @@ async def test_a_batch_announces_each_cell_running_while_it_executes(tmp_path, m
     # One running frame per cell, then its result.
     assert _statuses(sent, "first") == ["running", "ready"]
     assert _statuses(sent, "second") == ["running", "ready"]
+    # Results in the order the cells ran; the second may start while the first's outputs
+    # are made final (#1717).
     order = [(m["type"], m["payload"].get("cell_id")) for m in sent]
-    assert order.index(("cell_status", "second")) > order.index(("cell_output", "first"))
+    assert order.index(("cell_output", "second")) > order.index(("cell_status", "first"), 1)
 
 
 def _fake_batch(monkeypatch, run):
@@ -215,3 +217,25 @@ async def test_a_batched_cell_edited_while_it_waits_is_not_shown_ready(tmp_path,
     assert not [text for text in edit.raw_sent if "cell_busy" in text]
     assert session.notebook_state.get_cell("sink").status == CellStatus.STALE
     assert _statuses(sent, "sink")[-1] == "stale"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_that_raises_leaves_no_cell_in_flight(tmp_path, monkeypatch):
+    """Or every later staleness pass leaves the cell running."""
+    from strata.notebook.ws import NotebookExecutionState, _execute_run_all
+
+    session = _session(tmp_path, _TWO)
+
+    async def run(on_cell_start):
+        await on_cell_start("first")
+        raise RuntimeError("the result could not be told")
+
+    _fake_batch(monkeypatch, run)
+    _capture(monkeypatch)
+    state = NotebookExecutionState()
+
+    with pytest.raises(RuntimeError):
+        await _execute_run_all(None, session, ["first", "second"], state, session.id)
+
+    assert state.in_flight == []
+    assert state.executing() == set()

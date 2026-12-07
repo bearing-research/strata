@@ -718,22 +718,23 @@ class TestFinalizeEndpoint:
         )
         artifact_store.write_blob("fin-output-digest", version, create_test_arrow_blob())
         on_loop: list[bool] = []
-        real_blob_digest = artifact_store.blob_digest
+        open_reader = artifact_store.blob_store.open_blob_reader
 
-        def _recording_blob_digest(*args, **kwargs):
+        def _recording_reader(*args, **kwargs):
+            # Every read of the blob, the hash among them.
             try:
                 asyncio.get_running_loop()
                 on_loop.append(True)
             except RuntimeError:
                 on_loop.append(False)
-            return real_blob_digest(*args, **kwargs)
+            return open_reader(*args, **kwargs)
 
-        monkeypatch.setattr(artifact_store, "blob_digest", _recording_blob_digest)
+        monkeypatch.setattr(artifact_store.blob_store, "open_blob_reader", _recording_reader)
 
         response = client.post("/v1/builds/fin-build-digest/finalize")
 
         assert response.status_code == 200, response.text
-        assert on_loop == [False]
+        assert on_loop and not any(on_loop)
 
     def test_finalize_records_quota_bytes(self, client, build_store, artifact_store):
         """Finalize charges the produced bytes to the build's QoS quota."""

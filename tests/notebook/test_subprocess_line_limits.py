@@ -131,7 +131,8 @@ async def test_batch_service_loop_survives_oversized_frame(tmp_path):
             raise ValueError("Separator is found, but chunk is longer than limit")
 
     end_reason, failed_cell_id = await batch.batch_service_loop(
-        SimpleNamespace(),  # the host and context are untouched before the overflow abort
+        # Only the host's DAG is read before the overflow abort.
+        SimpleNamespace(dag=None),
         SimpleNamespace(),
         _OverflowReader(),
         lambda payload: None,

@@ -4195,7 +4195,7 @@ requires-dist = [
     { name = "tomli-w", specifier = ">=1.0.0" },
     { name = "uv", specifier = ">=0.12,<0.14" },
     { name = "uvicorn", specifier = ">=0.35.0" },
-    { name = "vestigo", specifier = "==0.9.0" },
+    { name = "vestigo", specifier = "==0.9.1" },
     { name = "websockets", specifier = ">=17.1" },
 ]
 provides-extras = ["otel", "azure", "s3", "gcs", "postgres", "notebook", "sql", "sql-postgres", "sql-sqlite", "sql-snowflake", "sql-bigquery", "sql-duckdb", "tui", "mcp", "infisical"]
@@ -4481,11 +4481,11 @@ wheels = [
 
 [[package]]
 name = "vestigo"
-version = "0.9.0"
+version = "0.9.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/75/5e/fe026daeeb4aab4ecb2ce2ca815685c1979c2e1961e2b1c487318ddb32ea/vestigo-0.9.0.tar.gz", hash = "sha256:f5b490b0872daa6b93f33f3c5003bd114f615d38ab18e6c55c280c866eea3ca0", size = 187719, upload-time = "2026-11-28T16:59:15.185Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/2c/e1be96181d7b05dc95adde52cd8df9b377254c43bfac4779fcb36ad2e477/vestigo-0.9.1.tar.gz", hash = "sha256:7f609b644f67bb33d0aaa956cfce08154bcd809dfef512369b29f3153038951b", size = 188868, upload-time = "2026-12-06T21:04:17.497Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/27/68/45f9772a88926fc60e9c0fea2da06c0187f835e86db6311e899b1d830b92/vestigo-0.9.0-py3-none-any.whl", hash = "sha256:4e40f5a4e5a1ff42fb25d681f868499e2db6e1ba57b68de742b1837f5c8eb015", size = 193444, upload-time = "2026-11-28T16:59:13.673Z" },
+    { url = "https://files.pythonhosted.org/packages/71/b7/8d749a6d34fa944f606af71d282f0b856192133ff67575b52df18ddf1a69/vestigo-0.9.1-py3-none-any.whl", hash = "sha256:55b60e1a6b56b2ef67a81dc29edb0a79ec252b796a7fb68324e385778512ed44", size = 194588, upload-time = "2026-12-06T21:04:16.202Z" },
 ]
 
 [[package]]

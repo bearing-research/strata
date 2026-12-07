@@ -167,3 +167,24 @@ def _given_effects(meta: Mapping[str, Any], parsed: Mapping[str, Any]) -> list[c
     if given.seed_from is not None:
         effects.append(cg.Seeds(*given.seed_from))
     return effects
+
+
+def upstream_that_failed(dag: NotebookDag | None, cell_id: str, failed: set[str]) -> str | None:
+    """The failed cell this one reads from, directly or through others.
+
+    Run All walks display order, not topological order, so a consumer can precede
+    its producer.
+    """
+    if dag is None or not failed:
+        return None
+    seen: set[str] = set()
+    queue = list(dag.cell_upstream.get(cell_id, []))
+    while queue:
+        upstream_id = queue.pop()
+        if upstream_id in seen:
+            continue
+        seen.add(upstream_id)
+        if upstream_id in failed:
+            return upstream_id
+        queue.extend(dag.cell_upstream.get(upstream_id, []))
+    return None

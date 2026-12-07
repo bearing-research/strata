@@ -16,7 +16,7 @@ import threading
 import time as _time
 import tomllib
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -913,7 +913,7 @@ class NotebookSession:
         return self.artifact_manager
 
     async def compute_staleness_async(
-        self, executing: str | None = None, *, hash_mounts: bool = True
+        self, executing: str | Collection[str] | None = None, *, hash_mounts: bool = True
     ) -> dict[str, CellStaleness]:
         """``compute_staleness`` in a worker thread.
 
@@ -933,7 +933,7 @@ class NotebookSession:
 
     def compute_staleness(
         self,
-        executing: str | None = None,
+        executing: str | Collection[str] | None = None,
         *,
         hash_mounts: bool = True,
         check_reads: bool = True,
@@ -941,9 +941,9 @@ class NotebookSession:
         """Compute staleness for all cells, updating ``cell.staleness`` and causality chains.
 
         Reads the outside world for ``@fetch``, ``@dataset`` and ``@table`` cells, so
-        async callers want :meth:`compute_staleness_async`. ``executing`` is a cell
-        running during this recompute: its status stays running and it is left out of
-        the returned map. A local mount too large to hash here is hashed by a task
+        async callers want :meth:`compute_staleness_async`. ``executing`` is a cell, or
+        cells, running during this recompute: its status stays running and it is left out
+        of the returned map. A local mount too large to hash here is hashed by a task
         (``hash_mounts``, on the event loop only), which recomputes when it is done.
         Without ``check_reads`` (on the loop) a ready cell keeps the changed reads it was
         last told of, and :meth:`refresh_changed_reads` checks them later.
@@ -961,7 +961,11 @@ class NotebookSession:
                 self._observe_code_keys()
             with self._staleness_lock:
                 told = self._told_changed_reads()
-                staleness = self._compute_staleness_locked(prefetched, packages, executing)
+                staleness = self._compute_staleness_locked(
+                    prefetched,
+                    packages,
+                    {executing} if isinstance(executing, str) else set(executing or ()),
+                )
                 if not check_reads:
                     self._hint_changed_reads(told, staleness)
             if check_reads:
@@ -1213,7 +1217,7 @@ class NotebookSession:
         self,
         prefetched: dict[str, _OutsideWorld],
         packages: LocalPackages,
-        executing: str | None = None,
+        executing: Collection[str] = (),
     ) -> dict[str, CellStaleness]:
         staleness_map: dict[str, CellStaleness] = {}
         stale_cells: set[str] = set()  # for propagation
@@ -1504,12 +1508,12 @@ class NotebookSession:
         )
 
     def _apply_staleness_map(
-        self, staleness_map: dict[str, CellStaleness], executing: str | None = None
+        self, staleness_map: dict[str, CellStaleness], executing: Collection[str] = ()
     ) -> None:
         """Write computed staleness back onto in-memory cell state."""
         failing = {c.id for c in self.notebook_state.cells if self._failure_still_stands(c)}
         for cell in self.notebook_state.cells:
-            if cell.id == executing:
+            if cell.id in executing:
                 # Still running: a verdict now would tell every client it had stopped.
                 # Removed from the broadcast map too.
                 staleness_map.pop(cell.id, None)
