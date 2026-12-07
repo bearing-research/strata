@@ -209,7 +209,7 @@ and warns about unknown workers, without calling any LLM.
 | Failure | Caught by |
 | --- | --- |
 | Malformed `notebook.toml` (with TOML line numbers) | `validate` |
-| A git merge conflict left in `notebook.toml` or a cell | `validate` (`merge_conflict`, with the line) |
+| A git merge conflict left in `notebook.toml`, a cell's entry or its source | `validate` (`merge_conflict`, with the line) |
 | Python that does not parse | `validate` (`syntax_error`, with the line), in the notebook's own Python; a warning when only another minor could check it; a run reports it too |
 | Missing cell file | `validate` (`cell_file_missing`); the cell does not run |
 | DAG cycle | `validate` |

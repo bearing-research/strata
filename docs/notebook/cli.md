@@ -159,11 +159,12 @@ subprocesses, no LLM calls:
 strata validate <notebook_dir> [--format human|json]
 ```
 
-- `notebook.toml` parses and the cell files load: a cell whose file is gone is
+- `notebook.toml` and each cell's entry (`cells/<id>.toml`) parse and the cell
+  files load: a cell whose file is gone is
   `cell_file_missing`, not an empty cell, and does not run either
 - the DAG builds without cycles
-- each cell's source can be read: a git merge left in it, or in `notebook.toml`,
-  is `merge_conflict` (with the line), and Python that does not parse is
+- each cell's source can be read: a git merge left in it, in its entry or in
+  `notebook.toml` is `merge_conflict` (with the line), and Python that does not parse is
   `syntax_error` (with the line). The notebook's venv compiles its Python cells,
   or this Python when the notebook pins its minor; with neither, a syntax error
   is a warning. Markers that are content (in a Python string, a Markdown fence)

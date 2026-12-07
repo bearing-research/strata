@@ -915,6 +915,25 @@ class TestValidate:
             "message": "unresolved git merge conflict in notebook.toml (line 1)",
         }
 
+    def test_a_cell_entry_left_in_a_merge_conflict_says_so(self, tmp_path, capsys):
+        """Two branches that moved the same cell change its one ``order`` line."""
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 1", None)])
+        entry = notebook_dir / "cells" / "c1.toml"
+        text = entry.read_text()
+        order = next(line for line in text.splitlines() if line.startswith("order"))
+        entry.write_text(
+            text.replace(
+                order + "\n",
+                f'<<<<<<< HEAD\n{order}\n=======\norder = "zz"\n>>>>>>> theirs\n',
+            )
+        )
+
+        assert _validate(notebook_dir, fmt="json") == 1
+
+        (error,) = json.loads(capsys.readouterr().out)["errors"]
+        assert error["code"] == "merge_conflict"
+        assert error["message"].startswith("unresolved git merge conflict in cells/c1.toml (line ")
+
     def test_non_notebook_dir_is_usage_error(self, tmp_path):
         assert _validate(tmp_path) == 2
 
