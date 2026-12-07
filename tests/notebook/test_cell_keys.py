@@ -79,7 +79,7 @@ def test_staleness_reads_an_input_an_edit_added_after_its_prefetch(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
     session = _session(tmp_path, [("c0", "python", "x = 1\n")])
-    prefetched = session._outside_world_fingerprints()
+    prefetched = session._outside_world_fingerprints(resolve_lakes=True)
     assert prefetched["c0"].inputs.mounts == []
     session.notebook_state.get_cell("c0").source = f"# @mount d file://{data}\nx = 1\n"
     session.re_analyze_cell("c0")

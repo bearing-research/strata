@@ -166,11 +166,14 @@ def resolve_lake(
     spec: ConnectionSpec,
     tables: list[QualifiedTable],
     pinned: dict[tuple[str, str], int] | None = None,
+    *,
+    read_bytes: int | None = None,
 ) -> Lake:
     """Resolve the catalog, the mounts and the snapshot of every table read.
 
     A table in *pinned* (``(namespace, table)`` to snapshot) reads that snapshot
-    rather than the current one.
+    rather than the current one. A local mount with more than *read_bytes* to read is
+    not hashed: its fingerprint is a nonce (``mount_fingerprint_sync``).
 
     Raises:
         LakeError: naming what could not be resolved, rather than reading something else.
@@ -282,7 +285,13 @@ def resolve_lake(
             update["catalog_locations"] = catalog_locations
     if mount_names:
         update["mount_sources"] = _mount_sources(
-            session, cell_id, source, mount_names, lake, config if confined else None
+            session,
+            cell_id,
+            source,
+            mount_names,
+            lake,
+            config if confined else None,
+            read_bytes=read_bytes,
         )
         if confined:
             lake.locations.extend(_mount_location(m["uri"]) for m in update["mount_sources"])
@@ -500,6 +509,8 @@ def _mount_sources(
     names: list[str],
     lake: Lake,
     confined_config: Any | None = None,
+    *,
+    read_bytes: int | None = None,
 ) -> list[dict[str, Any]]:
     from strata.notebook.credentials import CredentialError, CredentialResolver
     from strata.notebook.mounts import (
@@ -542,7 +553,7 @@ def _mount_sources(
             storage_options = resolver.storage_options(mount)
         except CredentialError as exc:
             raise LakeError(f"mount {name!r}: {exc}") from exc
-        fingerprint = mount_fingerprint_sync(resolver, mount)
+        fingerprint = mount_fingerprint_sync(resolver, mount, read_bytes=read_bytes)
         if fingerprint is None:
             raise LakeError(f"mount {name!r} is read-write; a SQL cell reads mounts read-only")
         lake.fingerprints.append(fingerprint)

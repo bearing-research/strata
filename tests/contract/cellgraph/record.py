@@ -701,8 +701,8 @@ def _snapshot(
     gathered: dict[str, Any] = {}
     real_gather = session._outside_world_fingerprints
 
-    def gather() -> dict[str, Any]:
-        gathered.update(real_gather())
+    def gather(*, resolve_lakes: bool) -> dict[str, Any]:
+        gathered.update(real_gather(resolve_lakes=resolve_lakes))
         return gathered
 
     with mock.patch.object(session, "_outside_world_fingerprints", gather):

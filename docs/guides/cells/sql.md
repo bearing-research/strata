@@ -135,9 +135,13 @@ A SQL cell's **provenance hash** folds together:
 
 **On reopen.** `fingerprint` and `snapshot` say, in the cell's own annotation,
 that the cached rows are good only while the source still agrees. On a SQLite or
-DuckDB file with no lake, the staleness pass asks it, with the same probe a run
-makes, so the cell comes back ready if the database is as the run left it and
-stale if it changed. A cell left stale is not probed again in that session
+DuckDB database, the staleness pass asks it, with the same probe a run makes, so
+the cell comes back ready if the database is as the run left it and stale if it
+changed. A DuckDB connection's mounts and catalog tables are inputs of the cell's
+key, read again on open as a run reads them: a new file under a mount, or a new
+snapshot of a table it reads, leaves the cell not ready. A lake is read off the
+server's event loop, so the check right after a run leaves it to the next pass.
+A cell left stale is not probed again in that session
 until it runs. A cell whose run did not reuse its rows (a table named only
 at run time, `@nocache`, a database that changed during the query) opens idle.
 On any other connection asking the source is a query over the network, not

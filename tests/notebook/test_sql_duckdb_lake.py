@@ -66,8 +66,8 @@ async def _run(nb_dir: Path, session: NotebookSession, cell_id: str) -> Any:
     cell = parse_notebook(nb_dir).get_cell(cell_id)
     assert cell is not None
     result = await CellExecutor(session).execute_cell(cell_id, cell.source)
-    # What the route does after a run.
-    session.compute_staleness()
+    # What the WebSocket does after a run: on the loop.
+    session.compute_staleness(check_reads=False)
     if result.success:
         session.mark_executed_ready(cell_id)
     return result
@@ -1688,3 +1688,125 @@ class TestASqlCatalog:
         assert "DuckDB reads REST, Glue and SQL catalogs; catalog 'strata' is 'hive'" in (
             result.error
         )
+
+
+def _reopen(nb_dir: Path) -> NotebookSession:
+    """A server restart: a new session over the notebook, its staleness computed."""
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+    session.compute_staleness()
+    return session
+
+
+@pytest.mark.asyncio
+async def test_a_reopened_cell_over_a_mount_is_ready_until_the_mount_changes(tmp_path):
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT sum(k) AS total FROM raw\n"},
+        'driver = "duckdb"\npath = ":memory:"\nmounts = ["raw"]',
+    )
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status == CellStatus.READY
+
+    _write_parquet(tmp_path / "raw" / "b.parquet", [3])
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
+
+
+@pytest.mark.asyncio
+async def test_a_pass_on_the_loop_leaves_the_lake_to_a_later_one(tmp_path, monkeypatch):
+    from strata.notebook.sql import cell_executor
+
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT sum(k) AS total FROM raw\n"},
+        'driver = "duckdb"\npath = ":memory:"\nmounts = ["raw"]',
+    )
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+    resolved = []
+    resolve_lake = cell_executor.resolve_lake
+    monkeypatch.setattr(
+        cell_executor,
+        "resolve_lake",
+        lambda *a, **kw: resolved.append(1) or resolve_lake(*a, **kw),
+    )
+
+    session.compute_staleness(check_reads=False)
+    assert resolved == []
+    assert session.notebook_state.get_cell("c1").status != CellStatus.READY
+
+    session.compute_staleness()
+    assert resolved == [1]
+    assert session.notebook_state.get_cell("c1").status == CellStatus.READY
+
+
+def _catalog_notebook(tmp_path: Path, monkeypatch) -> tuple[Path, Any]:
+    from pyiceberg.catalog.sql import SqlCatalog
+
+    warehouse = tmp_path / "warehouse"
+    warehouse.mkdir()
+    db_uri = f"sqlite:///{warehouse / 'catalog.db'}"
+    with SqlCatalog("lake", uri=db_uri, warehouse=warehouse.as_uri()) as catalog:
+        catalog.create_namespace("taxi")
+        table = catalog.create_table("taxi.trips", schema=pa.schema([("id", pa.int64())]))
+        table.append(pa.table({"id": [1]}))
+    config = StrataConfig(
+        cache_dir=tmp_path / "cache",
+        catalogs={"lake": {"type": "sql", "uri": db_uri, "warehouse": warehouse.as_uri()}},
+    )
+    monkeypatch.setattr(NotebookSession, "lake_config", lambda self: config)
+    monkeypatch.setattr(CellExecutor, "_lake_config", lambda self: config)
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT count(*) AS n FROM lake.taxi.trips\n"},
+        'driver = "duckdb"\npath = ":memory:"\ncatalog = "lake"',
+    )
+
+    def append() -> None:
+        with SqlCatalog("lake", uri=db_uri, warehouse=warehouse.as_uri()) as catalog:
+            catalog.load_table("taxi.trips").append(pa.table({"id": [2]}))
+
+    return nb_dir, append
+
+
+@pytest.mark.asyncio
+async def test_a_reopened_cell_over_a_catalog_is_ready_until_a_table_moves(tmp_path, monkeypatch):
+    nb_dir, append = _catalog_notebook(tmp_path, monkeypatch)
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status == CellStatus.READY
+
+    append()
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
+
+
+@pytest.mark.asyncio
+async def test_a_reopen_leaves_a_large_mount_to_the_background_hash(tmp_path, monkeypatch):
+    """Opening must not read a large mount whole; the session hashes it later."""
+    from strata.notebook import mounts
+
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT sum(k) AS total FROM raw\n"},
+        'driver = "duckdb"\npath = ":memory:"\nmounts = ["raw"]',
+    )
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+    limits: list[int | None] = []
+    fingerprint = mounts.mount_fingerprint_sync
+
+    def recorded(resolver, mount, *, read_bytes=None):
+        limits.append(read_bytes)
+        return fingerprint(resolver, mount, read_bytes=read_bytes)
+
+    monkeypatch.setattr(mounts, "mount_fingerprint_sync", recorded)
+
+    _reopen(nb_dir)
+
+    assert limits and set(limits) == {mounts.STALENESS_READ_BYTES}

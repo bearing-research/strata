@@ -29,7 +29,7 @@ from strata.notebook.credentials import CredentialError, CredentialResolver, cre
 from strata.notebook.keys import after_run
 from strata.notebook.local_runs import LocalRuns
 from strata.notebook.models import CellLanguage
-from strata.notebook.mounts import DIGESTS_FILE
+from strata.notebook.mounts import DIGESTS_FILE, STALENESS_READ_BYTES
 from strata.notebook.serializer import (
     _META_SHAPE,
     _SHAPE_SCALAR,
@@ -1046,9 +1046,9 @@ _PROBED_BY_STALENESS = frozenset({"duckdb", "sqlite"})
 
 
 def _probed_by_staleness(spec: ConnectionSpec) -> bool:
-    """Whether a staleness pass may probe *spec*'s database: a local file and no lake,
-    whose catalogs and mounts are reached over the network or hashed."""
-    return spec.driver in _PROBED_BY_STALENESS and not any(lake_options(spec))
+    """Whether a staleness pass may probe *spec*'s database: a local file, with the lake
+    it reads resolved as a run resolves it (``sql_reopen_identity``)."""
+    return spec.driver in _PROBED_BY_STALENESS
 
 
 def _reopen_identity(connection_id: str, policy: Any, probes: tuple[Any, Any] | None = None) -> str:
@@ -1071,7 +1071,8 @@ def _run_identity(
     """The identity a run records when its probes settle it, so a staleness pass that
     probes again can compare. ``None`` when they do not: no probe ran, the database is
     not one a pass probes, the rows are not reused (*reuse*), or the token is good for
-    this session only."""
+    this session only. A lake's mounts and catalog snapshots are in the cell's generic
+    key already."""
     if probes is None or not reuse or not _probed_by_staleness(spec):
         return None
     freshness = probes[0]
@@ -1090,7 +1091,13 @@ def _stored_key(
     return var_provenance
 
 
-def sql_reopen_identity(cell: Any, session: Any, *, probe: bool = False) -> str | None:
+class ProbeDeferred(Exception):
+    """A lake is resolved off the event loop: a later pass probes it."""
+
+
+def sql_reopen_identity(
+    cell: Any, session: Any, *, probe: bool = False, resolve_lakes: bool = True
+) -> str | None:
     """What a reopened SQL cell's cached rows depend on beyond its query.
 
     The connection and cache policy, which the generic triplet does not see.
@@ -1147,15 +1154,31 @@ def sql_reopen_identity(cell: Any, session: Any, *, probe: bool = False) -> str 
         return None
     if not probed:
         return _reopen_identity(connection_id, policy)
+    lake = None
+    if not resolve_lakes and any(lake_options(spec)):
+        # Its mount's files and its catalog, over the network, are not read on the loop.
+        raise ProbeDeferred
     try:
+        if any(lake_options(spec)):
+            # As the run resolves it. A large mount is left to the session's background
+            # hash (``_hash_mounts``), as the cell's key leaves it; the next pass settles.
+            lake = resolve_lake(
+                session,
+                cell.id,
+                cell.source,
+                runtime_spec,
+                analysis.tables,
+                read_bytes=STALENESS_READ_BYTES,
+            )
+            runtime_spec = lake.spec
         probes = _run_probes(
             adapter,
-            _confined(session, runtime_spec, None),
-            analysis.tables,
+            _confined(session, runtime_spec, lake),
+            probed_tables(analysis.tables, lake),
             policy,
             session.path / ".strata" / DIGESTS_FILE,
         )
-    except Exception:  # noqa: BLE001 - an unreadable database is not settled
+    except Exception:  # noqa: BLE001 - an unreadable database or lake is not settled
         logger.debug("could not probe the database of cell %s", cell.id, exc_info=True)
         return None
     return _run_identity(spec, connection_id, policy, probes, reuse=True)
