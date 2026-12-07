@@ -1784,3 +1784,53 @@ async def test_a_reopen_asks_the_database_file_alone(tmp_path, monkeypatch):
     with duckdb.connect(str(db)) as conn:
         conn.execute("INSERT INTO labels SELECT range FROM range(2, 5000)")
     assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
+
+
+@pytest.mark.asyncio
+async def test_a_reopen_sees_a_column_added_to_a_table_of_the_database_file(tmp_path):
+    import duckdb
+
+    db = tmp_path / "base.duckdb"
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("CREATE TABLE labels AS SELECT 1 AS k")
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT * FROM raw JOIN labels USING (k)\n"},
+        f'driver = "duckdb"\npath = "{db}"\nmounts = ["raw"]',
+    )
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status == CellStatus.READY
+
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("ALTER TABLE labels ADD COLUMN extra INTEGER")
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
+
+
+@pytest.mark.asyncio
+async def test_a_lake_run_probes_its_file_before_its_key(tmp_path, monkeypatch):
+    """A write between the two then leaves the recorded identity older, never newer
+    than the rows it vouches for."""
+    from strata.notebook.sql import cell_executor
+
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT * FROM raw\n"},
+        f'driver = "duckdb"\npath = "{tmp_path / "base.duckdb"}"\nmounts = ["raw"]',
+    )
+    opened: list[str] = []
+    run_probes = cell_executor._run_probes
+
+    def recorded(adapter, spec, *args):
+        opened.append("lake" if getattr(spec, "mount_sources", None) else "file")
+        return run_probes(adapter, spec, *args)
+
+    monkeypatch.setattr(cell_executor, "_run_probes", recorded)
+
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+
+    assert result.success, result.error
+    # Then the check after the query, and the staleness pass's probe of the file.
+    assert opened == ["file", "lake", "lake", "file"]
