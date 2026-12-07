@@ -422,7 +422,7 @@ class VariantMember(BaseModel):
 class VariantGroupState(BaseModel):
     """Resolved variant-group state attached to NotebookState.
 
-    ``members`` is in ``notebook.toml`` cell order, which the frontend uses for tabs.
+    ``members`` is in the notebook's cell order, which the frontend uses for tabs.
     """
 
     group: str = Field(..., description="Variant group identifier")
@@ -443,13 +443,15 @@ class VariantGroupState(BaseModel):
 
 
 class CellMeta(BaseModel):
-    """Metadata for a single cell in notebook.toml."""
+    """A cell's committed settings, from ``cells/<id>.toml``."""
 
-    id: str = Field(..., description="Unique cell ID (UUID-like)")
+    id: str = Field(..., description="Unique cell ID (UUID-like); the entry file's name")
     file: str = Field(..., description="Path to cell source file (relative to cells/)")
     # Required: the file's extension never decides how a cell runs.
     language: CellLanguage = Field(..., description="Programming language")
-    order: float = Field(default=0, description="Display order in notebook")
+    order: str = Field(
+        default="", description="Display order: a fractional key (``order_keys``), ties by id"
+    )
     worker: str | None = Field(
         default=None,
         description="Cell-level worker override (overrides notebook default)",
@@ -487,12 +489,13 @@ class NotebookToml(BaseModel):
     notebook_id: str = Field(..., description="Unique notebook ID")
     name: str = Field(default="Untitled Notebook", description="Human-readable name")
     created_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
     scratchpad: bool = Field(
         default=False,
         description="A scratchpad keeps every variable its cells define, read or not",
     )
-    cells: list[CellMeta] = Field(default_factory=list, description="Cell metadata")
+    cells: list[CellMeta] = Field(
+        default_factory=list, description="Cell metadata, each from its own file"
+    )
     worker: str | None = Field(
         default=None,
         description="Notebook-level default worker name",

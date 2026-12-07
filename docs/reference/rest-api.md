@@ -327,7 +327,7 @@ GET /v1/notebooks/discover
 ```
 
 Lists notebook directories under the configured storage root. Returns
-`{ "root", "notebooks": [{ "path", "name", "notebook_id", "updated_at" }] }`
+`{ "root", "notebooks": [{ "path", "name", "notebook_id", "updated_at" }] }`, newest first; `updated_at` is when `notebook.toml` or `cells/` last changed on disk
 sorted newest-first. Used by the "Open existing" UI so users pick from a list
 instead of typing a filesystem path. Available in both modes; requires
 `notebook:read` under principal auth. On a multi-tenant server the scan root is

@@ -1032,20 +1032,18 @@ class TestHandWrittenNotebookContract:
         notebook_dir = tmp_path / "handwritten"
         (notebook_dir / "cells").mkdir(parents=True)
         (notebook_dir / "notebook.toml").write_text(
-            "\n".join(
-                [
-                    'notebook_id = "agent-handwritten-001"',
-                    'name = "Hand-written by an agent"',
-                    "cells = [",
-                    '  { id = "load", file = "load.py", language = "python", order = 0 },',
-                    '  { id = "doc", file = "doc.md", language = "markdown", order = 1 },',
-                    '  { id = "stats", file = "stats.py", language = "python", order = 2 },',
-                    "]",
-                    "",
-                ]
-            ),
+            'notebook_id = "agent-handwritten-001"\nname = "Hand-written by an agent"\n',
             encoding="utf-8",
         )
+        for cell_id, file, language, order in (
+            ("load", "load.py", "python", "a0"),
+            ("doc", "doc.md", "markdown", "a1"),
+            ("stats", "stats.py", "python", "a2"),
+        ):
+            (notebook_dir / "cells" / f"{cell_id}.toml").write_text(
+                f'file = "{file}"\nlanguage = "{language}"\norder = "{order}"\n',
+                encoding="utf-8",
+            )
         (notebook_dir / "cells" / "load.py").write_text(
             "# @name load\nnumbers = [1, 2, 3, 4]\n", encoding="utf-8"
         )

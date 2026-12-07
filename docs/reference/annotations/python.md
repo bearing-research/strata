@@ -41,19 +41,25 @@ and `@loop start_from=` reference across cells. The defaults:
 - **Created via the UI or REST**: the backend generates an 8-character
   UUID prefix like `a1b2c3d4`. This is what you'll see in fresh
   notebooks.
-- **Hand-written notebook.toml**: any string is accepted, as long as
-  it's unique within the notebook. Friendly IDs like `seed`,
+- **Hand-written cell entries**: the entry's file name
+  (`cells/<id>.toml`) is the id, and any name is accepted. Friendly IDs like `seed`,
   `threshold`, or `top-orders` are common in example notebooks where
   the author wants `@after seed` to read like prose.
 
-`notebook.toml` example:
+Entries, one per cell:
 
 ```toml
-cells = [
-    { id = "seed",       file = "seed_database.sql", language = "sql",    order = 0 },
-    { id = "threshold",  file = "threshold.py",      language = "python", order = 1 },
-    { id = "top-orders", file = "top_orders.sql",    language = "sql",    order = 2 },
-]
+# cells/seed.toml
+file = "seed_database.sql"
+language = "sql"
+order = "a0"
+```
+
+```toml
+# cells/top-orders.toml
+file = "top_orders.sql"
+language = "sql"
+order = "a2"
 ```
 
 …then in `cells/top_orders.sql`:
@@ -65,8 +71,8 @@ SELECT category, COUNT(*) FROM products GROUP BY category
 ```
 
 The `@after seed` resolves to the cell with `id = "seed"`. There is no
-UI for renaming a cell ID; a friendly ID is set by editing
-`notebook.toml`.
+UI for renaming a cell ID; a friendly ID is set by naming the cell's
+entry file.
 
 `@name` and `id` are independent: a cell can have `id = "seed"` and
 `@name "Seed database"` simultaneously. The DAG view shows the

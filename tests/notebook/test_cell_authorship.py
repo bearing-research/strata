@@ -155,7 +155,6 @@ class TestRoundTrip:
             notebook_id=raw["notebook_id"],
             name=raw["name"],
             created_at=raw["created_at"],
-            updated_at=raw["updated_at"],
             cells=[CellMeta(**c) for c in raw["cells"]],
         )
         write_notebook_toml(notebook, round_tripped)

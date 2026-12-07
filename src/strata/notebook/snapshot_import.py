@@ -26,6 +26,7 @@ from vestigo.store import ArtifactStore, ArtifactVersion
 
 from strata.artifact.retention import requirements
 from strata.artifact.transfer import RECORD_FIELDS, remap_input_versions
+from strata.notebook.layout import CELL_ENTRY_SUFFIX
 from strata.notebook.parser import parse_cell_entry
 from strata.notebook.snapshot import SNAPSHOT_FORMAT_VERSION
 
@@ -222,13 +223,21 @@ def _validate(archive: zipfile.ZipFile) -> tuple[dict[str, Any], dict[str, Any]]
     notebook_toml = _parse_member(
         archive, "notebook.toml", lambda data: tomllib.loads(data.decode("utf-8"))
     )
-    cells = notebook_toml.get("cells", [])
-    if not isinstance(cells, list) or not all(isinstance(cell, dict) for cell in cells):
+    # A bundle from before cells had their own files lists them in notebook.toml; the
+    # first open moves them out.
+    legacy = notebook_toml.get("cells", [])
+    if not isinstance(legacy, list) or not all(isinstance(cell, dict) for cell in legacy):
         raise NotASnapshotError("not a snapshot: notebook.toml's cells are not a list of tables")
-    for cell in cells:
+    entries = [(cell, "notebook.toml") for cell in legacy]
+    for name in sorted(names):
+        stem = name.removeprefix("cells/").removesuffix(CELL_ENTRY_SUFFIX)
+        if name.startswith("cells/") and name.endswith(CELL_ENTRY_SUFFIX) and "/" not in stem:
+            entry = _parse_member(archive, name, lambda data: tomllib.loads(data.decode("utf-8")))
+            entries.append(({**entry, "id": stem}, name))
+    for cell, where in entries:
         # What parse_notebook would refuse on every open, refused before anything is written.
         try:
-            parse_cell_entry(cell)
+            parse_cell_entry({**cell, "order": ""} if where == "notebook.toml" else cell, where)
         except ValueError as exc:
             raise NotASnapshotError(f"the bundle's {exc}") from exc
         file = cell.get("file", "")
@@ -237,14 +246,10 @@ def _validate(archive: zipfile.ZipFile) -> tuple[dict[str, Any], dict[str, Any]]
             raise NotASnapshotError(
                 f"the bundle names a cell file outside cells/: {cell.get('id')!r} -> {file!r}"
             )
-    missing = [
-        cell["file"]
-        for cell in notebook_toml.get("cells", [])
-        if f"cells/{cell.get('file', '')}" not in names
-    ]
+    missing = [cell["file"] for cell, _ in entries if f"cells/{cell['file']}" not in names]
     if missing:
         raise NotASnapshotError(
-            "not a complete snapshot: notebook.toml names cell files the bundle "
+            "not a complete snapshot: its cells name files the bundle "
             f"does not contain ({', '.join(missing)})"
         )
     return manifest, notebook_toml

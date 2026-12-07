@@ -253,7 +253,7 @@ shows `·may be out of date` in `status` and a `hint:` in `cell show`; in JSON, 
 reads them again (see
 [When such a file changes](../guides/cells/python.md#when-such-a-file-changes)).
 
-Every `<cell_id>` here and below is the id from `notebook.toml` or `cell list`,
+Every `<cell_id>` here and below is the id from `cell list` (its entry's name, `cells/<id>.toml`),
 not the cell's `# @name`.
 
 Each takes `--format human|json` (JSON is the default - these are agent-first).

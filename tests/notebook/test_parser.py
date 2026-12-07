@@ -25,6 +25,12 @@ from strata.notebook.writer import (
 )
 
 
+def _edit_entry(notebook_dir: Path, cell_id: str, **changes: object) -> None:
+    """Hand-edit a cell's entry file, as a clone or a merge could."""
+    path = notebook_dir / "cells" / f"{cell_id}.toml"
+    path.write_text(tomli_w.dumps({**tomllib.loads(path.read_text()), **changes}))
+
+
 def test_parse_empty_notebook():
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
@@ -81,8 +87,7 @@ def test_parse_notebook_missing_cells_directory():
             notebook_id="test-123",
             name="Missing Cell Notebook",
             created_at=now,
-            updated_at=now,
-            cells=[CellMeta(id="cell-1", file="missing.py", language="python", order=0)],
+            cells=[CellMeta(id="cell-1", file="missing.py", language="python", order="a0")],
         )
         write_notebook_toml(notebook_dir, notebook_toml)
 
@@ -135,7 +140,6 @@ def test_parse_notebook_merges_notebook_and_cell_mounts():
             notebook_id="test-mounts",
             name="Mount Notebook",
             created_at=now,
-            updated_at=now,
             mounts=[
                 MountSpec(name="raw_data", uri="s3://bucket/raw", mode=MountMode.READ_ONLY),
                 MountSpec(name="scratch", uri="file:///tmp/base", mode=MountMode.READ_WRITE),
@@ -145,7 +149,7 @@ def test_parse_notebook_merges_notebook_and_cell_mounts():
                     id="cell-1",
                     file="cell1.py",
                     language="python",
-                    order=0,
+                    order="a0",
                     mounts=[
                         MountSpec(
                             name="scratch",
@@ -181,20 +185,19 @@ def test_parse_notebook_resolves_notebook_and_cell_workers():
             notebook_id="test-workers",
             name="Worker Notebook",
             created_at=now,
-            updated_at=now,
             worker="gpu-default",
             cells=[
                 CellMeta(
                     id="cell-1",
                     file="cell1.py",
                     language="python",
-                    order=0,
+                    order="a0",
                 ),
                 CellMeta(
                     id="cell-2",
                     file="cell2.py",
                     language="python",
-                    order=1,
+                    order="a1",
                     worker="gpu-override",
                 ),
             ],
@@ -221,7 +224,6 @@ def test_parse_notebook_preserves_worker_registry():
             notebook_id="test-worker-registry",
             name="Worker Registry Notebook",
             created_at=now,
-            updated_at=now,
             workers=[
                 WorkerSpec(name="local", backend=WorkerBackendType.LOCAL),
                 WorkerSpec(
@@ -258,7 +260,6 @@ def test_parse_notebook_resolves_notebook_and_cell_runtime_settings():
             notebook_id="test-runtime",
             name="Runtime Notebook",
             created_at=now,
-            updated_at=now,
             timeout=12.5,
             env={"API_ROOT": "https://example.test", "APP_MODE": "base"},
             cells=[
@@ -266,13 +267,13 @@ def test_parse_notebook_resolves_notebook_and_cell_runtime_settings():
                     id="cell-1",
                     file="cell1.py",
                     language="python",
-                    order=0,
+                    order="a0",
                 ),
                 CellMeta(
                     id="cell-2",
                     file="cell2.py",
                     language="python",
-                    order=1,
+                    order="a1",
                     timeout=3.0,
                     env={"APP_MODE": "override"},
                 ),
@@ -304,16 +305,14 @@ def test_parse_notebook_resolves_notebook_and_cell_runtime_settings():
 
 @pytest.mark.parametrize("hostile", ["absolute", "../../outside.txt", "../cells-twin/x.py"])
 def test_a_cell_file_outside_cells_refuses_the_notebook(tmp_path, hostile):
-    """A cloned notebook.toml names the cell's file; it must not read anything outside cells/."""
+    """A cloned cell entry names the cell's file; it must not read anything outside cells/."""
     nb = create_notebook(tmp_path / "nbs", "Hostile", initialize_environment=False)
     add_cell_to_notebook(nb, "c1")
     outside = tmp_path / "outside.txt"
     outside.write_text("SECRET\n")
     (nb / "cells-twin").mkdir()
     (nb / "cells-twin" / "x.py").write_text("SECRET\n")
-    data = tomllib.loads((nb / "notebook.toml").read_text())
-    data["cells"][0]["file"] = str(outside) if hostile == "absolute" else hostile
-    (nb / "notebook.toml").write_text(tomli_w.dumps(data))
+    _edit_entry(nb, "c1", file=str(outside) if hostile == "absolute" else hostile)
 
     with pytest.raises(ValueError, match="'c1' names a source file outside cells/"):
         parse_notebook(nb)
@@ -322,9 +321,7 @@ def test_a_cell_file_outside_cells_refuses_the_notebook(tmp_path, hostile):
 def test_a_cell_file_in_a_subdirectory_of_cells_still_parses(tmp_path):
     nb = create_notebook(tmp_path, "Nested", initialize_environment=False)
     add_cell_to_notebook(nb, "c1")
-    data = tomllib.loads((nb / "notebook.toml").read_text())
-    data["cells"][0]["file"] = "sub/c1.py"
-    (nb / "notebook.toml").write_text(tomli_w.dumps(data))
+    _edit_entry(nb, "c1", file="sub/c1.py")
     (nb / "cells" / "sub").mkdir()
     (nb / "cells" / "sub" / "c1.py").write_text("x = 1\n")
 
@@ -335,11 +332,12 @@ def test_a_cell_without_a_language_refuses_the_notebook(tmp_path):
     """No default: a ``.sql`` entry that leaves ``language`` out must not run as Python."""
     nb = create_notebook(tmp_path, "No language", initialize_environment=False)
     add_cell_to_notebook(nb, "q", language="sql")
-    data = tomllib.loads((nb / "notebook.toml").read_text())
-    del data["cells"][0]["language"]
-    (nb / "notebook.toml").write_text(tomli_w.dumps(data))
+    path = nb / "cells" / "q.toml"
+    data = tomllib.loads(path.read_text())
+    del data["language"]
+    path.write_text(tomli_w.dumps(data))
 
-    with pytest.raises(ValueError, match="cell 'q' has no `language`"):
+    with pytest.raises(ValueError, match="cells/q.toml: cell 'q' has no `language`"):
         parse_notebook(nb)
 
 
@@ -347,15 +345,16 @@ def test_a_cell_without_a_language_refuses_the_notebook(tmp_path):
     ("change", "match"),
     [
         ({"language": "SQL"}, r"cell 'q' is not valid: language: Input should be"),
-        ({"order": "first"}, r"cell 'q' is not valid: order: "),
+        (
+            {"order": 1},
+            r"cells/q.toml: cell 'q' is not valid: order: Input should be a valid string",
+        ),
     ],
 )
 def test_a_bad_cell_entry_names_the_cell(tmp_path, change, match):
     nb = create_notebook(tmp_path, "Bad entry", initialize_environment=False)
     add_cell_to_notebook(nb, "q", language="sql")
-    data = tomllib.loads((nb / "notebook.toml").read_text())
-    data["cells"][0].update(change)
-    (nb / "notebook.toml").write_text(tomli_w.dumps(data))
+    _edit_entry(nb, "q", **change)
 
     with pytest.raises(ValueError, match=match):
         parse_notebook(nb)
@@ -368,5 +367,14 @@ def test_a_cells_entry_that_is_not_a_table_is_a_value_error(tmp_path):
     data["cells"] = ["x"]
     (nb / "notebook.toml").write_text(tomli_w.dumps(data))
 
-    with pytest.raises(ValueError, match="entry is not a table"):
+    with pytest.raises(ValueError, match="`cells` is not a list of tables"):
+        parse_notebook(nb)
+
+
+def test_an_entry_that_is_not_toml_is_a_value_error_naming_it(tmp_path):
+    nb = create_notebook(tmp_path, "Not toml", initialize_environment=False)
+    add_cell_to_notebook(nb, "c1")
+    (nb / "cells" / "c1.toml").write_text("language = \n")
+
+    with pytest.raises(ValueError, match="cells/c1.toml: "):
         parse_notebook(nb)

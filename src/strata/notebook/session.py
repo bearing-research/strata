@@ -3734,17 +3734,16 @@ def _live(task: asyncio.Task[Any]) -> bool:
 
 
 def _cell_ids_on_disk(notebook_dir: Path) -> list[str] | None:
-    """The cells ``notebook.toml`` lists now, or ``None`` if it cannot be read.
+    """The cells with an entry file now, or ``None`` if the notebook is not there.
 
     Read when the sweep runs, not taken from a session: a reused session prunes
     before it reloads, and its cells may predate a checkout that brought one back.
     """
-    try:
-        with open(notebook_dir / "notebook.toml", "rb") as f:
-            cells = tomllib.load(f).get("cells", [])
-    except (OSError, tomllib.TOMLDecodeError):
+    from strata.notebook.layout import CELL_ENTRY_SUFFIX, cell_entry_paths
+
+    if not (notebook_dir / "notebook.toml").is_file():
         return None
-    return [str(cell["id"]) for cell in cells if isinstance(cell, dict) and "id" in cell]
+    return [path.name.removesuffix(CELL_ENTRY_SUFFIX) for path in cell_entry_paths(notebook_dir)]
 
 
 def _store_prune(session: NotebookSession) -> Callable[[], None] | None:

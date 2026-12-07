@@ -7,6 +7,7 @@ module is the single statement of that split, which the docs page renders.
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 # A cell's working directory, beside the notebook's own files: cells write here,
@@ -86,6 +87,37 @@ def committed_paths(notebook_dir: Path) -> list[Path]:
             found.append(path.relative_to(notebook_dir))
 
     return sorted(found)
+
+
+# A cell's committed settings (language, order, file), beside its source: two people
+# adding a cell then touch no file in common.
+CELL_ENTRY_SUFFIX = ".toml"
+
+
+def cell_entry_path(notebook_dir: Path, cell_id: str) -> Path:
+    """``cells/<cell_id>.toml``; basename, so a path-separator id stays in ``cells/``."""
+    return Path(notebook_dir) / "cells" / os.path.basename(f"{cell_id}{CELL_ENTRY_SUFFIX}")
+
+
+def cell_entry_paths(notebook_dir: Path) -> list[Path]:
+    """Every cell's entry file, by name."""
+    cells_dir = Path(notebook_dir) / "cells"
+    if not cells_dir.is_dir():
+        return []
+    return sorted(p for p in cells_dir.glob(f"*{CELL_ENTRY_SUFFIX}") if p.is_file())
+
+
+def notebook_updated_at(notebook_dir: Path) -> datetime:
+    """When the notebook's committed structure last changed on this machine: the later
+    of ``notebook.toml``'s and ``cells/``'s modification times. Not stored, since a
+    stored time is a line every two branches change."""
+    notebook_dir = Path(notebook_dir)
+    times = [
+        path.stat().st_mtime
+        for path in (notebook_dir / "notebook.toml", notebook_dir / "cells")
+        if path.exists()
+    ]
+    return datetime.fromtimestamp(max(times), tz=UTC) if times else datetime.now(tz=UTC)
 
 
 def cell_source_path(notebook_dir: Path, cell_id: str, file: str) -> Path:

@@ -49,13 +49,16 @@ is the file-format contract underneath both.
 ```
 my_analysis/
 ├── .gitignore             # written by `strata new`: keeps runtime state (.strata/, .venv/, work/, ...) out of git
-├── notebook.toml          # committed config: cells, env, workers, mounts
+├── notebook.toml          # committed config: env, workers, mounts
 ├── pyproject.toml         # uv-managed dependencies
 ├── uv.lock                # written by uv; do not hand-edit
 ├── cells/
 │   ├── load.py
+│   ├── load.toml          # each cell's entry: language, order
 │   ├── notes.md
-│   └── stats.py
+│   ├── notes.toml
+│   ├── stats.py
+│   └── stats.toml
 ├── work/                  # where cells run and write files - not committed
 └── .strata/               # runtime state - NEVER create, edit, or commit
 ```
@@ -66,43 +69,64 @@ it entirely, and the `.gitignore` that `strata new` writes keeps it out of
 git. If you are generating a notebook from
 scratch, don't create it.
 
-## notebook.toml - the minimum that works
+## notebook.toml and the cell entries - the minimum that works
 
 ```toml
+# notebook.toml
 notebook_id = "my-analysis-001"
 name = "My Analysis"
-cells = [
-  { id = "load",  file = "load.py",  language = "python",   order = 0 },
-  { id = "notes", file = "notes.md", language = "markdown", order = 1 },
-  { id = "stats", file = "stats.py", language = "python",   order = 2 },
-]
 ```
 
-**What `strata new` writes is a superset of this.** The scaffold
-emits a UUID `notebook_id` and `created_at` / `updated_at` timestamps.
-**Edit the generated file in
-place** - replace `cells = []` with your cell list and leave the other
-fields alone. Don't overwrite it with the minimal template above; the
-minimum is what *you* must provide when writing from scratch, not what
-the scaffold looks like.
+Each cell has an entry beside its source, named by the cell's id:
 
-The full schema (env, workers, mounts, connections, AI config) is
-[notebook.toml](../reference/notebook-toml.md). Rules that matter
-when writing it by hand:
+```toml
+# cells/load.toml
+file = "load.py"
+language = "python"
+order = "a0"
+```
+
+```toml
+# cells/notes.toml
+file = "notes.md"
+language = "markdown"
+order = "a1"
+```
+
+```toml
+# cells/stats.toml
+file = "stats.py"
+language = "python"
+order = "a2"
+```
+
+**What `strata new` writes is a superset of `notebook.toml`.** The
+scaffold emits a UUID `notebook_id` and a `created_at` timestamp. Leave
+the generated file as it is and add the cells' entries beside their
+sources. Don't overwrite it with the minimal template above; the minimum
+is what *you* must provide when writing from scratch, not what the
+scaffold looks like. `strata cell add` writes both a cell's source and
+its entry.
+
+The full schema (env, workers, mounts, connections, AI config, cell
+entries) is [notebook.toml](../reference/notebook-toml.md). Rules that
+matter when writing it by hand:
 
 - **`notebook_id`** - any stable, unique string. The server generates
   UUIDs; hand-written IDs just need to never change afterwards (artifacts
   are keyed to it - renaming orphans the cache).
-- **Cell `id`** - unique within the notebook, used in artifact keys and
-  API routes. The server generates 8-char UUID prefixes; hand-written
-  short names (`load`, `stats`) are fine. Don't reuse an ID after
-  deleting a cell.
+- **Cell `id`** - the entry's file name (`cells/<id>.toml`), so unique
+  within the notebook; used in artifact keys and API routes. The server
+  generates 8-char UUID prefixes; hand-written short names (`load`,
+  `stats`) are fine. Don't reuse an ID after deleting a cell.
 - **`file`** - relative to `cells/`. The extension is never read (the
   language comes from `language`); the server writes `.py` for python,
   `.sql` for sql, `.prompt` for prompt, `.r` for r, `.md` for markdown and
   `.widget` for widget.
 - **`order`** - display order *and* reference-resolution order (see
-  below). Keep it consistent with the list order.
+  below). Any strings that sort as you want the cells to (`a0`, `a1`,
+  `a2`; or `a`, `b`, `c`); two that are equal sort by id. The server
+  gives a cell it places or moves a key between its neighbours'.
 - **`language`** - required, one of `python`, `r`, `sql`, `prompt`,
   `markdown`, `widget`. There is no default: a cell without it stops the
   notebook from opening, with an error that names the cell.
@@ -256,8 +280,9 @@ what that run stored, so pass `--force` once before comparing.
   needs (`pyarrow`, `orjson`, `cloudpickle`) - append your dependencies
   to the existing list.
 - **Don't reuse cell IDs** or change `notebook_id` after artifacts exist.
-- **Don't encode per-cell config in `notebook.toml`** when an annotation
-  exists - annotations are the single per-cell configuration surface.
+- **Don't encode per-cell config in a cell's entry** (`worker`,
+  `timeout`, `env`) when an annotation exists - annotations are the
+  single per-cell configuration surface.
 - **Mind where cell code writes files.** Cells run in the gitignored
   `work/` directory, so a relative path lands there. Files to keep as a
   result go in a [`# @output_dir`](../reference/annotations/python.md#output_dir) folder. Don't
@@ -274,11 +299,26 @@ Its `notebook.toml` and cells are pinned by Strata's test suite
 ```toml
 notebook_id = "agent-handwritten-001"
 name = "Hand-written by an agent"
-cells = [
-  { id = "load",  file = "load.py",  language = "python",   order = 0 },
-  { id = "doc",   file = "doc.md",   language = "markdown", order = 1 },
-  { id = "stats", file = "stats.py", language = "python",   order = 2 },
-]
+```
+
+`cells/load.toml`, `cells/doc.toml` and `cells/stats.toml`:
+
+```toml
+file = "load.py"
+language = "python"
+order = "a0"
+```
+
+```toml
+file = "doc.md"
+language = "markdown"
+order = "a1"
+```
+
+```toml
+file = "stats.py"
+language = "python"
+order = "a2"
 ```
 
 `cells/load.py`:

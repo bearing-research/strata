@@ -28,6 +28,7 @@ import filelock
 
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.artifact_integration import NotebookArtifactManager
+from strata.notebook.layout import CELL_ENTRY_SUFFIX, cell_entry_paths
 from strata.notebook.runtime_state import load_runtime_state
 from strata.scratch import register, scratch_dir
 
@@ -323,8 +324,9 @@ def sweep(
     min_idle_seconds: float,
 ) -> Storage:
     """Sweep the scratchpad at *notebook_dir* and record what is left."""
-    toml = tomllib.loads((notebook_dir / "notebook.toml").read_text())
-    live_cells = [str(cell["id"]) for cell in toml.get("cells", [])]
+    live_cells = [
+        path.name.removesuffix(CELL_ENTRY_SUFFIX) for path in cell_entry_paths(notebook_dir)
+    ]
     manager = scratch_manager(notebook_dir)
     try:
         return _swept(
