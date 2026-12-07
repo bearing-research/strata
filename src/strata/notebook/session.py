@@ -351,6 +351,9 @@ class NotebookSession:
         # lock because a session outlives any single event loop, and an asyncio.Lock
         # awaited from another loop never wakes.
         self._staleness_lock = threading.RLock()
+        # How many times each cell was marked running: a walk off the loop tells by it
+        # which runs began while it read.
+        self._running_marks: dict[str, int] = {}
         # A scratchpad's code keys as last observed, by lookup key, and each cell's lookup
         # key in the last pass. A pass observes before it takes the staleness lock, never
         # inside it (``resolve_code_key``). Runs' threads record while others observe: an
@@ -943,8 +946,10 @@ class NotebookSession:
         Reads the outside world for ``@fetch``, ``@dataset`` and ``@table`` cells, so
         async callers want :meth:`compute_staleness_async`. ``executing`` is a cell, or
         cells, running during this recompute: its status stays running and it is left out
-        of the returned map. A local mount too large to hash here is hashed by a task
-        (``hash_mounts``, on the event loop only), which recomputes when it is done.
+        of the returned map. A collection is asked when the walk writes its verdicts, so a
+        live one also spares a run that began during the walk. A local mount too large to
+        hash here is hashed by a task (``hash_mounts``, on the event loop only), which
+        recomputes when it is done.
         Without ``check_reads`` (on the loop) a ready cell keeps the changed reads it was
         last told of, and :meth:`refresh_changed_reads` checks them later.
         """
@@ -964,7 +969,10 @@ class NotebookSession:
                 staleness = self._compute_staleness_locked(
                     prefetched,
                     packages,
-                    {executing} if isinstance(executing, str) else set(executing or ()),
+                    # Not ``or ()``: a live collection empty now may not be at the end.
+                    {executing}
+                    if isinstance(executing, str)
+                    else (executing if executing is not None else ()),
                 )
                 if not check_reads:
                     self._hint_changed_reads(told, staleness)
@@ -1598,6 +1606,11 @@ class NotebookSession:
         cell = self.notebook_state.get_cell(cell_id)
         if cell is not None:
             cell.status = CellStatus.RUNNING
+        self._running_marks[cell_id] = self._running_marks.get(cell_id, 0) + 1
+
+    def running_marks(self) -> dict[str, int]:
+        """How many times each cell has been marked running, as of now."""
+        return dict(self._running_marks)
 
     def mark_cell_error(self, cell_id: str) -> list[str]:
         """Mark a cell as errored and flip its READY downstream cells to STALE.

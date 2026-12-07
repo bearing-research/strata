@@ -13,7 +13,7 @@ import logging
 import time
 import uuid
 import weakref
-from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from functools import cache
@@ -274,6 +274,7 @@ def forget_notebook_execution_state(notebook_id: str) -> None:
     has to reach its own cleanup, which closes the inspect sessions behind it.
     """
     _notebook_execution_state.pop(notebook_id, None)
+    _stop_input_rechecks(notebook_id)
 
 
 def end_session_clients(notebook_id: str, reason: SessionClosedReason) -> asyncio.Task | None:
@@ -489,6 +490,116 @@ async def refresh_staleness(session: NotebookSession) -> None:
     # Starts no job: one still unhashed after its own retries is a file still changing.
     staleness_map = await session.compute_staleness_async(hash_mounts=False)
     await _broadcast_changed_staleness(session, session.id, previous, staleness_map)
+
+
+# How often a notebook with a page open reads its cells' declared inputs again (mounts,
+# ``@fetch``, ``@table``, ``@dataset``): data lands under a mount with nothing edited.
+_INPUT_RECHECK_SECONDS = 60.0
+# A page that connects within this long of the last check starts none: a reconnect
+# loop, or many viewers loading at once, would each start a walk.
+_CONNECT_CHECK_SPACING_SECONDS = 10.0
+# The periodic task, one per notebook with a page connected, until the last one leaves.
+_input_rechecks: dict[str, asyncio.Task[None]] = {}
+# The check in flight per notebook, and when the last one started (monotonic).
+_input_checks: dict[str, asyncio.Task[None]] = {}
+_input_checked_at: dict[str, float] = {}
+
+
+async def recheck_inputs(session: NotebookSession, *, hash_mounts: bool) -> None:
+    """Read *session*'s declared inputs again and broadcast the cells whose staleness
+    changed; with *hash_mounts*, a large mount starts its background hash.
+
+    Not under a run, which recomputes when it ends, nor under an environment change,
+    whose end recomputes too. A run that starts during the walk is its own to announce.
+    """
+    if (
+        session.closed
+        or notebook_has_active_execution(session.id)
+        or session.has_active_environment_mutation()
+    ):
+        return
+    previous = session.capture_cell_state_snapshot()
+    marks = session.running_marks()
+    staleness_map = await session.compute_staleness_async(
+        _RunningNow(session.id), hash_mounts=hash_mounts
+    )
+    if session.closed:
+        return
+    for cell_id, count in session.running_marks().items():
+        if marks.get(cell_id) != count:
+            # Its run began during the walk, so the verdict may predate it; the run
+            # broadcasts its own status and recomputes when it ends.
+            staleness_map.pop(cell_id, None)
+    await _broadcast_changed_staleness(session, session.id, previous, staleness_map)
+
+
+class _RunningNow(Collection[str]):
+    """The notebook's running cells when asked, not when made: a walk off the loop asks
+    as it writes its verdicts, so a run that began meanwhile keeps its status."""
+
+    def __init__(self, notebook_id: str) -> None:
+        self._notebook_id = notebook_id
+
+    def _now(self) -> set[str]:
+        state = _notebook_execution_state.get(self._notebook_id)
+        return state.executing() if state is not None else set()
+
+    def __contains__(self, cell_id: object) -> bool:
+        return cell_id in self._now()
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._now())
+
+    def __len__(self) -> int:
+        return len(self._now())
+
+
+async def _checked_inputs(session: NotebookSession, *, hash_mounts: bool) -> None:
+    try:
+        await recheck_inputs(session, hash_mounts=hash_mounts)
+    except Exception:
+        logger.exception("Could not check the inputs of notebook %s again", session.id)
+
+
+def _check_inputs(session: NotebookSession, *, hash_mounts: bool) -> asyncio.Task[None] | None:
+    """Start a check of *session*'s inputs, unless one is in flight."""
+    running = _input_checks.get(session.id)
+    if running is not None and not running.done():
+        return None
+    _input_checked_at[session.id] = time.monotonic()
+    task = asyncio.create_task(_checked_inputs(session, hash_mounts=hash_mounts))
+    _input_checks[session.id] = task
+    return task
+
+
+async def _recheck_inputs_while_open(session: NotebookSession) -> None:
+    while True:
+        await asyncio.sleep(_INPUT_RECHECK_SECONDS)
+        # A mount still unhashed after its own hash is a file still being written:
+        # hashed again each minute, it would be read whole each minute.
+        task = _check_inputs(session, hash_mounts=False)
+        if task is not None:
+            await task
+
+
+def _start_input_rechecks(session: NotebookSession) -> None:
+    """Check the inputs for the page that just connected (a reload, or the morning
+    after), and every ``_INPUT_RECHECK_SECONDS`` while any page stays."""
+    last = _input_checked_at.get(session.id)
+    if last is None or time.monotonic() - last >= _CONNECT_CHECK_SPACING_SECONDS:
+        _check_inputs(session, hash_mounts=True)
+    running = _input_rechecks.get(session.id)
+    if running is None or running.done():
+        _input_rechecks[session.id] = asyncio.create_task(_recheck_inputs_while_open(session))
+
+
+def _stop_input_rechecks(notebook_id: str) -> None:
+    """Stop the notebook's checks: its last page left, or its session closed."""
+    _input_checked_at.pop(notebook_id, None)
+    for tasks in (_input_rechecks, _input_checks):
+        task = tasks.pop(notebook_id, None)
+        if task is not None and not task.done() and not task.get_loop().is_closed():
+            task.cancel()
 
 
 async def _refresh_and_broadcast_changed_staleness(
@@ -765,6 +876,7 @@ async def _cleanup_notebook_websocket(
         return
 
     del _notebook_connections[notebook_id]
+    _stop_input_rechecks(notebook_id)
 
     execution_state = _notebook_execution_state.get(notebook_id)
     departed_task = execution_state.active_task() if execution_state is not None else None
@@ -970,6 +1082,7 @@ async def notebook_websocket(websocket: WebSocket, notebook_id: str):
     _notebook_connections[notebook_id].append(websocket)
     session.presence.join(websocket, resolve_author())
     await broadcast_presence(notebook_id, session)
+    _start_input_rechecks(session)
 
     execution_state = _ensure_execution_state(notebook_id)
 

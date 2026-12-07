@@ -1012,6 +1012,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   read idle even when nothing it reads had moved, and Run All ran it again. The reopen
   probes the database file alone; the lake's mounts and catalog snapshots are in the
   cell's key already. (#1810)
+- **An open notebook notices a mounted file change without a reload.** While a page is
+  connected, the session reads its cells' declared inputs (mounts, `@fetch`, `@table`,
+  `@dataset`) again as the page connects and every minute, off the event loop, and
+  broadcasts the cells whose staleness changed. (#1811)
 - **An install leaves SQL, prompt and widget cells as they were.** None of them runs in
   the notebook's environment, and none of their own keys folds it, but the key staleness
   compares did: after a dependency install they read "stale: environment changed", and
