@@ -290,22 +290,49 @@ def test_a_repository_whose_python_project_is_one_folder_runs_in_its_environment
 
     assert (found.mode, found.how) == ("attached", ".venv")
     assert found.python == venv_python(root / "backend" / ".venv")
-    # A project made at the root later is detected again.
+    # A project made at the root later, or a second folder project, is detected again.
     assert root / "pyproject.toml" in found.watched
+    assert root in found.watched
     assert root / "backend" / "pyproject.toml" in found.watched
 
 
+def test_a_uv_folder_project_is_planned_and_named_from_its_folder(tmp_path):
+    root = _repo(tmp_path / "repo")
+    backend = root / "backend"
+    _pyproject(backend, "backend", extra="\n[tool.uv]\npackage = false\n")
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    subprocess.run(["uv", "sync", "-q", "--offline"], cwd=backend, check=True, env=env)
+
+    found = detect(root, {})
+
+    assert (found.mode, found.how, found.anchor) == ("attached", "uv", backend)
+    assert found.python == venv_python(backend / ".venv")
+    assert backend / "uv.lock" in found.watched
+    # A refused install names the folder, where `uv add` works.
+    refused = ProjectEnvBackend(_scratchpad(root), found).add("numpy", timeout=1)
+    assert f"`uv add numpy` in {backend}" in (refused.error or "")
+
+
 @pytest.mark.parametrize(
-    ("projects", "notebook"),
-    [(("backend", "worker"), None), (("analysis",), "analysis")],
-    ids=["two projects", "a notebook"],
+    ("projects", "notebook", "at_root"),
+    [
+        (("backend", "worker"), None, None),
+        (("analysis",), "analysis", None),
+        (("benchmarks",), None, "setup.py"),
+        (("benchmarks",), None, "requirements.txt"),
+    ],
+    ids=["two projects", "a notebook", "setup.py at the root", "requirements at the root"],
 )
-def test_no_single_python_folder_leaves_the_scratchpad_its_own(tmp_path, projects, notebook):
+def test_no_single_python_folder_leaves_the_scratchpad_its_own(
+    tmp_path, projects, notebook, at_root
+):
     root = _repo(tmp_path / "repo", *projects)
     for name in projects:
         _venv(root / name / ".venv")
     if notebook is not None:
         (root / notebook / "notebook.toml").write_text("")
+    if at_root is not None:
+        (root / at_root).write_text("")
 
     assert detect(root, {}).mode == "owned"
 
@@ -481,6 +508,24 @@ async def test_a_scratchpad_at_a_repositorys_root_imports_its_folder_project(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_server")
+async def test_a_folder_project_that_will_not_sync_is_named_in_the_fix(
+    tmp_path, monkeypatch, manager
+):
+    monkeypatch.delenv(PYTHON_OVERRIDE, raising=False)
+    root = _repo(tmp_path / "repo")
+    backend = root / "backend"
+    _pyproject(backend, "backend", extra="\n[tool.uv]\n")
+    (backend / "uv.lock").write_text("not a lock")
+    manager.open_notebook(_scratchpad(root))
+
+    out = await mcp_server._scratch_run(manager, "x = 1")
+
+    assert out["status"] == "error"
+    assert out["fix"].startswith(f"fix the project's environment in {backend} ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
 async def test_a_scratchpad_runs_its_cells_in_its_projects_environment(project, manager):
     sm = manager
     session = sm.open_notebook(_scratchpad(project))
@@ -492,6 +537,7 @@ async def test_a_scratchpad_runs_its_cells_in_its_projects_environment(project, 
         "mode": "attached",
         "attach": str(venv_python(project / ".venv")),
         "found_by": ".venv",
+        "project": str(project),
     }
     assert "scratchpad_environment" not in (session.path / "notebook.toml").read_text()
 
