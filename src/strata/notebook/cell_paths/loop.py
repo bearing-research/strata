@@ -689,9 +689,17 @@ async def _run_loop(
                 return no_carry_file(
                     f"Loop cell iter {k} carry file not produced by harness: {new_carry_file}"
                 )
-            new_carry = await in_thread(_taken, output_dir, new_carry_file, keep, owned)
-
             if loop_state.get("until_reached") or k == loop.max_iter - 1:
+                # The final state is the cell's result, so its displays are the cell's. Read
+                # first: a trailing expression's display reuses its variable's file.
+                final_display_files = {
+                    name: read_run_file(output_dir, name)
+                    for display in result.get("displays") or []
+                    if isinstance(display, dict)
+                    and isinstance(name := display.get("file"), str)
+                    and name
+                    and (output_dir / name).exists()
+                }
                 # Only the final iteration's are the cell's; taken before its directory goes.
                 for extra_var in extra_consumed:
                     extra_meta = result.get("variables", {}).get(extra_var)
@@ -705,15 +713,7 @@ async def _run_loop(
                             await in_thread(_taken, output_dir, extra_file, keep, owned),
                             str(extra_meta.get("content_type", "pickle/object")),
                         )
-                # The final state is the cell's result, so its displays are the cell's.
-                final_display_files = {
-                    name: read_run_file(output_dir, name)
-                    for display in result.get("displays") or []
-                    if isinstance(display, dict)
-                    and isinstance(name := display.get("file"), str)
-                    and name
-                    and (output_dir / name).exists()
-                }
+            new_carry = await in_thread(_taken, output_dir, new_carry_file, keep, owned)
 
             # Chains through the previous iteration's carry bytes so identical chains are
             # detectable.
@@ -852,6 +852,10 @@ async def _run_loop(
     for extra_var in extra_consumed:
         captured = extra_files.get(extra_var)
         if captured is None:
+            combined_stderr.append(
+                f"{extra_var} was not saved by the final iteration, so cells that read it "
+                "will not find it.\n"
+            )
             logger.error(
                 "Loop cell %s defines '%s' (consumed downstream) but the final "
                 "iteration did not produce it, so downstream cells will miss it.",

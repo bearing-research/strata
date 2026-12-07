@@ -1291,11 +1291,26 @@ class TestLoop:
         result = await executor.execute_cell("lp", cells["lp"])
 
         assert result.success, result.error
+        assert "last was not saved by the final iteration" in result.stderr
         manager = session.get_artifact_manager()
         assert (
             manager.artifact_store.get_latest_version(manager.cell_artifact_id("lp", "last"))
             is None
         )
+
+    @pytest.mark.asyncio
+    async def test_a_trailing_carry_is_the_cells_display(self, seeded):
+        """The display reuses the carry's file, which the store then takes."""
+        source = "# @loop max_iter=2 carry=state\nstate = {'n': state['n'] + 1}\nstate\n"
+        session = seeded(source)
+        executor = CellExecutor(session)
+        assert (await executor.execute_cell("seed", "state = {'n': 0}\n")).success
+
+        result = await executor.execute_cell("lp", source)
+
+        assert result.success, result.error
+        assert len(result.display_outputs) == 1
+        assert result.display_outputs[0]["preview"] == {"n": 2}
 
     def test_a_seed_with_no_blob_is_named(self):
         store = SimpleNamespace(

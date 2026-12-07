@@ -36,6 +36,8 @@ Each iteration runs in a process of its own, so nothing but the carry passes fro
 
 The cell's display output (a figure, `display(...)`, a trailing expression) is what its final iteration displayed. It is saved like any Python cell's, so it is still there after a reopen, in `strata cell show` and in `strata export`. Earlier iterations' displays are not kept.
 
+The same goes for the other variables a later cell reads: each is the final iteration's. One that iteration could not save (a value that does not serialize, say) is not kept from an earlier iteration; the cell's output says so, and a cell that reads it finds the name unbound.
+
 ### Required directives
 
 | Directive            | What it does                                                                                                                                         |
