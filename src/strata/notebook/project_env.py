@@ -86,8 +86,8 @@ class ProjectEnv:
     python: Path | None
     # uv, VIRTUAL_ENV, .venv, STRATA_SCRATCH_PYTHON, or why the scratchpad owns one.
     how: str
-    # uv manages it, and its dry run reported changes: `uv sync --inexact` first.
-    sync: bool = False
+    # uv manages it, and its dry run reported changes: it is run as it is, and said so.
+    behind: bool = False
     # The files whose change means detecting again.
     watched: tuple[Path, ...] = field(default=())
 
@@ -144,7 +144,7 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
                 "attached",
                 venv_python(environment),
                 "uv",
-                sync=pending,
+                behind=pending,
                 watched=tuple(dict.fromkeys((*watched, *_workspace_files(workspace)))),
             )
 
@@ -734,8 +734,9 @@ def _refused(command: str, error: str) -> _UvCommandResult:
 class ProjectEnvBackend:
     """A scratchpad that runs in its project's environment, through the overlay.
 
-    The environment is the project's to change, so this changes nothing in it but what
-    ``uv run`` would: a uv-managed project is synced inexactly when uv says it is behind.
+    The environment is the project's to change, so this changes nothing in it: one uv says
+    is behind runs as it is, with a note (a sync there rebuilt an editable package in a
+    build environment uv then deleted), and one that does not exist yet is left to the user.
     """
 
     name = "project"
@@ -746,6 +747,8 @@ class ProjectEnvBackend:
         self._env = env
         # The project's site-packages, as the last sync found them.
         self._site: list[Path] = []
+        # Why the environment may not be what the project declares, from the last sync.
+        self.behind: str | None = None
         self._seen: tuple[Any, ...] | None = None
 
     @property
@@ -773,7 +776,7 @@ class ProjectEnvBackend:
         return fingerprint(self.env.watched), fingerprint(self._site)
 
     def sync(self, *, python_version: str | None, timeout: int) -> _UvCommandResult:
-        """Sync a uv project that is behind, then reconcile the overlay with it.
+        """Reconcile the overlay with the project's environment, which it never syncs.
 
         *python_version* is the scratchpad's own pin, which the project's interpreter
         replaces.
@@ -783,26 +786,25 @@ class ProjectEnvBackend:
 
         env = self.env
         assert env.python is not None  # attached
-        synced = None
-        if env.sync:
-            from strata.notebook.dependencies import _run_uv_command
-
-            synced = _run_uv_command(
-                env.anchor,
-                ["sync", "--inexact"],
-                timeout=timeout,
-                display_name="uv sync",
-                env=_project_uv_vars(dict(os.environ)),
-                users_project=True,
+        self.behind = None
+        if env.behind:
+            if not env.python.exists():
+                return _refused(
+                    "uv sync",
+                    f"the project's environment ({env.python.parent.parent}) does not exist "
+                    f"yet, and the scratchpad never creates it: run `uv sync` in {env.anchor}",
+                )
+            self.behind = (
+                "uv says the project's environment is behind its pyproject.toml or uv.lock; "
+                "cells run in it as it is, never synced by the scratchpad. If they need "
+                f"what changed, run `uv sync` in {env.anchor}"
             )
-            if not synced.success:
-                return synced
         overlay = reconcile(self.notebook_dir, env.python, _notebook_runtime_specifiers())
         if isinstance(overlay, str):
             return _refused("uv sync", overlay)
         self._site = overlay.site
         self._seen = self._observe()
-        return synced or _UvCommandResult(
+        return _UvCommandResult(
             success=True, error=None, operation_log=EnvironmentOperationLog(command="uv sync")
         )
 

@@ -3243,7 +3243,9 @@ class NotebookSession:
                 persist_environment_synced_lockfile_hash(
                     self.path, compute_lockfile_hash(self.path)
                 )
-                self.environment_sync_notice = None
+                self.environment_sync_notice = (
+                    self.backend.behind if isinstance(self.backend, ProjectEnvBackend) else None
+                )
             else:
                 self.environment_sync_notice = (
                     "Environment refresh failed, but the existing notebook venv is "

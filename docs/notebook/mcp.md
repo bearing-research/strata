@@ -152,10 +152,11 @@ Cells read the project read-only as `project` (`project / "data.csv"`).
 Cells run in the project's own environment when it has one: the one `uv run
 python` would use there, found by uv's dry run, which creates nothing. A project
 is uv's when its workspace root has a `uv.lock` or its `pyproject.toml` has a
-`[tool.uv]` table; the scratchpad then runs `uv sync --inexact` first when uv says
-the environment is missing or behind, as `uv run` does, and a sync that fails comes
-back from `run` with uv's error, and no cell runs until it succeeds. A project uv
-does not manage (pip, poetry) is used as it is, never synced: the environment
+`[tool.uv]` table. The scratchpad never syncs it: when uv says the environment is
+behind, cells run in it as it is and `run`'s result carries an `environment_note`
+saying to run `uv sync` there; when it does not exist yet, `run` refuses with that
+command, and no cell runs until it exists. A project uv does not manage (pip,
+poetry) is used as it is too: the environment
 `VIRTUAL_ENV` names, unless it is the one Strata runs in, else a `.venv` in the
 project. Anything else (no environment, a project in another language, no
 project) gets one of its own, `.strata-scratch/.venv`, where `add_dependency`

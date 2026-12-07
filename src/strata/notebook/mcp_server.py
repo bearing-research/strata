@@ -999,7 +999,7 @@ async def _scratch_run(
                     f"cell {cell!r} is a {existing.language} cell, and `run` writes Python",
                     "leave out `cell` to add a Python cell",
                 )
-        # A project whose files or packages changed is synced first, as `uv run` would.
+        # A project whose files or packages changed is detected and probed again first.
         await session.refresh_project_environment()
         await session.sync_a_moved_lock()
         # Before the cell is added, so a refusal leaves nothing behind.
@@ -1080,6 +1080,10 @@ async def _scratch_run(
             out["fix"] = came_back
     out["defines"] = view["defines"]
     out["url"] = _notebook_url(session_id)
+    from strata.notebook.project_env import ProjectEnvBackend
+
+    if isinstance(session.backend, ProjectEnvBackend) and session.environment_sync_notice:
+        out["environment_note"] = session.environment_sync_notice
     return out
 
 
@@ -1806,7 +1810,9 @@ def build_mcp_app(
             ``defines``, ``reran`` (upstream cells brought up to date first, and why),
             ``path`` (a file holding an image the cell showed; read it to see the
             plot), ``diagnostics`` (files it read without declaring them, or values
-            it mutated, each with its fix) and ``url`` (the notebook, for a person).
+            it mutated, each with its fix), ``environment_note`` (the project's
+            environment is behind what it declares, and how to sync it) and ``url``
+            (the notebook, for a person).
             A failure that is not the cell's own exception carries a ``fix`` line
             saying what to do next.
             """
