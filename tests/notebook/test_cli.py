@@ -796,6 +796,67 @@ class TestValidate:
             assert "dag_build_failed: notebook DAG could not be built: " in out
             assert "invalid: " in out.splitlines()[-1]
 
+    def test_a_hand_written_notebook_without_cells_is_valid(self, tmp_path, capsys):
+        notebook_dir = tmp_path / "empty"
+        notebook_dir.mkdir()
+        (notebook_dir / "notebook.toml").write_text('notebook_id = "e"\nname = "empty"\n')
+
+        assert _validate(notebook_dir) == 0
+
+        assert capsys.readouterr().out.splitlines()[-1].endswith("valid: 0 cell(s)")
+
+    def test_a_cell_that_does_not_parse_is_invalid(self, tmp_path, capsys):
+        notebook_dir = _build_notebook(
+            tmp_path, cells=[("c1", "x = 1", None), ("c2", "y = (\n", "c1")]
+        )
+
+        assert _validate(notebook_dir, fmt="json") == 1
+
+        payload = json.loads(capsys.readouterr().out)
+        diags = {c["id"]: c["diagnostics"] for c in payload["cells"]}
+        assert diags["c1"] == []
+        (diag,) = diags["c2"]
+        assert (diag["severity"], diag["code"], diag["line"]) == ("error", "syntax_error", 1)
+        assert diag["message"].startswith("cells/c2.py:1: ")
+
+    def test_a_cell_left_in_a_merge_conflict_says_so(self, tmp_path, capsys):
+        conflicted = (
+            "x = 1\n<<<<<<< HEAD\ny = x.round(0)\n=======\ny = x.round(3)\n"
+            ">>>>>>> 0839d0a (more digits)\n"
+        )
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", conflicted, None)])
+
+        assert _validate(notebook_dir) == 1
+
+        out = capsys.readouterr().out
+        assert "merge_conflict: unresolved git merge conflict in cells/c1.py (line 2)" in out
+        assert "syntax_error" not in out  # one finding, the one that says what to do
+        assert "invalid: 1 error(s)" in out.splitlines()[-1]
+
+    def test_a_sql_cell_left_in_a_merge_conflict_says_so(self, tmp_path, capsys):
+        conflicted = "<<<<<<< HEAD\nSELECT 1\n=======\nSELECT 2\n>>>>>>> theirs\n"
+        notebook_dir = _build_notebook(tmp_path, cells=[("q", conflicted, None)], language="sql")
+
+        assert _validate(notebook_dir, fmt="json") == 1
+
+        (cell,) = json.loads(capsys.readouterr().out)["cells"]
+        assert "merge_conflict" in [d["code"] for d in cell["diagnostics"]]
+
+    def test_a_notebook_toml_left_in_a_merge_conflict_says_so(self, tmp_path, capsys):
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 1", None)])
+        toml_path = notebook_dir / "notebook.toml"
+        toml_path.write_text(
+            "<<<<<<< HEAD\n" + toml_path.read_text() + "=======\nname = 'b'\n>>>>>>> theirs\n"
+        )
+
+        assert _validate(notebook_dir, fmt="json") == 1
+
+        (error,) = json.loads(capsys.readouterr().out)["errors"]
+        assert error == {
+            "code": "merge_conflict",
+            "message": "unresolved git merge conflict in notebook.toml (line 1)",
+        }
+
     def test_non_notebook_dir_is_usage_error(self, tmp_path):
         assert _validate(tmp_path) == 2
 
