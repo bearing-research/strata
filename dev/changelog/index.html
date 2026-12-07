@@ -5447,6 +5447,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
 <li>
+<p><strong>A batch keys a cell with no <code>@table</code> without importing the Iceberg catalog.</strong> Every
+  batched cell, cache hits included, imported it to build an empty table list: about
+  1.3 s of a five-cell all-hits <code>strata run</code> in #1816's measurement. (#1822)</p>
+</li>
+<li>
 <p><strong>Run All's batch stores each output once, and makes it final while the next cell
   runs.</strong> A batched cell's outputs were read back, written to the store again with an
   fsync, and hashed before the next cell could start: 11.6 s for a 2.8 GB frame in
