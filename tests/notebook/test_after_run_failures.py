@@ -504,14 +504,20 @@ class TestBatch:
         result = await running
 
         assert result.completed
-        assert steps[:4] == [
-            "_store_outputs",
-            "_store_display_outputs",
-            "_store_console_outputs",
-            "_push_to_team_store",
-        ]
-        # w has no displays to store.
-        assert steps[4:] == ["_store_outputs", "_store_console_outputs", "_push_to_team_store"]
+        # v's stores, as it ends; its push settles in the background, so w may store first.
+        assert steps[:3] == ["_store_outputs", "_store_display_outputs", "_store_console_outputs"]
+        rest = steps[3:]
+        # w has no displays to store; the pushes settle in order, each after its stores.
+        assert sorted(rest) == sorted(
+            [
+                "_push_to_team_store",
+                "_store_outputs",
+                "_store_console_outputs",
+                "_push_to_team_store",
+            ]
+        )
+        assert rest.index("_store_outputs") < rest.index("_store_console_outputs")
+        assert rest[-1] == "_push_to_team_store"
         assert _latest(session, "v", "__display__0") == 1
 
     async def test_a_false_store_is_rejected_before_the_displays(
