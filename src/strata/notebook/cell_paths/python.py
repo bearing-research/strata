@@ -143,7 +143,7 @@ class PythonContext:
     collect_output_dirs_off_loop: Callable[..., Awaitable[Any]]
     keep_failed_output_dirs: Callable[..., None]
     tracking_remote_run: Callable[..., AbstractAsyncContextManager[None]]
-    store_outputs: Callable[..., bool]
+    store_outputs: Callable[..., Awaitable[bool]]
     # What a run stores, as known before it runs (``CellExecutor._stored_vars``).
     stored_vars: Callable[..., list[str]]
     close_open_run: Callable[[str], Awaitable[None]]
@@ -936,7 +936,7 @@ async def run_python_cell(
                     or any(spec.mode == MountMode.READ_WRITE for spec in mount_specs)
                 )
                 try:
-                    stored_ok = context.store_outputs(
+                    stored_ok = await context.store_outputs(
                         cell_id,
                         result_output_dir,
                         provenance_hash,

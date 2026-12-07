@@ -6,6 +6,7 @@ integration tests run the real ``harness.R`` and skip when Rscript is missing.
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from pathlib import Path
 
@@ -329,11 +330,13 @@ class TestStoreOutputsRdsExtension:
         output_dir.mkdir()
         (output_dir / "model.rds").write_bytes(b"\x1f\x8b\x08\x00fakerds")
 
-        stored = executor._store_outputs(
-            "c1",
-            output_dir,
-            provenance_hash="prov" + "0" * 60,
-            input_hashes=[],
+        stored = asyncio.run(
+            executor._store_outputs(
+                "c1",
+                output_dir,
+                provenance_hash="prov" + "0" * 60,
+                input_hashes=[],
+            )
         )
 
         assert stored is True, (

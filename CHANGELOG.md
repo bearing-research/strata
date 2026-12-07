@@ -467,6 +467,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **A single cell run hashes, syncs and finalizes its outputs off the event loop.** A
+  run's outputs were hashed, synced to disk and made current on the server's event loop,
+  so every session's frames and requests waited on one cell's output: about 2.5 s of
+  hashing plus the sync for a 2.8 GB frame in #1717's measurement. That work now runs in
+  a worker thread, as Run All's does; the cell still shows ready only once its outputs
+  are current and on disk, and a cancel meanwhile waits for them. (#PRNUM)
+
 - **A batch keys a cell with no `@table` without importing the Iceberg catalog.** Every
   batched cell, cache hits included, imported it to build an empty table list: about
   1.3 s of a five-cell all-hits `strata run` in #1816's measurement. (#1822)

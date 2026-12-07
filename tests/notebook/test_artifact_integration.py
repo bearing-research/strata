@@ -6,6 +6,7 @@ by the executor and cache-hit tests.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from pathlib import Path
 
@@ -647,7 +648,7 @@ class TestOneRunsOutputsTogether:
         (output_dir / "model.json").write_text(f'{{"run": {run}}}')
         if write_metric:
             (output_dir / "metric.json").write_text(f'{{"run": {run}}}')
-        return executor._store_outputs("a", output_dir, "prov" + "0" * 60, [])
+        return asyncio.run(executor._store_outputs("a", output_dir, "prov" + "0" * 60, []))
 
     @staticmethod
     def _current(session) -> dict[str, bytes]:
@@ -708,6 +709,98 @@ class TestOneRunsOutputsTogether:
         assert self._run(executor, tmp_path / "out", 2)
 
         assert self._current(session) == {"model": b'{"run": 2}', "metric": b'{"run": 2}'}
+
+
+class TestASingleRunsFinalize:
+    """A single run's hash, sync and finalize run in a worker thread, awaited (#1814): on
+    the loop they held every session's frames."""
+
+    @staticmethod
+    def _outputs(tmp_path: Path) -> Path:
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "model.json").write_text('{"run": 1}')
+        (out / "metric.json").write_text('{"run": 2}')
+        return out
+
+    @staticmethod
+    def _store(executor, out: Path):
+        return executor._store_outputs("a", out, "prov" + "0" * 60, [], consume_files=True)
+
+    def test_its_hash_and_finalize_are_off_the_loop(self, tmp_path, monkeypatch):
+        import threading
+
+        from strata.notebook import executor as executor_module
+        from strata.notebook.executor import CellExecutor
+
+        session = TestOneRunsOutputsTogether._session(tmp_path / "nb")
+        executor = CellExecutor(session)
+        manager = session.get_artifact_manager()
+        threads = []
+        real_hash, real_finalize = executor_module.hash_blob, manager.finalize_cell_outputs
+
+        def hash_blob(*args):
+            threads.append(("hash", threading.get_ident()))
+            return real_hash(*args)
+
+        def finalize(staged):
+            threads.append(("finalize", threading.get_ident()))
+            return real_finalize(staged)
+
+        monkeypatch.setattr(executor_module, "hash_blob", hash_blob)
+        monkeypatch.setattr(manager, "finalize_cell_outputs", finalize)
+
+        async def store():
+            return threading.get_ident(), await self._store(executor, self._outputs(tmp_path))
+
+        loop_thread, stored = asyncio.run(store())
+
+        assert stored is True
+        assert sorted(step for step, _ in threads) == ["finalize", "hash", "hash"]
+        assert all(thread != loop_thread for _, thread in threads)
+        for var, body in (("model", b'{"run": 1}'), ("metric", b'{"run": 2}')):
+            artifact_id = manager.cell_artifact_id("a", var)
+            latest = manager.artifact_store.get_latest_version(artifact_id)
+            assert latest.content_sha256 == hashlib.sha256(body).hexdigest()
+            assert manager.artifact_store.read_blob(artifact_id, latest.version) == body
+            uri = f"strata://artifact/{artifact_id}@v={latest.version}"
+            assert session.notebook_state.get_cell("a").artifact_uris[var] == uri
+
+    def test_a_cancel_meanwhile_still_points_the_cell_at_them(self, tmp_path, monkeypatch):
+        import threading
+
+        from strata.notebook.executor import CellExecutor
+
+        session = TestOneRunsOutputsTogether._session(tmp_path / "nb")
+        executor = CellExecutor(session)
+        manager = session.get_artifact_manager()
+        entered, release = threading.Event(), threading.Event()
+        real_finalize = manager.finalize_cell_outputs
+
+        def finalize(staged):
+            entered.set()
+            release.wait(30)
+            return real_finalize(staged)
+
+        monkeypatch.setattr(manager, "finalize_cell_outputs", finalize)
+
+        async def cancelled() -> None:
+            task = asyncio.ensure_future(self._store(executor, self._outputs(tmp_path)))
+            await asyncio.to_thread(entered.wait, 30)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()  # the cancel waits for the finalize
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(cancelled())
+
+        artifact_id = manager.cell_artifact_id("a", "model")
+        latest = manager.artifact_store.get_latest_version(artifact_id)
+        assert latest.state == "ready"
+        uri = f"strata://artifact/{artifact_id}@v={latest.version}"
+        assert session.notebook_state.get_cell("a").artifact_uris["model"] == uri
 
 
 class TestVerifyANotebookStore:
