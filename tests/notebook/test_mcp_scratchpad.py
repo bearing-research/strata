@@ -121,6 +121,29 @@ async def test_a_cell_that_raises_returns_its_traceback_and_no_fix(scratch):
 
 
 @pytest.mark.asyncio
+async def test_a_missing_module_gets_a_fix_naming_the_environment_and_how_to_add_it(scratch):
+    sm, session_id = scratch
+    path = sm.get_session(session_id).path
+    out = await _scratch_run(sm, "import strata_no_such_module_anywhere")
+    assert out["status"] == "error"
+    assert "ModuleNotFoundError" in out["traceback"]
+    assert out["fix"] == (
+        "`strata_no_such_module_anywhere` is not installed in the scratchpad's own "
+        "environment; add the package that provides it with "
+        f"`uv add --project {path} <package>`, then call `run` again"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_module_missing_inside_the_cells_code_is_its_own_exception(scratch):
+    """Only the cell's own import: one a function raises is the traceback's to explain."""
+    sm, _ = scratch
+    out = await _scratch_run(sm, "raise ValueError(\"No module named 'x'\")")
+    assert out["status"] == "error"
+    assert "fix" not in out
+
+
+@pytest.mark.asyncio
 async def test_a_refused_cell_gets_a_fix_naming_it(scratch):
     sm, _ = scratch
     out = await _scratch_run(sm, "# @timeout soon\nx = 1")

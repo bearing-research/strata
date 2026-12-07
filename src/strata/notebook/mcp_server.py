@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from strata.auth.principal import get_principal, principal_context
@@ -1071,6 +1072,9 @@ async def _scratch_run(
         if run.traceback:
             # The cell's own exception: the traceback is the next step.
             out["traceback"] = run.traceback
+            missing = _missing_module_fix(session, run.error)
+            if missing is not None:
+                out["fix"] = missing
         elif run.error_code == "cancelled":
             out["fix"] = f"the run was cancelled; call `run` again with cell={cell!r}"
         else:
@@ -1081,6 +1085,36 @@ async def _scratch_run(
     out["defines"] = view["defines"]
     out["url"] = _notebook_url(session_id)
     return out
+
+
+_NO_MODULE = re.compile(r"^ModuleNotFoundError: No module named '([^']+)'")
+
+
+def _missing_module_fix(session: Any, error: str | None) -> str | None:
+    """The fix for a cell that imported what its environment does not have, or None:
+    which environment that is, and how to add the package to it."""
+    from strata.notebook.project_env import ProjectEnvBackend
+
+    found = _NO_MODULE.match(error or "")
+    if found is None:
+        return None
+    module = found.group(1)
+    if not isinstance(session.backend, ProjectEnvBackend):
+        return (
+            f"`{module}` is not installed in the scratchpad's own environment; add the "
+            f"package that provides it with `uv add --project {session.path} <package>`, "
+            "then call `run` again"
+        )
+    described = session.backend.described()
+    if described.get("found_by") == "uv":
+        project = described.get("project") or session.path.parent
+        how = f"add the package that provides it to the project (`uv add <package>` in {project})"
+    else:
+        how = "install the package that provides it there, with the tool that manages it"
+    return (
+        f"`{module}` is not installed in the project's environment "
+        f"({described.get('attach', 'unknown')}); {how}, then call `run` again"
+    )
 
 
 def _retired_source(session: Any, references: list[str], error: str | None) -> str | None:
@@ -1808,7 +1842,7 @@ def build_mcp_app(
             plot), ``diagnostics`` (files it read without declaring them, or values
             it mutated, each with its fix) and ``url`` (the notebook, for a person).
             A failure that is not the cell's own exception carries a ``fix`` line
-            saying what to do next.
+            saying what to do next, and so does an import the environment lacks.
             """
             return await _scratch_run(session_manager, source, cell, fresh)
 
