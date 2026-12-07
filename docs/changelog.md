@@ -1028,6 +1028,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **An import the environment lacks says which environment and how to add it.** A
+  scratchpad cell that failed with `ModuleNotFoundError` returned only its traceback. Now
+  `run`'s `fix` line names the environment the cell ran in and the command that adds the
+  package there: `uv add` in a uv project, that tool in another's, and
+  `uv add --project <scratchpad>` in the scratchpad's own. (#1827)
 - **A reopened DuckDB lake cell comes back ready.** A SQL cell over a DuckDB connection
   with `mounts` or a `catalog` was left out of the reopen probe, so after a restart it
   read idle even when nothing it reads had moved, and Run All ran it again. The reopen
