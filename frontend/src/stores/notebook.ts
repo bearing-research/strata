@@ -3311,9 +3311,10 @@ async function updateNotebookConnectionsAction(connections: ConnectionSpec[]) {
   notebook.connections = Array.isArray(data.connections) ? data.connections : []
 }
 
-async function updateNotebookCatalogsAction(catalogs: Record<string, Record<string, string>>) {
+async function updateNotebookCatalogsAction(catalogs: Record<string, Record<string, unknown>>) {
   const sid = sessionId()
-  if (!sid) return
+  // Thrown, not returned: the panel keeps the edits and says so.
+  if (!sid) throw new Error('Not connected to a notebook session')
   const strata = useStrata()
   const data = await strata.updateNotebookCatalogs(sid, catalogs)
   notebook.catalogs = parseCatalogs(data.catalogs)

@@ -13,24 +13,28 @@ import {
 const { notebook, connected, serviceMode, updateNotebookCatalogsAction } = useNotebook()
 const showPanel = ref(false)
 const drafts = ref<CatalogDraft[]>([])
+// What the drafts were made from: they are edited when they no longer give it back.
+const baseline = ref('{}')
 const saving = ref(false)
 const saveError = ref<string | null>(null)
 
 function reset() {
   drafts.value = catalogsToDrafts(notebook.catalogs)
+  baseline.value = JSON.stringify(notebook.catalogs)
   saveError.value = null
 }
 
-const saved = computed(() => JSON.stringify(notebook.catalogs))
-const dirty = computed(() => JSON.stringify(draftsToCatalogs(drafts.value)) !== saved.value)
-// A save from elsewhere (another tab, a reload) replaces drafts nobody has touched.
+const dirty = computed(() => JSON.stringify(draftsToCatalogs(drafts.value)) !== baseline.value)
+// Catalogs that change under drafts nobody has touched (the notebook loading, a save
+// from another tab) replace them; another notebook replaces them whatever they hold.
 watch(
-  saved,
+  () => JSON.stringify(notebook.catalogs),
   () => {
     if (!dirty.value) reset()
   },
   { immediate: true },
 )
+watch(() => notebook.id, reset)
 
 const problems = computed(() => drafts.value.map((d) => catalogProblem(d, drafts.value)))
 const canSave = computed(
@@ -104,7 +108,9 @@ async function save() {
           <input
             v-model="prop.value"
             placeholder="value"
-            :class="{ 'literal-secret': prop.value.trim() && isSecretProperty(prop.key) }"
+            :class="{
+              'literal-secret': prop.value.trim() && isSecretProperty(prop.key, prop.value),
+            }"
             :disabled="!connected"
           />
           <button

@@ -512,24 +512,40 @@ _MISSING_TABLE = re.compile(r"Table with name (\S+?) does not exist")
 
 
 def unlisted_mount_hint(
-    session: ExecutorHost, cell_id: str, source: str, spec: ConnectionSpec, error: str
+    session: ExecutorHost,
+    cell_id: str,
+    source: str,
+    spec: ConnectionSpec,
+    error: str,
+    tables: list[QualifiedTable],
+    *,
+    write: bool,
 ) -> str | None:
-    """What to do when a DuckDB query names a mount of the cell its connection does not list."""
+    """Why a DuckDB query that names a mount of the cell, unqualified, found no such table:
+    its connection does not list the mount, or a write cell, which reads no mounts."""
     if spec.driver != "duckdb":
         return None
     match = _MISSING_TABLE.search(error)
     if match is None:
         return None
-    # DuckDB folds unquoted names: ``FROM RAW`` misses a view named ``raw``. A listed
-    # mount is a view, so a missing one is never listed.
+    # DuckDB folds unquoted names: ``FROM RAW`` misses a view named ``raw``.
     missing = match.group(1).strip('"').casefold()
-    for name in _declared_mounts(session, cell_id, source):
-        if name.casefold() == missing:
-            return (
-                f"`{name}` is a mount of this cell, but connection `{spec.name}` does not "
-                "list it in `mounts`"
-            )
-    return None
+    if not any(
+        t.catalog is None and t.schema is None and t.name.casefold() == missing for t in tables
+    ):
+        return None  # ``lake.ns.raw`` is a catalog table, not the mount
+    name = next(
+        (n for n in _declared_mounts(session, cell_id, source) if n.casefold() == missing), None
+    )
+    if name is None:
+        return None
+    if write:
+        return f"`{name}` is a mount of this cell, but a write cell does not read mounts"
+    # A read cell's listed mounts are views, so the one it missed is not listed.
+    return (
+        f"`{name}` is a mount of this cell, but connection `{spec.name}` does not list it "
+        "in `mounts`"
+    )
 
 
 def _mount_sources(

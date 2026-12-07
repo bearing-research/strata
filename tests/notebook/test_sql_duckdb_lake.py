@@ -201,7 +201,6 @@ async def test_a_mount_the_cell_does_not_declare_fails_naming_it(tmp_path):
         "-- @sql connection=lake\nSELECT * FROM raw\n",
         # DuckDB names the table as the query spells it.
         "-- @sql connection=lake\nSELECT * FROM RAW\n",
-        "-- @sql connection=lake write=true\nCREATE TABLE copied AS SELECT * FROM raw\n",
     ],
 )
 async def test_a_mount_the_connection_does_not_list_is_named_in_the_error(tmp_path, cell):
@@ -218,6 +217,43 @@ async def test_a_mount_the_connection_does_not_list_is_named_in_the_error(tmp_pa
     assert result.error.endswith(
         "`raw` is a mount of this cell, but connection `lake` does not list it in `mounts`"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listed", ["", '\nmounts = ["raw"]'])
+async def test_a_write_cell_naming_a_mount_is_told_it_reads_none(tmp_path, listed):
+    """Listing the mount would not help: a write cell's connection has no lake."""
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake write=true\nCREATE TABLE copied AS SELECT * FROM raw\n"},
+        f'driver = "duckdb"\npath = "{tmp_path / "base.duckdb"}"{listed}',
+    )
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+
+    result = await _run(nb_dir, session, "c1")
+
+    assert result.success is False
+    assert result.error.endswith(
+        "`raw` is a mount of this cell, but a write cell does not read mounts"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_qualified_name_is_no_mount(tmp_path):
+    """``main.raw`` names a table of the database; the mount is only ever ``raw``."""
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT * FROM main.raw\n"},
+        'driver = "duckdb"\npath = ":memory:"',
+    )
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+
+    result = await _run(nb_dir, session, "c1")
+
+    assert result.success is False
+    assert "Table with name raw does not exist" in result.error
+    assert "is a mount" not in result.error
 
 
 @pytest.mark.asyncio

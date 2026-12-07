@@ -2064,7 +2064,14 @@ def test_legacy_owner_key_neither_gates_nor_surfaces(client, monkeypatch, tmp_pa
 def test_update_notebook_catalogs_writes_and_drops_the_blocks(client, tmp_path):
     notebook_dir = create_notebook(tmp_path, "Catalog Routes")
     nb_id = open_session_id(client, notebook_dir)
-    lake = {"type": "glue", "glue.id": "123456789012", "strata_credential": "lake-ro"}
+    # A user without a password is no secret.
+    lake = {
+        "type": "sql",
+        "uri": "postgresql://reader@db/iceberg",
+        "strata_credential": "lake-ro",
+        # Kept as TOML has it, not as a string.
+        "rest.sigv4-enabled": True,
+    }
 
     resp = client.put(f"/v1/notebooks/{nb_id}/catalogs", json={"catalogs": {"lake": lake}})
 
@@ -2085,7 +2092,12 @@ def test_update_notebook_catalogs_writes_and_drops_the_blocks(client, tmp_path):
     [
         ({"lake": {"s3.secret-access-key": "abc"}}, "'s3.secret-access-key' holds a secret"),
         ({"lake": {"credential": "id:secret"}}, "'credential' holds a secret"),
+        ({"lake": {"header.Authorization": "Bearer abc"}}, "holds a secret"),
+        ({"lake": {"adls.connection-string": "AccountKey=abc"}}, "holds a secret"),
+        ({"lake": {"uri": "postgresql://admin:hunter2@db/iceberg"}}, "'uri' holds a secret"),
+        ({"lake": {"": "x"}}, "a property has no name"),
         ({"my-lake": {"type": "rest"}}, "catalog name 'my-lake'"),
+        ({"lake": {"type": "rest"}, "Lake": {"type": "rest"}}, "differs from another only in case"),
     ],
 )
 def test_update_notebook_catalogs_refuses_before_writing(client, tmp_path, catalogs, said):

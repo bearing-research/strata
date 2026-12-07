@@ -663,7 +663,7 @@ export interface Notebook {
   connections: ConnectionSpec[]
   /** `[catalogs.<name>]` blocks: PyIceberg properties of the catalogs its DuckDB
    * connections attach on a personal server. */
-  catalogs: Record<string, Record<string, string>>
+  catalogs: Record<string, Record<string, unknown>>
   cells: Cell[]
   /** Resolved variant groups; one entry per group declared by ``# @variant``. */
   variantGroups: VariantGroup[]

@@ -1084,8 +1084,8 @@ async function updateNotebookConnections(
 
 async function updateNotebookCatalogs(
   notebookId: string,
-  catalogs: Record<string, Record<string, string>>,
-): Promise<{ catalogs: Record<string, Record<string, string>>; cells: unknown[] }> {
+  catalogs: Record<string, Record<string, unknown>>,
+): Promise<{ catalogs: Record<string, Record<string, unknown>>; cells: unknown[] }> {
   const resp = await fetchWithTimeout(`${STRATA_BASE}/v1/notebooks/${notebookId}/catalogs`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -1102,7 +1102,7 @@ async function updateNotebookCatalogs(
       `Failed to update notebook catalogs: ${resp.status}${detail ? `: ${detail}` : ''}`,
     )
   }
-  return readJson<{ catalogs: Record<string, Record<string, string>>; cells: unknown[] }>(resp)
+  return readJson<{ catalogs: Record<string, Record<string, unknown>>; cells: unknown[] }>(resp)
 }
 
 async function updateNotebookWorker(

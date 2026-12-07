@@ -33,6 +33,8 @@ test('a secret is a property the server refuses; the named credential is not', (
     's3.secret-access-key',
     's3.session-token',
     'adls.account-key',
+    'adls.connection-string',
+    'header.Authorization',
     'credential',
   ]) {
     assert.equal(isSecretProperty(key), true, key)
@@ -40,6 +42,8 @@ test('a secret is a property the server refuses; the named credential is not', (
   for (const key of ['strata_credential', 's3.access-key-id', 'uri', 'glue.region']) {
     assert.equal(isSecretProperty(key), false, key)
   }
+  assert.equal(isSecretProperty('uri', 'postgresql://admin:hunter2@db/iceberg'), true)
+  assert.equal(isSecretProperty('uri', 'postgresql://reader@db/iceberg'), false)
 })
 
 test('a draft the server would refuse says why', () => {
@@ -55,8 +59,21 @@ test('a draft the server would refuse says why', () => {
   assert.match(catalogProblem(nameless, []) ?? '', /needs a name/)
 })
 
-test('catalogs from the state become strings, and anything not a block is dropped', () => {
-  const raw = { lake: { type: 'rest', 'rest.sigv4-enabled': true }, stray: 'x' }
-  assert.deepEqual(parseCatalogs(raw), { lake: { type: 'rest', 'rest.sigv4-enabled': 'true' } })
+test('anything under catalogs that is not a block is dropped', () => {
+  const raw = { lake: { type: 'rest' }, stray: 'x', list: [1] }
+  assert.deepEqual(parseCatalogs(raw), { lake: { type: 'rest' } })
   assert.deepEqual(parseCatalogs(undefined), {})
+})
+
+test('a value not edited goes back as the file had it', () => {
+  const catalogs = { lake: { type: 'rest', 'rest.sigv4-enabled': true, glue: { id: '1' } } }
+  const drafts = catalogsToDrafts(catalogs)
+  assert.deepEqual(draftsToCatalogs(drafts), catalogs)
+  drafts[0].properties[1].value = 'false'
+  assert.equal(draftsToCatalogs(drafts).lake['rest.sigv4-enabled'], 'false')
+})
+
+test('two names that differ only in case are one catalog to DuckDB', () => {
+  const lake = { name: 'lake', properties: [] }
+  assert.match(catalogProblem(lake, [lake, { name: 'Lake', properties: [] }]) ?? '', /Duplicate/)
 })

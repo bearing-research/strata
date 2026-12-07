@@ -64,7 +64,7 @@ FROM lake.taxi.trips t JOIN raw USING (zone)
 GROUP BY t.zone
 ```
 
-In the UI, a DuckDB connection's form under **Notebook settings → Connections** has a catalog field and a checkbox per mount; **Catalogs** beside it edits the notebook's `[catalogs.<name>]`. A query that names a mount the connection does not list fails with DuckDB's missing-table error, and Strata adds that the name is a mount of the cell its connection does not list.
+In the UI, a DuckDB connection's form under **Notebook settings → Connections** has a catalog field and a checkbox per mount; **Catalogs** beside it edits the notebook's `[catalogs.<name>]`. A query that names a mount the connection does not list fails with DuckDB's missing-table error, and Strata adds that the name is a mount of the cell its connection does not list. A `write=true` cell reads no mounts, listed or not, and its error says that instead.
 
 A SQL catalog (`type = "sql"`) is one PyIceberg keeps in a database, the one `@write_table` creates for a warehouse URI such as `file:///root/lake#taxi.zone_month` (`/root/lake/catalog.db`). DuckDB cannot attach one, so each table the query names is a view over its metadata file at the snapshot the cell's provenance folds. A query reads it as `<catalog>.<namespace>.<table>`, but an `AT (VERSION => ...)` or `AT (TIMESTAMP => ...)` of its own on such a table fails, since a view has no versions. Rows in the database are kept per catalog name, and `@write_table` names its warehouse's catalog `strata`, so the block that reads it is `[catalogs.strata]`. Under any other name, its tables do not exist:
 

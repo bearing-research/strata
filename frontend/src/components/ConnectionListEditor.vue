@@ -200,6 +200,9 @@ function toSpec(d: DraftConnection): ConnectionSpec {
     name: d.name.trim(),
     driver: d.driver,
   }
+  // DuckDB's form edits these; another driver's keep what they were.
+  if (d.catalog.trim()) spec.catalog = d.catalog.trim()
+  if (d.mounts.length) spec.mounts = [...d.mounts]
   if (d.driver === 'sqlite') {
     if (d.path.trim()) spec.path = d.path.trim()
     else delete spec.path
@@ -208,8 +211,6 @@ function toSpec(d: DraftConnection): ConnectionSpec {
   } else if (d.driver === 'duckdb') {
     if (d.path.trim()) spec.path = d.path.trim()
     else delete spec.path
-    if (d.catalog.trim()) spec.catalog = d.catalog.trim()
-    if (d.mounts.length) spec.mounts = [...d.mounts]
   } else if (d.driver === 'postgresql') {
     if (d.uri.trim()) spec.uri = d.uri.trim()
     else delete spec.uri

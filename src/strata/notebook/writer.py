@@ -1116,7 +1116,7 @@ def update_notebook_connections(
 
 
 @refuses_while_held
-def update_notebook_catalogs(notebook_dir: Path, catalogs: dict[str, dict[str, str]]) -> None:
+def update_notebook_catalogs(notebook_dir: Path, catalogs: dict[str, dict[str, Any]]) -> None:
     """Persist notebook-level ``[catalogs.<name>]`` blocks; none drops the table."""
 
     def mutate(toml_data: dict[str, Any]) -> bool:

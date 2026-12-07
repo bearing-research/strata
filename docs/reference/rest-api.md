@@ -962,10 +962,11 @@ PUT /v1/notebooks/{session_id}/catalogs
 ```
 
 Replaces the [`[catalogs.<name>]`](notebook-toml.md#notebook-catalogs) blocks;
-an empty object deletes them all. A name must be an identifier (letters, digits
-and underscores, not starting with a digit), and a property that holds a secret
-(`secret`, `token`, `password` or `account-key` in its name, or `credential`)
-is refused with `400`: `strata_credential` names a server credential instead.
+an empty object deletes them all. Values keep their TOML types. Refused with
+`400`: a name that is not an identifier (letters, digits and underscores, not
+starting with a digit) or differs from another only in case, a property with no
+name, and a property that holds a secret (see the linked section);
+`strata_credential` names a server credential instead.
 Returns `{"catalogs": {...}, "cells": [...]}`.
 
 ### Enumerate connection schema

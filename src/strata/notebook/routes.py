@@ -652,7 +652,8 @@ CATALOG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 class CatalogConfigRequest(BaseModel):
     """Request to replace the full ``[catalogs.<name>]`` set: an empty one deletes them all."""
 
-    catalogs: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # As TOML holds them: PyIceberg reads ``rest.sigv4-enabled = true`` too.
+    catalogs: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class WorkerConfigRequest(BaseModel):
@@ -2409,6 +2410,7 @@ async def update_notebook_catalogs_endpoint(
     """
     from strata.notebook.credentials import CATALOG_CREDENTIAL_KEY, secret_catalog_property
 
+    folded: set[str] = set()
     for name, properties in req.catalogs.items():
         if not CATALOG_NAME.fullmatch(name):
             raise HTTPException(
@@ -2416,8 +2418,18 @@ async def update_notebook_catalogs_endpoint(
                 detail=f"catalog name {name!r} must be letters, digits and underscores, "
                 "not starting with a digit",
             )
+        # DuckDB folds names: ``lake`` and ``Lake`` would be one catalog to a query.
+        if name.casefold() in folded:
+            raise HTTPException(
+                status_code=400, detail=f"catalog name {name!r} differs from another only in case"
+            )
+        folded.add(name.casefold())
         for key, value in properties.items():
-            if value and secret_catalog_property(key):
+            if not key.strip():
+                raise HTTPException(
+                    status_code=400, detail=f"catalog {name!r}: a property has no name"
+                )
+            if isinstance(value, str) and value and secret_catalog_property(key, value):
                 raise HTTPException(
                     status_code=400,
                     detail=f"catalog {name!r}: {key!r} holds a secret, and notebook.toml is "
@@ -2429,6 +2441,8 @@ async def update_notebook_catalogs_endpoint(
         return {"catalogs": session.notebook_state.catalogs, "cells": session.serialize_cells()}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc) or "Not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc) or "Forbidden")
     except NotebookQuiesced as exc:
