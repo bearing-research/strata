@@ -346,7 +346,8 @@ def test_a_cell_without_a_language_refuses_the_notebook(tmp_path):
     [
         ({"language": "SQL"}, r"cell 'q' is not valid: language: Input should be"),
         (
-            {"order": 1},
+            # A number is the old list's order and opens; a list is nothing.
+            {"order": [1]},
             r"cells/q.toml: cell 'q' is not valid: order: Input should be a valid string",
         ),
     ],

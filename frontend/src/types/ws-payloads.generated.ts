@@ -259,7 +259,7 @@ export interface CellView {
   id: string
   /** Cell source code */
   source: string
-  /** The source file notebook.toml names when it was not there to read */
+  /** The source file its entry names when it was not there to read */
   file_missing?: string | null
   /** pytest source for this cell's unit tests (cells/{id}.test.py) */
   test_source: string
@@ -292,19 +292,19 @@ export interface CellView {
   downstream_ids: string[]
   /** Resolved persisted worker for this cell (notebook default + cell override) */
   worker?: string | null
-  /** Persisted cell-level worker override from notebook.toml */
+  /** Persisted cell-level worker override from ``cells/<id>.toml`` */
   worker_override?: string | null
   /** Resolved persisted timeout for this cell in seconds */
   timeout?: number | null
-  /** Persisted cell-level timeout override from notebook.toml */
+  /** Persisted cell-level timeout override from ``cells/<id>.toml`` */
   timeout_override?: number | null
   /** Resolved persisted environment variables for this cell */
   env: Record<string, string>
-  /** Persisted cell-level environment overrides from notebook.toml */
+  /** Persisted cell-level environment overrides from ``cells/<id>.toml`` */
   env_overrides: Record<string, string>
   /** Resolved mounts for this cell (notebook-level + cell-level overrides) */
   mounts: MountSpec[]
-  /** Persisted cell-level mount overrides from notebook.toml */
+  /** Persisted cell-level mount overrides from ``cells/<id>.toml`` */
   mount_overrides: MountSpec[]
   /** Variant group ID parsed from ``# @variant <group> <name>``. None for cells that aren't part of a group. */
   variant_group?: string | null
