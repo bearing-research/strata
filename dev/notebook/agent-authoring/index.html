@@ -4590,8 +4590,16 @@ and warns about unknown workers, without calling any LLM.</p>
 <td><code>validate</code></td>
 </tr>
 <tr>
+<td>A git merge conflict left in <code>notebook.toml</code> or a cell</td>
+<td><code>validate</code> (<code>merge_conflict</code>, with the line)</td>
+</tr>
+<tr>
+<td>Python that does not parse</td>
+<td><code>validate</code> (<code>syntax_error</code>, with the line), in the notebook's own Python; a warning when only another minor could check it; a run reports it too</td>
+</tr>
+<tr>
 <td>Missing cell file</td>
-<td>not caught: a missing file reads as an empty cell</td>
+<td><code>validate</code> (<code>cell_file_missing</code>); the cell does not run</td>
 </tr>
 <tr>
 <td>DAG cycle</td>

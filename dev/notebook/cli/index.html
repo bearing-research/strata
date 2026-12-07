@@ -4734,6 +4734,13 @@ subprocesses, no LLM calls:</p>
 <li><code>notebook.toml</code> parses and the cell files load: a cell whose file is gone is
   <code>cell_file_missing</code>, not an empty cell, and does not run either</li>
 <li>the DAG builds without cycles</li>
+<li>each cell's source can be read: a git merge left in it, or in <code>notebook.toml</code>,
+  is <code>merge_conflict</code> (with the line), and Python that does not parse is
+  <code>syntax_error</code> (with the line). The notebook's venv compiles its Python cells,
+  or this Python when the notebook pins its minor; with neither, a syntax error
+  is a warning. Markers that are content (in a Python string, a Markdown fence)
+  are not a conflict. A run still runs such a cell and shows the error where its
+  output goes</li>
 <li>per-cell annotation diagnostics - the <strong>same validation the server runs
   on open / reload</strong> (<code>worker_unknown</code>, <code>loop_missing_carry</code>,
   <code>sql_connection_missing</code>, <code>fetch_unreadable</code>, <code>dataset_unreadable</code>,
