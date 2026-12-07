@@ -2788,6 +2788,8 @@ class CellExecutor:
                 + ", ".join(sorted(duplicates))
                 + "; each @table must have a unique name within the cell"
             )
+        if not table_specs:
+            return {}  # without the catalog's import: most of an all-hits batch's time
 
         from strata.iceberg.catalog import in_notebook
 
