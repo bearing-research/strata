@@ -144,3 +144,119 @@ async def test_no_check_runs_under_a_run(session, monkeypatch):
 
     assert opened.notebook_state.get_cell("c1").status == CellStatus.READY
     await _disconnect(socket, task)
+
+
+async def test_pages_that_connect_together_start_one_check(session, monkeypatch):
+    opened, _ = session
+    checks: list[bool] = []
+    recheck = ws.recheck_inputs
+
+    async def counted(session, *, hash_mounts):
+        checks.append(hash_mounts)
+        await recheck(session, hash_mounts=hash_mounts)
+
+    monkeypatch.setattr(ws, "recheck_inputs", counted)
+
+    pages = [await _connect(opened) for _ in range(3)]
+    await asyncio.sleep(0.2)
+
+    assert checks == [True]
+    for socket, task in pages:
+        await _disconnect(socket, task)
+
+
+async def test_the_periodic_check_starts_no_mount_hash(session, monkeypatch):
+    """A mount left unhashed is a file still being written; each minute would read it whole."""
+    monkeypatch.setattr(ws, "_INPUT_RECHECK_SECONDS", 0.05)
+    opened, _ = session
+    hashed: list[bool] = []
+    compute = opened.compute_staleness_async
+
+    async def recorded(executing=None, *, hash_mounts=True):
+        hashed.append(hash_mounts)
+        return await compute(executing, hash_mounts=hash_mounts)
+
+    monkeypatch.setattr(opened, "compute_staleness_async", recorded)
+    socket, task = await _connect(opened)
+    await _until(lambda: len(hashed) >= 3)
+    await _disconnect(socket, task)
+
+    assert hashed[0] is True
+    assert set(hashed[1:]) == {False}
+
+
+async def test_no_check_runs_under_an_environment_change(session, monkeypatch):
+    opened, data = session
+    monkeypatch.setattr(opened, "has_active_environment_mutation", lambda **kw: True)
+    (data / "zones.csv").write_text("id,name\n1,a\n2,b\n")
+
+    socket, task = await _connect(opened)
+    await asyncio.sleep(0.2)
+
+    assert opened.notebook_state.get_cell("c1").status == CellStatus.READY
+    await _disconnect(socket, task)
+
+
+async def test_a_run_that_starts_during_a_check_stays_running(session, monkeypatch):
+    opened, data = session
+    (data / "zones.csv").write_text("id,name\n1,a\n2,b\n")
+    compute = opened.compute_staleness_async
+
+    async def run_starts(executing=None, *, hash_mounts=True):
+        ws._notebook_execution_state[opened.id].running_cell = "c1"
+        opened.mark_cell_running("c1")
+        return await compute(executing, hash_mounts=hash_mounts)
+
+    monkeypatch.setattr(opened, "compute_staleness_async", run_starts)
+    socket, task = await _connect(opened)
+    await _until(lambda: ws._input_checks[opened.id].done())
+
+    assert opened.notebook_state.get_cell("c1").status == CellStatus.RUNNING
+    assert "stale" not in socket.told("c1")
+    ws._notebook_execution_state[opened.id].running_cell = None
+    await _disconnect(socket, task)
+
+
+async def test_a_closed_session_stops_its_checks(session, monkeypatch):
+    monkeypatch.setattr(ws, "_INPUT_RECHECK_SECONDS", 0.05)
+    opened, _ = session
+    socket, task = await _connect(opened)
+    periodic = ws._input_rechecks[opened.id]
+
+    ws.forget_notebook_execution_state(opened.id)
+    await asyncio.sleep(0)
+
+    assert periodic.cancelled()
+    assert opened.id not in ws._input_rechecks
+    await _disconnect(socket, task)
+
+
+async def test_a_check_on_a_closed_session_reads_nothing(session, monkeypatch):
+    opened, data = session
+    (data / "zones.csv").write_text("id,name\n1,a\n2,b\n")
+    opened.closed = True
+
+    await ws.recheck_inputs(opened, hash_mounts=True)
+
+    assert opened.notebook_state.get_cell("c1").status == CellStatus.READY
+
+
+async def test_a_tick_starts_no_check_while_one_is_in_flight(session, monkeypatch):
+    monkeypatch.setattr(ws, "_INPUT_RECHECK_SECONDS", 0.02)
+    opened, _ = session
+    release = asyncio.Event()
+    walks: list[bool] = []
+    compute = opened.compute_staleness_async
+
+    async def slow(executing=None, *, hash_mounts=True):
+        walks.append(hash_mounts)
+        await release.wait()
+        return await compute(executing, hash_mounts=hash_mounts)
+
+    monkeypatch.setattr(opened, "compute_staleness_async", slow)
+    socket, task = await _connect(opened)
+    await asyncio.sleep(0.2)
+
+    assert walks == [True]
+    release.set()
+    await _disconnect(socket, task)

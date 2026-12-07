@@ -50,8 +50,10 @@ archive extracted again) makes the cell stale, and a `touch`, a `chmod` or a
 kept in `.strata/hashes.sqlite` while the file's stat holds, so an unchanged mount
 costs a `stat` per file. A file written less than 2 s before it was read is read again
 next time. The staleness check runs when a page connects (a reload, or the notebook
-opened the morning after new files landed) and once a minute while a page stays open,
-as well as after every edit. It reads at most 64 MiB of files it holds no digest for.
+opened the morning after new files landed, unless a check ran in the last 10 seconds)
+and once a minute while a page stays open, as well as after every edit. It reads at most
+64 MiB of files it holds no digest for; the once-a-minute check starts no background
+hash of a larger folder, which would read a file still being written whole each minute.
 Past that the server hashes the mount in the background, and the cell shows stale
 ("Checking mount `raw`: its files aren't hashed yet", with a progress line such as "hashing raw · 120 of 400") until it is done; a cell whose files did not change is then
 ready again, and a run in the meantime waits for that hash rather than starting its own.

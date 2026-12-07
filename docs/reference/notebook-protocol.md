@@ -50,7 +50,8 @@ The minimum sequence to render a notebook view:
    only frame sent on accept is `presence` (see
    [Presence and soft locks](#presence-and-soft-locks)). The server then reads
    the cells' declared inputs (mounts, `@fetch`, `@table`, `@dataset`) again,
-   and once a minute while any socket of the notebook stays open, and sends a
+   unless a check ran in the last 10 seconds or one is in flight, and once a
+   minute while any socket of the notebook stays open, and sends a
    `cell_status` for each cell whose staleness that changed.
 3. **Send `notebook_sync`** as the first client → server message. The server
    answers with a `notebook_state` frame holding the same notebook state as
