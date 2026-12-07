@@ -139,10 +139,14 @@ async def test_a_missing_module_gets_a_fix_naming_the_environment_and_how_to_add
     "source",
     [
         # A library the cell imports lacks one of its own: not the cell's import.
-        "import pathlib, sys\n"
-        "pathlib.Path('lib_lacking.py').write_text('import strata_no_such_module_anywhere\\n')\n"
-        "sys.path.insert(0, '.')\n"
-        "import lib_lacking",
+        "\n".join(
+            [
+                "import pathlib, sys",
+                "pathlib.Path('lib_lacking.py').write_text('import strata_no_such_module_x')",
+                "sys.path.insert(0, '.')",
+                "import lib_lacking",
+            ]
+        ),
         # A submodule: its package may be installed.
         "import json.strata_no_such_submodule",
     ],
