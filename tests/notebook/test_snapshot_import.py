@@ -201,10 +201,10 @@ class TestRefusals:
         with zipfile.ZipFile(bundle) as src, zipfile.ZipFile(broken, "w") as dst:
             for name in src.namelist():
                 data = src.read(name)
-                if name == "notebook.toml":
-                    toml = tomllib.loads(data.decode())
-                    del toml["cells"][0]["language"]
-                    data = tomli_w.dumps(toml).encode()
+                if name.startswith("cells/") and name.endswith(".toml"):
+                    entry = tomllib.loads(data.decode())
+                    del entry["language"]
+                    data = tomli_w.dumps(entry).encode()
                 dst.writestr(name, data)
 
         with pytest.raises(NotASnapshotError, match="has no `language`"):

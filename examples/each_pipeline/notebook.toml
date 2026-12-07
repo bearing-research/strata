@@ -1,7 +1,6 @@
 notebook_id = "each-pipeline-example-001"
 name = "Process weather files one by one into an Iceberg table"
 created_at = 2026-11-02T00:00:00Z
-updated_at = 2026-11-02T00:00:00Z
 
 # NOAA's daily weather, one file per station. Public: anon needs no AWS account.
 [[mounts]]
@@ -15,14 +14,3 @@ driver = "duckdb"
 path = ":memory:"
 catalog = "lake"
 
-[[cells]]
-id = "summarize"
-file = "summarize.py"
-language = "python"
-order = 0
-
-[[cells]]
-id = "hottest"
-file = "hottest.sql"
-language = "sql"
-order = 1

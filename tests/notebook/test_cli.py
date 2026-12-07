@@ -915,6 +915,51 @@ class TestValidate:
             "message": "unresolved git merge conflict in notebook.toml (line 1)",
         }
 
+    def test_a_cell_entry_left_in_a_merge_conflict_says_so(self, tmp_path, capsys):
+        """Two branches that moved the same cell change its one ``order`` line."""
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 1", None)])
+        entry = notebook_dir / "cells" / "c1.toml"
+        text = entry.read_text()
+        order = next(line for line in text.splitlines() if line.startswith("order"))
+        entry.write_text(
+            text.replace(
+                order + "\n",
+                f'<<<<<<< HEAD\n{order}\n=======\norder = "zz"\n>>>>>>> theirs\n',
+            )
+        )
+
+        assert _validate(notebook_dir, fmt="json") == 1
+
+        (error,) = json.loads(capsys.readouterr().out)["errors"]
+        assert error["code"] == "merge_conflict"
+        assert error["message"].startswith("unresolved git merge conflict in cells/c1.toml (line ")
+
+    def test_a_notebook_with_a_cells_list_is_checked_without_being_moved(self, tmp_path, capsys):
+        """Static checks only: a read-only checkout of an older notebook must pass them."""
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = (", None)])
+        (notebook_dir / "cells" / "c1.toml").unlink()
+        (notebook_dir / "cells" / "c1.py").rename(notebook_dir / "cells" / "first.py")
+        toml_path = notebook_dir / "notebook.toml"
+        toml_path.write_text(
+            toml_path.read_text()
+            + '\n[[cells]]\nid = "c1"\nfile = "first.py"\nlanguage = "python"\norder = 0\n'
+        )
+
+        def committed():
+            return {
+                p.relative_to(notebook_dir): p.read_bytes()
+                for p in [toml_path, *(notebook_dir / "cells").iterdir()]
+            }
+
+        before = committed()
+
+        assert _validate(notebook_dir, fmt="json") == 1
+
+        assert committed() == before
+        (cell,) = json.loads(capsys.readouterr().out)["cells"]
+        assert [d["code"] for d in cell["diagnostics"]] == ["syntax_error"]
+        assert cell["diagnostics"][0]["message"].startswith("cells/first.py: ")
+
     def test_non_notebook_dir_is_usage_error(self, tmp_path):
         assert _validate(tmp_path) == 2
 
@@ -1032,20 +1077,18 @@ class TestHandWrittenNotebookContract:
         notebook_dir = tmp_path / "handwritten"
         (notebook_dir / "cells").mkdir(parents=True)
         (notebook_dir / "notebook.toml").write_text(
-            "\n".join(
-                [
-                    'notebook_id = "agent-handwritten-001"',
-                    'name = "Hand-written by an agent"',
-                    "cells = [",
-                    '  { id = "load", file = "load.py", language = "python", order = 0 },',
-                    '  { id = "doc", file = "doc.md", language = "markdown", order = 1 },',
-                    '  { id = "stats", file = "stats.py", language = "python", order = 2 },',
-                    "]",
-                    "",
-                ]
-            ),
+            'notebook_id = "agent-handwritten-001"\nname = "Hand-written by an agent"\n',
             encoding="utf-8",
         )
+        for cell_id, file, language, order in (
+            ("load", "load.py", "python", "a0"),
+            ("doc", "doc.md", "markdown", "a1"),
+            ("stats", "stats.py", "python", "a2"),
+        ):
+            (notebook_dir / "cells" / f"{cell_id}.toml").write_text(
+                f'file = "{file}"\nlanguage = "{language}"\norder = "{order}"\n',
+                encoding="utf-8",
+            )
         (notebook_dir / "cells" / "load.py").write_text(
             "# @name load\nnumbers = [1, 2, 3, 4]\n", encoding="utf-8"
         )

@@ -46,6 +46,16 @@ from strata.notebook.writer import (
 )
 
 
+def _entry_path(notebook_dir: Path, cell_id: str) -> Path:
+    return notebook_dir / "cells" / f"{cell_id}.toml"
+
+
+def _edit_entry(notebook_dir: Path, cell_id: str, **changes: object) -> None:
+    """Hand-edit a cell's entry file, as a person or a merge could."""
+    path = _entry_path(notebook_dir, cell_id)
+    path.write_text(tomli_w.dumps({**tomllib.loads(path.read_text()), **changes}))
+
+
 def test_create_notebook():
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
@@ -290,11 +300,8 @@ def test_a_cell_added_between_tied_cells_goes_between_them(tmp_path, placement, 
     notebook_dir = create_notebook(tmp_path, "Tie Test")
     for cell_id in ("c", "tied1", "tied2", "d"):
         add_cell_to_notebook(notebook_dir, cell_id)
-    path = notebook_dir / "notebook.toml"
-    data = tomllib.loads(path.read_text())
-    for cell in data["cells"]:
-        cell["order"] = {"c": 1, "tied1": 2, "tied2": 2, "d": 3}[cell["id"]]
-    path.write_text(tomli_w.dumps(data))
+    for cell_id, order in {"c": "a1", "tied1": "a2", "tied2": "a2", "d": "a3"}.items():
+        _edit_entry(notebook_dir, cell_id, order=order)
 
     add_cell_to_notebook(notebook_dir, "new", **placement)
 
@@ -375,7 +382,6 @@ def test_write_notebook_toml():
             notebook_id="custom-id",
             name="Custom Notebook",
             created_at=now,
-            updated_at=now,
             worker="gpu-default",
             timeout=9.5,
             env={"API_ROOT": "https://example.test"},
@@ -388,7 +394,7 @@ def test_write_notebook_toml():
                     id="c1",
                     file="cell1.py",
                     language="python",
-                    order=0,
+                    order="a0",
                     worker="gpu-worker",
                     timeout=2.0,
                     env={"CELL_MODE": "cell-secret"},
@@ -400,7 +406,7 @@ def test_write_notebook_toml():
                         )
                     ],
                 ),
-                CellMeta(id="c2", file="cell2.py", language="python", order=1),
+                CellMeta(id="c2", file="cell2.py", language="python", order="a1"),
             ],
         )
 
@@ -519,8 +525,8 @@ def test_sensitive_only_env_block_is_not_persisted():
 
 
 def test_update_notebook_writers_are_no_op_when_value_unchanged():
-    """Each update_notebook_* writer bumps updated_at only on a real change; a redundant call leaves
-    the file byte-identical.
+    """Each update_notebook_* writer rewrites notebook.toml only on a real change; a redundant
+    call leaves the file byte-identical.
     """
     from strata.notebook.writer import (
         rename_notebook,
@@ -567,12 +573,12 @@ def test_update_notebook_writers_are_no_op_when_value_unchanged():
             "repeated writes with identical values should not change notebook.toml"
         )
 
-        # Sanity: an actual change still bumps updated_at / rewrites.
+        # Sanity: an actual change still rewrites.
         update_notebook_timeout(notebook_dir, 60.0)
         assert notebook_toml.read_bytes() != snapshot
 
 
-def test_sensitive_only_env_is_no_op_no_updated_at_bump():
+def test_sensitive_only_env_leaves_notebook_toml_alone():
     """Typing an API key must not churn notebook.toml, or examples get diffs for invisible edits."""
     with tempfile.TemporaryDirectory() as tmpdir:
         notebook_dir = create_notebook(Path(tmpdir), "No Churn Test")
@@ -591,9 +597,10 @@ def test_sensitive_only_env_is_no_op_no_updated_at_bump():
 def test_writer_emits_native_toml_datetime_and_array_of_tables(tmp_path: Path):
     """notebook.toml writes use native TOML shapes, not stringified ones.
 
-    ``updated_at`` stays a TOML datetime (not an ``.isoformat()`` string), and
+    ``created_at`` stays a TOML datetime (not an ``.isoformat()`` string), and
     ``[[variant_group]]``, ``workers`` and ``mounts`` stay arrays of tables, not the inline form
     ``tomli_w`` picks for simple list-of-dicts. Either regression makes noisy diffs on every edit.
+    No ``updated_at``: a line every two branches would change.
     """
     from strata.notebook.writer import (
         update_notebook_mounts,
@@ -616,16 +623,13 @@ def test_writer_emits_native_toml_datetime_and_array_of_tables(tmp_path: Path):
     text = notebook_toml.read_text(encoding="utf-8")
 
     # Native TOML datetime: no quotes, no T separator
-    assert 'updated_at = "' not in text, (
-        f"updated_at must serialize as native TOML datetime, got: {text!r}"
-    )
     import re
 
     assert re.search(
-        r"^updated_at = \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}",
+        r"^created_at = \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}",
         text,
         re.MULTILINE,
-    ), f"expected `updated_at = YYYY-MM-DD HH:MM:SS...`, got: {text!r}"
+    ), f"expected `created_at = YYYY-MM-DD HH:MM:SS...`, got: {text!r}"
 
     # Array-of-tables, not inline-table-in-array
     assert "[[variant_group]]" in text, text
@@ -640,7 +644,8 @@ def test_writer_emits_native_toml_datetime_and_array_of_tables(tmp_path: Path):
     with open(notebook_toml, "rb") as f:
         data = tomllib.load(f)
     assert data["variant_group"] == [{"group": "classifier", "active": "logreg"}]
-    assert isinstance(data["updated_at"], datetime)
+    assert isinstance(data["created_at"], datetime)
+    assert "updated_at" not in data
 
 
 def test_env_block_persists_when_mixed_with_non_sensitive():
@@ -834,17 +839,14 @@ def test_set_variant_active_updates_existing_entry():
 
 
 def test_set_variant_active_no_op_when_unchanged():
-    """Repeated identical writes do not bump updated_at."""
+    """Repeated identical writes leave notebook.toml as it was."""
     with tempfile.TemporaryDirectory() as tmpdir:
         notebook_dir = create_notebook(Path(tmpdir), "Variants")
         set_variant_active(notebook_dir, "model", "gpt4")
-        with open(notebook_dir / "notebook.toml", "rb") as f:
-            first = tomllib.load(f)["updated_at"]
+        first = (notebook_dir / "notebook.toml").read_bytes()
 
         set_variant_active(notebook_dir, "model", "gpt4")
-        with open(notebook_dir / "notebook.toml", "rb") as f:
-            second = tomllib.load(f)["updated_at"]
-        assert first == second
+        assert (notebook_dir / "notebook.toml").read_bytes() == first
 
 
 def test_remove_variant_group_entry_drops_block_when_empty():
@@ -1032,9 +1034,7 @@ class TestAtomicNotebookTomlWrites:
 
 
 def test_update_notebook_env_keeps_writer_conventions():
-    """Like every notebook.toml writer: native TOML datetime for updated_at and [[workers]] kept as
-    an array of tables.
-    """
+    """Like every notebook.toml writer: [[workers]] kept as an array of tables."""
     with tempfile.TemporaryDirectory() as tmpdir:
         notebook_dir = create_notebook(Path(tmpdir), "Env Conventions")
         update_notebook_workers(
@@ -1052,9 +1052,7 @@ def test_update_notebook_env_keeps_writer_conventions():
 
         raw = (notebook_dir / "notebook.toml").read_text(encoding="utf-8")
         assert "[[workers]]" in raw  # array-of-tables survived the env save
-        with open(notebook_dir / "notebook.toml", "rb") as f:
-            data = tomllib.load(f)
-        assert isinstance(data["updated_at"], datetime)  # not an ISO string
+        assert tomllib.loads(raw)["env"] == {"DATABASE_URL": "postgres://localhost/db"}
 
 
 def test_reorder_cells_keeps_cells_the_caller_never_saw():
@@ -1079,18 +1077,29 @@ def test_reorder_cells_keeps_cells_the_caller_never_saw():
         assert cell_ids[:3] == ["cell-3", "cell-1", "cell-2"]
 
 
-def test_reorder_cells_renumbers_every_cell_contiguously():
-    """Preserved cells need an order too, or they sort unpredictably."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        notebook_dir = create_notebook(Path(tmpdir), "Renumber")
-        for cell_id in ("a", "b", "c"):
-            add_cell_to_notebook(notebook_dir, cell_id)
+def test_a_move_rewrites_the_moved_cells_entry_alone(tmp_path):
+    """Two people moving different cells must not both rewrite a third's order."""
+    notebook_dir = create_notebook(tmp_path, "Move")
+    for cell_id in ("a", "b", "c", "d"):
+        add_cell_to_notebook(notebook_dir, cell_id)
+    before = {i: _entry_path(notebook_dir, i).read_bytes() for i in "abcd"}
 
-        reorder_cells(notebook_dir, ["c", "a"])
+    reorder_cells(notebook_dir, ["a", "c", "d", "b"])
 
-        with open(notebook_dir / "notebook.toml", "rb") as handle:
-            orders = [cell["order"] for cell in tomllib.load(handle)["cells"]]
-        assert orders == list(range(len(orders)))
+    assert [c.id for c in parse_notebook(notebook_dir).cells] == ["a", "c", "d", "b"]
+    changed = [i for i in "abcd" if _entry_path(notebook_dir, i).read_bytes() != before[i]]
+    assert changed == ["b"]
+    assert (notebook_dir / "notebook.toml").read_text().count("cells") == 0
+
+
+def test_reorder_places_the_cells_it_was_not_told_of_after_the_named_ones(tmp_path):
+    notebook_dir = create_notebook(tmp_path, "Renumber")
+    for cell_id in ("a", "b", "c"):
+        add_cell_to_notebook(notebook_dir, cell_id)
+
+    reorder_cells(notebook_dir, ["c", "a"])
+
+    assert [c.id for c in parse_notebook(notebook_dir).cells] == ["c", "a", "b"]
 
 
 class _FullDiskFile:
@@ -1174,10 +1183,8 @@ def test_a_rewrite_keeps_a_mode_the_user_narrowed(tmp_path):
 @pytest.mark.parametrize(
     "edit",
     [
-        lambda nb: add_cell_to_notebook(nb, "c2"),
         lambda nb: rename_notebook(nb, "Renamed"),
         lambda nb: update_notebook_timeout(nb, 30.0),
-        lambda nb: remove_cell_from_notebook(nb, "c1"),
     ],
 )
 def test_a_structural_edit_drops_a_leftover_owner_key(tmp_path, edit):
@@ -1211,11 +1218,8 @@ def test_a_none_inside_a_display_value_stays_null_in_runtime_json(tmp_path):
 
 
 def _point_cell_file_at(nb: Path, file: str) -> None:
-    """Hand-edit notebook.toml so the first cell's ``file`` is *file*, as a clone could."""
-    toml_path = nb / "notebook.toml"
-    data = tomllib.loads(toml_path.read_text())
-    data["cells"][0]["file"] = file
-    toml_path.write_text(tomli_w.dumps(data))
+    """Hand-edit c1's entry so its ``file`` is *file*, as a clone could."""
+    _edit_entry(nb, "c1", file=file)
 
 
 @pytest.mark.parametrize("hostile", ["absolute", "../../outside.txt", "sub/../../../outside.txt"])

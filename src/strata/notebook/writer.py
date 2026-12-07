@@ -31,9 +31,10 @@ from strata.notebook.harness_user import (
     resolve_harness_user,
     spawn_kwargs,
 )
-from strata.notebook.layout import cell_source_path, write_gitignore
+from strata.notebook.layout import cell_entry_path, cell_source_path, write_gitignore
 from strata.notebook.models import (
     CellLanguage,
+    CellMeta,
     ConnectionSpec,
     MalformedConnection,
     MountSpec,
@@ -304,47 +305,25 @@ def write_cell(notebook_dir: Path, cell_id: str, source: str, author: str | None
     """Write cell source to disk.
 
     ``author`` is recorded on the cell only when it differs from the current
-    one, so a person editing their own cell never rewrites ``notebook.toml``
-    and debounced flushes do not produce commit-worthy diffs.
+    one, so a person editing their own cell never rewrites its entry and debounced
+    flushes do not produce commit-worthy diffs.
 
     Raises:
-        ValueError: If the cell is not in notebook.toml.
+        FileNotFoundError: If the cell has no entry.
     """
     notebook_dir = Path(notebook_dir)
-    notebook_toml_path = notebook_dir / "notebook.toml"
+    entry = _cell_entry(notebook_dir, cell_id)
 
-    with open(notebook_toml_path, "rb") as f:
-        toml_data = tomllib.load(f)
-
-    cells_data = toml_data.get("cells", [])
-    cell_meta = None
-    for cell in cells_data:
-        if cell.get("id") == cell_id:
-            cell_meta = cell
-            break
-
-    if cell_meta is None:
-        # FileNotFoundError, not ValueError, so handlers can map it to 404.
-        raise FileNotFoundError(f"Cell {cell_id} not found in notebook.toml")
-
-    cell_file = cell_source_path(notebook_dir, cell_id, cell_meta["file"])
+    cell_file = cell_source_path(notebook_dir, cell_id, entry["file"])
     cell_file.parent.mkdir(parents=True, exist_ok=True)
 
     _write_text_atomic(cell_file, source)
 
-    if author and cell_meta.get("updated_by") != author:
-        # Through the helper, which re-reads: rewriting the snapshot loaded above would
-        # drop a structural edit that landed meanwhile (an offline `strata cell add`, a
-        # reorder) and orphan that cell's source. No `updated_at` bump: an author change
-        # is not a structural edit.
-        def _stamp(data: dict[str, Any]) -> bool:
-            for entry in data.get("cells", []):
-                if entry.get("id") == cell_id and entry.get("updated_by") != author:
-                    entry["updated_by"] = author
-                    return True
-            return False
-
-        _apply_notebook_toml_update(notebook_dir, _stamp, bump_updated_at=False)
+    if author and entry.get("updated_by") != author:
+        # Read again: a move or override written while the source went down stays.
+        entry = _cell_entry(notebook_dir, cell_id)
+        entry["updated_by"] = author
+        _write_cell_entry_data(notebook_dir, cell_id, entry)
 
 
 @refuses_while_held
@@ -354,17 +333,10 @@ def write_cell_tests(notebook_dir: Path, cell_id: str, test_source: str) -> None
     Empty or whitespace source removes the file instead.
 
     Raises:
-        FileNotFoundError: If the cell is not in notebook.toml.
+        FileNotFoundError: If the cell has no entry.
     """
     notebook_dir = Path(notebook_dir)
-    notebook_toml_path = notebook_dir / "notebook.toml"
-
-    with open(notebook_toml_path, "rb") as f:
-        toml_data = tomllib.load(f)
-
-    if not any(cell.get("id") == cell_id for cell in toml_data.get("cells", [])):
-        # FileNotFoundError, not ValueError, so handlers can map it to 404.
-        raise FileNotFoundError(f"Cell {cell_id} not found in notebook.toml")
+    _cell_entry(notebook_dir, cell_id)
 
     cells_dir = notebook_dir / "cells"
     # Validated above, but basename so a path-separator id can never escape ``cells/``.
@@ -379,41 +351,21 @@ def write_cell_tests(notebook_dir: Path, cell_id: str, test_source: str) -> None
 
 @refuses_while_held
 def write_notebook_toml(notebook_dir: Path, toml: NotebookToml) -> None:
-    """Write notebook.toml to disk.
+    """Write notebook.toml, and each of *toml*'s cells' entries, to disk.
 
-    It holds stable configuration only; per-execution state lives in
-    ``.strata/runtime.json`` (``runtime_state.py``). Runtime-only callers must
-    not touch it, so ``updated_at`` stays a structural-change signal.
+    They hold stable configuration only; per-execution state lives in
+    ``.strata/runtime.json`` (``runtime_state.py``).
     """
     notebook_dir = Path(notebook_dir)
     notebook_toml_path = notebook_dir / "notebook.toml"
+    for cell in toml.cells:
+        write_cell_entry(notebook_dir, cell)
 
     toml_data = {
         "notebook_id": toml.notebook_id,
         "name": toml.name,
         "created_at": toml.created_at,
-        "updated_at": toml.updated_at,
         **({"scratchpad": True} if toml.scratchpad else {}),
-        "cells": [
-            {
-                "id": cell.id,
-                "file": cell.file,
-                "language": cell.language,
-                "order": cell.order,
-                **({"worker": cell.worker} if cell.worker is not None else {}),
-                **({"timeout": cell.timeout} if cell.timeout is not None else {}),
-                # Rebuilt field by field, so anything omitted here is erased on round-trip.
-                **({"created_by": cell.created_by} if cell.created_by else {}),
-                **({"updated_by": cell.updated_by} if cell.updated_by else {}),
-                **(
-                    {"env": _serialize_env(cell.env)}
-                    if cell.env and _env_has_meaningful_content(cell.env)
-                    else {}
-                ),
-                "mounts": _serialize_mounts(cell.mounts),
-            }
-            for cell in toml.cells
-        ],
         **({"worker": toml.worker} if toml.worker is not None else {}),
         **({"timeout": toml.timeout} if toml.timeout is not None else {}),
         **(
@@ -565,7 +517,6 @@ def create_notebook(
         notebook_id=notebook_id,
         name=name,
         created_at=now,
-        updated_at=now,
         scratchpad=scratchpad,
         cells=[],
         mounts=mounts,
@@ -877,29 +828,24 @@ def add_cell_to_notebook(
     author: str | None = None,
     before_cell_id: str | None = None,
 ) -> None:
-    """Add a new cell to the notebook.
+    """Add a new cell to the notebook: its source file and its entry.
 
     Args:
         after_cell_id: Cell to insert after; None appends.
         author: Who is adding it; None records nobody.
         before_cell_id: Cell to insert before, instead of after one.
     """
+    from strata.notebook.parser import load_cell_entries
+
     notebook_dir = Path(notebook_dir)
-    notebook_toml_path = notebook_dir / "notebook.toml"
-
-    with open(notebook_toml_path, "rb") as f:
-        toml_data = tomllib.load(f)
-
-    # As the parser lists them: by order, ties kept in file order.
-    cells_data = sorted(toml_data.get("cells", []), key=lambda c: c.get("order", 0))
-    ids = [c.get("id") for c in cells_data]
+    entries = load_cell_entries(notebook_dir)
+    ids = [entry["id"] for entry in entries]
     if before_cell_id in ids:
         index = ids.index(before_cell_id)
     elif after_cell_id in ids:
         index = ids.index(after_cell_id) + 1
     else:
-        index = len(cells_data)
-    order = _order_at(cells_data, index)
+        index = len(entries)
 
     cell_filename = f"{cell_id}.{EXTENSION_BY_LANGUAGE[CellLanguage(language)]}"
     cells_dir = notebook_dir / "cells"
@@ -912,112 +858,108 @@ def add_cell_to_notebook(
     with open(cells_dir / cell_filename, "w", encoding="utf-8") as f:
         f.write(starter_source)
 
-    entry = {
-        "id": cell_id,
-        "file": cell_filename,
-        "language": language,
-        "order": order,
-    }
+    entry: dict[str, Any] = {"id": cell_id, "file": cell_filename, "language": language}
     if author:
         # Both: an added, unedited cell was last changed by whoever added it.
         entry["created_by"] = author
         entry["updated_by"] = author
-    cells_data.insert(index, entry)
-
-    toml_data["cells"] = cells_data
-    toml_data["updated_at"] = datetime.now(tz=UTC)
-
-    _write_notebook_toml_atomic(notebook_toml_path, toml_data)
+    entries.insert(index, entry)
+    _place(notebook_dir, entries)
 
 
-def _order_at(cells_data: list[dict], index: int) -> float:
-    """An order from the cells either side of *index* in the sorted *cells_data*.
+def _place(notebook_dir: Path, entries: list[dict[str, Any]]) -> None:
+    """Write the order keys *entries* (in the order wanted) need: one for an entry without
+    one, and one for each that sits out of order. The rest keep theirs, so a move
+    rewrites the moved cell's entry alone."""
+    from strata.notebook.order_keys import reassign
 
-    Between tied neighbors it ties with both; the cell is written between them, and the
-    parser's stable sort keeps the file's order.
-    """
-    orders = [c.get("order", 0) for c in cells_data]
-    if not orders:
-        return 0
-    if index == 0:
-        return orders[0] - 1.0
-    if index == len(orders):
-        return orders[-1] + 1.0
-    return (orders[index - 1] + orders[index]) / 2.0
+    for position, key in reassign([entry.get("order") for entry in entries]).items():
+        entry = entries[position]
+        entry["order"] = key
+        _write_cell_entry_data(notebook_dir, entry["id"], entry)
 
 
 @refuses_while_held
 def remove_cell_from_notebook(notebook_dir: Path, cell_id: str) -> None:
-    """Remove a cell from the notebook.
+    """Remove a cell from the notebook: its source, its tests and its entry.
 
     Raises:
-        ValueError: If the cell is not found.
+        FileNotFoundError: If the cell has no entry.
     """
     notebook_dir = Path(notebook_dir)
-    notebook_toml_path = notebook_dir / "notebook.toml"
+    entry = _cell_entry(notebook_dir, cell_id)
 
-    with open(notebook_toml_path, "rb") as f:
-        toml_data = tomllib.load(f)
-
-    cells_data = toml_data.get("cells", [])
-    cell_meta = None
-    cell_idx = None
-
-    for i, cell in enumerate(cells_data):
-        if cell.get("id") == cell_id:
-            cell_meta = cell
-            cell_idx = i
-            break
-
-    if cell_meta is None:
-        # FileNotFoundError, not ValueError, so handlers can map it to 404.
-        raise FileNotFoundError(f"Cell {cell_id} not found")
-
-    cell_file = cell_source_path(notebook_dir, cell_id, cell_meta["file"])
+    cell_file = cell_source_path(notebook_dir, cell_id, entry["file"])
     if cell_file.exists():
         cell_file.unlink()
     # Otherwise it stays in the committed tree and in every export.
     (notebook_dir / "cells" / os.path.basename(f"{cell_id}.test.py")).unlink(missing_ok=True)
-
-    cells_data.pop(cell_idx)
-    toml_data["cells"] = cells_data
-    toml_data["updated_at"] = datetime.now(tz=UTC)
-
-    _write_notebook_toml_atomic(notebook_toml_path, toml_data)
+    # Last: a cell whose entry is gone is gone, whatever else was left.
+    cell_entry_path(notebook_dir, cell_id).unlink()
 
 
 @refuses_while_held
 def reorder_cells(notebook_dir: Path, cell_ids: list[str]) -> None:
-    """Reorder cells in the notebook to match *cell_ids*."""
+    """Reorder cells in the notebook to match *cell_ids*.
+
+    Cells on disk that *cell_ids* leaves out (added since the caller looked) keep their
+    places relative to each other, after the named ones.
+    """
+    from strata.notebook.parser import load_cell_entries
+
     notebook_dir = Path(notebook_dir)
-    notebook_toml_path = notebook_dir / "notebook.toml"
+    entries = load_cell_entries(notebook_dir)
+    by_id = {entry["id"]: entry for entry in entries}
+    named = [by_id[cell_id] for cell_id in dict.fromkeys(cell_ids) if cell_id in by_id]
+    _place(notebook_dir, named + [e for e in entries if e["id"] not in set(cell_ids)])
 
-    with open(notebook_toml_path, "rb") as f:
-        toml_data = tomllib.load(f)
 
-    cells_data = toml_data.get("cells", [])
+def _cell_entry(notebook_dir: Path, cell_id: str) -> dict[str, Any]:
+    """The cell's entry, as its file holds it.
 
-    cell_map = {cell.get("id"): cell for cell in cells_data}
+    Raises:
+        FileNotFoundError: If the cell has none (so handlers can map it to 404).
+    """
+    from strata.notebook.parser import read_cell_entry
 
-    new_cells = []
-    for cell_id in cell_ids:
-        if cell_id in cell_map:
-            new_cells.append(cell_map[cell_id])
+    path = cell_entry_path(notebook_dir, cell_id)
+    if not path.is_file():
+        raise FileNotFoundError(f"Cell {cell_id} not found (no cells/{path.name})")
+    return read_cell_entry(path)
 
-    # Keep every on-disk cell absent from ``cell_ids``: callers pass a snapshot from
-    # open time, so cells added since (by a server session, the TUI, another CLI)
-    # would otherwise be deleted from committed config. Unknown cells keep their
-    # relative order after the explicitly ordered ones.
-    named = set(cell_ids)
-    new_cells.extend(cell for cell in cells_data if cell.get("id") not in named)
 
-    for i, cell in enumerate(new_cells):
-        cell["order"] = i
+def _write_cell_entry_data(notebook_dir: Path, cell_id: str, entry: dict[str, Any]) -> None:
+    """Atomically write *entry* (its ``id`` is the file's name) to ``cells/<id>.toml``."""
+    data = {key: value for key, value in entry.items() if key != "id"}
+    cells_dir = Path(notebook_dir) / "cells"
+    cells_dir.mkdir(exist_ok=True)
+    _replace_file_atomically(
+        cell_entry_path(notebook_dir, cell_id), lambda f: _dump_notebook_toml(data, f)
+    )
 
-    toml_data["cells"] = new_cells
-    toml_data["updated_at"] = datetime.now(tz=UTC)
 
-    _write_notebook_toml_atomic(notebook_toml_path, toml_data)
+def write_cell_entry(notebook_dir: Path, cell: CellMeta) -> None:
+    """Write *cell*'s settings to its entry file."""
+    _write_cell_entry_data(
+        notebook_dir,
+        cell.id,
+        {
+            "file": cell.file,
+            "language": cell.language,
+            "order": cell.order,
+            **({"worker": cell.worker} if cell.worker is not None else {}),
+            **({"timeout": cell.timeout} if cell.timeout is not None else {}),
+            # Rebuilt field by field, so anything omitted here is erased on round-trip.
+            **({"created_by": cell.created_by} if cell.created_by else {}),
+            **({"updated_by": cell.updated_by} if cell.updated_by else {}),
+            **(
+                {"env": _serialize_env(cell.env)}
+                if cell.env and _env_has_meaningful_content(cell.env)
+                else {}
+            ),
+            "mounts": _serialize_mounts(cell.mounts),
+        },
+    )
 
 
 @refuses_while_held
@@ -1112,15 +1054,10 @@ def delete_notebook_directory(notebook_dir: Path) -> None:
 def _apply_notebook_toml_update(
     notebook_dir: Path,
     mutate: Callable[[dict[str, Any]], bool],
-    *,
-    bump_updated_at: bool = True,
 ) -> None:
     """Load ``notebook.toml``, apply ``mutate``, and rewrite only if it reports a change.
 
-    ``mutate`` returns True iff it changed something; otherwise nothing is
-    written and ``updated_at`` is not bumped. ``bump_updated_at=False`` is for
-    committed but non-structural changes (who last edited a cell), since the
-    discover list sorts by ``updated_at``.
+    ``mutate`` returns True iff it changed something; otherwise nothing is written.
     """
     notebook_dir = Path(notebook_dir)
     notebook_toml_path = notebook_dir / "notebook.toml"
@@ -1131,8 +1068,6 @@ def _apply_notebook_toml_update(
     if not mutate(toml_data):
         return
 
-    if bump_updated_at:
-        toml_data["updated_at"] = datetime.now(tz=UTC)
     _write_notebook_toml_atomic(notebook_toml_path, toml_data)
 
 
@@ -1167,7 +1102,7 @@ def update_notebook_connections(
         existing = toml_data.get("connections")
         if not new_connections:
             # No block and an empty dict are the same state, so an empty save doesn't
-            # rewrite the file (churning array-of-tables and updated_at).
+            # rewrite the file (churning its array-of-tables).
             if not existing:
                 return False
             toml_data.pop("connections", None)
@@ -1252,7 +1187,6 @@ def update_notebook_env(notebook_dir: Path, env: dict[str, str]) -> None:
         toml_data.pop("env", None)
     else:
         toml_data["env"] = new_env
-    toml_data["updated_at"] = datetime.now(tz=UTC)
     _write_notebook_toml_atomic(notebook_toml_path, toml_data)
 
 
@@ -1289,7 +1223,7 @@ def set_variant_active(
     group: str,
     variant_name: str,
 ) -> None:
-    """Set the active variant for ``group`` in notebook.toml; bumps ``updated_at``.
+    """Set the active variant for ``group`` in notebook.toml.
 
     Updates or appends the ``[[variant_group]]`` entry. Membership comes from
     ``# @variant`` annotations; an unknown name is reported by annotation
@@ -1316,7 +1250,7 @@ def set_variant_active(
 
 @refuses_while_held
 def set_variant_mode(notebook_dir: Path, group: str, mode: str) -> None:
-    """Set the execution ``mode`` (``switch`` or ``sweep``) for ``group``; bumps ``updated_at``.
+    """Set the execution ``mode`` (``switch`` or ``sweep``) for ``group``.
 
     ``switch`` is the default and is written by removing the key; a new entry
     gets an empty ``active`` (first variant in source order).

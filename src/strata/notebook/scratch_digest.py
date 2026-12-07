@@ -13,7 +13,6 @@ import json
 import logging
 import os
 import time
-import tomllib
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,10 +33,12 @@ logger = logging.getLogger(__name__)
 
 
 def _files(notebook_dir: Path) -> dict[str, str]:
-    """Each cell's source file, by id, as ``notebook.toml`` names it."""
+    """Each cell's source file, by id, as its entry names it."""
+    from strata.notebook.parser import load_cell_entries
+
     try:
-        cells = tomllib.loads((notebook_dir / "notebook.toml").read_text()).get("cells") or []
-    except (OSError, tomllib.TOMLDecodeError):
+        cells = load_cell_entries(notebook_dir)
+    except (OSError, ValueError):
         return {}
     return {
         c["id"]: c["file"]

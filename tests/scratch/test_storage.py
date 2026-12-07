@@ -25,8 +25,11 @@ def store(tmp_path):
     """A scratchpad notebook with live cells ``a`` and ``b``, and its store."""
     notebook = create_notebook(tmp_path, "scratch", initialize_environment=False)
     toml = notebook / "notebook.toml"
-    cells = '[[cells]]\nid = "a"\nfile = "a.py"\n\n[[cells]]\nid = "b"\nfile = "b.py"\n'
-    toml.write_text(toml.read_text().replace("cells = []\n", "") + cells)
+    (notebook / "cells").mkdir(exist_ok=True)
+    for order, cell in enumerate("ab"):
+        (notebook / "cells" / f"{cell}.toml").write_text(
+            f'file = "{cell}.py"\nlanguage = "python"\norder = "a{order}"\n'
+        )
     notebook_id = tomllib.loads(toml.read_text())["notebook_id"]
     manager = NotebookArtifactManager(notebook_id, artifact_dir=notebook / ".strata" / "artifacts")
     return notebook, manager

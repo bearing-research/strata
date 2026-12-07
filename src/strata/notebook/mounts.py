@@ -1252,7 +1252,7 @@ def resolve_cell_mounts(
 ) -> list[MountSpec]:
     """Merge notebook, cell-meta and annotation mounts, deduplicated by name.
 
-    Precedence (highest first): ``# @mount`` annotations, ``[[cells.mounts]]``,
+    Precedence (highest first): ``# @mount`` annotations, the cell entry's ``[[mounts]]``,
     then notebook-level ``[[mounts]]``.
     """
     merged: dict[str, MountSpec] = {}

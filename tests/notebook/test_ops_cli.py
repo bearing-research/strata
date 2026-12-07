@@ -13,6 +13,7 @@ import pytest
 
 from strata.cli import main
 from strata.notebook.ops import CellView, DependencyResult, LocalNotebookOps, NotebookOpsError
+from strata.notebook.parser import load_cell_metas
 from tests.notebook.test_cli import _build_notebook
 
 
@@ -575,7 +576,6 @@ class TestMoveCellDoesNotLoseConcurrentEdits:
         return create_notebook(tmp_path, name="nb", initialize_environment=False)
 
     def test_a_cell_added_by_someone_else_survives_a_move(self, tmp_path):
-        import tomllib
 
         from strata.notebook.ops import LocalNotebookOps
 
@@ -590,8 +590,7 @@ class TestMoveCellDoesNotLoseConcurrentEdits:
         # The agent reorders using its now-stale view.
         agent.move_cell(ids[2], 0)
 
-        with open(notebook_dir / "notebook.toml", "rb") as handle:
-            on_disk = [c["id"] for c in tomllib.load(handle)["cells"]]
+        on_disk = [c.id for c in load_cell_metas(notebook_dir)]
         assert added in on_disk, "an unrelated reorder deleted a cell"
         assert (notebook_dir / "cells" / f"{added}.py").exists()
 
@@ -796,10 +795,7 @@ class TestCellEditCommand:
 
 class TestCellMoveCommand:
     def _order_on_disk(self, notebook_dir) -> list[str]:
-        import tomllib
-
-        cells = tomllib.loads((notebook_dir / "notebook.toml").read_text())["cells"]
-        return [c["id"] for c in sorted(cells, key=lambda c: c["order"])]
+        return [c.id for c in load_cell_metas(notebook_dir)]
 
     def test_a_move_reorders_notebook_toml_and_lists_the_new_order(self, chain_nb, capsys):
         assert main(["cell", "mv", str(chain_nb), "b", "--to", "0"]) == 0

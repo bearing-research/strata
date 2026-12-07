@@ -1,8 +1,3 @@
 notebook_id = "data-viewer-001"
 name = "Page through 2,000 transactions"
 created_at = 2026-07-10 00:00:00+00:00
-updated_at = 2026-07-10 00:00:00+00:00
-cells = [
-    { id = "generate", file = "generate.py", language = "python", order = 0 },
-    { id = "ranked", file = "ranked.py", language = "python", order = 1 },
-]

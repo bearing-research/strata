@@ -706,19 +706,12 @@ class LocalNotebookOps:
 
     def move_cell(self, cell_id: str, index: int) -> list[CellView]:
         """Reorder a cell (see :meth:`NotebookOps.move_cell`)."""
-        import tomllib
-
+        from strata.notebook.parser import load_cell_entries
         from strata.notebook.writer import reorder_cells
 
         # Read the current order from disk: a server, the TUI or another CLI
         # may have added or removed cells since this object was built.
-        with open(self.notebook_dir / "notebook.toml", "rb") as handle:
-            on_disk = tomllib.load(handle)
-        order = [
-            cell["id"]
-            for cell in sorted(on_disk.get("cells", []), key=lambda c: c.get("order", 0))
-            if cell.get("id")
-        ]
+        order = [entry["id"] for entry in load_cell_entries(self.notebook_dir)]
         if cell_id not in order:
             raise NotebookOpsError(f"no cell with id {cell_id!r}")
         order.remove(cell_id)

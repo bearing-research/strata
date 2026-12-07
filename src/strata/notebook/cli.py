@@ -846,20 +846,28 @@ def validate_main(args: argparse.Namespace) -> int:
 
     session = None
     try:
-        state = parse_notebook(notebook_dir)
+        # Static checks: an older layout is read as migrated, not moved on disk.
+        state = parse_notebook(notebook_dir, migrate=False)
         session = NotebookSession(state, notebook_dir)
     except Exception as exc:
-        # Bytes it cannot decode are the parse error's to report.
-        text = (notebook_dir / "notebook.toml").read_bytes().decode("utf-8", errors="replace")
-        conflict = _conflict_line(text)
-        notebook_errors.append(
-            # The TOML error would point at a marker without naming the merge.
+        from strata.notebook.layout import cell_entry_paths
+
+        # The TOML error would point at a marker without naming the merge.
+        conflicts = [
             {
                 "code": "merge_conflict",
-                "message": f"unresolved git merge conflict in notebook.toml (line {conflict})",
+                "message": f"unresolved git merge conflict in {name} (line {line})",
             }
-            if conflict is not None
-            else {"code": "parse_failed", "message": f"{type(exc).__name__}: {exc}"}
+            for name, path in [
+                ("notebook.toml", notebook_dir / "notebook.toml"),
+                *((f"cells/{p.name}", p) for p in cell_entry_paths(notebook_dir)),
+            ]
+            # Bytes it cannot decode are the parse error's to report.
+            if (line := _conflict_line(path.read_bytes().decode("utf-8", errors="replace")))
+            is not None
+        ]
+        notebook_errors.extend(
+            conflicts or [{"code": "parse_failed", "message": f"{type(exc).__name__}: {exc}"}]
         )
 
     if session is not None and session.dag is None:
@@ -879,13 +887,14 @@ def validate_main(args: argparse.Namespace) -> int:
         )
 
     if session is not None:
+        from strata.notebook.parser import cell_metas_as_migrated
         from strata.notebook.writer import EXTENSION_BY_LANGUAGE
 
         cells = session.notebook_state.cells
-        # Read again, as the parse left it; a cell gone since keeps its default name.
         with open(notebook_dir / "notebook.toml", "rb") as f:
-            entries = tomllib.load(f).get("cells", [])
-        files = {e.get("id"): e.get("file") for e in entries if isinstance(e, dict)}
+            legacy = tomllib.load(f).get("cells")
+        # Read again, as the parse read them; a cell gone since keeps its default name.
+        files = {meta.id: meta.file for meta in cell_metas_as_migrated(notebook_dir, legacy)}
         syntax_errors, judged = _syntax_errors(
             notebook_dir,
             {c.id: c.source for c in cells if c.language == CellLanguage.PYTHON},
@@ -1038,7 +1047,7 @@ def new_main(args: argparse.Namespace) -> int:
         )
     else:
         print(f"created: {notebook_dir}")
-        print(_dim("  add cell files under cells/ and list them in notebook.toml"))
+        print(_dim("  add each cell's source and its entry (cells/<id>.toml) under cells/"))
         print(_dim(f"  validate: strata validate {notebook_dir}"))
         print(_dim(f"  run:      strata run {notebook_dir}"))
     return 0

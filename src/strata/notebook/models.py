@@ -422,7 +422,7 @@ class VariantMember(BaseModel):
 class VariantGroupState(BaseModel):
     """Resolved variant-group state attached to NotebookState.
 
-    ``members`` is in ``notebook.toml`` cell order, which the frontend uses for tabs.
+    ``members`` is in the notebook's cell order, which the frontend uses for tabs.
     """
 
     group: str = Field(..., description="Variant group identifier")
@@ -442,14 +442,24 @@ class VariantGroupState(BaseModel):
     )
 
 
-class CellMeta(BaseModel):
-    """Metadata for a single cell in notebook.toml."""
+def numeric_order(value: object) -> object:
+    """A number, as the ``[[cells]]`` list used, as a string that sorts by its value
+    until the next placement gives the cell a key: it is no key, so it is placed again."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return f"{value:024.6f}"
+    return value
 
-    id: str = Field(..., description="Unique cell ID (UUID-like)")
+
+class CellMeta(BaseModel):
+    """A cell's committed settings, from ``cells/<id>.toml``."""
+
+    id: str = Field(..., description="Unique cell ID (UUID-like); the entry file's name")
     file: str = Field(..., description="Path to cell source file (relative to cells/)")
     # Required: the file's extension never decides how a cell runs.
     language: CellLanguage = Field(..., description="Programming language")
-    order: float = Field(default=0, description="Display order in notebook")
+    order: str = Field(
+        default="", description="Display order: a fractional key (``order_keys``), ties by id"
+    )
     worker: str | None = Field(
         default=None,
         description="Cell-level worker override (overrides notebook default)",
@@ -476,9 +486,14 @@ class CellMeta(BaseModel):
         default=None,
         description=(
             "Who last changed it. Rewritten only when the author changes, so "
-            "editing your own cell never churns notebook.toml"
+            "editing your own cell never churns its entry"
         ),
     )
+
+    @field_validator("order", mode="before")
+    @classmethod
+    def _numeric_order(cls, value: object) -> object:
+        return numeric_order(value)
 
 
 class NotebookToml(BaseModel):
@@ -487,12 +502,13 @@ class NotebookToml(BaseModel):
     notebook_id: str = Field(..., description="Unique notebook ID")
     name: str = Field(default="Untitled Notebook", description="Human-readable name")
     created_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(tz=UTC))
     scratchpad: bool = Field(
         default=False,
         description="A scratchpad keeps every variable its cells define, read or not",
     )
-    cells: list[CellMeta] = Field(default_factory=list, description="Cell metadata")
+    cells: list[CellMeta] = Field(
+        default_factory=list, description="Cell metadata, each from its own file"
+    )
     worker: str | None = Field(
         default=None,
         description="Notebook-level default worker name",
@@ -680,7 +696,7 @@ class CellState(BaseModel):
     source: str = Field(default="", description="Cell source code")
     file_missing: str | None = Field(
         default=None,
-        description="The source file notebook.toml names when it was not there to read",
+        description="The source file its entry names when it was not there to read",
     )
     test_source: str = Field(
         default="",
@@ -742,7 +758,7 @@ class CellState(BaseModel):
     )
     worker_override: str | None = Field(
         default=None,
-        description="Persisted cell-level worker override from notebook.toml",
+        description="Persisted cell-level worker override from ``cells/<id>.toml``",
     )
     timeout: float | None = Field(
         default=None,
@@ -750,7 +766,7 @@ class CellState(BaseModel):
     )
     timeout_override: float | None = Field(
         default=None,
-        description="Persisted cell-level timeout override from notebook.toml",
+        description="Persisted cell-level timeout override from ``cells/<id>.toml``",
     )
     env: dict[str, str] = Field(
         default_factory=dict,
@@ -758,7 +774,7 @@ class CellState(BaseModel):
     )
     env_overrides: dict[str, str] = Field(
         default_factory=dict,
-        description="Persisted cell-level environment overrides from notebook.toml",
+        description="Persisted cell-level environment overrides from ``cells/<id>.toml``",
     )
     mounts: list[MountSpec] = Field(
         default_factory=list,
@@ -766,7 +782,7 @@ class CellState(BaseModel):
     )
     mount_overrides: list[MountSpec] = Field(
         default_factory=list,
-        description="Persisted cell-level mount overrides from notebook.toml",
+        description="Persisted cell-level mount overrides from ``cells/<id>.toml``",
     )
     variant_group: str | None = Field(
         default=None,

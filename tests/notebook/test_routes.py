@@ -388,9 +388,9 @@ def test_open_refuses_a_notebook_whose_cell_file_leaves_cells(client, tmp_path):
     notebook_dir = create_notebook(tmp_path / "nbs", "Cloned")
     add_cell_to_notebook(notebook_dir, "c1")
     (tmp_path / "outside.txt").write_text("SECRET\n")
-    toml_path = notebook_dir / "notebook.toml"
-    toml_path.write_text(
-        toml_path.read_text().replace('file = "c1.py"', 'file = "../../outside.txt"')
+    entry_path = notebook_dir / "cells" / "c1.toml"
+    entry_path.write_text(
+        entry_path.read_text().replace('file = "c1.py"', 'file = "../../outside.txt"')
     )
 
     response = client.post("/v1/notebooks/open", json={"path": str(notebook_dir)})

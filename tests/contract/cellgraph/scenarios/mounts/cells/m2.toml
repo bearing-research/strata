@@ -1,0 +1,8 @@
+file = "m2.py"
+language = "python"
+order = "a1"
+
+[[mounts]]
+name = "src"
+uri = "file://@NB@/data/c"
+mode = "ro"

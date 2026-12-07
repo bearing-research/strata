@@ -1559,21 +1559,22 @@ _DISCOVER_SKIP_DIRS = frozenset(
 
 
 def _read_notebook_metadata(notebook_toml_path: Path) -> dict[str, Any] | None:
-    """Cheaply read a notebook.toml's summary fields (name, id, updated_at).
+    """Cheaply read a notebook's summary fields (name, id, updated_at).
 
     Returns None if unreadable. Skips cells so discovery stays fast on large trees.
     """
+    from strata.notebook.layout import notebook_updated_at
+
     try:
         raw = tomllib.loads(notebook_toml_path.read_text(encoding="utf-8"))
     except Exception:
         return None
     name = raw.get("name")
     notebook_id = raw.get("notebook_id")
-    updated_at = raw.get("updated_at")
     return {
         "name": str(name) if isinstance(name, str) and name.strip() else None,
         "notebook_id": str(notebook_id) if isinstance(notebook_id, str) else None,
-        "updated_at": str(updated_at) if updated_at is not None else None,
+        "updated_at": str(notebook_updated_at(notebook_toml_path.parent)),
     }
 
 

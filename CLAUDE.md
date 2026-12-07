@@ -262,10 +262,11 @@ the cell harness is the **executor**.
 
 ```
 notebook_dir/
-├── notebook.toml          # committed config (id, name, cells, workers, mounts, env, ai, [catalogs.<name>])
+├── notebook.toml          # committed config (id, name, workers, mounts, env, ai, [catalogs.<name>])
 ├── pyproject.toml         # uv config
 ├── uv.lock
 ├── cells/{cell_id}.py     # cell source (8-char UUID prefix; .sql/.prompt/.md/.r/.widget by language)
+├── cells/{cell_id}.toml   # the cell's entry: file, language, order (a fractional key), overrides
 ├── cells/{cell_id}.test.py  # the cell's pytest tests, if any
 ├── work/                  # gitignored; cells run here (layout.WORK_DIR)
 └── .strata/               # gitignored runtime state
@@ -279,14 +280,17 @@ notebook_dir/
     └── artifacts/         # SQLite + blobs (nb_…@v=N.arrow)
 ```
 
-`notebook.toml` is **committed config**, `.strata/` is **runtime state**.
-Display outputs, console snapshots, per-cell provenance, and `uv sync`
-timestamps live in `runtime.json`. `notebook.toml.updated_at` only bumps on
-structural edits (add/remove/reorder cell, change worker/timeout/env/mounts/ai).
-Runtime writers never touch `notebook.toml`.
+`notebook.toml` and `cells/` are **committed config**, `.strata/` is **runtime
+state**. Display outputs, console snapshots, per-cell provenance, and `uv sync`
+timestamps live in `runtime.json`. Each cell's entry (`cells/<id>.toml`) holds its
+language and `order`, a fractional key (`order_keys.py`) so adding or moving a cell
+writes that cell's files alone and two branches that each add one merge cleanly.
+Nothing stores an edit time (`updated_at` is the files' mtime, `layout.notebook_updated_at`).
+Runtime writers never touch committed files.
 
 Legacy notebooks are auto-migrated on first open
-(`runtime_state.migrate_from_legacy_notebook_toml`).
+(`runtime_state.migrate_from_legacy_notebook_toml`; a `[[cells]]` list moves to entries
+in `parser._migrate_cell_list`, the same files on every machine).
 
 Sensitive env values (`KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL`) are blanked
 before persisting; `update_notebook_env` skips the `[env]` block entirely if
@@ -506,7 +510,7 @@ cd frontend && npm run dev   # hot reload
    `session.notebook_state.cells[i].status` becomes `ready` or `error`; the
    cascade planner checks this to decide whether upstream cells need re-running.
 5. **Annotations beat persisted config** (no UI editor for per-cell overrides).
-6. **`notebook.toml` = committed, `.strata/` = runtime**. Runtime writers
-   never touch `notebook.toml`.
+6. **`notebook.toml` + `cells/` = committed, `.strata/` = runtime**. Runtime
+   writers never touch committed files.
 7. **Prompt-cell console is a separate `CellState` field**, not folded into
    the output, so `@output_schema` cells keep a clean structured display value.

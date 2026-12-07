@@ -86,16 +86,18 @@ agent wrote it. Watch live in the browser or with `strata watch` in a terminal,
 or read the directory afterwards.
 
 **It reads like code in git.** A notebook is one plain-text file per cell
-(`.py`, `.sql`, `.md`, ...) plus a TOML manifest. Outputs and caches stay in a gitignored `.strata/` folder.
+(`.py`, `.sql`, `.md`, ...), a small entry beside each, and a TOML manifest. Two people adding a cell merge cleanly. Outputs and caches stay in a gitignored `.strata/` folder.
 
 ```
 my-notebook/
-├── notebook.toml      # cells, order, workers, mounts
+├── notebook.toml      # workers, mounts, env
 ├── pyproject.toml     # this notebook's own uv environment
 ├── uv.lock
 └── cells/
     ├── 3f9a1c2e.py    # one file per cell
-    └── 8b07d4aa.py
+    ├── 3f9a1c2e.toml  # its language and place
+    ├── 8b07d4aa.py
+    └── 8b07d4aa.toml
 ```
 
 **Heavy cells go where the compute is.** `# @worker gpu-box` sends one cell to

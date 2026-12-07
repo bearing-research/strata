@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from strata.notebook import routes, tutorial
 from strata.notebook.executor import CellExecutor
 from strata.notebook.models import CellStatus
-from strata.notebook.parser import parse_notebook
+from strata.notebook.parser import load_cell_entries, parse_notebook
 from strata.notebook.samples import (
     SAMPLES,
     SAMPLES_DIR,
@@ -71,8 +71,9 @@ def test_no_sample_opens_with_a_warning(sample, tmp_path):
 def test_every_sample_runs_without_a_key():
     """A first run should not stop at a missing API key, and a prompt cell needs one."""
     for sample in SAMPLES:
-        toml = tomllib.loads((SAMPLES_DIR / sample.name / "notebook.toml").read_text())
-        assert all(cell["language"] != "prompt" for cell in toml["cells"]), sample.name
+        cells = load_cell_entries(SAMPLES_DIR / sample.name)
+        assert cells, sample.name
+        assert all(cell["language"] != "prompt" for cell in cells), sample.name
 
 
 def test_the_samples_directory_holds_only_listed_samples():

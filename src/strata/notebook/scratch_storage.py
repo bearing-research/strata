@@ -323,8 +323,9 @@ def sweep(
     min_idle_seconds: float,
 ) -> Storage:
     """Sweep the scratchpad at *notebook_dir* and record what is left."""
-    toml = tomllib.loads((notebook_dir / "notebook.toml").read_text())
-    live_cells = [str(cell["id"]) for cell in toml.get("cells", [])]
+    from strata.notebook.parser import cell_ids_on_disk
+
+    live_cells = cell_ids_on_disk(notebook_dir)
     manager = scratch_manager(notebook_dir)
     try:
         return _swept(
