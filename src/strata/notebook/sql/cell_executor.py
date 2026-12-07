@@ -223,6 +223,7 @@ async def execute_sql_cell(
 
     # ---- the lake: catalog tables' snapshots, mounts ---------------
     lake = None
+    file_spec = runtime_spec
     if any(lake_options(spec)):
         try:
             # Off the loop: a catalog answers over the network, a local mount is hashed.
@@ -263,6 +264,8 @@ async def execute_sql_cell(
     schema_fp = None
     # What the probes gave, to compare after the query; a pinned snapshot cannot change.
     probes: tuple[Any, Any] | None = None
+    # What a reopen compares: a lake's database file alone (``_file_probes``).
+    identity_probes: tuple[Any, Any] | None = None
     pin: SnapshotPin | None = None
     if pinned_lake is not None:
         # The snapshot ids are the state; an Iceberg snapshot fixes its schema too.
@@ -278,6 +281,14 @@ async def execute_sql_cell(
                 return _error_result(f"snapshot probe failed: {exc}", start_time)
         freshness = FreshnessToken(value=f"at:{pin.at}".encode(), is_snapshot=True)
     elif policy.freshness_required or policy.schema_required:
+        if lake is not None and not (runs_every_time or annotations.nocache):
+            try:
+                # Before the key's probes: a write between them leaves it older, not ready.
+                identity_probes = await asyncio.to_thread(
+                    _file_probes, session, adapter, file_spec, analysis.tables, policy
+                )
+            except Exception:  # noqa: BLE001 - the cell opens idle after a restart, no more
+                logger.debug("could not probe the database file of cell %s", cell_id, exc_info=True)
         try:
             freshness, schema_fp = await asyncio.to_thread(
                 _run_probes,
@@ -296,6 +307,8 @@ async def execute_sql_cell(
                 "the freshness probe returned an equality token instead",
                 start_time,
             )
+    if lake is None:
+        identity_probes = probes
 
     # ---- provenance hash -------------------------------------------
     # Runtime spec, so a relative credential-file path can be read.
@@ -333,7 +346,7 @@ async def execute_sql_cell(
                     cell_id=cell_id,
                 )
                 hit["reopen_identity"] = _run_identity(
-                    spec, connection_id, policy, probes, reuse=not runs_every_time
+                    spec, connection_id, policy, identity_probes, reuse=not runs_every_time
                 )
                 return _with_reads(_report_snapshots(_report_pin(hit, pin), pinned_lake), lake)
 
@@ -438,7 +451,7 @@ async def execute_sql_cell(
                 spec,
                 connection_id,
                 policy,
-                probes,
+                identity_probes,
                 reuse=not (runs_every_time or annotations.nocache or moved is not None),
             ),
         },
@@ -1046,9 +1059,31 @@ _PROBED_BY_STALENESS = frozenset({"duckdb", "sqlite"})
 
 
 def _probed_by_staleness(spec: ConnectionSpec) -> bool:
-    """Whether a staleness pass may probe *spec*'s database: a local file and no lake,
-    whose catalogs and mounts are reached over the network or hashed."""
-    return spec.driver in _PROBED_BY_STALENESS and not any(lake_options(spec))
+    """Whether a staleness pass may probe *spec*'s database: a local file. A lake's is
+    probed alone (``_file_probes``)."""
+    return spec.driver in _PROBED_BY_STALENESS
+
+
+def _file_probes(
+    session: ExecutorHost,
+    adapter: DriverAdapter,
+    spec: ConnectionSpec,
+    tables: list[Any],
+    policy: Any,
+) -> tuple[Any, Any]:
+    """The probes of *spec*'s database file alone, no lake attached: what a reopen compares.
+
+    A lake's mounts and catalog snapshots are in the cell's key already, and reaching
+    them is a run's work, not a staleness pass's. The file's own tables keep their
+    columns here; a mount's or catalog's have none.
+    """
+    return _run_probes(
+        adapter,
+        _confined(session, spec, None),
+        tables,
+        policy,
+        session.path / ".strata" / DIGESTS_FILE,
+    )
 
 
 def _reopen_identity(connection_id: str, policy: Any, probes: tuple[Any, Any] | None = None) -> str:
@@ -1148,13 +1183,7 @@ def sql_reopen_identity(cell: Any, session: Any, *, probe: bool = False) -> str 
     if not probed:
         return _reopen_identity(connection_id, policy)
     try:
-        probes = _run_probes(
-            adapter,
-            _confined(session, runtime_spec, None),
-            analysis.tables,
-            policy,
-            session.path / ".strata" / DIGESTS_FILE,
-        )
+        probes = _file_probes(session, adapter, runtime_spec, analysis.tables, policy)
     except Exception:  # noqa: BLE001 - an unreadable database is not settled
         logger.debug("could not probe the database of cell %s", cell.id, exc_info=True)
         return None

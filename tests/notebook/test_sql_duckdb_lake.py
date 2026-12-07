@@ -1688,3 +1688,149 @@ class TestASqlCatalog:
         assert "DuckDB reads REST, Glue and SQL catalogs; catalog 'strata' is 'hive'" in (
             result.error
         )
+
+
+def _reopen(nb_dir: Path) -> NotebookSession:
+    """A server restart: a new session over the notebook, its staleness computed."""
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+    session.compute_staleness()
+    return session
+
+
+@pytest.mark.asyncio
+async def test_a_reopened_cell_over_a_mount_is_ready_until_the_mount_changes(tmp_path):
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT sum(k) AS total FROM raw\n"},
+        'driver = "duckdb"\npath = ":memory:"\nmounts = ["raw"]',
+    )
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status == CellStatus.READY
+
+    _write_parquet(tmp_path / "raw" / "b.parquet", [3])
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
+
+
+def _catalog_notebook(tmp_path: Path, monkeypatch) -> tuple[Path, Any]:
+    from pyiceberg.catalog.sql import SqlCatalog
+
+    warehouse = tmp_path / "warehouse"
+    warehouse.mkdir()
+    db_uri = f"sqlite:///{warehouse / 'catalog.db'}"
+    with SqlCatalog("lake", uri=db_uri, warehouse=warehouse.as_uri()) as catalog:
+        catalog.create_namespace("taxi")
+        table = catalog.create_table("taxi.trips", schema=pa.schema([("id", pa.int64())]))
+        table.append(pa.table({"id": [1]}))
+    config = StrataConfig(
+        cache_dir=tmp_path / "cache",
+        catalogs={"lake": {"type": "sql", "uri": db_uri, "warehouse": warehouse.as_uri()}},
+    )
+    monkeypatch.setattr(NotebookSession, "lake_config", lambda self: config)
+    monkeypatch.setattr(CellExecutor, "_lake_config", lambda self: config)
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT count(*) AS n FROM lake.taxi.trips\n"},
+        'driver = "duckdb"\npath = ":memory:"\ncatalog = "lake"',
+    )
+
+    def append() -> None:
+        with SqlCatalog("lake", uri=db_uri, warehouse=warehouse.as_uri()) as catalog:
+            catalog.load_table("taxi.trips").append(pa.table({"id": [2]}))
+
+    return nb_dir, append
+
+
+@pytest.mark.asyncio
+async def test_a_reopened_cell_over_a_catalog_is_ready_until_a_table_moves(tmp_path, monkeypatch):
+    nb_dir, append = _catalog_notebook(tmp_path, monkeypatch)
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status == CellStatus.READY
+
+    append()
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
+
+
+@pytest.mark.asyncio
+async def test_a_reopen_asks_the_database_file_alone(tmp_path, monkeypatch):
+    """No catalog attached, no mount read: the lake's parts are in the cell's key."""
+    import duckdb
+
+    from strata.notebook.sql import cell_executor, lake
+
+    db = tmp_path / "base.duckdb"
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("CREATE TABLE labels AS SELECT 1 AS k")
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT k FROM raw JOIN labels USING (k)\n"},
+        f'driver = "duckdb"\npath = "{db}"\nmounts = ["raw"]',
+    )
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+
+    def unreachable(*args, **kwargs):
+        raise AssertionError("a staleness pass resolved the lake")
+
+    monkeypatch.setattr(cell_executor, "resolve_lake", unreachable)
+    monkeypatch.setattr(lake, "resolve_lake", unreachable)
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status == CellStatus.READY
+
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("INSERT INTO labels SELECT range FROM range(2, 5000)")
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
+
+
+@pytest.mark.asyncio
+async def test_a_reopen_sees_a_column_added_to_a_table_of_the_database_file(tmp_path):
+    import duckdb
+
+    db = tmp_path / "base.duckdb"
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("CREATE TABLE labels AS SELECT 1 AS k")
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT * FROM raw JOIN labels USING (k)\n"},
+        f'driver = "duckdb"\npath = "{db}"\nmounts = ["raw"]',
+    )
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+    assert result.success, result.error
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status == CellStatus.READY
+
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("ALTER TABLE labels ADD COLUMN extra INTEGER")
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
+
+
+@pytest.mark.asyncio
+async def test_a_lake_run_probes_its_file_before_its_key(tmp_path, monkeypatch):
+    """A write between the two then leaves the recorded identity older, never newer
+    than the rows it vouches for."""
+    from strata.notebook.sql import cell_executor
+
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT * FROM raw\n"},
+        f'driver = "duckdb"\npath = "{tmp_path / "base.duckdb"}"\nmounts = ["raw"]',
+    )
+    opened: list[str] = []
+    run_probes = cell_executor._run_probes
+
+    def recorded(adapter, spec, *args):
+        opened.append("lake" if getattr(spec, "mount_sources", None) else "file")
+        return run_probes(adapter, spec, *args)
+
+    monkeypatch.setattr(cell_executor, "_run_probes", recorded)
+
+    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
+
+    assert result.success, result.error
+    # Then the check after the query, and the staleness pass's probe of the file.
+    assert opened == ["file", "lake", "lake", "file"]
