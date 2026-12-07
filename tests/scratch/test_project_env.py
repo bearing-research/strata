@@ -233,12 +233,26 @@ def test_a_lock_at_the_workspace_root_makes_it_uv_managed_and_watches_each_membe
     assert root / "uv.lock" in found.watched
 
 
-def test_a_uv_project_uv_cannot_plan_is_still_its_own_and_its_sync_says_why(tmp_path):
+def test_a_uv_project_uv_cannot_plan_is_still_its_own_and_uvs_error_says_why(tmp_path):
     _pyproject(tmp_path, extra="\n[tool.uv]\n")
     (tmp_path / "uv.lock").write_text("not a lock")
     found = detect(tmp_path, {})
     assert (found.mode, found.how, found.behind) == ("attached", "uv", True)
     assert found.python == venv_python(tmp_path / ".venv")
+    assert "uv.lock" in (found.unplanned or "")
+
+
+def test_a_uv_project_uv_cannot_plan_runs_no_cell_even_with_an_environment(project):
+    _pyproject(project, extra="\n[tool.uv]\n")
+    (project / "uv.lock").write_text("not a lock")
+    backend = ProjectEnvBackend(_scratchpad(project), detect(project, {}))
+
+    result = backend.sync(python_version=None, timeout=60)
+
+    assert not result.success
+    assert (result.error or "").startswith("uv cannot plan the project's environment: ")
+    # uv's own words, not a `uv sync` that would fail the same way.
+    assert "uv.lock" in (result.error or "")
 
 
 def test_a_tool_uv_table_alone_makes_it_uv_managed(tmp_path):
@@ -477,13 +491,22 @@ async def test_a_uv_project_that_is_behind_runs_as_it_is_and_is_never_synced(pro
         return sorted(p.relative_to(project) for p in project.rglob("*") if not skip & set(p.parts))
 
     before = contents()
-    manager.open_notebook(_scratchpad(project))
+    notebook = _scratchpad(project)
+    session = manager.open_notebook(notebook)
     out = await mcp_server._scratch_run(manager, "import projmod\nprint(projmod.VALUE)")
 
     assert out["status"] == "ok", str(out)
     assert out["stdout"].split() == ["7"]
     assert contents() == before
     assert out["environment_note"].endswith(f"run `uv sync` in {project}")
+    # Nobody installed what the project declares, so nothing attests it.
+    assert session.environment_attestation_error() is not None
+    # The import's bytecode is a change in the environment: this run probes it again.
+    assert (await mcp_server._scratch_run(manager, "y = 2"))["status"] == "ok"
+    # What a reopen of the cached session runs clears the session's notices; not this.
+    session.refresh_environment_runtime()
+    again = await mcp_server._scratch_run(manager, "z = 3")
+    assert again["environment_note"] == out["environment_note"]
 
 
 @pytest.mark.asyncio

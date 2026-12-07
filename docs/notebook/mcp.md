@@ -155,7 +155,8 @@ is uv's when its workspace root has a `uv.lock` or its `pyproject.toml` has a
 `[tool.uv]` table. The scratchpad never syncs it: when uv says the environment is
 behind, cells run in it as it is and `run`'s result carries an `environment_note`
 saying to run `uv sync` there; when it does not exist yet, `run` refuses with that
-command, and no cell runs until it exists. A project uv does not manage (pip,
+command, and no cell runs until it exists; when uv cannot plan it (a broken lock), `run`
+refuses with uv's error. A project uv does not manage (pip,
 poetry) is used as it is too: the environment
 `VIRTUAL_ENV` names, unless it is the one Strata runs in, else a `.venv` in the
 project. Anything else (no environment, a project in another language, no
@@ -188,7 +189,7 @@ the project began to shadow a module it loaded, is replaced when claimed, never
 used. The read audit counts what is
 installed in the project's environment as the environment and does not warn about it. Before each
 `run`, a change to the project's `pyproject.toml` files, its `uv.lock` or its
-installed packages syncs it again, once no cell is running; whether a project has an environment at all is
+installed packages has it detected and probed again, once no cell is running; whether a project has an environment at all is
 decided again when the scratchpad opens, and recorded in
 `.strata-scratch/.strata/scratchpad_environment.json`. `--python PATH` on `strata
 mcp` or `strata scratch start`, `run` or `show`, or `STRATA_SCRATCH_PYTHON`, names the interpreter

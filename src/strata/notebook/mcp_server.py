@@ -1082,8 +1082,9 @@ async def _scratch_run(
     out["url"] = _notebook_url(session_id)
     from strata.notebook.project_env import ProjectEnvBackend
 
-    if isinstance(session.backend, ProjectEnvBackend) and session.environment_sync_notice:
-        out["environment_note"] = session.environment_sync_notice
+    behind = session.backend.behind() if isinstance(session.backend, ProjectEnvBackend) else None
+    if behind:
+        out["environment_note"] = behind
     return out
 
 
