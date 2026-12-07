@@ -6,6 +6,9 @@ They spawn the real harness subprocess against a real notebook venv.
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
+import textwrap
 import time
 from pathlib import Path
 
@@ -722,3 +725,29 @@ async def test_preparing_a_cell_does_not_count_against_the_batch(tmp_path: Path,
     assert [r.status for r in result.cell_results] == ["ok", "ok"]
     assert result.completed
     assert max(extended) >= 9.0  # the wait itself: the run's token lives as long
+
+
+def test_keying_a_cell_with_no_table_leaves_the_catalog_unimported(tmp_path: Path):
+    """Its import costs most of an all-hits run (#1816). A fresh process, since another
+    test may have imported it."""
+    script = textwrap.dedent(
+        f"""\
+        import asyncio, sys
+        from pathlib import Path
+        from strata.notebook.executor import CellExecutor
+        from strata.notebook.parser import parse_notebook
+        from strata.notebook.session import NotebookSession
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+        notebook_dir = create_notebook(Path({str(tmp_path)!r}), "BatchTest")
+        add_cell_to_notebook(notebook_dir, "c1", after_cell_id=None)
+        write_cell(notebook_dir, "c1", "x = 1\\n")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        keyed = asyncio.run(CellExecutor(session)._key_batch_cell("c1", "x = 1\\n"))
+        print(type(keyed).__name__, "strata.iceberg.catalog" in sys.modules)
+        """
+    )
+
+    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+
+    assert out.stdout.split() == ["BatchKeyed", "False"]
