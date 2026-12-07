@@ -5992,6 +5992,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A reopened DuckDB lake cell comes back ready.</strong> A SQL cell over a DuckDB connection
+  with <code>mounts</code> or a <code>catalog</code> was left out of the reopen probe, so after a restart it
+  read idle even when nothing it reads had moved, and Run All ran it again. The reopen
+  probes the database file alone; the lake's mounts and catalog snapshots are in the
+  cell's key already. (#1810)</li>
 <li><strong>An install leaves SQL, prompt and widget cells as they were.</strong> None of them runs in
   the notebook's environment, and none of their own keys folds it, but the key staleness
   compares did: after a dependency install they read "stale: environment changed", and
