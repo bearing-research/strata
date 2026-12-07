@@ -128,9 +128,73 @@ async def test_a_missing_module_gets_a_fix_naming_the_environment_and_how_to_add
     assert out["status"] == "error"
     assert "ModuleNotFoundError" in out["traceback"]
     assert out["fix"] == (
-        "`strata_no_such_module_anywhere` is not installed in the scratchpad's own "
+        "`strata_no_such_module_anywhere` is not installed in the notebook's own "
         "environment; add the package that provides it with "
         f"`uv add --project {path} <package>`, then call `run` again"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source",
+    [
+        # A library the cell imports lacks one of its own: not the cell's import.
+        "import pathlib, sys\n"
+        "pathlib.Path('lib_lacking.py').write_text('import strata_no_such_module_anywhere\\n')\n"
+        "sys.path.insert(0, '.')\n"
+        "import lib_lacking",
+        # A submodule: its package may be installed.
+        "import json.strata_no_such_submodule",
+    ],
+    ids=["inside a library", "a submodule"],
+)
+async def test_a_module_missing_elsewhere_gets_no_fix(scratch, source):
+    sm, _ = scratch
+    out = await _scratch_run(sm, source)
+    assert out["status"] == "error"
+    assert "ModuleNotFoundError" in out["traceback"]
+    assert "fix" not in out
+
+
+def _missing(session):
+    return mcp_server._missing_module_fix(
+        session,
+        "ModuleNotFoundError: No module named 'polars'",
+        'Traceback (most recent call last):\n  File "<cell 1234abcd>", line 1, in <module>\n',
+    )
+
+
+def test_the_scratchpads_own_environment_is_named_as_the_scratchpads(tmp_path):
+    from strata.notebook.env_backend import UvBackend
+    from strata.scratch import SCRATCH_DIR
+
+    path = tmp_path / SCRATCH_DIR
+    fix = _missing(SimpleNamespace(backend=UvBackend(path), path=path))
+    assert fix == (
+        "`polars` is not installed in the scratchpad's own environment; add the package that "
+        f"provides it with `uv add --project {path} <package>`, then call `run` again"
+    )
+
+
+def test_a_shared_environment_gets_no_command_run_beside_the_server(tmp_path):
+    from strata.notebook.shared_env import SharedEnvBackend
+
+    assert (
+        _missing(
+            SimpleNamespace(backend=SharedEnvBackend(tmp_path, tmp_path / "envs"), path=tmp_path)
+        )
+        is None
+    )
+
+
+def test_a_project_environment_not_yet_recorded_names_no_interpreter(tmp_path):
+    from strata.notebook.project_env import ProjectEnvBackend
+
+    notebook = create_notebook(tmp_path, "scratch")
+    fix = _missing(SimpleNamespace(backend=ProjectEnvBackend(notebook), path=notebook))
+    assert fix == (
+        "`polars` is not installed in the project's environment; install the package that "
+        "provides it there, with the tool that manages it, then call `run` again"
     )
 
 

@@ -1072,7 +1072,7 @@ async def _scratch_run(
         if run.traceback:
             # The cell's own exception: the traceback is the next step.
             out["traceback"] = run.traceback
-            missing = _missing_module_fix(session, run.error)
+            missing = _missing_module_fix(session, run.error, run.traceback)
             if missing is not None:
                 out["fix"] = missing
         elif run.error_code == "cancelled":
@@ -1087,33 +1087,60 @@ async def _scratch_run(
     return out
 
 
-_NO_MODULE = re.compile(r"^ModuleNotFoundError: No module named '([^']+)'")
+_NO_MODULE = re.compile(r"^ModuleNotFoundError: No module named '([A-Za-z_][A-Za-z0-9_]*)'$")
+_FRAME = re.compile(r'^  File "([^"]+)"', re.M)
 
 
-def _missing_module_fix(session: Any, error: str | None) -> str | None:
-    """The fix for a cell that imported what its environment does not have, or None:
-    which environment that is, and how to add the package to it."""
+def _missing_module_fix(session: Any, error: str | None, traceback: str | None) -> str | None:
+    """The fix for a cell whose own top-level import its environment lacks, or None: which
+    environment that is, and how to add the package to it. A module missing inside a
+    library, or a submodule, is the traceback's to explain."""
+    from pathlib import Path
+
+    from strata.notebook.env_backend import UvBackend
     from strata.notebook.project_env import ProjectEnvBackend
+    from strata.scratch import SCRATCH_DIR
 
-    found = _NO_MODULE.match(error or "")
+    found = _NO_MODULE.match((error or "").strip())
     if found is None:
         return None
+    # The import that failed is the cell's own: no library's frame after the cell's.
+    frames = _FRAME.findall(traceback or "")
+    if not frames or not frames[-1].startswith("<cell "):
+        return None
     module = found.group(1)
-    if not isinstance(session.backend, ProjectEnvBackend):
+    backend = session.backend
+    if isinstance(backend, ProjectEnvBackend):
+        described = backend.described()
+        project = Path(described.get("project") or session.path.parent)
+        own = [
+            p
+            for p in (project / module, project / f"{module}.py", project / "src" / module)
+            if p.exists()
+        ]
+        if own:
+            return (
+                f"`{module}` is the project's own code ({own[0]}), not installed in its "
+                "environment: install the project into it (editable), not a package of "
+                "that name, then call `run` again"
+            )
+        where = f" ({described['attach']})" if described.get("attach") else ""
+        if described.get("found_by") == "uv":
+            how = (
+                f"add the package that provides it to the project (`uv add <package>` in {project})"
+            )
+        else:
+            how = "install the package that provides it there, with the tool that manages it"
         return (
-            f"`{module}` is not installed in the scratchpad's own environment; add the "
-            f"package that provides it with `uv add --project {session.path} <package>`, "
+            f"`{module}` is not installed in the project's environment{where}; {how}, "
             "then call `run` again"
         )
-    described = session.backend.described()
-    if described.get("found_by") == "uv":
-        project = described.get("project") or session.path.parent
-        how = f"add the package that provides it to the project (`uv add <package>` in {project})"
-    else:
-        how = "install the package that provides it there, with the tool that manages it"
+    if not isinstance(backend, UvBackend):
+        return None  # a shared environment: a command run beside the server would miss it
+    whose = "scratchpad's" if session.path.name == SCRATCH_DIR else "notebook's"
     return (
-        f"`{module}` is not installed in the project's environment "
-        f"({described.get('attach', 'unknown')}); {how}, then call `run` again"
+        f"`{module}` is not installed in the {whose} own environment; add the package that "
+        f"provides it with `uv add --project {session.path} <package>`, then call `run` again"
     )
 
 

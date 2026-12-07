@@ -439,6 +439,21 @@ async def test_a_module_a_uv_projects_environment_lacks_names_uv_add_there(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_server")
+async def test_the_projects_own_code_is_never_a_package_to_add(project, manager):
+    """`uv add` of that name would fetch whatever PyPI has under it."""
+    (project / "src" / "mypkg").mkdir(parents=True)
+    (project / "src" / "mypkg" / "__init__.py").write_text("")
+    manager.open_notebook(_scratchpad(project))
+
+    out = await mcp_server._scratch_run(manager, "import mypkg")
+
+    assert out["fix"].startswith(
+        f"`mypkg` is the project's own code ({project / 'src' / 'mypkg'}), not installed"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
 async def test_a_module_another_tools_environment_lacks_is_left_to_that_tool(project, manager):
     manager.open_notebook(_scratchpad(project))
 
