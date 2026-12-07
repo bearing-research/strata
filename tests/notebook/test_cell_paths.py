@@ -1241,7 +1241,7 @@ class TestLoop:
         source = "# @loop max_iter=2 carry=state\nstate = {'n': state['n'] + 1}\n"
         session = seeded(source)
         assert (await CellExecutor(session).execute_cell("seed", "state = {'n': 0}\n")).success
-        monkeypatch.setattr(loop, "resolve_harness_user", lambda: object())
+        monkeypatch.setattr(loop, "resolve_harness_user", object)
         copied: list[Path] = []
         copy = loop.copied_run_file
 
