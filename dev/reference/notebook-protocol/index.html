@@ -4570,7 +4570,11 @@ client can do - there's no internal API.</p>
    any WebSocket exists: there is no close code or reason, so a client cannot
    tell an unknown session from a bad <code>Origin</code> or failed auth. The
    only frame sent on accept is <code>presence</code> (see
-   <a href="#presence-and-soft-locks">Presence and soft locks</a>).
+   <a href="#presence-and-soft-locks">Presence and soft locks</a>). The server then reads
+   the cells' declared inputs (mounts, <code>@fetch</code>, <code>@table</code>, <code>@dataset</code>) again,
+   unless a check ran in the last 10 seconds or one is in flight, and once a
+   minute while any socket of the notebook stays open, and sends a
+   <code>cell_status</code> for each cell whose staleness that changed.
 3. <strong>Send <code>notebook_sync</code></strong> as the first client → server message. The server
    answers with a <code>notebook_state</code> frame holding the same notebook state as
    the open response, without <code>session_id</code> and the runtime config, and with a
