@@ -952,7 +952,7 @@ class NotebookSession:
         # nothing, and holding the lock across them would block the broadcast path,
         # which takes it on the event loop and would freeze every socket.
         with one_policy_read():
-            prefetched = self._outside_world_fingerprints(resolve_lakes=check_reads)
+            prefetched = self._outside_world_fingerprints()
             # Once for every cell, and outside the lock: it reads the files of a package.
             # On the loop (no ``check_reads``), the environment identity as last found.
             packages = local_packages(self.path, check=check_reads)
@@ -1137,9 +1137,8 @@ class NotebookSession:
                     found.append((cell.id, mount.name))
         return found
 
-    def _outside_world_fingerprints(self, *, resolve_lakes: bool) -> dict[str, _OutsideWorld]:
-        """Fingerprint what each cell reads from outside, before the lock; a SQL cell's lake
-        only with *resolve_lakes* (off the event loop).
+    def _outside_world_fingerprints(self) -> dict[str, _OutsideWorld]:
+        """Fingerprint what each cell reads from outside, before the lock.
 
         Cells with nothing external cost nothing. A cell with external inputs is
         fingerprinted even if the walk will skip it for a stale upstream; the fetch
@@ -1154,7 +1153,7 @@ class NotebookSession:
             cell = self.notebook_state.get_cell(cell_id)
             if cell is None or get_language_executor(cell.language).skips_execution_provenance:
                 continue
-            gathered[cell_id] = self._outside_world_for(cell, resolve_lakes=resolve_lakes)
+            gathered[cell_id] = self._outside_world_for(cell)
         return gathered
 
     def _cell_key(
@@ -1168,9 +1167,7 @@ class NotebookSession:
             env_hash=env_hash,
         )
 
-    def _outside_world_for(
-        self, cell: Any, *, probe: bool = True, resolve_lakes: bool = True
-    ) -> _OutsideWorld:
+    def _outside_world_for(self, cell: Any, *, probe: bool = True) -> _OutsideWorld:
         """One cell's outside-world fingerprints; a SQL cell's database is probed only with
         *probe*, which a caller holding the staleness lock leaves off."""
         mount_fingerprints, has_rw_mount = self._collect_mount_fingerprints(cell)
@@ -1182,12 +1179,10 @@ class NotebookSession:
                 datasets=self._collect_dataset_fingerprints(cell),
             ),
             has_rw_mount=has_rw_mount,
-            reopen_identity=(
-                self._probed_reopen_identity(cell, resolve_lakes=resolve_lakes) if probe else None
-            ),
+            reopen_identity=self._probed_reopen_identity(cell) if probe else None,
         )
 
-    def _probed_reopen_identity(self, cell: Any, *, resolve_lakes: bool) -> str | None:
+    def _probed_reopen_identity(self, cell: Any) -> str | None:
         """A SQL cell's reopen identity with its database probed, as a run would, for a
         policy that needs the probe (``sql_reopen_identity`` with ``probe``).
 
@@ -1202,12 +1197,10 @@ class NotebookSession:
             or (cell.id, recorded) in self._probe_misses
         ):
             return None
-        from strata.notebook.sql.cell_executor import ProbeDeferred, sql_reopen_identity
+        from strata.notebook.sql.cell_executor import sql_reopen_identity
 
         try:
-            identity = sql_reopen_identity(cell, self, probe=True, resolve_lakes=resolve_lakes)
-        except ProbeDeferred:
-            return None  # not a miss: an off-loop pass probes it
+            identity = sql_reopen_identity(cell, self, probe=True)
         except Exception:
             logger.debug("reopen identity unavailable for cell %s", cell.id, exc_info=True)
             identity = None

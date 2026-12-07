@@ -66,8 +66,8 @@ async def _run(nb_dir: Path, session: NotebookSession, cell_id: str) -> Any:
     cell = parse_notebook(nb_dir).get_cell(cell_id)
     assert cell is not None
     result = await CellExecutor(session).execute_cell(cell_id, cell.source)
-    # What the WebSocket does after a run: on the loop.
-    session.compute_staleness(check_reads=False)
+    # What the route does after a run.
+    session.compute_staleness()
     if result.success:
         session.mark_executed_ready(cell_id)
     return result
@@ -1714,36 +1714,6 @@ async def test_a_reopened_cell_over_a_mount_is_ready_until_the_mount_changes(tmp
     assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY
 
 
-@pytest.mark.asyncio
-async def test_a_pass_on_the_loop_leaves_the_lake_to_a_later_one(tmp_path, monkeypatch):
-    from strata.notebook.sql import cell_executor
-
-    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
-    nb_dir = _notebook(
-        tmp_path,
-        {"c1": "-- @sql connection=lake\nSELECT sum(k) AS total FROM raw\n"},
-        'driver = "duckdb"\npath = ":memory:"\nmounts = ["raw"]',
-    )
-    result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
-    assert result.success, result.error
-    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
-    resolved = []
-    resolve_lake = cell_executor.resolve_lake
-    monkeypatch.setattr(
-        cell_executor,
-        "resolve_lake",
-        lambda *a, **kw: resolved.append(1) or resolve_lake(*a, **kw),
-    )
-
-    session.compute_staleness(check_reads=False)
-    assert resolved == []
-    assert session.notebook_state.get_cell("c1").status != CellStatus.READY
-
-    session.compute_staleness()
-    assert resolved == [1]
-    assert session.notebook_state.get_cell("c1").status == CellStatus.READY
-
-
 def _catalog_notebook(tmp_path: Path, monkeypatch) -> tuple[Path, Any]:
     from pyiceberg.catalog.sql import SqlCatalog
 
@@ -1786,27 +1756,31 @@ async def test_a_reopened_cell_over_a_catalog_is_ready_until_a_table_moves(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_a_reopen_leaves_a_large_mount_to_the_background_hash(tmp_path, monkeypatch):
-    """Opening must not read a large mount whole; the session hashes it later."""
-    from strata.notebook import mounts
+async def test_a_reopen_asks_the_database_file_alone(tmp_path, monkeypatch):
+    """No catalog attached, no mount read: the lake's parts are in the cell's key."""
+    import duckdb
 
+    from strata.notebook.sql import cell_executor, lake
+
+    db = tmp_path / "base.duckdb"
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("CREATE TABLE labels AS SELECT 1 AS k")
     _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
     nb_dir = _notebook(
         tmp_path,
-        {"c1": "-- @sql connection=lake\nSELECT sum(k) AS total FROM raw\n"},
-        'driver = "duckdb"\npath = ":memory:"\nmounts = ["raw"]',
+        {"c1": "-- @sql connection=lake\nSELECT k FROM raw JOIN labels USING (k)\n"},
+        f'driver = "duckdb"\npath = "{db}"\nmounts = ["raw"]',
     )
     result = await _run(nb_dir, NotebookSession(parse_notebook(nb_dir), nb_dir), "c1")
     assert result.success, result.error
-    limits: list[int | None] = []
-    fingerprint = mounts.mount_fingerprint_sync
 
-    def recorded(resolver, mount, *, read_bytes=None):
-        limits.append(read_bytes)
-        return fingerprint(resolver, mount, read_bytes=read_bytes)
+    def unreachable(*args, **kwargs):
+        raise AssertionError("a staleness pass resolved the lake")
 
-    monkeypatch.setattr(mounts, "mount_fingerprint_sync", recorded)
+    monkeypatch.setattr(cell_executor, "resolve_lake", unreachable)
+    monkeypatch.setattr(lake, "resolve_lake", unreachable)
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status == CellStatus.READY
 
-    _reopen(nb_dir)
-
-    assert limits and set(limits) == {mounts.STALENESS_READ_BYTES}
+    with duckdb.connect(str(db)) as conn:
+        conn.execute("INSERT INTO labels SELECT range FROM range(2, 5000)")
+    assert _reopen(nb_dir).notebook_state.get_cell("c1").status != CellStatus.READY

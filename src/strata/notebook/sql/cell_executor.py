@@ -29,7 +29,7 @@ from strata.notebook.credentials import CredentialError, CredentialResolver, cre
 from strata.notebook.keys import after_run
 from strata.notebook.local_runs import LocalRuns
 from strata.notebook.models import CellLanguage
-from strata.notebook.mounts import DIGESTS_FILE, STALENESS_READ_BYTES
+from strata.notebook.mounts import DIGESTS_FILE
 from strata.notebook.serializer import (
     _META_SHAPE,
     _SHAPE_SCALAR,
@@ -223,6 +223,7 @@ async def execute_sql_cell(
 
     # ---- the lake: catalog tables' snapshots, mounts ---------------
     lake = None
+    file_spec = runtime_spec
     if any(lake_options(spec)):
         try:
             # Off the loop: a catalog answers over the network, a local mount is hashed.
@@ -296,6 +297,16 @@ async def execute_sql_cell(
                 "the freshness probe returned an equality token instead",
                 start_time,
             )
+    # What a reopen compares: a lake's database file alone (``_file_probes``).
+    identity_probes = probes
+    if probes is not None and lake is not None:
+        try:
+            identity_probes = await asyncio.to_thread(
+                _file_probes, session, adapter, file_spec, policy
+            )
+        except Exception:  # noqa: BLE001 - the cell opens idle after a restart, no more
+            logger.debug("could not probe the database file of cell %s", cell_id, exc_info=True)
+            identity_probes = None
 
     # ---- provenance hash -------------------------------------------
     # Runtime spec, so a relative credential-file path can be read.
@@ -333,7 +344,7 @@ async def execute_sql_cell(
                     cell_id=cell_id,
                 )
                 hit["reopen_identity"] = _run_identity(
-                    spec, connection_id, policy, probes, reuse=not runs_every_time
+                    spec, connection_id, policy, identity_probes, reuse=not runs_every_time
                 )
                 return _with_reads(_report_snapshots(_report_pin(hit, pin), pinned_lake), lake)
 
@@ -438,7 +449,7 @@ async def execute_sql_cell(
                 spec,
                 connection_id,
                 policy,
-                probes,
+                identity_probes,
                 reuse=not (runs_every_time or annotations.nocache or moved is not None),
             ),
         },
@@ -1046,9 +1057,26 @@ _PROBED_BY_STALENESS = frozenset({"duckdb", "sqlite"})
 
 
 def _probed_by_staleness(spec: ConnectionSpec) -> bool:
-    """Whether a staleness pass may probe *spec*'s database: a local file, with the lake
-    it reads resolved as a run resolves it (``sql_reopen_identity``)."""
+    """Whether a staleness pass may probe *spec*'s database: a local file. A lake's is
+    probed alone (``_file_probes``)."""
     return spec.driver in _PROBED_BY_STALENESS
+
+
+def _file_probes(
+    session: ExecutorHost, adapter: DriverAdapter, spec: ConnectionSpec, policy: Any
+) -> tuple[Any, Any]:
+    """A lake connection's probes of its database file alone, what its reopen compares.
+
+    No catalog is attached and no mount read: their snapshots and fingerprints are in
+    the cell's key already, and reaching them is a run's work, not a staleness pass's.
+    """
+    return _run_probes(
+        adapter,
+        _confined(session, spec, None),
+        [],
+        policy,
+        session.path / ".strata" / DIGESTS_FILE,
+    )
 
 
 def _reopen_identity(connection_id: str, policy: Any, probes: tuple[Any, Any] | None = None) -> str:
@@ -1071,8 +1099,7 @@ def _run_identity(
     """The identity a run records when its probes settle it, so a staleness pass that
     probes again can compare. ``None`` when they do not: no probe ran, the database is
     not one a pass probes, the rows are not reused (*reuse*), or the token is good for
-    this session only. A lake's mounts and catalog snapshots are in the cell's generic
-    key already."""
+    this session only."""
     if probes is None or not reuse or not _probed_by_staleness(spec):
         return None
     freshness = probes[0]
@@ -1091,13 +1118,7 @@ def _stored_key(
     return var_provenance
 
 
-class ProbeDeferred(Exception):
-    """A lake is resolved off the event loop: a later pass probes it."""
-
-
-def sql_reopen_identity(
-    cell: Any, session: Any, *, probe: bool = False, resolve_lakes: bool = True
-) -> str | None:
+def sql_reopen_identity(cell: Any, session: Any, *, probe: bool = False) -> str | None:
     """What a reopened SQL cell's cached rows depend on beyond its query.
 
     The connection and cache policy, which the generic triplet does not see.
@@ -1154,31 +1175,19 @@ def sql_reopen_identity(
         return None
     if not probed:
         return _reopen_identity(connection_id, policy)
-    lake = None
-    if not resolve_lakes and any(lake_options(spec)):
-        # Its mount's files and its catalog, over the network, are not read on the loop.
-        raise ProbeDeferred
     try:
-        if any(lake_options(spec)):
-            # As the run resolves it. A large mount is left to the session's background
-            # hash (``_hash_mounts``), as the cell's key leaves it; the next pass settles.
-            lake = resolve_lake(
-                session,
-                cell.id,
-                cell.source,
-                runtime_spec,
+        probes = (
+            _file_probes(session, adapter, runtime_spec, policy)
+            if any(lake_options(spec))
+            else _run_probes(
+                adapter,
+                _confined(session, runtime_spec, None),
                 analysis.tables,
-                read_bytes=STALENESS_READ_BYTES,
+                policy,
+                session.path / ".strata" / DIGESTS_FILE,
             )
-            runtime_spec = lake.spec
-        probes = _run_probes(
-            adapter,
-            _confined(session, runtime_spec, lake),
-            probed_tables(analysis.tables, lake),
-            policy,
-            session.path / ".strata" / DIGESTS_FILE,
         )
-    except Exception:  # noqa: BLE001 - an unreadable database or lake is not settled
+    except Exception:  # noqa: BLE001 - an unreadable database is not settled
         logger.debug("could not probe the database of cell %s", cell.id, exc_info=True)
         return None
     return _run_identity(spec, connection_id, policy, probes, reuse=True)
