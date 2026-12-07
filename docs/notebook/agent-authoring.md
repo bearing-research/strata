@@ -185,7 +185,9 @@ and warns about unknown workers, without calling any LLM.
 | Failure | Caught by |
 | --- | --- |
 | Malformed `notebook.toml` (with TOML line numbers) | `validate` |
-| Missing cell file | not caught: a missing file reads as an empty cell |
+| A git merge conflict left in `notebook.toml` or a cell | `validate` (`merge_conflict`, with the line) |
+| Python that does not parse | `validate` (`syntax_error`, with the line), in the notebook's own Python; a warning when only another minor could check it; a run reports it too |
+| Missing cell file | `validate` (`cell_file_missing`); the cell does not run |
 | DAG cycle | `validate` |
 | Bad annotation (`@loop` without `carry`, schema typos) | `validate` |
 | Unknown worker | `validate` warns (exit `0`); the run fails |

@@ -1007,6 +1007,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   Run All planned them, while a run of one was a cache hit. Only Python and R cells key on
   the environment now. A notebook opened after the upgrade shows those cells stale once
   ("environment changed", or "upstream changed" below one), until they run. (#1806)
+- **`strata validate` reports a cell that does not parse, and a merge conflict.** A Python
+  cell with a syntax error, or a cell file or `notebook.toml` left holding git conflict
+  markers, passed as valid. Each is now an error naming the file and line
+  (`syntax_error`, `merge_conflict`). (#1807)
 - **A batched cell is keyed on its inputs as the cells before it left them.** Run All and
   `strata run` prepared every batched cell's mounts and `@table` snapshots before any of
   them ran. A cell that read a directory or table an earlier cell in the batch wrote to,
