@@ -6022,6 +6022,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A repository whose Python project is one folder runs in its environment.</strong> At the
+  root of a repository whose project is <code>backend/</code>, the scratchpad found no project and
+  made an environment of its own, so the project's package and its dependencies did not
+  import. When the root has no <code>pyproject.toml</code> and exactly one folder directly below it
+  does (not a notebook), the scratchpad runs in that folder's environment. (#1825)</li>
 <li><strong>A reopened DuckDB lake cell comes back ready.</strong> A SQL cell over a DuckDB connection
   with <code>mounts</code> or a <code>catalog</code> was left out of the reopen probe, so after a restart it
   read idle even when nothing it reads had moved, and Run All ran it again. The reopen
