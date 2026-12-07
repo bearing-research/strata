@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import logging
+import os
 import tempfile
 import time
 import uuid
@@ -19,6 +20,12 @@ from vestigo.provenance import derive_subkey
 
 from strata.notebook import output_dirs, runs
 from strata.notebook.annotations import LoopAnnotation, parse_annotations
+from strata.notebook.artifact_integration import (
+    RunFile,
+    copied_run_file,
+    file_identity,
+    run_file,
+)
 from strata.notebook.cell_paths.context import artifact_content_type, effective_worker_name
 from strata.notebook.env import moved_input
 from strata.notebook.execution_result import CellExecutionResult, hit_console
@@ -34,6 +41,7 @@ from strata.notebook.mounts import moved_key, moved_line, moved_parts
 from strata.notebook.process_tree import is_a_deadline
 from strata.notebook.provenance import input_file_name
 from strata.notebook.read_audit import ReadFinding, merge
+from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import in_thread
 from strata.notebook.table_writes import StagedOutput, TableWriteError
 
@@ -200,6 +208,8 @@ class _LoopRun:
     mutation_warnings: list[MutationWarning] = field(default_factory=list)
     # Until the outputs are current; after that a folder is not a failed run's to keep.
     keep_failed: Callable[[], None] | None = None
+    # Directories held until the loop returns, as the one its final outputs wait in.
+    held: ExitStack = field(default_factory=ExitStack)
 
 
 async def run_loop_cell(
@@ -252,6 +262,8 @@ async def run_loop_cell(
             execution_method="loop",
             mutation_warnings=run.mutation_warnings,
         )
+    finally:
+        run.held.close()
 
 
 async def _warm_iteration(
@@ -438,9 +450,8 @@ async def _run_loop(
     consumed_vars = host.dag.consumed_variables.get(cell_id, set()) if host.dag else set()
     folder_names = list(annotations.output_dirs)
     extra_consumed = sorted(consumed_vars - {loop.carry, *folder_names})
-    # var -> (blob, content_type), captured each iteration (the tmpdir dies with the
-    # ``with`` block); the last capture is the final state.
-    extra_blobs: dict[str, tuple[bytes, str]] = {}
+    # var -> (file, content_type), taken from the final iteration's run directory.
+    extra_files: dict[str, tuple[RunFile, str]] = {}
     # An in-place update (``state["i"] += 1``) keeps the carry's id(), so the harness
     # serializes it only when it is listed as mutated.
     loop_cell = host.notebook_state.get_cell(cell_id)
@@ -496,11 +507,21 @@ async def _run_loop(
             mutation_warnings=all_mutation_warnings,
         )
 
-    prev_carry_hash: str | None = None
-    for k in range(loop.max_iter):
-        with tempfile.TemporaryDirectory(prefix=f"strata_loop_iter_{k}_") as tmpdir:
-            output_dir = Path(tmpdir)
+    # As a single cell's outputs: renamed into the store when cells run as this server's
+    # user, else copied out of the run directory as they are hashed (#1717).
+    try:
+        owned = resolve_harness_user() is None
+    except LocalExecutionRefused:
+        owned = False
+    run_parent = artifact_mgr.run_dir_parent() if owned else None
+    # Beside the store, so a file in it is renamed in; the harness never sees it.
+    keep = run.held.enter_context(run_directory(artifact_mgr.run_dir_parent()))
 
+    prev_carry_hash: str | None = None
+    # The stored carry's digest, which a copy of it has.
+    carry_digest: str | None = None
+    for k in range(loop.max_iter):
+        with run_directory(run_parent) as output_dir:
             # This writes the upstream seed for the carry too; it is overwritten below so iter k
             # sees iter k-1's output.
             input_specs = context.load_input_blobs(cell_id, output_dir)
@@ -668,25 +689,9 @@ async def _run_loop(
                 return no_carry_file(
                     f"Loop cell iter {k} carry file not produced by harness: {new_carry_file}"
                 )
-            new_carry_blob = read_run_file(output_dir, new_carry_file)
-
-            # Capture while the iteration tmpdir is still alive.
-            for extra_var in extra_consumed:
-                extra_meta = result.get("variables", {}).get(extra_var)
-                if not isinstance(extra_meta, dict) or "error" in extra_meta:
-                    continue
-                extra_file = extra_meta.get("file")
-                if not isinstance(extra_file, str):
-                    continue
-                extra_path = output_dir / extra_file
-                if extra_path.exists():
-                    extra_blobs[extra_var] = (
-                        read_run_file(output_dir, extra_file),
-                        str(extra_meta.get("content_type", "pickle/object")),
-                    )
-
             if loop_state.get("until_reached") or k == loop.max_iter - 1:
-                # The final state is the cell's result, so its displays are the cell's.
+                # The final state is the cell's result, so its displays are the cell's. Read
+                # first: a trailing expression's display reuses its variable's file.
                 final_display_files = {
                     name: read_run_file(output_dir, name)
                     for display in result.get("displays") or []
@@ -695,6 +700,20 @@ async def _run_loop(
                     and name
                     and (output_dir / name).exists()
                 }
+                # Only the final iteration's are the cell's; taken before its directory goes.
+                for extra_var in extra_consumed:
+                    extra_meta = result.get("variables", {}).get(extra_var)
+                    if not isinstance(extra_meta, dict) or "error" in extra_meta:
+                        continue
+                    extra_file = extra_meta.get("file")
+                    if not isinstance(extra_file, str):
+                        continue
+                    if (output_dir / extra_file).exists():
+                        extra_files[extra_var] = (
+                            await in_thread(_taken, output_dir, extra_file, keep, owned),
+                            str(extra_meta.get("content_type", "pickle/object")),
+                        )
+            new_carry = await in_thread(_taken, output_dir, new_carry_file, keep, owned)
 
             # Chains through the previous iteration's carry bytes so identical chains are
             # detectable.
@@ -703,7 +722,7 @@ async def _run_loop(
             artifact = artifact_mgr.store_cell_output(
                 cell_id=cell_id,
                 variable_name=loop.carry,
-                blob_data=new_carry_blob,
+                blob_data=new_carry,
                 content_type=new_content_type,
                 provenance_hash=iter_provenance,
                 source_hash=source_hash,
@@ -711,9 +730,8 @@ async def _run_loop(
                 iteration=k,
                 extra_params={"loop_run": loop_run},
             )
-            prev_carry_hash = hashlib.sha256(new_carry_blob).hexdigest()
-            # The next iteration copies it from the store: a checkpoint can be gigabytes.
-            del new_carry_blob
+            prev_carry_hash = new_carry.content_sha256
+            carry_digest = artifact.content_sha256
             final_artifact_uri = f"strata://artifact/{artifact.id}@v={artifact.version}"
             if folders is not None:
                 for name in folder_names:
@@ -797,13 +815,18 @@ async def _run_loop(
     # Record inputs so a training loop's output has a lineage graph.
     loop_input_versions = context.input_refs(cell_id)
 
-    # Staged, then finalized with the extra outputs below so all become current together.
-    carry_blob = artifact_mgr.load_artifact_data(*carry)
+    # A table write reads its value whole anyway.
+    written = {write.variable for write in annotations.table_writes}
+    # Staged, then finalized with the extra outputs below so all become current together:
+    # a copy of the last iteration's blob (a clone where the filesystem allows it).
+    final_carry = await in_thread(
+        _stored_copy, artifact_mgr, carry, keep / f"{loop.carry}.final", carry_digest
+    )
     staged = [
         artifact_mgr.stage_cell_output(
             cell_id=cell_id,
             variable_name=loop.carry,
-            blob_data=carry_blob,
+            blob_data=final_carry,
             content_type=carry_content_type,
             provenance_hash=carry_var_provenance,
             input_versions=loop_input_versions,
@@ -814,21 +837,25 @@ async def _run_loop(
             build_duration_ms=loop_duration_ms,
         )
     ]
-    table_outputs = {
-        loop.carry: StagedOutput(
+    table_outputs: dict[str, StagedOutput] = {}
+    if loop.carry in written:
+        table_outputs[loop.carry] = StagedOutput(
             artifact_id=staged[0].artifact_id,
             version=staged[0].version,
-            blob=carry_blob,
+            blob=artifact_mgr.load_artifact_data(*carry),
             content_type=carry_content_type,
             provenance_hash=carry_var_provenance,
         )
-    }
 
     # Same canonical ids and per-variable provenance as non-loop outputs.
     extra_outputs: dict[str, Any] = {}
     for extra_var in extra_consumed:
-        captured = extra_blobs.get(extra_var)
+        captured = extra_files.get(extra_var)
         if captured is None:
+            combined_stderr.append(
+                f"{extra_var} was not saved by the final iteration, so cells that read it "
+                "will not find it.\n"
+            )
             logger.error(
                 "Loop cell %s defines '%s' (consumed downstream) but the final "
                 "iteration did not produce it, so downstream cells will miss it.",
@@ -836,12 +863,14 @@ async def _run_loop(
                 extra_var,
             )
             continue
-        extra_blob, extra_content_type = captured
+        extra_file, extra_content_type = captured
+        # Read before the store takes the file.
+        extra_blob = extra_file.path.read_bytes() if extra_var in written else None
         staged.append(
             artifact_mgr.stage_cell_output(
                 cell_id=cell_id,
                 variable_name=extra_var,
-                blob_data=extra_blob,
+                blob_data=extra_file,
                 content_type=extra_content_type,
                 provenance_hash=derive_subkey(output_provenance, extra_var),
                 input_versions=loop_input_versions,
@@ -852,13 +881,14 @@ async def _run_loop(
                 build_duration_ms=loop_duration_ms,
             )
         )
-        table_outputs[extra_var] = StagedOutput(
-            artifact_id=staged[-1].artifact_id,
-            version=staged[-1].version,
-            blob=extra_blob,
-            content_type=extra_content_type,
-            provenance_hash=derive_subkey(output_provenance, extra_var),
-        )
+        if extra_blob is not None:
+            table_outputs[extra_var] = StagedOutput(
+                artifact_id=staged[-1].artifact_id,
+                version=staged[-1].version,
+                blob=extra_blob,
+                content_type=extra_content_type,
+                provenance_hash=derive_subkey(output_provenance, extra_var),
+            )
         extra_outputs[extra_var] = {
             "content_type": extra_content_type,
             "file": (f"{extra_var}{_LOOP_CONTENT_TYPE_EXT.get(extra_content_type, '.pickle')}"),
@@ -1028,6 +1058,28 @@ def _seed_loop_folders(
             folders / output_dirs.OUTPUT_DIRS / name,
             tenant=kept.tenant,
         )
+
+
+def _taken(directory: Path, name: str, keep: Path, owned: bool) -> RunFile:
+    """An iteration's output *name*, checked and hashed in *keep*, which outlives the
+    iteration: moved there from a run directory only this process's user writes, else
+    copied out of it."""
+    if not owned:
+        return copied_run_file(directory, name, keep / name)
+    # Checked where the harness left it, then moved: a link is refused, not followed.
+    run_file(directory, name, hashed=False)
+    os.rename(directory / name, keep / name)
+    return run_file(keep, name)
+
+
+def _stored_copy(manager: Any, ref: tuple[str, int], path: Path, digest: str | None) -> RunFile:
+    """A copy of stored version *ref* at *path*, for the store to take by rename. Its
+    digest is *digest*, the version's, when known."""
+    manager.copy_ready_blob(*ref, path)
+    if digest is None:
+        return run_file(path.parent, path.name)
+    info = os.lstat(path)
+    return RunFile(path, info.st_size, digest, file_identity(info))
 
 
 def _write_carry(manager: Any, carry: tuple[str, int], path: Path, digest: str | None) -> str:

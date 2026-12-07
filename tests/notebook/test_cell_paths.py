@@ -875,7 +875,7 @@ class TestLoop:
             path=tmp_path,
             dag=None,
             venv_python=None,
-            get_artifact_manager=lambda: None,
+            get_artifact_manager=lambda: SimpleNamespace(run_dir_parent=lambda: tmp_path),
         )
 
     @staticmethod
@@ -1186,9 +1186,8 @@ class TestLoop:
         return make
 
     @pytest.mark.asyncio
-    async def test_a_carry_is_copied_and_read_whole_only_to_store_the_final_state(
-        self, seeded, monkeypatch
-    ):
+    async def test_a_carry_is_never_read_whole(self, seeded, monkeypatch):
+        """Each iteration's is renamed into the store, and the final one cloned from it."""
         source = "# @loop max_iter=3 carry=state\nstate = {'n': state['n'] + 1}\n"
         session = seeded(source)
         assert (await CellExecutor(session).execute_cell("seed", "state = {'n': 0}\n")).success
@@ -1205,11 +1204,113 @@ class TestLoop:
         result = await CellExecutor(session).execute_cell("lp", source)
 
         assert result.success, result.error
-        carries = [name for name in whole if "_var_state" in name]
-        assert carries == [session.get_artifact_manager().cell_artifact_id("lp", "state", 2)]
+        assert [name for name in whole if "_var_state" in name] == []
         final = session.get_artifact_manager().cell_artifact_id("lp", "state")
         latest = store.get_latest_version(final)
         assert json.loads(read(final, latest.version)) == {"n": 3}
+
+    @pytest.mark.asyncio
+    async def test_each_carry_is_renamed_into_the_store(self, seeded, monkeypatch):
+        """Not written again: the store takes each iteration's file and the final copy."""
+        source = "# @loop max_iter=3 carry=state\nstate = {'n': state['n'] + 1}\n"
+        session = seeded(source)
+        assert (await CellExecutor(session).execute_cell("seed", "state = {'n': 0}\n")).success
+        store = session.get_artifact_manager().artifact_store
+        written: list[str] = []
+        write = store.blob_store.write_blob
+
+        def recording(artifact_id, *args, **kwargs):
+            written.append(artifact_id)
+            return write(artifact_id, *args, **kwargs)
+
+        monkeypatch.setattr(store.blob_store, "write_blob", recording)
+
+        result = await CellExecutor(session).execute_cell("lp", source)
+
+        assert result.success, result.error
+        assert [name for name in written if "_var_state" in name] == []
+        final = session.get_artifact_manager().cell_artifact_id("lp", "state")
+        latest = store.get_latest_version(final)
+        blob = store.read_blob(final, latest.version)
+        assert json.loads(blob) == {"n": 3}
+        assert latest.content_sha256 == hashlib.sha256(blob).hexdigest()
+
+    @pytest.mark.asyncio
+    async def test_a_harness_users_carry_is_copied_out_as_it_is_hashed(self, seeded, monkeypatch):
+        """A run directory another user writes: its files are copied, never renamed."""
+        source = "# @loop max_iter=2 carry=state\nstate = {'n': state['n'] + 1}\n"
+        session = seeded(source)
+        assert (await CellExecutor(session).execute_cell("seed", "state = {'n': 0}\n")).success
+        monkeypatch.setattr(loop, "resolve_harness_user", object)
+        copied: list[Path] = []
+        copy = loop.copied_run_file
+
+        def recording(directory, name, target):
+            copied.append(directory)
+            return copy(directory, name, target)
+
+        monkeypatch.setattr(loop, "copied_run_file", recording)
+
+        result = await CellExecutor(session).execute_cell("lp", source)
+
+        assert result.success, result.error
+        run_parent = session.get_artifact_manager().run_dir_parent()
+        assert len(copied) == 2
+        assert all(run_parent not in directory.parents for directory in copied)
+        store = session.get_artifact_manager().artifact_store
+        final = session.get_artifact_manager().cell_artifact_id("lp", "state")
+        assert json.loads(store.read_blob(final, store.get_latest_version(final).version)) == {
+            "n": 2
+        }
+
+    @pytest.mark.asyncio
+    async def test_an_output_the_final_iteration_left_unsaved_is_not_an_earlier_ones(
+        self, tmp_path
+    ):
+        """A variable that does not serialize in the last iteration keeps no older value."""
+        notebook = create_notebook(tmp_path, "loop")
+        cells = {
+            "seed": "state = {'n': 0}\n",
+            "lp": (
+                "# @loop max_iter=3 carry=state\nimport threading\n"
+                "state = {'n': state['n'] + 1}\n"
+                "last = state['n'] if state['n'] < 3 else threading.Lock()\n"
+            ),
+            "use": "print(last)\n",
+        }
+        previous = None
+        for cell_id, cell_source in cells.items():
+            add_cell_to_notebook(notebook, cell_id, previous)
+            write_cell(notebook, cell_id, cell_source)
+            previous = cell_id
+        session = NotebookSession(parse_notebook(notebook), notebook)
+        session.refresh_environment_runtime()
+        executor = CellExecutor(session)
+        assert (await executor.execute_cell("seed", cells["seed"])).success
+
+        result = await executor.execute_cell("lp", cells["lp"])
+
+        assert result.success, result.error
+        assert "last was not saved by the final iteration" in result.stderr
+        manager = session.get_artifact_manager()
+        assert (
+            manager.artifact_store.get_latest_version(manager.cell_artifact_id("lp", "last"))
+            is None
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_trailing_carry_is_the_cells_display(self, seeded):
+        """The display reuses the carry's file, which the store then takes."""
+        source = "# @loop max_iter=2 carry=state\nstate = {'n': state['n'] + 1}\nstate\n"
+        session = seeded(source)
+        executor = CellExecutor(session)
+        assert (await executor.execute_cell("seed", "state = {'n': 0}\n")).success
+
+        result = await executor.execute_cell("lp", source)
+
+        assert result.success, result.error
+        assert len(result.display_outputs) == 1
+        assert result.display_outputs[0]["preview"] == {"n": 2}
 
     def test_a_seed_with_no_blob_is_named(self):
         store = SimpleNamespace(
@@ -1285,9 +1386,12 @@ class TestLoop:
         stage = manager.store_cell_output
 
         def store(**kwargs):
+            version = stage(**kwargs)
             if kwargs["variable_name"] == "state":
-                stored[kwargs["iteration"]] = kwargs["blob_data"]
-            return stage(**kwargs)
+                stored[kwargs["iteration"]] = manager.load_artifact_data(
+                    version.id, version.version
+                )
+            return version
 
         monkeypatch.setattr(manager, "store_cell_output", store)
 

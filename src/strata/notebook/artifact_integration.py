@@ -125,6 +125,39 @@ def file_identity(info: os.stat_result) -> tuple[int, int, int, int]:
     return (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def run_file(directory: Path, name: str, *, hashed: bool = True) -> RunFile:
+    """*name* in a run directory, checked as ``read_run_file`` checks it, and hashed
+    unless *hashed* is off (then it is hashed in the store, off the run's path)."""
+    from strata.notebook.harness_user import open_run_file
+
+    with open_run_file(directory, name) as f:
+        digest = hashlib.sha256()
+        while hashed and (chunk := f.read(BLOB_COPY_CHUNK_BYTES)):
+            digest.update(chunk)
+        # As ``_adopt`` reads it: Windows' fstat and lstat disagree on the times.
+        info = os.lstat(directory / name)
+    return RunFile(
+        directory / name,
+        info.st_size,
+        digest.hexdigest() if hashed else None,
+        file_identity(info),
+    )
+
+
+def copied_run_file(directory: Path, name: str, target: Path) -> RunFile:
+    """*name* in a run directory another user writes, copied to *target* and hashed in
+    one pass: the copy is this process's, so the store can take it by rename."""
+    from strata.notebook.harness_user import open_run_file
+
+    digest = hashlib.sha256()
+    with open_run_file(directory, name) as source, target.open("xb") as copy:
+        while chunk := source.read(BLOB_COPY_CHUNK_BYTES):
+            digest.update(chunk)
+            copy.write(chunk)
+    info = os.lstat(target)
+    return RunFile(target, info.st_size, digest.hexdigest(), file_identity(info))
+
+
 def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFile) -> None:
     """Rename *run_file* into the store, if it is still the file that was hashed."""
     from strata.notebook.harness_user import UnsafeRunFile

@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
-import hashlib
 import json
 import logging
 import os
@@ -53,8 +52,8 @@ from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_a
 from strata.notebook.artifact_integration import (
     PendingFinal,
     RunFile,
-    file_identity,
     hash_blob,
+    run_file,
 )
 from strata.notebook.cell_paths.batch import (
     BatchCellResult,
@@ -154,7 +153,6 @@ from strata.notebook.harness_user import (
     UnsafeRunFile,
     hand_over,
     let_through,
-    open_run_file,
     prepare_work_dir,
     read_run_file,
     resolve_harness_user,
@@ -3544,7 +3542,7 @@ class CellExecutor:
             try:
                 # A table write reads the value whole anyway.
                 blob_data: bytes | RunFile = (
-                    _run_file(
+                    run_file(
                         output_dir,
                         output_file.name,
                         hashed=finalize_later is None or hash_now,
@@ -4840,23 +4838,6 @@ def is_cell_batchable(executor: CellExecutor, cell: Any) -> bool:
             return False
 
     return get_language_executor(cell.language).is_batchable(cell, executor)
-
-
-def _run_file(directory: Path, name: str, *, hashed: bool = True) -> RunFile:
-    """*name* in a run directory, checked as ``read_run_file`` checks it, and hashed
-    unless *hashed* is off (then it is hashed in the store, off the run's path)."""
-    with open_run_file(directory, name) as f:
-        digest = hashlib.sha256()
-        while hashed and (chunk := f.read(1 << 20)):
-            digest.update(chunk)
-        # As ``_adopt`` reads it: Windows' fstat and lstat disagree on the times.
-        info = os.lstat(directory / name)
-    return RunFile(
-        directory / name,
-        info.st_size,
-        digest.hexdigest() if hashed else None,
-        file_identity(info),
-    )
 
 
 def partition_batchable_runs(
