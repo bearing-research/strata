@@ -935,8 +935,9 @@ def _environment_fix(session: Any) -> str:
         "failed",
         "unknown",
     ):
+        project = session.backend.described().get("project") or session.path.parent
         return (
-            f"fix the project's environment in {session.path.parent} (the error says "
+            f"fix the project's environment in {project} (the error says "
             "how), then call `run` again: it tries again"
         )
     if session.environment_sync_state in ("failed", "unknown"):

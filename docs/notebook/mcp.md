@@ -159,7 +159,11 @@ command, and no cell runs until it exists; when uv cannot plan it (a broken lock
 refuses with uv's error. A project uv does not manage (pip,
 poetry) is used as it is too: the environment
 `VIRTUAL_ENV` names, unless it is the one Strata runs in, else a `.venv` in the
-project. Anything else (no environment, a project in another language, no
+project. A repository whose root has no `pyproject.toml` but exactly one folder
+directly below it does (`backend/`, not a notebook), and no `setup.py`, `setup.cfg`
+or `requirements.txt` of its own, runs in that folder's environment, found the same
+way: what is installed there imports, and the project's commands are named in that
+folder. Anything else (no environment, a project in another language, no
 project) gets one of its own, `.strata-scratch/.venv`, where `add_dependency`
 works; in the project's, it is refused with the project's command (`uv add
 numpy`). The cells' interpreter is `.strata-scratch/.venv-overlay`, which adds the
