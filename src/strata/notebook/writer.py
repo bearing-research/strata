@@ -320,6 +320,8 @@ def write_cell(notebook_dir: Path, cell_id: str, source: str, author: str | None
     _write_text_atomic(cell_file, source)
 
     if author and entry.get("updated_by") != author:
+        # Read again: a move or override written while the source went down stays.
+        entry = _cell_entry(notebook_dir, cell_id)
         entry["updated_by"] = author
         _write_cell_entry_data(notebook_dir, cell_id, entry)
 

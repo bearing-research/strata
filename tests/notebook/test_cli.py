@@ -934,6 +934,32 @@ class TestValidate:
         assert error["code"] == "merge_conflict"
         assert error["message"].startswith("unresolved git merge conflict in cells/c1.toml (line ")
 
+    def test_a_notebook_with_a_cells_list_is_checked_without_being_moved(self, tmp_path, capsys):
+        """Static checks only: a read-only checkout of an older notebook must pass them."""
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = (", None)])
+        (notebook_dir / "cells" / "c1.toml").unlink()
+        (notebook_dir / "cells" / "c1.py").rename(notebook_dir / "cells" / "first.py")
+        toml_path = notebook_dir / "notebook.toml"
+        toml_path.write_text(
+            toml_path.read_text()
+            + '\n[[cells]]\nid = "c1"\nfile = "first.py"\nlanguage = "python"\norder = 0\n'
+        )
+
+        def committed():
+            return {
+                p.relative_to(notebook_dir): p.read_bytes()
+                for p in [toml_path, *(notebook_dir / "cells").iterdir()]
+            }
+
+        before = committed()
+
+        assert _validate(notebook_dir, fmt="json") == 1
+
+        assert committed() == before
+        (cell,) = json.loads(capsys.readouterr().out)["cells"]
+        assert [d["code"] for d in cell["diagnostics"]] == ["syntax_error"]
+        assert cell["diagnostics"][0]["message"].startswith("cells/first.py: ")
+
     def test_non_notebook_dir_is_usage_error(self, tmp_path):
         assert _validate(tmp_path) == 2
 

@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import time
+import tomllib
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from pathlib import Path
@@ -845,7 +846,8 @@ def validate_main(args: argparse.Namespace) -> int:
 
     session = None
     try:
-        state = parse_notebook(notebook_dir)
+        # Static checks: an older layout is read as migrated, not moved on disk.
+        state = parse_notebook(notebook_dir, migrate=False)
         session = NotebookSession(state, notebook_dir)
     except Exception as exc:
         from strata.notebook.layout import cell_entry_paths
@@ -885,12 +887,14 @@ def validate_main(args: argparse.Namespace) -> int:
         )
 
     if session is not None:
-        from strata.notebook.parser import load_cell_entries
+        from strata.notebook.parser import cell_metas_as_migrated
         from strata.notebook.writer import EXTENSION_BY_LANGUAGE
 
         cells = session.notebook_state.cells
-        # Read again, as the parse left them; a cell gone since keeps its default name.
-        files = {e["id"]: e.get("file") for e in load_cell_entries(notebook_dir)}
+        with open(notebook_dir / "notebook.toml", "rb") as f:
+            legacy = tomllib.load(f).get("cells")
+        # Read again, as the parse read them; a cell gone since keeps its default name.
+        files = {meta.id: meta.file for meta in cell_metas_as_migrated(notebook_dir, legacy)}
         syntax_errors, judged = _syntax_errors(
             notebook_dir,
             {c.id: c.source for c in cells if c.language == CellLanguage.PYTHON},

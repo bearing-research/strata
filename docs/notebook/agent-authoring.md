@@ -124,9 +124,11 @@ matter when writing it by hand:
   `.sql` for sql, `.prompt` for prompt, `.r` for r, `.md` for markdown and
   `.widget` for widget.
 - **`order`** - display order *and* reference-resolution order (see
-  below). Any strings that sort as you want the cells to (`a0`, `a1`,
-  `a2`; or `a`, `b`, `c`); two that are equal sort by id. The server
-  gives a cell it places or moves a key between its neighbours'.
+  below). Strings, compared character by character, so `a10` sorts
+  before `a2`: use `a0` to `a9`, then `aA` to `aZ` and `aa` to `az` (the
+  keys the server gives 62 cells in a row), or `strata cell add`. Two
+  that are equal sort by id. The server gives a cell it places or moves
+  a key between its neighbours'.
 - **`language`** - required, one of `python`, `r`, `sql`, `prompt`,
   `markdown`, `widget`. There is no default: a cell without it stops the
   notebook from opening, with an error that names the cell.

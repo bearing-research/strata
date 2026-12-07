@@ -3739,11 +3739,11 @@ def _cell_ids_on_disk(notebook_dir: Path) -> list[str] | None:
     Read when the sweep runs, not taken from a session: a reused session prunes
     before it reloads, and its cells may predate a checkout that brought one back.
     """
-    from strata.notebook.layout import CELL_ENTRY_SUFFIX, cell_entry_paths
+    from strata.notebook.parser import cell_ids_on_disk
 
     if not (notebook_dir / "notebook.toml").is_file():
         return None
-    return [path.name.removesuffix(CELL_ENTRY_SUFFIX) for path in cell_entry_paths(notebook_dir)]
+    return cell_ids_on_disk(notebook_dir)
 
 
 def _store_prune(session: NotebookSession) -> Callable[[], None] | None:

@@ -100,23 +100,29 @@ def cell_entry_path(notebook_dir: Path, cell_id: str) -> Path:
 
 
 def cell_entry_paths(notebook_dir: Path) -> list[Path]:
-    """Every cell's entry file, by name."""
+    """Every cell's entry file, by name. A dot file (macOS's ``._x.toml`` beside a copy
+    on another filesystem) is none."""
     cells_dir = Path(notebook_dir) / "cells"
     if not cells_dir.is_dir():
         return []
-    return sorted(p for p in cells_dir.glob(f"*{CELL_ENTRY_SUFFIX}") if p.is_file())
+    return sorted(
+        p
+        for p in cells_dir.glob(f"*{CELL_ENTRY_SUFFIX}")
+        if p.is_file() and not p.name.startswith(".")
+    )
 
 
 def notebook_updated_at(notebook_dir: Path) -> datetime:
-    """When the notebook's committed files last changed on this machine: the later of
-    ``notebook.toml``'s and ``cells/``'s modification times, so a source edit counts.
-    Not stored, since a stored time is a line every two branches change."""
+    """When the notebook's committed files last changed on this machine: the latest
+    modification time of ``notebook.toml``, ``cells/`` and each file in it, so a source
+    edit in place counts. Not stored, since a stored time is a line every two branches
+    change."""
     notebook_dir = Path(notebook_dir)
-    times = [
-        path.stat().st_mtime
-        for path in (notebook_dir / "notebook.toml", notebook_dir / "cells")
-        if path.exists()
-    ]
+    cells_dir = notebook_dir / "cells"
+    paths = [notebook_dir / "notebook.toml", cells_dir]
+    if cells_dir.is_dir():
+        paths += [p for p in cells_dir.iterdir() if p.is_file()]
+    times = [path.stat().st_mtime for path in paths if path.exists()]
     return datetime.fromtimestamp(max(times), tz=UTC) if times else datetime.now(tz=UTC)
 
 

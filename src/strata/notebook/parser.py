@@ -31,6 +31,7 @@ from strata.notebook.models import (
     NotebookToml,
     VariantGroupConfig,
     WorkerSpec,
+    numeric_order,
 )
 
 
@@ -117,7 +118,7 @@ def display_key(entry: CellMeta | dict) -> tuple[str, str]:
     """Where a cell sits: its order key, then its id for two that tie."""
     if isinstance(entry, CellMeta):
         return entry.order, entry.id
-    order = entry.get("order")
+    order = numeric_order(entry.get("order"))
     return (order if isinstance(order, str) else ""), str(entry.get("id"))
 
 
@@ -126,7 +127,7 @@ def read_cell_entry(path: Path) -> dict:
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)
-    except tomllib.TOMLDecodeError as exc:
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ValueError(f"cells/{path.name}: {exc}") from exc
     return {**data, "id": path.name.removesuffix(CELL_ENTRY_SUFFIX)}
 
@@ -144,33 +145,74 @@ def load_cell_metas(directory: Path) -> list[CellMeta]:
     ]
 
 
-def _migrate_cell_list(directory: Path, legacy: object) -> None:
-    """Move a ``[[cells]]`` list out of notebook.toml, one file per cell.
+def _legacy_cell_entries(legacy: object) -> list[dict]:
+    """A ``[[cells]]`` list's entries as written, each with the key its place gives it.
 
-    Every entry is checked before any file is written. Nothing random or timed goes in,
-    so two people migrating one commit write the same files and merge cleanly; a cell
-    that has its own file already keeps it.
+    Nothing random or timed goes in, so two people migrating one commit write the same
+    files and merge cleanly. Each is checked (``parse_cell_entry``) before it is returned.
     """
     from strata.notebook.order_keys import sequential
-    from strata.notebook.writer import write_cell_entry
 
     if not isinstance(legacy, list) or not all(isinstance(e, dict) for e in legacy):
         raise ValueError("notebook.toml: `cells` is not a list of tables")
     # As the old parser listed them: by order, ties in file order.
-    entries = sorted(
+    ordered = sorted(
         legacy, key=lambda e: e["order"] if isinstance(e.get("order"), int | float) else 0
     )
-    metas = [
-        parse_cell_entry({**entry, "order": key}, "notebook.toml")
-        for entry, key in zip(entries, sequential(len(entries)), strict=True)
+    entries = [
+        {**entry, "order": key}
+        for entry, key in zip(ordered, sequential(len(ordered)), strict=True)
     ]
-    for meta in metas:
-        if not cell_entry_path(directory, meta.id).exists():
-            write_cell_entry(directory, meta)
+    for entry in entries:
+        parse_cell_entry(entry, "notebook.toml")
+    return entries
 
 
-def parse_notebook(directory: Path) -> NotebookState:
+def _legacy_cell_metas(legacy: object) -> list[CellMeta]:
+    return [parse_cell_entry(entry, "notebook.toml") for entry in _legacy_cell_entries(legacy)]
+
+
+def _migrate_cell_list(directory: Path, legacy: object) -> None:
+    """Move a ``[[cells]]`` list out of notebook.toml, one file per cell.
+
+    Every entry is checked before any file is written, and each goes over as written
+    (a blanked secret that names what the cell needs, keys this version does not read);
+    a cell that has its own file already keeps it.
+    """
+    from strata.notebook.writer import _write_cell_entry_data
+
+    for entry in _legacy_cell_entries(legacy):
+        if not cell_entry_path(directory, entry["id"]).exists():
+            _write_cell_entry_data(directory, entry["id"], entry)
+
+
+def cell_metas_as_migrated(directory: Path, legacy: object = None) -> list[CellMeta]:
+    """The cells a migration of *legacy* (a ``[[cells]]`` list, or None for none) would
+    leave, in display order, with nothing written."""
+    by_id = {} if legacy is None else {meta.id: meta for meta in _legacy_cell_metas(legacy)}
+    by_id.update((meta.id, meta) for meta in load_cell_metas(directory))
+    return sorted(by_id.values(), key=display_key)
+
+
+def cell_ids_on_disk(directory: Path) -> list[str]:
+    """The ids of the notebook's cells: those with an entry, and those a ``[[cells]]``
+    list not yet migrated still holds (a checkout of an older commit, say)."""
+    ids = [path.name.removesuffix(CELL_ENTRY_SUFFIX) for path in cell_entry_paths(directory)]
+    try:
+        with open(directory / "notebook.toml", "rb") as f:
+            legacy = tomllib.load(f).get("cells")
+    except (OSError, tomllib.TOMLDecodeError):
+        return ids
+    if isinstance(legacy, list):
+        ids += [e["id"] for e in legacy if isinstance(e, dict) and isinstance(e.get("id"), str)]
+    return list(dict.fromkeys(ids))
+
+
+def parse_notebook(directory: Path, *, migrate: bool = True) -> NotebookState:
     """Parse a notebook directory: notebook.toml plus every cell file.
+
+    An older layout is moved to the current one on disk, unless *migrate* is False
+    (``strata validate``): then it is read as migrated and nothing is written.
 
     Raises:
         FileNotFoundError: If notebook.toml is missing.
@@ -202,22 +244,30 @@ def parse_notebook(directory: Path) -> NotebookState:
     has_empty_env_block = isinstance(legacy_env, dict) and not _env_has_meaningful_content(
         legacy_env
     )
-    needs_rewrite = migrate_from_legacy_notebook_toml(directory, toml_data) or has_legacy_cache
+    legacy_cells = toml_data.pop("cells", None)
+    if not migrate:
+        cell_metas = cell_metas_as_migrated(directory, legacy_cells)
     # The cell list moves to one file per cell, and the edit time to file times: lines
     # every two branches that add a cell would both change.
-    has_cell_list = "cells" in toml_data or "updated_at" in toml_data
-    if has_cell_list:
-        if "cells" in toml_data:
-            _migrate_cell_list(directory, toml_data["cells"])
-        toml_data.pop("cells", None)
+    elif (
+        migrate_from_legacy_notebook_toml(directory, toml_data)
+        or has_legacy_cache
+        or has_legacy_environment
+        or has_empty_env_block
+        or legacy_cells is not None
+        or "updated_at" in toml_data
+    ):
+        if legacy_cells is not None:
+            _migrate_cell_list(directory, legacy_cells)
         toml_data.pop("updated_at", None)
-    if needs_rewrite or has_legacy_environment or has_empty_env_block or has_cell_list:
         toml_data.pop("artifacts", None)
         toml_data.pop("cache", None)
         toml_data.pop("environment", None)
         if has_empty_env_block:
             toml_data.pop("env", None)
         _rewrite_notebook_toml(notebook_toml_path, toml_data)
+    if migrate:
+        cell_metas = load_cell_metas(directory)
     # Drop legacy sections even when nothing migrated: runtime.json is
     # authoritative for them.
     toml_data.pop("artifacts", None)
@@ -243,7 +293,7 @@ def parse_notebook(directory: Path) -> NotebookState:
         timeout=toml_data.get("timeout"),
         env=toml_data.get("env", {}),
         workers=[WorkerSpec(**worker) for worker in toml_data.get("workers", [])],
-        cells=load_cell_metas(directory),
+        cells=cell_metas,
         mounts=[MountSpec(**m) for m in toml_data.get("mounts", [])],
         connections=_parsed_connections,
         malformed_connections=_parsed_malformed,
@@ -440,6 +490,9 @@ def _without_keys(text: str, dropped: set[str]) -> str | None:
     out: list[str] = []
     in_table = False  # past the first header: no more top-level keys
     skipping_table = False
+    # Comments and blank lines at a dropped table's end, kept if a header follows them:
+    # they introduce the next section.
+    trailing: list[str] = []
     depth = 0  # open brackets of a dropped multi-line value
     for line in text.splitlines(keepends=True):
         if depth:
@@ -448,10 +501,15 @@ def _without_keys(text: str, dropped: set[str]) -> str | None:
         header = _TABLE_HEADER.match(line)
         if header and line.lstrip().startswith("["):
             in_table = True
-            skipping_table = header.group(1) in dropped
+            was_skipping, skipping_table = skipping_table, header.group(1) in dropped
+            if was_skipping and not skipping_table:
+                out += trailing
+            trailing = []
             if skipping_table:
                 continue
         if skipping_table:
+            stripped = line.strip()
+            trailing = trailing + [line] if not stripped or stripped.startswith("#") else []
             continue
         key = None if in_table else _TOP_LEVEL_KEY.match(line)
         if key and key.group(1) in dropped:

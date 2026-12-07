@@ -85,12 +85,12 @@ class TestEditing:
         assert cell["created_by"] == "agent:claude"
         assert cell["updated_by"] == "local"
 
-    def test_editing_your_own_cell_does_not_rewrite_the_toml(self, notebook):
+    def test_editing_your_own_cell_does_not_rewrite_its_entry(self, notebook):
         """Recording the author on every debounced flush would turn typing into commit-worthy
-        diffs, so ``notebook.toml`` is written only when the author changes.
+        diffs, so the cell's entry is written only when the author changes.
         """
         add_cell_to_notebook(notebook, "c1", None, author="local")
-        toml_path = notebook / "notebook.toml"
+        toml_path = notebook / "cells" / "c1.toml"
         before = toml_path.stat().st_mtime_ns
         original = toml_path.read_bytes()
 
@@ -102,7 +102,7 @@ class TestEditing:
 
     def test_the_first_edit_by_a_new_author_writes_once(self, notebook):
         add_cell_to_notebook(notebook, "c1", None, author="local")
-        toml_path = notebook / "notebook.toml"
+        toml_path = notebook / "cells" / "c1.toml"
 
         write_cell(notebook, "c1", "x = 1", author="agent:claude")
         after_first = toml_path.read_bytes()
@@ -110,6 +110,26 @@ class TestEditing:
 
         assert _cells(notebook)["c1"]["updated_by"] == "agent:claude"
         assert toml_path.read_bytes() == after_first
+
+    def test_a_move_made_while_the_source_is_written_stays(self, notebook, monkeypatch):
+        """The author goes into the entry as it is then, not as it was read first."""
+        from strata.notebook import writer
+
+        for cell, after in (("c1", None), ("c2", "c1"), ("c3", "c2")):
+            add_cell_to_notebook(notebook, cell, after, author="local")
+        write_source = writer._write_text_atomic
+
+        def and_a_move(path, text):
+            write_source(path, text)
+            if path.suffix == ".py":
+                # c1 is the one a move to the end gives a new key.
+                writer.reorder_cells(notebook, ["c2", "c3", "c1"])
+
+        monkeypatch.setattr(writer, "_write_text_atomic", and_a_move)
+        write_cell(notebook, "c1", "x = 1", author="agent:claude")
+
+        assert [c["id"] for c in load_cell_entries(notebook)] == ["c2", "c3", "c1"]
+        assert _cells(notebook)["c1"]["updated_by"] == "agent:claude"
 
     def test_an_edit_with_no_author_leaves_the_record_alone(self, notebook):
         """A caller with no opinion must not erase one someone else recorded."""

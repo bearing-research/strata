@@ -90,6 +90,12 @@ id = "tied"
 file = "tied.py"
 language = "python"
 order = 2.0
+env = { OPENAI_API_KEY = "" }
+
+# What the worker is, which a migration must keep too.
+[[workers]]
+name = "gpu"
+backend = "executor"
 """
 
 
@@ -113,6 +119,10 @@ def test_a_listed_notebook_moves_each_cell_to_its_own_file_on_open(tmp_path):
     data = tomllib.loads(text)
     assert "cells" not in data and "updated_at" not in data
     assert data["mounts"] == [{"name": "raw", "uri": "file:///data", "mode": "ro"}]
+    assert "# What the worker is, which a migration must keep too." in text
+    # As written: a blanked secret still names what the cell needs.
+    tied = tomllib.loads((nb / "cells" / "tied.toml").read_text())
+    assert tied["env"] == {"OPENAI_API_KEY": ""}
     load = tomllib.loads((nb / "cells" / "load.toml").read_text())
     assert load == {"file": "load.py", "language": "python", "order": "a1", "updated_by": "alice"}
 
@@ -148,6 +158,75 @@ def test_a_cell_that_has_its_own_file_keeps_it(tmp_path):
     (nb / "cells" / "load.toml").write_text('file = "load.py"\nlanguage = "python"\norder = "Zz"\n')
 
     assert [c.id for c in parse_notebook(nb).cells][0] == "load"
+
+
+def test_a_listed_notebook_reads_as_migrated_with_nothing_written(tmp_path):
+    """``strata validate`` makes static checks: a read-only checkout must not fail it."""
+    nb = _legacy(tmp_path / "nb")
+    (nb / "cells" / "load.toml").write_text('file = "load.py"\nlanguage = "python"\norder = "Zz"\n')
+    before = _files(nb)
+
+    state = parse_notebook(nb, migrate=False)
+
+    assert _files(nb) == before
+    assert [c.id for c in state.cells] == ["load", "query", "tied"]
+    assert [c.id for c in state.cells] == [c.id for c in parse_notebook(nb).cells]
+
+
+def test_a_listed_notebook_still_names_its_cells_for_a_sweep(tmp_path):
+    """A checkout of an older commit, before a reload migrates it: no cell is gone."""
+    from strata.notebook.parser import cell_ids_on_disk
+    from strata.notebook.session import _cell_ids_on_disk
+
+    nb = _legacy(tmp_path / "nb")
+    (nb / "cells" / "extra.toml").write_text('file = "e.py"\nlanguage = "python"\norder = "a0"\n')
+
+    assert sorted(cell_ids_on_disk(nb)) == ["extra", "load", "query", "tied"]
+    # What a server's prune keeps: it runs before a reused session reloads.
+    assert _cell_ids_on_disk(nb) == cell_ids_on_disk(nb)
+
+
+def test_an_entry_with_a_numeric_order_opens_in_that_order(tmp_path):
+    """As the ``[[cells]]`` list taught: placed again at the next move, not refused."""
+    nb = create_notebook(tmp_path, "Numbers", initialize_environment=False)
+    for cell, order in (("a", 10), ("b", 2), ("c", 0.5)):
+        (nb / "cells" / f"{cell}.toml").write_text(
+            f'file = "{cell}.py"\nlanguage = "python"\norder = {order}\n'
+        )
+
+    assert [c.id for c in parse_notebook(nb).cells] == ["c", "b", "a"]
+
+
+def test_a_dot_file_in_cells_is_no_entry(tmp_path):
+    """macOS writes ``._<name>`` beside a file copied to a filesystem without xattrs."""
+    nb = create_notebook(tmp_path, "Dots", initialize_environment=False)
+    add_cell_to_notebook(nb, "a", None)
+    (nb / "cells" / "._a.toml").write_bytes(b"\x00\x05\x16\x07\xff")
+
+    assert [c.id for c in parse_notebook(nb).cells] == ["a"]
+
+
+def test_an_entry_that_is_not_utf8_is_named(tmp_path):
+    nb = create_notebook(tmp_path, "Bytes", initialize_environment=False)
+    (nb / "cells" / "a.toml").write_bytes(b'file = "a.py"\xff\n')
+
+    with pytest.raises(ValueError, match=r"cells/a\.toml"):
+        parse_notebook(nb)
+
+
+def test_an_edit_in_place_moves_updated_at(tmp_path):
+    """Editors that save in place change the file's time, not the folder's."""
+    import os
+
+    from strata.notebook.layout import notebook_updated_at
+
+    nb = create_notebook(tmp_path, "Times", initialize_environment=False)
+    add_cell_to_notebook(nb, "a", None)
+    for path in [nb / "notebook.toml", nb / "cells", *(nb / "cells").iterdir()]:
+        os.utime(path, (1_000_000, 1_000_000))
+    os.utime(nb / "cells" / "a.py", (2_000_000, 2_000_000))
+
+    assert notebook_updated_at(nb).timestamp() == 2_000_000
 
 
 def test_keys_placed_anywhere_stay_in_order_and_distinct():
