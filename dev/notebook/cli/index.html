@@ -4731,11 +4731,12 @@ subprocesses, no LLM calls:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>strata<span class="w"> </span>validate<span class="w"> </span>&lt;notebook_dir&gt;<span class="w"> </span><span class="o">[</span>--format<span class="w"> </span>human<span class="p">|</span>json<span class="o">]</span>
 </code></pre></div>
 <ul>
-<li><code>notebook.toml</code> parses and the cell files load: a cell whose file is gone is
+<li><code>notebook.toml</code> and each cell's entry (<code>cells/&lt;id&gt;.toml</code>) parse and the cell
+  files load: a cell whose file is gone is
   <code>cell_file_missing</code>, not an empty cell, and does not run either</li>
 <li>the DAG builds without cycles</li>
-<li>each cell's source can be read: a git merge left in it, or in <code>notebook.toml</code>,
-  is <code>merge_conflict</code> (with the line), and Python that does not parse is
+<li>each cell's source can be read: a git merge left in it, in its entry or in
+  <code>notebook.toml</code> is <code>merge_conflict</code> (with the line), and Python that does not parse is
   <code>syntax_error</code> (with the line). The notebook's venv compiles its Python cells,
   or this Python when the notebook pins its minor; with neither, a syntax error
   is a warning. Markers that are content (in a Python string, a Markdown fence)
@@ -4807,7 +4808,7 @@ shows <code>·may be out of date</code> in <code>status</code> and a <code>hint:
 <code>changed_reads</code> lists the files. A plain run would hit the same cache: <code>cell run --rerun</code>
 reads them again (see
 <a href="../../guides/cells/python/#when-such-a-file-changes">When such a file changes</a>).</p>
-<p>Every <code>&lt;cell_id&gt;</code> here and below is the id from <code>notebook.toml</code> or <code>cell list</code>,
+<p>Every <code>&lt;cell_id&gt;</code> here and below is the id from <code>cell list</code> (its entry's name, <code>cells/&lt;id&gt;.toml</code>),
 not the cell's <code># @name</code>.</p>
 <p>Each takes <code>--format human|json</code> (JSON is the default - these are agent-first).
 A failed cell's JSON in <code>cell show</code> has <code>error</code>, the traceback from the cell's

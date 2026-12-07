@@ -4995,6 +4995,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Each cell's entry is its own file, so two branches that add a cell merge.</strong> A cell's
+  language, place and overrides move from <code>notebook.toml</code>'s <code>[[cells]]</code> list to
+  <code>cells/&lt;id&gt;.toml</code> beside its source. Its <code>order</code> is a key that sorts between any two
+  others, so adding or moving a cell writes that cell's files alone, and <code>updated_at</code> is
+  no longer stored. A notebook with a <code>[[cells]]</code> list moves it to entries on open, the
+  same files on every machine, keeping <code>notebook.toml</code>'s comments. (#1812)</li>
 <li><strong>A lost remote run's folder files are kept.</strong> A run on a worker whose result never
   comes back (a dropped SSH tunnel, a timeout, a killed worker) leaves its
   <code># @output_dir</code> files on the worker, which serves them at <code>GET /v1/left-runs</code> until

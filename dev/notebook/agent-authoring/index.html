@@ -2906,10 +2906,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#notebooktoml-the-minimum-that-works" class="md-nav__link">
+  <a href="#notebooktoml-and-the-cell-entries-the-minimum-that-works" class="md-nav__link">
     <span class="md-ellipsis">
       
-        notebook.toml - the minimum that works
+        notebook.toml and the cell entries - the minimum that works
       
     </span>
   </a>
@@ -4312,10 +4312,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#notebooktoml-the-minimum-that-works" class="md-nav__link">
+  <a href="#notebooktoml-and-the-cell-entries-the-minimum-that-works" class="md-nav__link">
     <span class="md-ellipsis">
       
-        notebook.toml - the minimum that works
+        notebook.toml and the cell entries - the minimum that works
       
     </span>
   </a>
@@ -4466,54 +4466,73 @@ is the file-format contract underneath both.</p>
 <h2 id="on-disk-layout">On-disk layout<a class="headerlink" href="#on-disk-layout" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>my_analysis/
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>├── .gitignore             # written by `strata new`: keeps runtime state (.strata/, .venv/, work/, ...) out of git
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>├── notebook.toml          # committed config: cells, env, workers, mounts
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>├── notebook.toml          # committed config: env, workers, mounts
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>├── pyproject.toml         # uv-managed dependencies
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>├── uv.lock                # written by uv; do not hand-edit
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>├── cells/
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>│   ├── load.py
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>│   ├── notes.md
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>│   └── stats.py
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>├── work/                  # where cells run and write files - not committed
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>└── .strata/               # runtime state - NEVER create, edit, or commit
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>│   ├── load.toml          # each cell's entry: language, order
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>│   ├── notes.md
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>│   ├── notes.toml
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>│   ├── stats.py
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>│   └── stats.toml
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>├── work/                  # where cells run and write files - not committed
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>└── .strata/               # runtime state - NEVER create, edit, or commit
 </code></pre></div>
 <p><strong><code>.strata/</code> is hands-off.</strong> Display outputs, provenance hashes, console
 snapshots, and the artifact store live there; the server and CLI manage
 it entirely, and the <code>.gitignore</code> that <code>strata new</code> writes keeps it out of
 git. If you are generating a notebook from
 scratch, don't create it.</p>
-<h2 id="notebooktoml-the-minimum-that-works">notebook.toml - the minimum that works<a class="headerlink" href="#notebooktoml-the-minimum-that-works" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">notebook_id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my-analysis-001"</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"My Analysis"</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">cells</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"load"</span><span class="p">,</span><span class="w">  </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"load.py"</span><span class="p">,</span><span class="w">  </span><span class="n">language</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"python"</span><span class="p">,</span><span class="w">   </span><span class="n">order</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"notes"</span><span class="p">,</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"notes.md"</span><span class="p">,</span><span class="w"> </span><span class="n">language</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"markdown"</span><span class="p">,</span><span class="w"> </span><span class="n">order</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"stats"</span><span class="p">,</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"stats.py"</span><span class="p">,</span><span class="w"> </span><span class="n">language</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"python"</span><span class="p">,</span><span class="w">   </span><span class="n">order</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="p">]</span>
+<h2 id="notebooktoml-and-the-cell-entries-the-minimum-that-works">notebook.toml and the cell entries - the minimum that works<a class="headerlink" href="#notebooktoml-and-the-cell-entries-the-minimum-that-works" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># notebook.toml</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">notebook_id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my-analysis-001"</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"My Analysis"</span>
 </code></pre></div>
-<p><strong>What <code>strata new</code> writes is a superset of this.</strong> The scaffold
-emits a UUID <code>notebook_id</code> and <code>created_at</code> / <code>updated_at</code> timestamps.
-<strong>Edit the generated file in
-place</strong> - replace <code>cells = []</code> with your cell list and leave the other
-fields alone. Don't overwrite it with the minimal template above; the
-minimum is what <em>you</em> must provide when writing from scratch, not what
-the scaffold looks like.</p>
-<p>The full schema (env, workers, mounts, connections, AI config) is
-<a href="../../reference/notebook-toml/">notebook.toml</a>. Rules that matter
-when writing it by hand:</p>
+<p>Each cell has an entry beside its source, named by the cell's id:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># cells/load.toml</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"load.py"</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python"</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a0"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># cells/notes.toml</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"notes.md"</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"markdown"</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a1"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># cells/stats.toml</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"stats.py"</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python"</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a2"</span>
+</code></pre></div>
+<p><strong>What <code>strata new</code> writes is a superset of <code>notebook.toml</code>.</strong> The
+scaffold emits a UUID <code>notebook_id</code> and a <code>created_at</code> timestamp. Leave
+the generated file as it is and add the cells' entries beside their
+sources. Don't overwrite it with the minimal template above; the minimum
+is what <em>you</em> must provide when writing from scratch, not what the
+scaffold looks like. <code>strata cell add</code> writes both a cell's source and
+its entry.</p>
+<p>The full schema (env, workers, mounts, connections, AI config, cell
+entries) is <a href="../../reference/notebook-toml/">notebook.toml</a>. Rules that
+matter when writing it by hand:</p>
 <ul>
 <li><strong><code>notebook_id</code></strong> - any stable, unique string. The server generates
   UUIDs; hand-written IDs just need to never change afterwards (artifacts
   are keyed to it - renaming orphans the cache).</li>
-<li><strong>Cell <code>id</code></strong> - unique within the notebook, used in artifact keys and
-  API routes. The server generates 8-char UUID prefixes; hand-written
-  short names (<code>load</code>, <code>stats</code>) are fine. Don't reuse an ID after
-  deleting a cell.</li>
+<li><strong>Cell <code>id</code></strong> - the entry's file name (<code>cells/&lt;id&gt;.toml</code>), so unique
+  within the notebook; used in artifact keys and API routes. The server
+  generates 8-char UUID prefixes; hand-written short names (<code>load</code>,
+  <code>stats</code>) are fine. Don't reuse an ID after deleting a cell.</li>
 <li><strong><code>file</code></strong> - relative to <code>cells/</code>. The extension is never read (the
   language comes from <code>language</code>); the server writes <code>.py</code> for python,
   <code>.sql</code> for sql, <code>.prompt</code> for prompt, <code>.r</code> for r, <code>.md</code> for markdown and
   <code>.widget</code> for widget.</li>
 <li><strong><code>order</code></strong> - display order <em>and</em> reference-resolution order (see
-  below). Keep it consistent with the list order.</li>
+  below). Strings, compared character by character, so <code>a10</code> sorts
+  before <code>a2</code>: use <code>a0</code> to <code>a9</code>, then <code>aA</code> to <code>aZ</code> and <code>aa</code> to <code>az</code> (the
+  keys the server gives 62 cells in a row), or <code>strata cell add</code>. Two
+  that are equal sort by id. The server gives a cell it places or moves
+  a key between its neighbours'.</li>
 <li><strong><code>language</code></strong> - required, one of <code>python</code>, <code>r</code>, <code>sql</code>, <code>prompt</code>,
   <code>markdown</code>, <code>widget</code>. There is no default: a cell without it stops the
   notebook from opening, with an error that names the cell.</li>
@@ -4523,15 +4542,15 @@ when writing it by hand:</p>
 <code>pyproject.toml</code>; without one the run stops with exit code <code>2</code>. <code>strata validate</code>
 does not read it. Declare the packages the cell harness uses to hand values
 between cells, plus your own:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">[project]</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my-analysis"</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.1.0"</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">requires-python</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=3.12"</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span><span class="s2">"pyarrow&gt;=18.0.0"</span><span class="p">,</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">    </span><span class="s2">"orjson&gt;=3.10.0"</span><span class="p">,</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">    </span><span class="s2">"cloudpickle&gt;=3.0.0"</span><span class="p">,</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="p">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">[project]</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my-analysis"</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.1.0"</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="n">requires-python</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=3.12"</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">    </span><span class="s2">"pyarrow&gt;=18.0.0"</span><span class="p">,</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">    </span><span class="s2">"orjson&gt;=3.10.0"</span><span class="p">,</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="s2">"cloudpickle&gt;=3.0.0"</span><span class="p">,</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="p">]</span>
 </code></pre></div>
 <p><code>strata new</code> writes the same list, with <code>requires-python</code> pinned to one
 Python minor.</p>
@@ -4559,19 +4578,19 @@ value is an immutable, content-addressed artifact.</p>
 <p>Cell-level settings are <code># @</code> comment lines at the top of the cell
 source - they always win over anything persisted elsewhere. The full
 surface is <a href="../../reference/annotations/">Annotations</a>; the most common:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># @name revenue_model     ← stable display name</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="c1"># @timeout 120            ← per-cell timeout (seconds)</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="c1"># @worker gpu-box         ← run on a named worker</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1"># @env API_BASE=https://… ← per-cell env var</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># @mount data s3://bucket/path ro   ← injects `data` as a pathlib.Path</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="c1"># @table trips file:///wh#nyc.trips ← lake input: injects `trips` (URI) and</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="c1">#                                     `trips_snapshot`; new table data makes</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="c1">#                                     the cell stale</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># @name revenue_model     ← stable display name</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="c1"># @timeout 120            ← per-cell timeout (seconds)</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="c1"># @worker gpu-box         ← run on a named worker</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="c1"># @env API_BASE=https://… ← per-cell env var</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="c1"># @mount data s3://bucket/path ro   ← injects `data` as a pathlib.Path</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="c1"># @table trips file:///wh#nyc.trips ← lake input: injects `trips` (URI) and</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="c1">#                                     `trips_snapshot`; new table data makes</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="c1">#                                     the cell stale</span>
 </code></pre></div>
 <p>Prompt cells (LLM calls) use the same mechanism:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># @name summary</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="c1"># @output_schema {"type": "object", "properties": {"verdict": {"type": "string"}}, "required": ["verdict"]}</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">Summarize</span> <span class="p">{{</span> <span class="n">findings</span> <span class="p">}}</span> <span class="k">as</span> <span class="n">a</span> <span class="n">verdict</span><span class="o">.</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># @name summary</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="c1"># @output_schema {"type": "object", "properties": {"verdict": {"type": "string"}}, "required": ["verdict"]}</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">Summarize</span> <span class="p">{{</span> <span class="n">findings</span> <span class="p">}}</span> <span class="k">as</span> <span class="n">a</span> <span class="n">verdict</span><span class="o">.</span>
 </code></pre></div>
 <p><code>{{ var }}</code> interpolates upstream variables. <code>strata validate</code> checks
 annotation syntax (<code>loop_missing_carry</code>, malformed <code>@output_schema</code>, …)
@@ -4590,7 +4609,7 @@ and warns about unknown workers, without calling any LLM.</p>
 <td><code>validate</code></td>
 </tr>
 <tr>
-<td>A git merge conflict left in <code>notebook.toml</code> or a cell</td>
+<td>A git merge conflict left in <code>notebook.toml</code>, a cell's entry or its source</td>
 <td><code>validate</code> (<code>merge_conflict</code>, with the line)</td>
 </tr>
 <tr>
@@ -4634,12 +4653,12 @@ a cache hit.</p>
 <p>Per-cell <code>stdout</code> / <code>stderr</code> are included in the <code>run --format json</code>
 payload (truncated at 10k chars), so the way to check a result is to
 <strong>print it</strong> and read it back from the JSON:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># cells/stats.py</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">total</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">s</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">sales</span><span class="p">)</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"total=</span><span class="si">{</span><span class="n">total</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># cells/stats.py</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">total</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">s</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">sales</span><span class="p">)</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"total=</span><span class="si">{</span><span class="n">total</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>strata<span class="w"> </span>run<span class="w"> </span>my_analysis<span class="w"> </span>--format<span class="w"> </span>json<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.cells[] | select(.id == "stats").stdout'</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="c1"># total=93900</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>strata<span class="w"> </span>run<span class="w"> </span>my_analysis<span class="w"> </span>--format<span class="w"> </span>json<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.cells[] | select(.id == "stats").stdout'</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="c1"># total=93900</span>
 </code></pre></div>
 <p>A <strong>cache hit replays the stored result without re-running the cell</strong>, and that
 includes the console: <code>stdout</code> is what the run behind that result printed. Pass
@@ -4649,7 +4668,7 @@ directly - it's machine-managed runtime state with no stability guarantees.</p>
 <p>A successful cell also reports its <code>provenance_hash</code> and its <code>outputs</code> - one
 entry per stored variable, each with <code>name</code>, <code>artifact_id</code>, <code>version</code> and
 <code>content_sha256</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>strata<span class="w"> </span>run<span class="w"> </span>my_analysis<span class="w"> </span>--format<span class="w"> </span>json<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span><span class="s1">'.cells[] | {id, provenance_hash, outputs}'</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>strata<span class="w"> </span>run<span class="w"> </span>my_analysis<span class="w"> </span>--format<span class="w"> </span>json<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span><span class="s1">'.cells[] | {id, provenance_hash, outputs}'</span>
 </code></pre></div>
 <p>The digest is what makes two reports comparable. <code>status</code> and <code>duration_ms</code>
 agree between a run that computed the right numbers and one that did not; the
@@ -4671,8 +4690,9 @@ what that run stored, so pass <code>--force</code> once before comparing.</p>
   needs (<code>pyarrow</code>, <code>orjson</code>, <code>cloudpickle</code>) - append your dependencies
   to the existing list.</li>
 <li><strong>Don't reuse cell IDs</strong> or change <code>notebook_id</code> after artifacts exist.</li>
-<li><strong>Don't encode per-cell config in <code>notebook.toml</code></strong> when an annotation
-  exists - annotations are the single per-cell configuration surface.</li>
+<li><strong>Don't encode per-cell config in a cell's entry</strong> (<code>worker</code>,
+  <code>timeout</code>, <code>env</code>) when an annotation exists - annotations are the
+  single per-cell configuration surface.</li>
 <li><strong>Mind where cell code writes files.</strong> Cells run in the gitignored
   <code>work/</code> directory, so a relative path lands there. Files to keep as a
   result go in a <a href="../../reference/annotations/python/#output_dir"><code># @output_dir</code></a> folder. Don't
@@ -4683,48 +4703,56 @@ what that run stored, so pass <code>--force</code> once before comparing.</p>
 <p>Its <code>notebook.toml</code> and cells are pinned by Strata's test suite
 (<code>TestHandWrittenNotebookContract</code>) - if they ever stop working, CI fails:</p>
 <p><code>notebook.toml</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">notebook_id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"agent-handwritten-001"</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Hand-written by an agent"</span>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">cells</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"load"</span><span class="p">,</span><span class="w">  </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"load.py"</span><span class="p">,</span><span class="w">  </span><span class="n">language</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"python"</span><span class="p">,</span><span class="w">   </span><span class="n">order</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"doc"</span><span class="p">,</span><span class="w">   </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"doc.md"</span><span class="p">,</span><span class="w">   </span><span class="n">language</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"markdown"</span><span class="p">,</span><span class="w"> </span><span class="n">order</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"stats"</span><span class="p">,</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"stats.py"</span><span class="p">,</span><span class="w"> </span><span class="n">language</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"python"</span><span class="p">,</span><span class="w">   </span><span class="n">order</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mi">2</span><span class="w"> </span><span class="p">},</span>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="p">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="n">notebook_id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"agent-handwritten-001"</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Hand-written by an agent"</span>
+</code></pre></div>
+<p><code>cells/load.toml</code>, <code>cells/doc.toml</code> and <code>cells/stats.toml</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"load.py"</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python"</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a0"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"doc.md"</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"markdown"</span>
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a1"</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"stats.py"</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python"</span>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a2"</span>
 </code></pre></div>
 <p><code>cells/load.py</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># @name load</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">numbers</span> <span class="o">=</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="c1"># @name load</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="n">numbers</span> <span class="o">=</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">]</span>
 </code></pre></div>
 <p><code>cells/doc.md</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="gh"># Analysis</span>
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>plain prose cell
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="gh"># Analysis</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>plain prose cell
 </code></pre></div>
 <p><code>cells/stats.py</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="n">total</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">numbers</span><span class="p">)</span>
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">mean</span> <span class="o">=</span> <span class="n">total</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">numbers</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="n">total</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">numbers</span><span class="p">)</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">mean</span> <span class="o">=</span> <span class="n">total</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">numbers</span><span class="p">)</span>
 </code></pre></div>
 <p><code>pyproject.toml</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[project]</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"handwritten"</span>
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.1.0"</span>
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">requires-python</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=3.12"</span>
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="w">    </span><span class="s2">"pyarrow&gt;=18.0.0"</span><span class="p">,</span>
-<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">    </span><span class="s2">"orjson&gt;=3.10.0"</span><span class="p">,</span>
-<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="w">    </span><span class="s2">"cloudpickle&gt;=3.0.0"</span><span class="p">,</span>
-<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="p">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="k">[project]</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"handwritten"</span>
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0.1.0"</span>
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="n">requires-python</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=3.12"</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a><span class="w">    </span><span class="s2">"pyarrow&gt;=18.0.0"</span><span class="p">,</span>
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a><span class="w">    </span><span class="s2">"orjson&gt;=3.10.0"</span><span class="p">,</span>
+<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a><span class="w">    </span><span class="s2">"cloudpickle&gt;=3.0.0"</span><span class="p">,</span>
+<a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a><span class="p">]</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>$<span class="w"> </span>strata<span class="w"> </span>validate<span class="w"> </span>./handwritten<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>strata<span class="w"> </span>run<span class="w"> </span>./handwritten
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>...
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>✓<span class="w"> </span>valid:<span class="w"> </span><span class="m">3</span><span class="w"> </span>cell<span class="o">(</span>s<span class="o">)</span>
-<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>syncing<span class="w"> </span>environment…
-<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>...
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="w">  </span>load<span class="w"> </span>load<span class="w">                             </span>✓<span class="w"> </span><span class="m">1</span>.4s
-<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="w">  </span>doc<span class="w"> </span><span class="o">[</span>markdown<span class="o">]</span><span class="w"> </span>plain<span class="w"> </span>prose<span class="w"> </span>cell<span class="w">      </span>✓<span class="w"> </span>cached
-<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="w">  </span>stats<span class="w"> </span><span class="nv">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>sum<span class="o">(</span>numbers<span class="o">)</span><span class="w">             </span>✓<span class="w"> </span><span class="m">1</span>.1s
-<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>
-<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a><span class="m">2</span><span class="w"> </span>ran,<span class="w"> </span><span class="m">1</span><span class="w"> </span>cached<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">2</span>.6s
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>$<span class="w"> </span>strata<span class="w"> </span>validate<span class="w"> </span>./handwritten<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>strata<span class="w"> </span>run<span class="w"> </span>./handwritten
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>...
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>✓<span class="w"> </span>valid:<span class="w"> </span><span class="m">3</span><span class="w"> </span>cell<span class="o">(</span>s<span class="o">)</span>
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>syncing<span class="w"> </span>environment…
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a>...
+<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a><span class="w">  </span>load<span class="w"> </span>load<span class="w">                             </span>✓<span class="w"> </span><span class="m">1</span>.4s
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="w">  </span>doc<span class="w"> </span><span class="o">[</span>markdown<span class="o">]</span><span class="w"> </span>plain<span class="w"> </span>prose<span class="w"> </span>cell<span class="w">      </span>✓<span class="w"> </span>cached
+<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a><span class="w">  </span>stats<span class="w"> </span><span class="nv">total</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>sum<span class="o">(</span>numbers<span class="o">)</span><span class="w">             </span>✓<span class="w"> </span><span class="m">1</span>.1s
+<a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a>
+<a id="__codelineno-21-10" name="__codelineno-21-10" href="#__codelineno-21-10"></a><span class="m">2</span><span class="w"> </span>ran,<span class="w"> </span><span class="m">1</span><span class="w"> </span>cached<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">2</span>.6s
 </code></pre></div>
 <p>A markdown cell never runs, so the summary counts it as cached.</p>
 

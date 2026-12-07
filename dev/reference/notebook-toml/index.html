@@ -3753,13 +3753,30 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cells-cell-registry" class="md-nav__link">
+  <a href="#cellsidtoml-a-cells-entry" class="md-nav__link">
     <span class="md-ellipsis">
       
-        [[cells]] - Cell registry
+        cells/&lt;id&gt;.toml - a cell's entry
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="cells/&lt;id&gt;.toml - a cell&#39;s entry">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-a-cells-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From a [[cells]] list
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -4490,13 +4507,30 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cells-cell-registry" class="md-nav__link">
+  <a href="#cellsidtoml-a-cells-entry" class="md-nav__link">
     <span class="md-ellipsis">
       
-        [[cells]] - Cell registry
+        cells/&lt;id&gt;.toml - a cell's entry
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="cells/&lt;id&gt;.toml - a cell&#39;s entry">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-a-cells-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From a [[cells]] list
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -4581,18 +4615,17 @@
 </button>
 
 <h1 id="notebooktoml">notebook.toml<a class="headerlink" href="#notebooktoml" title="Permanent link">&para;</a></h1>
-<p><code>notebook.toml</code> is the <strong>committed</strong> configuration for a notebook. It declares the cells, their metadata, the per-notebook environment, mounts, workers, database connections, and any AI/secret-manager wiring. The file is human-editable and git-diffable; the matching backend writer round-trips it so external edits survive UI saves.</p>
-<p>Runtime state - display outputs, per-cell provenance hashes, console snapshots, <code>uv sync</code> timestamps - lives in <code>.strata/runtime.json</code>, <strong>not</strong> here. <code>notebook.toml</code> only changes on structural edits (add/remove/reorder a cell, change a worker/timeout/env/mounts/AI settings), plus one narrow exception for <a href="#cells-cell-registry">who last edited a cell</a>.</p>
+<p><code>notebook.toml</code> is the <strong>committed</strong> configuration for a notebook. It declares the per-notebook environment, mounts, workers, database connections, and any AI/secret-manager wiring. Each cell's own settings (its language, its place in the notebook) live beside its source, in <a href="#cellsidtoml-a-cells-entry"><code>cells/&lt;id&gt;.toml</code></a>, so two people adding a cell change no file in common. The file is human-editable and git-diffable; the matching backend writer round-trips it so external edits survive UI saves.</p>
+<p>Runtime state - display outputs, per-cell provenance hashes, console snapshots, <code>uv sync</code> timestamps - lives in <code>.strata/runtime.json</code>, <strong>not</strong> here. <code>notebook.toml</code> only changes when a notebook-wide setting does (a worker, timeout, env, mounts or AI settings); adding, removing or moving a cell writes that cell's files alone.</p>
 <p>The schema is defined in <code>src/strata/notebook/models.py::NotebookToml</code> and the round-tripping rules in <code>src/strata/notebook/writer.py</code>.</p>
 <h2 id="top-level-keys">Top-level keys<a class="headerlink" href="#top-level-keys" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">notebook_id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"01HZJV4Y9G..."</span><span class="w">       </span><span class="c1"># required; UUID-like, backend-generated on create</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Iris classifier"</span><span class="w">            </span><span class="c1"># human-readable display name</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">created_at</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ld">2026-04-12T10:31:00Z</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">updated_at</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ld">2026-05-18T18:04:22Z</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">scratchpad</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">                   </span><span class="c1"># keep every variable, read or not (`strata scratch`)</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">worker</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"fly-cpu"</span><span class="w">                  </span><span class="c1"># notebook-level default; overridden by @worker annotations</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">300</span><span class="w">                       </span><span class="c1"># notebook-level default in seconds; overridden by @timeout</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">scratchpad</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">                   </span><span class="c1"># keep every variable, read or not (`strata scratch`)</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">worker</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"fly-cpu"</span><span class="w">                  </span><span class="c1"># notebook-level default; overridden by @worker annotations</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">300</span><span class="w">                       </span><span class="c1"># notebook-level default in seconds; overridden by @timeout</span>
 </code></pre></div>
 <table>
 <thead>
@@ -4617,11 +4650,6 @@
 <td><code>created_at</code></td>
 <td>datetime (UTC)</td>
 <td>Set on create; never updated.</td>
-</tr>
-<tr>
-<td><code>updated_at</code></td>
-<td>datetime (UTC)</td>
-<td>Bumped on structural edits only. Runtime writers don't touch it.</td>
 </tr>
 <tr>
 <td><code>scratchpad</code></td>
@@ -4752,7 +4780,7 @@
 </tr>
 </tbody>
 </table>
-<p>Cell-level mounts (under <code>[[cells.mounts]]</code>) supplement notebook-level ones.</p>
+<p>Cell-level mounts (<code>[[mounts]]</code> in a <a href="#cellsidtoml-a-cells-entry">cell's entry</a>) supplement notebook-level ones.</p>
 <p>A notebook-level mount reaches only the cells that name it. Other cells don't list it,
 download it, or run again when it changes, and a read-write one doesn't stop them being
 cached. A Python cell calling <code>eval</code>, <code>exec</code>, <code>globals</code>, <code>locals</code>, <code>vars</code> or <code>dir</code> gets
@@ -5069,28 +5097,23 @@ wins over a server catalog of the same name, as a notebook's workers do.</p>
 </tr>
 </tbody>
 </table>
-<h2 id="cells-cell-registry"><code>[[cells]]</code> - Cell registry<a class="headerlink" href="#cells-cell-registry" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[[cells]]</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a1b2c3d4"</span>
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a1b2c3d4.py"</span>
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python"</span>
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">100</span>
-<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>
-<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="k">[[cells]]</span>
-<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"e5f6g7h8"</span>
-<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"e5f6g7h8.py"</span>
-<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python"</span>
-<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">200</span>
-<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a><span class="n">worker</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"fly-cpu"</span><span class="w">            </span><span class="c1"># cell-level override of notebook default</span>
-<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">600</span><span class="w">                 </span><span class="c1"># cell-level override</span>
-<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a>
-<a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a><span class="w">  </span><span class="k">[cells.env]</span><span class="w">                 </span><span class="c1"># cell-level env additions (same blanking rules)</span>
-<a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a><span class="w">  </span><span class="n">CUDA_VISIBLE_DEVICES</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0"</span>
-<a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a>
-<a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a><span class="w">  </span><span class="k">[[cells.mounts]]</span><span class="w">            </span><span class="c1"># cell-level mount additions</span>
-<a id="__codelineno-14-19" name="__codelineno-14-19" href="#__codelineno-14-19"></a><span class="w">  </span><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"model_weights"</span>
-<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="w">  </span><span class="n">uri</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"s3://my-models/bge-large"</span>
-<a id="__codelineno-14-21" name="__codelineno-14-21" href="#__codelineno-14-21"></a><span class="w">  </span><span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"ro"</span>
+<h2 id="cellsidtoml-a-cells-entry"><code>cells/&lt;id&gt;.toml</code> - a cell's entry<a class="headerlink" href="#cellsidtoml-a-cells-entry" title="Permanent link">&para;</a></h2>
+<p>Each cell has an entry file beside its source, named by the cell's id. A cell is in the
+notebook when its entry is; the file's name is the id.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># cells/e5f6g7h8.toml</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"e5f6g7h8.py"</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">language</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"python"</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"a1Kx7Qp2"</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">worker</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"fly-cpu"</span><span class="w">            </span><span class="c1"># cell-level override of notebook default</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">600</span><span class="w">                 </span><span class="c1"># cell-level override</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="k">[env]</span><span class="w">                         </span><span class="c1"># cell-level env additions (same blanking rules)</span>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="n">CUDA_VISIBLE_DEVICES</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"0"</span>
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="k">[[mounts]]</span><span class="w">                    </span><span class="c1"># cell-level mount additions</span>
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"model_weights"</span>
+<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a><span class="n">uri</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"s3://my-models/bge-large"</span>
+<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a><span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"ro"</span>
 </code></pre></div>
 <table>
 <thead>
@@ -5102,9 +5125,9 @@ wins over a server catalog of the same name, as a notebook's workers do.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>id</code></td>
-<td>string (required)</td>
-<td>Stable cell identifier. Backend generates an 8-character UUID prefix when cells are created via UI / REST; hand-edits can use any unique string (e.g. <code>seed</code>, <code>top-orders</code>). This is what <code>@after</code> and <code>@loop start_from=</code> resolve against - <strong>not</strong> <code>@name</code>. See <a href="../annotations/python/#cell-ids">Cell IDs</a>.</td>
+<td>(file name)</td>
+<td>string</td>
+<td>The cell's id: <code>cells/&lt;id&gt;.toml</code>. Backend generates an 8-character UUID prefix when cells are created via UI / REST; hand-written ones can use any unique string (e.g. <code>seed</code>, <code>top-orders</code>). This is what <code>@after</code> and <code>@loop start_from=</code> resolve against - <strong>not</strong> <code>@name</code>. See <a href="../annotations/python/#cell-ids">Cell IDs</a>.</td>
 </tr>
 <tr>
 <td><code>file</code></td>
@@ -5114,12 +5137,12 @@ wins over a server catalog of the same name, as a notebook's workers do.</p>
 <tr>
 <td><code>language</code></td>
 <td><code>"python"</code> | <code>"prompt"</code> | <code>"sql"</code> | <code>"markdown"</code> | <code>"r"</code> | <code>"widget"</code> (required)</td>
-<td>How the cell runs. There is no default and the file's extension is never read for it: a notebook with a cell that leaves it out does not open, and the error names the cell.</td>
+<td>How the cell runs. There is no default and the file's extension is never read for it: a notebook with a cell that leaves it out does not open, and the error names the entry file.</td>
 </tr>
 <tr>
 <td><code>order</code></td>
-<td>float</td>
-<td>Display order. Float so cells can be inserted between existing ones without renumbering. Default <code>0</code>.</td>
+<td>string</td>
+<td>Display order: cells sort by it, and by id when two are equal. A key that sorts between any two others (<code>a0</code>, <code>a0V</code>, <code>a1</code>), so placing or moving a cell rewrites its own entry alone. A placed cell's key ends in random characters, so two people adding a cell at the same spot on two branches get distinct keys. Hand-written keys work: any string sorts, and one out of place is given a new key when a cell next to it moves. Default <code>""</code>, first.</td>
 </tr>
 <tr>
 <td><code>worker</code></td>
@@ -5154,12 +5177,20 @@ wins over a server catalog of the same name, as a notebook's workers do.</p>
 </tbody>
 </table>
 <p><code>created_by</code> and <code>updated_by</code> record who wrote a cell, so a reader can tell cells an agent wrote from cells a person did. The value is the authenticated principal where the server has one. Otherwise it is what the client declared: <code>local</code> for the browser, or an external agent's own name sent through MCP or <code>--author</code>. In personal mode nothing checks that declaration, so treat it as a claim rather than an attestation. Both keys are absent on cells written before authorship was recorded.</p>
-<p>They are the one exception to the structural-edits-only rule above. An edit to a cell's source rewrites <code>notebook.toml</code> when it changes who last edited it, and at no other time. So one person editing their own cell never touches the file, and the first edit by someone else touches it once. That rewrite leaves <code>updated_at</code> alone, because who edited a cell is not a structural change.</p>
+<p>An edit to a cell's source rewrites its entry when it changes who last edited it, and at no other time. So one person editing their own cell never touches the entry, and the first edit by someone else touches it once.</p>
+<h3 id="from-a-cells-list">From a <code>[[cells]]</code> list<a class="headerlink" href="#from-a-cells-list" title="Permanent link">&para;</a></h3>
+<p>A notebook from before entries listed its cells in <code>notebook.toml</code>, under <code>[[cells]]</code>
+with a numeric <code>order</code>, beside an <code>updated_at</code>. Opening it moves each cell to its own
+entry, in the order the list gave, and drops both keys; the rest of <code>notebook.toml</code>,
+comments included, stays as it was. The move writes the same files on every machine,
+so two people who open one commit and push merge cleanly. A cell that already has an
+entry keeps it. A list entry that cannot be read stops the move before anything is
+written, and the error names the cell.</p>
 <h2 id="annotation-precedence">Annotation precedence<a class="headerlink" href="#annotation-precedence" title="Permanent link">&para;</a></h2>
 <p>When the same piece of metadata is declared in multiple places, the most specific wins:</p>
 <ol>
 <li><code># @worker X</code> / <code># @timeout T</code> / <code># @env K=V</code> annotations in the cell source (highest)</li>
-<li>Cell-level <code>worker</code> / <code>timeout</code> / <code>env</code> in <code>[[cells]]</code></li>
+<li>Cell-level <code>worker</code> / <code>timeout</code> / <code>env</code> in the cell's entry (<code>cells/&lt;id&gt;.toml</code>)</li>
 <li>Notebook-level <code>worker</code> / <code>timeout</code> / <code>env</code> in the top-level table</li>
 </ol>
 <p>Annotations are the canonical per-cell configuration surface; there's no UI editor for per-cell overrides. See <a href="../annotations/">Annotations</a>.</p>

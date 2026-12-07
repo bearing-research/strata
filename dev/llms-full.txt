@@ -13769,13 +13769,16 @@ is the file-format contract underneath both.
 ```
 my_analysis/
 ├── .gitignore             # written by `strata new`: keeps runtime state (.strata/, .venv/, work/, ...) out of git
-├── notebook.toml          # committed config: cells, env, workers, mounts
+├── notebook.toml          # committed config: env, workers, mounts
 ├── pyproject.toml         # uv-managed dependencies
 ├── uv.lock                # written by uv; do not hand-edit
 ├── cells/
 │   ├── load.py
+│   ├── load.toml          # each cell's entry: language, order
 │   ├── notes.md
-│   └── stats.py
+│   ├── notes.toml
+│   ├── stats.py
+│   └── stats.toml
 ├── work/                  # where cells run and write files - not committed
 └── .strata/               # runtime state - NEVER create, edit, or commit
 ```
@@ -13786,43 +13789,66 @@ it entirely, and the `.gitignore` that `strata new` writes keeps it out of
 git. If you are generating a notebook from
 scratch, don't create it.
 
-## notebook.toml - the minimum that works
+## notebook.toml and the cell entries - the minimum that works
 
 ```toml
+# notebook.toml
 notebook_id = "my-analysis-001"
 name = "My Analysis"
-cells = [
-  { id = "load",  file = "load.py",  language = "python",   order = 0 },
-  { id = "notes", file = "notes.md", language = "markdown", order = 1 },
-  { id = "stats", file = "stats.py", language = "python",   order = 2 },
-]
 ```
 
-**What `strata new` writes is a superset of this.** The scaffold
-emits a UUID `notebook_id` and `created_at` / `updated_at` timestamps.
-**Edit the generated file in
-place** - replace `cells = []` with your cell list and leave the other
-fields alone. Don't overwrite it with the minimal template above; the
-minimum is what *you* must provide when writing from scratch, not what
-the scaffold looks like.
+Each cell has an entry beside its source, named by the cell's id:
 
-The full schema (env, workers, mounts, connections, AI config) is
-[notebook.toml](https://bearingresearch.com/strata/dev/reference/notebook-toml/). Rules that matter
-when writing it by hand:
+```toml
+# cells/load.toml
+file = "load.py"
+language = "python"
+order = "a0"
+```
+
+```toml
+# cells/notes.toml
+file = "notes.md"
+language = "markdown"
+order = "a1"
+```
+
+```toml
+# cells/stats.toml
+file = "stats.py"
+language = "python"
+order = "a2"
+```
+
+**What `strata new` writes is a superset of `notebook.toml`.** The
+scaffold emits a UUID `notebook_id` and a `created_at` timestamp. Leave
+the generated file as it is and add the cells' entries beside their
+sources. Don't overwrite it with the minimal template above; the minimum
+is what *you* must provide when writing from scratch, not what the
+scaffold looks like. `strata cell add` writes both a cell's source and
+its entry.
+
+The full schema (env, workers, mounts, connections, AI config, cell
+entries) is [notebook.toml](https://bearingresearch.com/strata/dev/reference/notebook-toml/). Rules that
+matter when writing it by hand:
 
 - **`notebook_id`** - any stable, unique string. The server generates
   UUIDs; hand-written IDs just need to never change afterwards (artifacts
   are keyed to it - renaming orphans the cache).
-- **Cell `id`** - unique within the notebook, used in artifact keys and
-  API routes. The server generates 8-char UUID prefixes; hand-written
-  short names (`load`, `stats`) are fine. Don't reuse an ID after
-  deleting a cell.
+- **Cell `id`** - the entry's file name (`cells/<id>.toml`), so unique
+  within the notebook; used in artifact keys and API routes. The server
+  generates 8-char UUID prefixes; hand-written short names (`load`,
+  `stats`) are fine. Don't reuse an ID after deleting a cell.
 - **`file`** - relative to `cells/`. The extension is never read (the
   language comes from `language`); the server writes `.py` for python,
   `.sql` for sql, `.prompt` for prompt, `.r` for r, `.md` for markdown and
   `.widget` for widget.
 - **`order`** - display order *and* reference-resolution order (see
-  below). Keep it consistent with the list order.
+  below). Strings, compared character by character, so `a10` sorts
+  before `a2`: use `a0` to `a9`, then `aA` to `aZ` and `aa` to `az` (the
+  keys the server gives 62 cells in a row), or `strata cell add`. Two
+  that are equal sort by id. The server gives a cell it places or moves
+  a key between its neighbours'.
 - **`language`** - required, one of `python`, `r`, `sql`, `prompt`,
   `markdown`, `widget`. There is no default: a cell without it stops the
   notebook from opening, with an error that names the cell.
@@ -13905,7 +13931,7 @@ and warns about unknown workers, without calling any LLM.
 | Failure | Caught by |
 | --- | --- |
 | Malformed `notebook.toml` (with TOML line numbers) | `validate` |
-| A git merge conflict left in `notebook.toml` or a cell | `validate` (`merge_conflict`, with the line) |
+| A git merge conflict left in `notebook.toml`, a cell's entry or its source | `validate` (`merge_conflict`, with the line) |
 | Python that does not parse | `validate` (`syntax_error`, with the line), in the notebook's own Python; a warning when only another minor could check it; a run reports it too |
 | Missing cell file | `validate` (`cell_file_missing`); the cell does not run |
 | DAG cycle | `validate` |
@@ -13976,8 +14002,9 @@ what that run stored, so pass `--force` once before comparing.
   needs (`pyarrow`, `orjson`, `cloudpickle`) - append your dependencies
   to the existing list.
 - **Don't reuse cell IDs** or change `notebook_id` after artifacts exist.
-- **Don't encode per-cell config in `notebook.toml`** when an annotation
-  exists - annotations are the single per-cell configuration surface.
+- **Don't encode per-cell config in a cell's entry** (`worker`,
+  `timeout`, `env`) when an annotation exists - annotations are the
+  single per-cell configuration surface.
 - **Mind where cell code writes files.** Cells run in the gitignored
   `work/` directory, so a relative path lands there. Files to keep as a
   result go in a [`# @output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) folder. Don't
@@ -13994,11 +14021,26 @@ Its `notebook.toml` and cells are pinned by Strata's test suite
 ```toml
 notebook_id = "agent-handwritten-001"
 name = "Hand-written by an agent"
-cells = [
-  { id = "load",  file = "load.py",  language = "python",   order = 0 },
-  { id = "doc",   file = "doc.md",   language = "markdown", order = 1 },
-  { id = "stats", file = "stats.py", language = "python",   order = 2 },
-]
+```
+
+`cells/load.toml`, `cells/doc.toml` and `cells/stats.toml`:
+
+```toml
+file = "load.py"
+language = "python"
+order = "a0"
+```
+
+```toml
+file = "doc.md"
+language = "markdown"
+order = "a1"
+```
+
+```toml
+file = "stats.py"
+language = "python"
+order = "a2"
 ```
 
 `cells/load.py`:
@@ -15050,12 +15092,14 @@ Each notebook is a directory on disk:
 
 ```
 my_notebook/
-├── notebook.toml          # Stable config: ID, name, cell list, workers, mounts, env, ai
+├── notebook.toml          # Stable config: ID, name, workers, mounts, env, ai
 ├── pyproject.toml         # Python dependencies (uv-managed)
 ├── uv.lock                # Locked dependencies
 ├── cells/
 │   ├── a1b2c3d4.py        # Cell source files
-│   └── e5f6g7h8.py
+│   ├── a1b2c3d4.toml      # Each cell's entry: language, order, overrides
+│   ├── e5f6g7h8.py
+│   └── e5f6g7h8.toml
 ├── work/                  # Gitignored: where cells run and write their files
 └── .strata/               # Gitignored, runtime state, not committed
     ├── runtime.json           # Display outputs, provenance hashes, env metadata
@@ -15069,18 +15113,27 @@ my_notebook/
         └── blobs/             # Serialized cell outputs
 ```
 
-`notebook.toml` holds stable config you'd commit to git; `.strata/` holds runtime state that changes on every execution (display outputs, console snapshots, the last `uv sync` timestamp, per-cell provenance hashes). `notebook.toml`'s `updated_at` tracks only structural edits (adding/removing cells, changing workers or mounts), so example notebooks don't churn under version control.
+`notebook.toml` and `cells/` hold stable config you'd commit to git; `.strata/` holds runtime state that changes on every execution (display outputs, console snapshots, the last `uv sync` timestamp, per-cell provenance hashes).
 
-`notebook.toml` defines the notebook identity and cell ordering:
+`notebook.toml` defines the notebook's identity and its notebook-wide settings:
 
 ```toml
 notebook_id = "f7bd9094-..."
 name = "my_analysis"
-cells = [
-    { id = "a1b2c3d4", file = "a1b2c3d4.py", language = "python", order = 0 },
-    { id = "e5f6g7h8", file = "e5f6g7h8.py", language = "python", order = 1 },
-]
+created_at = 2026-04-12T10:31:00Z
 ```
+
+Each cell's entry, `cells/<id>.toml`, says how it runs and where it sits:
+
+```toml
+# cells/a1b2c3d4.toml
+file = "a1b2c3d4.py"
+language = "python"
+order = "a0"
+```
+
+`order` is a key that sorts between any two others, so adding or moving a cell writes
+that cell's entry alone. See [`notebook.toml`](https://bearingresearch.com/strata/dev/reference/notebook-toml/#cellsidtoml-a-cells-entry).
 
 ## Version control
 
@@ -15092,10 +15145,14 @@ re-run, a Strata notebook is just a directory of plain text:
 - **Cells are plain text files.** Python cells are `.py`, prompt cells
   `.prompt`, SQL cells `.sql`, R cells `.r`, markdown cells `.md` and
   widget cells `.widget`. Normal
-  `git diff`, `git blame`, code review on a pull request, syntax highlighting in every IDE. Reordering a cell
-  edits one number in `notebook.toml`, not a giant JSON re-serialize.
-- **`notebook.toml` is the manifest.** Stable config only: cell list,
-  workers, mounts, env, AI defaults, and the active variant per group
+  `git diff`, `git blame`, code review on a pull request, syntax highlighting in every IDE. Moving a cell
+  edits one line of its entry, not a giant JSON re-serialize.
+- **Adding a cell touches only that cell's files.** Its source and its
+  entry (`cells/<id>.toml`) are new files, so two people who each add a
+  cell on their own branch merge without a conflict, both cells in place.
+  Nothing shared, such as an edit time, changes with them.
+- **`notebook.toml` is the manifest.** Stable config only: workers,
+  mounts, env, AI defaults, and the active variant per group
   (see [Variant Cells](https://bearingresearch.com/strata/dev/guides/cells/loops-and-variants/#variant-cells)). Reviewers see
   exactly what changed about the notebook's *shape*, not its execution
   history.
@@ -15103,9 +15160,6 @@ re-run, a Strata notebook is just a directory of plain text:
   `uv sync` timestamp, per-cell provenance hashes, the artifact store:
   none of it touches commits. Re-running a cell never changes the tracked
   tree.
-- **`updated_at` only bumps on structural edits.** Adding/removing a
-  cell, changing a worker, mounting a path, picking a different variant:
-  those bump the timestamp. Editing source or running cells does not.
 - **Secrets stay off disk.** Env keys matching `KEY`/`SECRET`/`TOKEN`/
   `PASSWORD`/`CREDENTIAL` are blanked before persisting, so the writer
   can't accidentally commit an API key. The name survives only when the
@@ -15184,9 +15238,9 @@ the downstream cells that read them) per variant.
 **Notebook commits show the work, not the runtime.** Strata stores cells
 as one file per cell in its language (`.py`, `.sql`, `.md`, ...), `notebook.toml` as the manifest, and all
 runtime state (display outputs, console snapshots, the artifact store) in
-a gitignored `.strata/` directory. `notebook.toml`'s `updated_at` only
-bumps on structural edits (adding or removing cells, changing workers),
-so re-running a cell never touches the tracked tree. Jupyter `.ipynb`
+a gitignored `.strata/` directory. Re-running a cell never touches the
+tracked tree, and each cell's settings sit in its own small file, so two
+people adding a cell merge without a conflict. Jupyter `.ipynb`
 files JSON-encode source, outputs (base64 images and all), and execution
 counts in the same blob; marimo and Pluto avoid the JSON issue with one
 text file per notebook but still keep all cells together - and marimo's
@@ -15510,19 +15564,25 @@ and `@loop start_from=` reference across cells. The defaults:
 - **Created via the UI or REST**: the backend generates an 8-character
   UUID prefix like `a1b2c3d4`. This is what you'll see in fresh
   notebooks.
-- **Hand-written notebook.toml**: any string is accepted, as long as
-  it's unique within the notebook. Friendly IDs like `seed`,
+- **Hand-written cell entries**: the entry's file name
+  (`cells/<id>.toml`) is the id, and any name is accepted. Friendly IDs like `seed`,
   `threshold`, or `top-orders` are common in example notebooks where
   the author wants `@after seed` to read like prose.
 
-`notebook.toml` example:
+Entries, one per cell:
 
 ```toml
-cells = [
-    { id = "seed",       file = "seed_database.sql", language = "sql",    order = 0 },
-    { id = "threshold",  file = "threshold.py",      language = "python", order = 1 },
-    { id = "top-orders", file = "top_orders.sql",    language = "sql",    order = 2 },
-]
+# cells/seed.toml
+file = "seed_database.sql"
+language = "sql"
+order = "a0"
+```
+
+```toml
+# cells/top-orders.toml
+file = "top_orders.sql"
+language = "sql"
+order = "a2"
 ```
 
 …then in `cells/top_orders.sql`:
@@ -15534,8 +15594,8 @@ SELECT category, COUNT(*) FROM products GROUP BY category
 ```
 
 The `@after seed` resolves to the cell with `id = "seed"`. There is no
-UI for renaming a cell ID; a friendly ID is set by editing
-`notebook.toml`.
+UI for renaming a cell ID; a friendly ID is set by naming the cell's
+entry file.
 
 `@name` and `id` are independent: a cell can have `id = "seed"` and
 `@name "Seed database"` simultaneously. The DAG view shows the
@@ -16682,11 +16742,12 @@ subprocesses, no LLM calls:
 strata validate <notebook_dir> [--format human|json]
 ```
 
-- `notebook.toml` parses and the cell files load: a cell whose file is gone is
+- `notebook.toml` and each cell's entry (`cells/<id>.toml`) parse and the cell
+  files load: a cell whose file is gone is
   `cell_file_missing`, not an empty cell, and does not run either
 - the DAG builds without cycles
-- each cell's source can be read: a git merge left in it, or in `notebook.toml`,
-  is `merge_conflict` (with the line), and Python that does not parse is
+- each cell's source can be read: a git merge left in it, in its entry or in
+  `notebook.toml` is `merge_conflict` (with the line), and Python that does not parse is
   `syntax_error` (with the line). The notebook's venv compiles its Python cells,
   or this Python when the notebook pins its minor; with neither, a syntax error
   is a warning. Markers that are content (in a Python string, a Markdown fence)
@@ -16776,7 +16837,7 @@ shows `·may be out of date` in `status` and a `hint:` in `cell show`; in JSON, 
 reads them again (see
 [When such a file changes](https://bearingresearch.com/strata/dev/guides/cells/python/#when-such-a-file-changes)).
 
-Every `<cell_id>` here and below is the id from `notebook.toml` or `cell list`,
+Every `<cell_id>` here and below is the id from `cell list` (its entry's name, `cells/<id>.toml`),
 not the cell's `# @name`.
 
 Each takes `--format human|json` (JSON is the default - these are agent-first).
@@ -16985,9 +17046,9 @@ over SSH to a running server. See
 
 # notebook.toml
 
-`notebook.toml` is the **committed** configuration for a notebook. It declares the cells, their metadata, the per-notebook environment, mounts, workers, database connections, and any AI/secret-manager wiring. The file is human-editable and git-diffable; the matching backend writer round-trips it so external edits survive UI saves.
+`notebook.toml` is the **committed** configuration for a notebook. It declares the per-notebook environment, mounts, workers, database connections, and any AI/secret-manager wiring. Each cell's own settings (its language, its place in the notebook) live beside its source, in [`cells/<id>.toml`](#cellsidtoml-a-cells-entry), so two people adding a cell change no file in common. The file is human-editable and git-diffable; the matching backend writer round-trips it so external edits survive UI saves.
 
-Runtime state - display outputs, per-cell provenance hashes, console snapshots, `uv sync` timestamps - lives in `.strata/runtime.json`, **not** here. `notebook.toml` only changes on structural edits (add/remove/reorder a cell, change a worker/timeout/env/mounts/AI settings), plus one narrow exception for [who last edited a cell](#cells-cell-registry).
+Runtime state - display outputs, per-cell provenance hashes, console snapshots, `uv sync` timestamps - lives in `.strata/runtime.json`, **not** here. `notebook.toml` only changes when a notebook-wide setting does (a worker, timeout, env, mounts or AI settings); adding, removing or moving a cell writes that cell's files alone.
 
 The schema is defined in `src/strata/notebook/models.py::NotebookToml` and the round-tripping rules in `src/strata/notebook/writer.py`.
 
@@ -16997,7 +17058,6 @@ The schema is defined in `src/strata/notebook/models.py::NotebookToml` and the r
 notebook_id = "01HZJV4Y9G..."       # required; UUID-like, backend-generated on create
 name = "Iris classifier"            # human-readable display name
 created_at = 2026-04-12T10:31:00Z
-updated_at = 2026-05-18T18:04:22Z
 scratchpad = true                   # keep every variable, read or not (`strata scratch`)
 
 worker = "fly-cpu"                  # notebook-level default; overridden by @worker annotations
@@ -17009,7 +17069,6 @@ timeout = 300                       # notebook-level default in seconds; overrid
 | `notebook_id` | string (required) | Stable opaque ID generated on create. Never edit by hand. |
 | `name` | string | Display name. Default: `"Untitled Notebook"`. |
 | `created_at` | datetime (UTC) | Set on create; never updated. |
-| `updated_at` | datetime (UTC) | Bumped on structural edits only. Runtime writers don't touch it. |
 | `scratchpad` | bool \| absent | Keep every variable a cell defines, read or not, so the first cell to read one loads it rather than rerunning the cell that made it. `strata scratch` sets it on its notebook. Absent: only variables a downstream cell reads are stored. |
 | `worker` | string \| absent | Notebook-level default worker name. Overridden by cell-level `worker` (below) or `# @worker` annotations. |
 | `timeout` | float \| absent | Notebook-level default cell timeout in seconds. Same precedence as `worker`. |
@@ -17085,7 +17144,7 @@ Each mount becomes a `pathlib.Path` variable in the cell namespace. Cells access
 | `options` | table | Backend storage options passed through to fsspec. Common keys: `anon`, `endpoint_url`, `profile`. On a service-mode server and on a remote worker only a few keys are allowed ([below](#mount-options-on-a-shared-server)). |
 | `credential` | string \| absent | Name of a server-defined credential ([Named credentials](#named-credentials)) whose fields become fsspec storage options, so no secret lives in this file. `options` still win on a shared key. |
 
-Cell-level mounts (under `[[cells.mounts]]`) supplement notebook-level ones.
+Cell-level mounts (`[[mounts]]` in a [cell's entry](#cellsidtoml-a-cells-entry)) supplement notebook-level ones.
 
 A notebook-level mount reaches only the cells that name it. Other cells don't list it,
 download it, or run again when it changes, and a read-write one doesn't stop them being
@@ -17356,38 +17415,34 @@ Cells declare group membership via `# @variant <group> <name>` in their source. 
 | `active` | string (required) | Currently active variant name within the group. Empty means the first variant in source order. Ignored in sweep mode. |
 | `mode` | `"switch"` \| `"sweep"` \| absent | `switch` (the default, written by leaving the key out) runs only the active variant; `sweep` runs every variant and hands downstream cells a `{variant: value}` dict. Any other value is treated as `switch` and flagged by annotation validation. |
 
-## `[[cells]]` - Cell registry
+## `cells/<id>.toml` - a cell's entry
+
+Each cell has an entry file beside its source, named by the cell's id. A cell is in the
+notebook when its entry is; the file's name is the id.
 
 ```toml
-[[cells]]
-id = "a1b2c3d4"
-file = "a1b2c3d4.py"
-language = "python"
-order = 100
-
-[[cells]]
-id = "e5f6g7h8"
+# cells/e5f6g7h8.toml
 file = "e5f6g7h8.py"
 language = "python"
-order = 200
+order = "a1Kx7Qp2"
 worker = "fly-cpu"            # cell-level override of notebook default
 timeout = 600                 # cell-level override
 
-  [cells.env]                 # cell-level env additions (same blanking rules)
-  CUDA_VISIBLE_DEVICES = "0"
+[env]                         # cell-level env additions (same blanking rules)
+CUDA_VISIBLE_DEVICES = "0"
 
-  [[cells.mounts]]            # cell-level mount additions
-  name = "model_weights"
-  uri = "s3://my-models/bge-large"
-  mode = "ro"
+[[mounts]]                    # cell-level mount additions
+name = "model_weights"
+uri = "s3://my-models/bge-large"
+mode = "ro"
 ```
 
 | Key | Type | Description |
 | --- | --- | --- |
-| `id` | string (required) | Stable cell identifier. Backend generates an 8-character UUID prefix when cells are created via UI / REST; hand-edits can use any unique string (e.g. `seed`, `top-orders`). This is what `@after` and `@loop start_from=` resolve against - **not** `@name`. See [Cell IDs](https://bearingresearch.com/strata/dev/reference/annotations/python/#cell-ids). |
+| (file name) | string | The cell's id: `cells/<id>.toml`. Backend generates an 8-character UUID prefix when cells are created via UI / REST; hand-written ones can use any unique string (e.g. `seed`, `top-orders`). This is what `@after` and `@loop start_from=` resolve against - **not** `@name`. See [Cell IDs](https://bearingresearch.com/strata/dev/reference/annotations/python/#cell-ids). |
 | `file` | string (required) | Path to the cell source under `cells/`. The backend names a new cell's file by its language: `<id>.py`, `<id>.sql`, `<id>.prompt`, `<id>.md`, `<id>.r` or `<id>.widget`. The name is only for outside editors; `language` decides how the cell runs. |
-| `language` | `"python"` \| `"prompt"` \| `"sql"` \| `"markdown"` \| `"r"` \| `"widget"` (required) | How the cell runs. There is no default and the file's extension is never read for it: a notebook with a cell that leaves it out does not open, and the error names the cell. |
-| `order` | float | Display order. Float so cells can be inserted between existing ones without renumbering. Default `0`. |
+| `language` | `"python"` \| `"prompt"` \| `"sql"` \| `"markdown"` \| `"r"` \| `"widget"` (required) | How the cell runs. There is no default and the file's extension is never read for it: a notebook with a cell that leaves it out does not open, and the error names the entry file. |
+| `order` | string | Display order: cells sort by it, and by id when two are equal. A key that sorts between any two others (`a0`, `a0V`, `a1`), so placing or moving a cell rewrites its own entry alone. A placed cell's key ends in random characters, so two people adding a cell at the same spot on two branches get distinct keys. Hand-written keys work: any string sorts, and one out of place is given a new key when a cell next to it moves. Default `""`, first. |
 | `worker` | string \| absent | Cell-level worker override. Beaten by `# @worker` in the cell source. |
 | `timeout` | float \| absent | Cell-level timeout override. Beaten by `# @timeout`. |
 | `env` | table | Cell-level env additions / overrides. Same sensitive-key blanking as the notebook-level `[env]`. |
@@ -17397,14 +17452,24 @@ timeout = 600                 # cell-level override
 
 `created_by` and `updated_by` record who wrote a cell, so a reader can tell cells an agent wrote from cells a person did. The value is the authenticated principal where the server has one. Otherwise it is what the client declared: `local` for the browser, or an external agent's own name sent through MCP or `--author`. In personal mode nothing checks that declaration, so treat it as a claim rather than an attestation. Both keys are absent on cells written before authorship was recorded.
 
-They are the one exception to the structural-edits-only rule above. An edit to a cell's source rewrites `notebook.toml` when it changes who last edited it, and at no other time. So one person editing their own cell never touches the file, and the first edit by someone else touches it once. That rewrite leaves `updated_at` alone, because who edited a cell is not a structural change.
+An edit to a cell's source rewrites its entry when it changes who last edited it, and at no other time. So one person editing their own cell never touches the entry, and the first edit by someone else touches it once.
+
+### From a `[[cells]]` list
+
+A notebook from before entries listed its cells in `notebook.toml`, under `[[cells]]`
+with a numeric `order`, beside an `updated_at`. Opening it moves each cell to its own
+entry, in the order the list gave, and drops both keys; the rest of `notebook.toml`,
+comments included, stays as it was. The move writes the same files on every machine,
+so two people who open one commit and push merge cleanly. A cell that already has an
+entry keeps it. A list entry that cannot be read stops the move before anything is
+written, and the error names the cell.
 
 ## Annotation precedence
 
 When the same piece of metadata is declared in multiple places, the most specific wins:
 
 1. `# @worker X` / `# @timeout T` / `# @env K=V` annotations in the cell source (highest)
-2. Cell-level `worker` / `timeout` / `env` in `[[cells]]`
+2. Cell-level `worker` / `timeout` / `env` in the cell's entry (`cells/<id>.toml`)
 3. Notebook-level `worker` / `timeout` / `env` in the top-level table
 
 Annotations are the canonical per-cell configuration surface; there's no UI editor for per-cell overrides. See [Annotations](https://bearingresearch.com/strata/dev/reference/annotations/).
@@ -18568,7 +18633,7 @@ GET /v1/notebooks/discover
 ```
 
 Lists notebook directories under the configured storage root. Returns
-`{ "root", "notebooks": [{ "path", "name", "notebook_id", "updated_at" }] }`
+`{ "root", "notebooks": [{ "path", "name", "notebook_id", "updated_at" }] }`, newest first; `updated_at` is when `notebook.toml` or `cells/` last changed on disk
 sorted newest-first. Used by the "Open existing" UI so users pick from a list
 instead of typing a filesystem path. Available in both modes; requires
 `notebook:read` under principal auth. On a multi-tenant server the scan root is
@@ -19989,7 +20054,7 @@ further calls are required before showing a useful UI. The shape is
 | `path` | Absolute notebook directory path. |
 | `dag` | `edges`, `topological_order`, `roots`, `leaves` and `variable_producer` (which cell defines each variable); `error` instead when the DAG cannot be built. |
 | Runtime config | `deployment_mode`, `default_parent_path`, `available_python_versions`, `default_python_version`, `python_selection_fixed`, `registry_enabled`, `team_store_configured`, `workers_panel`. |
-| `id`, `name`, `scratchpad`, `worker`, `timeout`, `env`, `created_at`, `updated_at` | `notebook.toml`, plus fetched secrets in `env`; secret values are masked (see [Update Notebook Default Env](https://bearingresearch.com/strata/dev/reference/rest-api/#update-notebook-default-env)) |
+| `id`, `name`, `scratchpad`, `worker`, `timeout`, `env`, `created_at`, `updated_at` | `notebook.toml` (`updated_at`: when it or `cells/` last changed on disk), plus fetched secrets in `env`; secret values are masked (see [Update Notebook Default Env](https://bearingresearch.com/strata/dev/reference/rest-api/#update-notebook-default-env)) |
 | `env_sources`, `env_fetch_error`, `env_fetched_at` | Secret-manager fetch status |
 | `workers`, `mounts`, `connections`, `malformed_connections`, `catalogs`, `r`, `secret_manager_config`, `variant_groups`, `variant_active_selections`, `variant_modes` | `notebook.toml` |
 | `cells` (full) | Source, status, display outputs, console stdout/stderr, provenance hashes, causality chains, DAG shadow warnings, per-cell overrides. |

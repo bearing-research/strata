@@ -6813,7 +6813,7 @@ process and do not survive a restart.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>GET /v1/notebooks/discover
 </code></pre></div>
 <p>Lists notebook directories under the configured storage root. Returns
-<code>{ "root", "notebooks": [{ "path", "name", "notebook_id", "updated_at" }] }</code>
+<code>{ "root", "notebooks": [{ "path", "name", "notebook_id", "updated_at" }] }</code>, newest first; <code>updated_at</code> is when <code>notebook.toml</code> or <code>cells/</code> last changed on disk
 sorted newest-first. Used by the "Open existing" UI so users pick from a list
 instead of typing a filesystem path. Available in both modes; requires
 <code>notebook:read</code> under principal auth. On a multi-tenant server the scan root is

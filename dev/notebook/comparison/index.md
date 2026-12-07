@@ -60,9 +60,9 @@ the downstream cells that read them) per variant.
 **Notebook commits show the work, not the runtime.** Strata stores cells
 as one file per cell in its language (`.py`, `.sql`, `.md`, ...), `notebook.toml` as the manifest, and all
 runtime state (display outputs, console snapshots, the artifact store) in
-a gitignored `.strata/` directory. `notebook.toml`'s `updated_at` only
-bumps on structural edits (adding or removing cells, changing workers),
-so re-running a cell never touches the tracked tree. Jupyter `.ipynb`
+a gitignored `.strata/` directory. Re-running a cell never touches the
+tracked tree, and each cell's settings sit in its own small file, so two
+people adding a cell merge without a conflict. Jupyter `.ipynb`
 files JSON-encode source, outputs (base64 images and all), and execution
 counts in the same blob; marimo and Pluto avoid the JSON issue with one
 text file per notebook but still keep all cells together - and marimo's
