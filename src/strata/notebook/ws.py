@@ -491,6 +491,56 @@ async def refresh_staleness(session: NotebookSession) -> None:
     await _broadcast_changed_staleness(session, session.id, previous, staleness_map)
 
 
+# How often a notebook with a page open reads its cells' declared inputs again (mounts,
+# ``@fetch``, ``@table``, ``@dataset``): data lands under a mount with nothing edited.
+_INPUT_RECHECK_SECONDS = 60.0
+# One per notebook with a page connected, until the last one leaves.
+_input_rechecks: dict[str, asyncio.Task[None]] = {}
+# A page's own check as it connects, held so it is not collected while it runs.
+_connect_rechecks: set[asyncio.Task[None]] = set()
+
+
+async def recheck_inputs(session: NotebookSession) -> None:
+    """Read *session*'s declared inputs again and broadcast the cells whose staleness
+    changed. A large mount starts its background hash. Not while a run is active: it
+    recomputes when it ends, on the loop."""
+    if notebook_has_active_execution(session.id):
+        return
+    previous = session.capture_cell_state_snapshot()
+    staleness_map = await session.compute_staleness_async()
+    await _broadcast_changed_staleness(session, session.id, previous, staleness_map)
+
+
+async def _checked_inputs(session: NotebookSession) -> None:
+    try:
+        await recheck_inputs(session)
+    except Exception:
+        logger.exception("Could not check the inputs of notebook %s again", session.id)
+
+
+async def _recheck_inputs_while_open(session: NotebookSession) -> None:
+    while True:
+        await asyncio.sleep(_INPUT_RECHECK_SECONDS)
+        await _checked_inputs(session)
+
+
+def _start_input_rechecks(session: NotebookSession) -> None:
+    """Check the inputs for the page that just connected (a reload, or the morning
+    after), and every ``_INPUT_RECHECK_SECONDS`` while any page stays."""
+    task = asyncio.create_task(_checked_inputs(session))
+    _connect_rechecks.add(task)
+    task.add_done_callback(_connect_rechecks.discard)
+    running = _input_rechecks.get(session.id)
+    if running is None or running.done():
+        _input_rechecks[session.id] = asyncio.create_task(_recheck_inputs_while_open(session))
+
+
+def _stop_input_rechecks(notebook_id: str) -> None:
+    task = _input_rechecks.pop(notebook_id, None)
+    if task is not None:
+        task.cancel()
+
+
 async def _refresh_and_broadcast_changed_staleness(
     session: NotebookSession,
     notebook_id: str,
@@ -765,6 +815,7 @@ async def _cleanup_notebook_websocket(
         return
 
     del _notebook_connections[notebook_id]
+    _stop_input_rechecks(notebook_id)
 
     execution_state = _notebook_execution_state.get(notebook_id)
     departed_task = execution_state.active_task() if execution_state is not None else None
@@ -970,6 +1021,7 @@ async def notebook_websocket(websocket: WebSocket, notebook_id: str):
     _notebook_connections[notebook_id].append(websocket)
     session.presence.join(websocket, resolve_author())
     await broadcast_presence(notebook_id, session)
+    _start_input_rechecks(session)
 
     execution_state = _ensure_execution_state(notebook_id)
 

@@ -24,8 +24,10 @@ from strata.notebook.routes import get_session_manager
 from strata.notebook.routes import router as notebook_router
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 from strata.notebook.ws import (
+    _input_rechecks,
     _notebook_connections,
     _notebook_execution_state,
+    _stop_input_rechecks,
 )
 from strata.notebook.ws import (
     router as notebook_ws_router,
@@ -222,6 +224,8 @@ def _reset_ws_globals():
     """Reset global WebSocket state between tests."""
     _notebook_connections.clear()
     _notebook_execution_state.clear()
+    for notebook_id in list(_input_rechecks):
+        _stop_input_rechecks(notebook_id)
 
 
 def create_test_app() -> FastAPI:

@@ -48,7 +48,10 @@ The minimum sequence to render a notebook view:
    any WebSocket exists: there is no close code or reason, so a client cannot
    tell an unknown session from a bad `Origin` or failed auth. The
    only frame sent on accept is `presence` (see
-   [Presence and soft locks](#presence-and-soft-locks)).
+   [Presence and soft locks](#presence-and-soft-locks)). The server then reads
+   the cells' declared inputs (mounts, `@fetch`, `@table`, `@dataset`) again,
+   and once a minute while any socket of the notebook stays open, and sends a
+   `cell_status` for each cell whose staleness that changed.
 3. **Send `notebook_sync`** as the first client → server message. The server
    answers with a `notebook_state` frame holding the same notebook state as
    the open response, without `session_id` and the runtime config, and with a
