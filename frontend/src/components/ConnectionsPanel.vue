@@ -9,6 +9,16 @@ const showPanel = ref(false)
 const lastError = ref<string | null>(null)
 
 const connectionCount = computed(() => notebook.connections.length)
+// What a DuckDB connection's `mounts` can name: the notebook's mounts and its cells' own,
+// a SQL cell's `-- @mount` among them.
+const mountNames = computed(() => [
+  ...notebook.mounts.map((m) => m.name),
+  ...notebook.cells.flatMap((c) => [
+    ...c.mounts.map((m) => m.name),
+    ...(c.annotations?.mounts ?? []).map((m) => m.name),
+  ]),
+])
+const catalogNames = computed(() => Object.keys(notebook.catalogs))
 
 async function save(connections: typeof notebook.connections) {
   lastError.value = null
@@ -38,6 +48,8 @@ async function save(connections: typeof notebook.connections) {
       <ConnectionListEditor
         :connections="notebook.connections"
         :read-only="!connected"
+        :mount-names="mountNames"
+        :catalog-names="catalogNames"
         @save="save"
       />
       <p v-if="lastError" class="connections-error">{{ lastError }}</p>

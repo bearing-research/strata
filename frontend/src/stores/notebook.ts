@@ -41,6 +41,7 @@ import {
   isCachedAgain,
   restoredTimes,
 } from '../utils/cacheBadge'
+import { parseCatalogs } from '../utils/catalogDraft'
 import { storedErrorOutput } from '../utils/storedError'
 import { lastGotOf } from '../utils/provenanceLine'
 import { applyMountProgress } from '../utils/mountProgress'
@@ -110,6 +111,7 @@ const notebook = reactive<Notebook>({
   workers: [],
   mounts: [],
   connections: [],
+  catalogs: {},
   cells: [],
   variantGroups: [],
   environment: {
@@ -1376,6 +1378,7 @@ function loadNotebookStateFromBackend(data: any) {
   notebook.connections = Array.isArray(data.connections)
     ? (data.connections as ConnectionSpec[])
     : []
+  notebook.catalogs = parseCatalogs(data.catalogs)
   syncEnvironmentPayloadFromBackend(data)
   notebook.createdAt = data.created_at ? new Date(data.created_at).getTime() : Date.now()
   notebook.updatedAt = data.updated_at ? new Date(data.updated_at).getTime() : Date.now()
@@ -3308,6 +3311,19 @@ async function updateNotebookConnectionsAction(connections: ConnectionSpec[]) {
   notebook.connections = Array.isArray(data.connections) ? data.connections : []
 }
 
+async function updateNotebookCatalogsAction(catalogs: Record<string, Record<string, unknown>>) {
+  const sid = sessionId()
+  // Thrown, not returned: the panel keeps the edits and says so.
+  if (!sid) throw new Error('Not connected to a notebook session')
+  const strata = useStrata()
+  const data = await strata.updateNotebookCatalogs(sid, catalogs)
+  notebook.catalogs = parseCatalogs(data.catalogs)
+  // A catalog moved under a cell's connection can change what the cell reads.
+  if (Array.isArray(data.cells)) {
+    syncCellsFromBackend(data.cells)
+  }
+}
+
 async function getConnectionSchemaAction(name: string) {
   const sid = sessionId()
   if (!sid) {
@@ -3832,6 +3848,7 @@ export function useNotebook() {
     updateNotebookSecretManagerConfigAction,
     updateNotebookMountsAction,
     updateNotebookConnectionsAction,
+    updateNotebookCatalogsAction,
     getConnectionSchemaAction,
   }
 }

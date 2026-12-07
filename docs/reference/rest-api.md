@@ -947,6 +947,28 @@ Returns:
 }
 ```
 
+### Replace notebook catalogs
+
+```
+PUT /v1/notebooks/{session_id}/catalogs
+```
+
+```json
+{
+  "catalogs": {
+    "lake": {"type": "glue", "glue.id": "123456789012", "strata_credential": "lake-ro"}
+  }
+}
+```
+
+Replaces the [`[catalogs.<name>]`](notebook-toml.md#notebook-catalogs) blocks;
+an empty object deletes them all. Values keep their TOML types. Refused with
+`400`: a name that is not an identifier (letters, digits and underscores, not
+starting with a digit) or differs from another only in case, a property with no
+name, and a property that holds a secret (see the linked section);
+`strata_credential` names a server credential instead.
+Returns `{"catalogs": {...}, "cells": [...]}`.
+
 ### Enumerate connection schema
 
 ```

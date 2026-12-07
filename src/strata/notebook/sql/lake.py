@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -493,6 +494,60 @@ def local_database_problem(path: str, notebook_dir: Any, config: Any) -> str | N
     return local_mount_root_problem(str(real), config)
 
 
+def _declared_mounts(session: ExecutorHost, cell_id: str, source: str) -> dict[str, MountSpec]:
+    """The mounts declared for the cell, by name: the notebook's, its entry's, its annotations'."""
+    from strata.notebook.mounts import resolve_cell_mounts
+
+    cell = session.notebook_state.get_cell(cell_id)
+    return {
+        m.name: m
+        for m in resolve_cell_mounts(
+            [], cell.mounts if cell else [], parse_annotations(source, CellLanguage.SQL).mounts
+        )
+    }
+
+
+# DuckDB's error for a name it has no table or view for.
+_MISSING_TABLE = re.compile(r"Table with name (\S+?) does not exist")
+
+
+def unlisted_mount_hint(
+    session: ExecutorHost,
+    cell_id: str,
+    source: str,
+    spec: ConnectionSpec,
+    error: str,
+    tables: list[QualifiedTable],
+    *,
+    write: bool,
+) -> str | None:
+    """Why a DuckDB query that names a mount of the cell, unqualified, found no such table:
+    its connection does not list the mount, or a write cell, which reads no mounts."""
+    if spec.driver != "duckdb":
+        return None
+    match = _MISSING_TABLE.search(error)
+    if match is None:
+        return None
+    # DuckDB folds unquoted names: ``FROM RAW`` misses a view named ``raw``.
+    missing = match.group(1).strip('"').casefold()
+    if not any(
+        t.catalog is None and t.schema is None and t.name.casefold() == missing for t in tables
+    ):
+        return None  # ``lake.ns.raw`` is a catalog table, not the mount
+    name = next(
+        (n for n in _declared_mounts(session, cell_id, source) if n.casefold() == missing), None
+    )
+    if name is None:
+        return None
+    if write:
+        return f"`{name}` is a mount of this cell, but a write cell does not read mounts"
+    # A read cell's listed mounts are views, so the one it missed is not listed.
+    return (
+        f"`{name}` is a mount of this cell, but connection `{spec.name}` does not list it "
+        "in `mounts`"
+    )
+
+
 def _mount_sources(
     session: ExecutorHost,
     cell_id: str,
@@ -507,16 +562,9 @@ def _mount_sources(
         local_mount_path,
         mount_fingerprint_sync,
         parse_mount_uri,
-        resolve_cell_mounts,
     )
 
-    cell = session.notebook_state.get_cell(cell_id)
-    declared = {
-        m.name: m
-        for m in resolve_cell_mounts(
-            [], cell.mounts if cell else [], parse_annotations(source, CellLanguage.SQL).mounts
-        )
-    }
+    declared = _declared_mounts(session, cell_id, source)
     resolver = MountResolver(
         cache_dir=session.path / ".strata" / "mount_cache",
         credential_resolver=CredentialResolver.from_config(

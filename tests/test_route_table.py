@@ -134,6 +134,7 @@ EXPECTED_ROUTES = [
     ("/v1/notebooks/{notebook_id}/artifacts", "GET", 1),
     ("/v1/notebooks/{notebook_id}/artifacts/{artifact_id}/v/{version}/lineage", "GET", 1),
     ("/v1/notebooks/{notebook_id}/artifacts/{artifact_id}/v/{version}/promote", "POST", 1),
+    ("/v1/notebooks/{notebook_id}/catalogs", "PUT", 1),
     ("/v1/notebooks/{notebook_id}/cells", "GET", 1),
     ("/v1/notebooks/{notebook_id}/cells", "POST", 1),
     ("/v1/notebooks/{notebook_id}/cells/reorder", "PUT", 1),

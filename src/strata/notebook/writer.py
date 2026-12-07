@@ -1116,6 +1116,22 @@ def update_notebook_connections(
 
 
 @refuses_while_held
+def update_notebook_catalogs(notebook_dir: Path, catalogs: dict[str, dict[str, Any]]) -> None:
+    """Persist notebook-level ``[catalogs.<name>]`` blocks; none drops the table."""
+
+    def mutate(toml_data: dict[str, Any]) -> bool:
+        if (toml_data.get("catalogs") or {}) == catalogs:
+            return False
+        if catalogs:
+            toml_data["catalogs"] = catalogs
+        else:
+            toml_data.pop("catalogs", None)
+        return True
+
+    _apply_notebook_toml_update(notebook_dir, mutate)
+
+
+@refuses_while_held
 def update_notebook_worker(notebook_dir: Path, worker: str | None) -> None:
     """Persist the notebook-level default worker."""
 
