@@ -61,8 +61,8 @@
      },
      "keys": {
       "definition_key": "d5f7ab77e03f28621246736984b5a06c33f639083578b75bdf78adfb77fd526e",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "2c79179f976fc333a55fb8aa32e564e9757f3b547d95ac38e1ec82b20514d461",
+      "env_hash": "",
+      "execution_key": "73a934784cc28fc36486b4356523f3dda0538d9c16985054ea76dcb3914972d7",
       "host_keyed": null,
       "input_hashes": [],
       "source_hash": "d5f7ab77e03f28621246736984b5a06c33f639083578b75bdf78adfb77fd526e",
@@ -231,8 +231,8 @@
      },
      "keys": {
       "definition_key": "d5f7ab77e03f28621246736984b5a06c33f639083578b75bdf78adfb77fd526e",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "fe0bc71760632fa721fc12275a4824eeddeee3694946f8ff8d7de7c35402a7c6",
+      "env_hash": "",
+      "execution_key": "250e9acee41c09f74553b630b66886d7a600c0a93c6d46ab46f1e2b8176b0055",
       "host_keyed": [
        {
         "function": "compute_prompt_provenance_hash",
@@ -281,7 +281,7 @@
      },
      "run": {
       "cache_hit": false,
-      "provenance_hash": "fe0bc71760632fa721fc12275a4824eeddeee3694946f8ff8d7de7c35402a7c6",
+      "provenance_hash": "250e9acee41c09f74553b630b66886d7a600c0a93c6d46ab46f1e2b8176b0055",
       "status": "ok"
      },
      "staleness": {
@@ -469,8 +469,8 @@
      },
      "keys": {
       "definition_key": "d5f7ab77e03f28621246736984b5a06c33f639083578b75bdf78adfb77fd526e",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "fe0bc71760632fa721fc12275a4824eeddeee3694946f8ff8d7de7c35402a7c6",
+      "env_hash": "",
+      "execution_key": "250e9acee41c09f74553b630b66886d7a600c0a93c6d46ab46f1e2b8176b0055",
       "host_keyed": null,
       "input_hashes": [
        "[\"provenance\",\"0de75398d0d9b33788afefe56557ddf9ced275f3f69d0ca25bae9ab1a1eb98e0\"]"
@@ -659,8 +659,8 @@
      },
      "keys": {
       "definition_key": "d5f7ab77e03f28621246736984b5a06c33f639083578b75bdf78adfb77fd526e",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "fe0bc71760632fa721fc12275a4824eeddeee3694946f8ff8d7de7c35402a7c6",
+      "env_hash": "",
+      "execution_key": "250e9acee41c09f74553b630b66886d7a600c0a93c6d46ab46f1e2b8176b0055",
       "host_keyed": [
        {
         "function": "compute_prompt_provenance_hash",
@@ -709,7 +709,7 @@
      },
      "run": {
       "cache_hit": false,
-      "provenance_hash": "fe0bc71760632fa721fc12275a4824eeddeee3694946f8ff8d7de7c35402a7c6",
+      "provenance_hash": "250e9acee41c09f74553b630b66886d7a600c0a93c6d46ab46f1e2b8176b0055",
       "status": "ok"
      },
      "staleness": {
@@ -872,8 +872,8 @@
      },
      "keys": {
       "definition_key": "d5f7ab77e03f28621246736984b5a06c33f639083578b75bdf78adfb77fd526e",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "fe0bc71760632fa721fc12275a4824eeddeee3694946f8ff8d7de7c35402a7c6",
+      "env_hash": "",
+      "execution_key": "250e9acee41c09f74553b630b66886d7a600c0a93c6d46ab46f1e2b8176b0055",
       "host_keyed": [
        {
         "function": "compute_prompt_provenance_hash",
@@ -922,7 +922,7 @@
      },
      "run": {
       "cache_hit": true,
-      "provenance_hash": "fe0bc71760632fa721fc12275a4824eeddeee3694946f8ff8d7de7c35402a7c6",
+      "provenance_hash": "250e9acee41c09f74553b630b66886d7a600c0a93c6d46ab46f1e2b8176b0055",
       "status": "ok"
      },
      "staleness": {

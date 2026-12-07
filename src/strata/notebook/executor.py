@@ -1033,23 +1033,27 @@ class CellExecutor:
         analysis = self._analysis_for(cell_id, source)
         source_hash = analysis.cells[cell_id].definition_key
         assert source_hash is not None  # every cell has one
+        from strata.notebook.languages import get_language_executor
+
         runtime_env = self._resolve_effective_runtime_env(cell_id, annotations.env)
         runtime_identity = worker_runtime_identity(self.session.notebook_state, effective_worker)
-        declared_env_keys = set(annotations.env) | set(
-            getattr(cell_state, "env_overrides", {}) or {}
-        )
-        provenance_env = narrow_env_for_provenance(
-            source,
-            runtime_env,
-            declared_env_keys,
-            language=getattr(cell_state, "language", "python"),
-        )
-        packages = await asyncio.to_thread(local_packages, self.session.path)
-        env_hash = compute_execution_env_hash(
-            provenance_env,
-            runtime_identity=runtime_identity,
-            local_packages=packages,
-        )
+        language = getattr(cell_state, "language", CellLanguage.PYTHON)
+        if get_language_executor(language).keys_on_environment:
+            declared_env_keys = set(annotations.env) | set(
+                getattr(cell_state, "env_overrides", {}) or {}
+            )
+            provenance_env = narrow_env_for_provenance(
+                source, runtime_env, declared_env_keys, language=language
+            )
+            packages = await asyncio.to_thread(local_packages, self.session.path)
+            env_hash = compute_execution_env_hash(
+                provenance_env,
+                runtime_identity=runtime_identity,
+                local_packages=packages,
+            )
+        else:
+            # As ``cell_env_hash``: it does not run in the environment.
+            packages, env_hash = None, ""
         (
             config,
             table_fingerprints,

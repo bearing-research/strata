@@ -3,7 +3,7 @@
 Each adapter runs its language's cells (``execute``), answers whether they can
 join run-all batching (``is_batchable``, Python only), and sets the flags the
 staleness gates in ``session.py`` read (``skips_execution_provenance``,
-``has_alternate_cache_scheme``).
+``has_alternate_cache_scheme``, ``keys_on_environment``).
 """
 
 from __future__ import annotations
@@ -40,6 +40,11 @@ class LanguageExecutor(Protocol):
     ``record_successful_execution_provenance`` so the staleness gate
     can preserve READY status when ``last_provenance_hash`` matches
     despite a cache miss."""
+
+    keys_on_environment: bool
+    """``True`` when the cell runs in the notebook's environment (Python, R), so its
+    key folds the environment hash. A SQL query runs in the server's driver, a prompt
+    is answered by a model and a widget holds a value: an install changes none."""
 
     async def execute(
         self,
@@ -106,6 +111,7 @@ class _PythonExecutor:
 
     skips_execution_provenance = False
     has_alternate_cache_scheme = False
+    keys_on_environment = True
 
     async def execute(
         self,
@@ -170,6 +176,7 @@ class _PromptExecutor:
 
     skips_execution_provenance = False
     has_alternate_cache_scheme = True  # per-variable hash via compute_prompt_provenance_hash
+    keys_on_environment = False
 
     async def execute(
         self,
@@ -211,6 +218,7 @@ class _SqlExecutor:
 
     skips_execution_provenance = False
     has_alternate_cache_scheme = True  # per-variable hash via compute_sql_provenance_hash
+    keys_on_environment = False
 
     async def execute(
         self,
@@ -255,6 +263,7 @@ class _MarkdownExecutor:
 
     skips_execution_provenance = True
     has_alternate_cache_scheme = False
+    keys_on_environment = False
 
     async def execute(
         self,
@@ -294,6 +303,7 @@ class _WidgetExecutor:
 
     skips_execution_provenance = False
     has_alternate_cache_scheme = True  # per-value hash via descriptor_provenance
+    keys_on_environment = False
 
     async def execute(
         self,
