@@ -487,7 +487,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   filesystem cannot clone). A harness user's files are copied out and hashed in one
   pass, never held in memory. The loop's other outputs are taken from the final
   iteration only: one that iteration left unsaved no longer keeps an earlier
-  iteration's value. (#PR)
+  iteration's value. (#1815)
 
 - **A loop cell's iterations start in warm processes.** Each iteration started a cold
   harness, which loaded the interpreter, the harness and the notebook's dependencies
