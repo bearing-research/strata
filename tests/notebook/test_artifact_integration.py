@@ -6,6 +6,7 @@ by the executor and cache-hit tests.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -940,7 +941,7 @@ class TestStagingAFile:
     def test_the_file_becomes_the_blob(self, manager, tmp_path):
         import hashlib
 
-        from strata.notebook.executor import _run_file
+        from strata.notebook.artifact_integration import run_file
 
         source = tmp_path / "x.arrow"
         source.write_bytes(b"bytes of x" * 1000)
@@ -948,7 +949,7 @@ class TestStagingAFile:
         staged = manager.stage_cell_output(
             cell_id="c1",
             variable_name="x",
-            blob_data=_run_file(tmp_path, "x.arrow"),
+            blob_data=run_file(tmp_path, "x.arrow"),
             content_type="arrow/ipc",
         )
 
@@ -969,21 +970,21 @@ class TestStagingAFile:
         assert source.read_bytes() == b"x"
 
     def test_a_link_is_refused_as_a_run_file(self, tmp_path):
-        from strata.notebook.executor import _run_file
+        from strata.notebook.artifact_integration import run_file
         from strata.notebook.harness_user import UnsafeRunFile
 
         (tmp_path / "secret").write_bytes(b"s")
         (tmp_path / "x.arrow").symlink_to(tmp_path / "secret")
 
         with pytest.raises(UnsafeRunFile):
-            _run_file(tmp_path, "x.arrow")
+            run_file(tmp_path, "x.arrow")
 
     def test_a_file_changed_after_its_hash_fails_its_row(self, manager, tmp_path):
-        from strata.notebook.executor import _run_file
+        from strata.notebook.artifact_integration import run_file
         from strata.notebook.harness_user import UnsafeRunFile
 
         (tmp_path / "x.arrow").write_bytes(b"x")
-        hashed = _run_file(tmp_path, "x.arrow")
+        hashed = run_file(tmp_path, "x.arrow")
         # Same inode, as Linux gives a file made where one was just unlinked
         (tmp_path / "x.arrow").write_bytes(b"something else")
 
@@ -994,6 +995,36 @@ class TestStagingAFile:
 
         (row,) = manager.artifact_store.list_versions_by_id_prefix("nb_nb1_cell_c1_var_x")
         assert row.state == "failed"
+
+    def test_a_copied_run_file_is_hashed_and_stored_by_rename(self, manager, tmp_path):
+        from strata.notebook.artifact_integration import copied_run_file
+
+        run, keep = tmp_path / "run", tmp_path / "keep"
+        run.mkdir()
+        keep.mkdir()
+        (run / "x.arrow").write_bytes(b"x")
+
+        copied = copied_run_file(run, "x.arrow", keep / "x.arrow")
+        staged = manager.stage_cell_output(
+            cell_id="c1", variable_name="x", blob_data=copied, content_type="arrow/ipc"
+        )
+
+        assert copied.content_sha256 == hashlib.sha256(b"x").hexdigest()
+        assert staged.content_sha256 == copied.content_sha256
+        assert manager.artifact_store.read_blob(staged.artifact_id, staged.version) == b"x"
+        assert (run / "x.arrow").read_bytes() == b"x"
+        assert not (keep / "x.arrow").exists()
+
+    def test_a_link_is_refused_and_not_copied(self, tmp_path):
+        from strata.notebook.artifact_integration import copied_run_file
+        from strata.notebook.harness_user import UnsafeRunFile
+
+        (tmp_path / "secret").write_bytes(b"s")
+        (tmp_path / "x.arrow").symlink_to(tmp_path / "secret")
+
+        with pytest.raises(UnsafeRunFile):
+            copied_run_file(tmp_path, "x.arrow", tmp_path / "copy")
+        assert not (tmp_path / "copy").exists()
 
 
 class TestRunDirectories:

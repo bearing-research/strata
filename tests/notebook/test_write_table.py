@@ -688,6 +688,24 @@ class TestALoopCell:
             manager.artifact_store.get_latest_version(manager.cell_artifact_id("l", "rows")) is None
         )
 
+    async def test_writes_its_final_other_value(self, tmp_path):
+        """A written variable beside the carry: the final iteration's, read before it is stored."""
+        warehouse, uri = _warehouse(tmp_path)
+        loop = (
+            f"# @loop max_iter=2 carry=n\n# @write_table out {uri} append\n"
+            "import pyarrow as pa\nn = n + 1\nout = pa.table({'id': [n], 'v': [n * 10]})\n"
+        )
+        session = _notebook(tmp_path, [("s", "n = 0\n"), ("l", loop)])
+        assert (await _run(session, "n = 0\n", "s")).success
+
+        result = await _run(session, loop, "l")
+
+        assert result.success, result.error
+        assert _rows(warehouse) == [(2, 20)]
+        manager = session.get_artifact_manager()
+        latest = manager.artifact_store.get_latest_version(manager.cell_artifact_id("l", "out"))
+        assert latest is not None and latest.state == "ready"
+
 
 @windows
 class TestARevert:

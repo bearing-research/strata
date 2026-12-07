@@ -479,6 +479,16 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   hashed as they are stored, since the next cell keys on their digest. Strata pins
   vestigo 0.9.1, whose adopt can defer its fsync. (#1799)
 
+- **A loop cell stores each iteration's carry once.** Each iteration read its carry file
+  whole, wrote it to the store again and hashed it twice, then the loop read the final
+  carry back and wrote a second copy for the cell. Run as the server's own user, the
+  iteration's files now sit beside the store's, each carry is renamed in and hashed
+  once, and the cell's copy is a clone of the last iteration's blob (a copy where the
+  filesystem cannot clone). A harness user's files are copied out and hashed in one
+  pass, never held in memory. The loop's other outputs are taken from the final
+  iteration only: one that iteration left unsaved no longer keeps an earlier
+  iteration's value. (#PR)
+
 - **A loop cell's iterations start in warm processes.** Each iteration started a cold
   harness, which loaded the interpreter, the harness and the notebook's dependencies
   again every time. An iteration now runs on a warm pool worker when one is ready, a
