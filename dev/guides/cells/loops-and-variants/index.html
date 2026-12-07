@@ -4566,6 +4566,7 @@
 <p>After execution, <code>state</code> holds the final iteration's value and every intermediate iteration is queryable.</p>
 <p>Each iteration runs in a process of its own, so nothing but the carry passes from one to the next. When the notebook's warm pool has a process ready (<a href="../../../reference/configuration/"><code>STRATA_NOTEBOOK_WARM_POOL_SIZE</code></a>), an iteration runs there, with the notebook's declared dependencies already imported, and the pool replaces it as the iteration ends; otherwise it starts cold. With the default two processes, a short iteration finds the next one ready.</p>
 <p>The cell's display output (a figure, <code>display(...)</code>, a trailing expression) is what its final iteration displayed. It is saved like any Python cell's, so it is still there after a reopen, in <code>strata cell show</code> and in <code>strata export</code>. Earlier iterations' displays are not kept.</p>
+<p>The same goes for the other variables a later cell reads: each is the final iteration's. One that iteration could not save (a value that does not serialize, say) is not kept from an earlier iteration; the cell's output says so, and a cell that reads it finds the name unbound.</p>
 <h3 id="required-directives">Required directives<a class="headerlink" href="#required-directives" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
