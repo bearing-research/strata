@@ -133,7 +133,7 @@ class BatchContext:
     promote_reverted_leaf: Callable[..., Any]
     pull_from_team_store: Callable[..., Awaitable[Any]]
     push_to_team_store: Callable[..., Awaitable[None]]
-    store_outputs: Callable[..., bool]
+    store_outputs: Callable[..., Awaitable[bool]]
     # Where a run whose files the store takes keeps them (``run_dir_parent``).
     run_dir_parent: Callable[[], Path]
     store_console_outputs: Callable[..., Any]
@@ -1272,7 +1272,7 @@ async def batch_service_persist(
     # Under a key no check makes: the cell stays stale and no hit replays its displays.
     kept_hash = provenance_hash if moved is None else moved_key(provenance_hash)
     try:
-        stored_ok = context.store_outputs(
+        stored_ok = await context.store_outputs(
             cell_id,
             cell_output_dir,
             provenance_hash,
@@ -1289,8 +1289,9 @@ async def batch_service_persist(
                 str(output.get("file") or "") for output in payload.get("display_outputs") or []
             },
             finalize_later=finals.append if finals is not None else None,
-            # A by-content upstream (``@nocache``): the next key reads its digest.
-            hash_now=prov.annotations.nocache,
+            # A by-content upstream (``@nocache``): the next key reads its digest. Not
+            # when finalized now: that hashes it, off the loop.
+            hash_now=prov.annotations.nocache and finals is not None,
         )
     except (UnsafeRunFile, TableWriteError, OutputNotSaved) as exc:
         return {"ok": False, "error": str(exc)}

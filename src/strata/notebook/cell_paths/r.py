@@ -79,7 +79,7 @@ class RContext:
     collect_output_dirs_off_loop: Callable[..., Awaitable[Any]]
     keep_failed_output_dirs: Callable[..., None]
     tracking_remote_run: Callable[..., AbstractAsyncContextManager[None]]
-    store_outputs: Callable[..., bool]
+    store_outputs: Callable[..., Awaitable[bool]]
     push_to_team_store: Callable[..., Awaitable[None]]
     store_result_displays: Callable[..., None]
     sync_back_mounts: Callable[..., Awaitable[list[MountWrite]]]
@@ -488,7 +488,7 @@ async def run_r_cell(
                     or any(spec.mode == MountMode.READ_WRITE for spec in mount_specs)
                 )
                 try:
-                    stored_ok = context.store_outputs(
+                    stored_ok = await context.store_outputs(
                         cell_id,
                         result_output_dir,
                         provenance_hash,

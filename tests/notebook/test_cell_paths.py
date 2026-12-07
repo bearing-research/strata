@@ -124,6 +124,20 @@ def _raises(error: Exception):
     return raises
 
 
+def _raises_async(error: Exception):
+    async def raises(*_args, **_kwargs):
+        raise error
+
+    return raises
+
+
+def _returns(value: object):
+    async def returns(*_args, **_kwargs):
+        return value
+
+    return returns
+
+
 PROVENANCE = SimpleNamespace(
     provenance_hash="prov",
     source_hash="source",
@@ -2013,7 +2027,7 @@ class TestR:
         async def collect(*_args):
             return "collected"
 
-        def store_outputs(*args, **kwargs):
+        async def store_outputs(*args, **kwargs):
             calls.stored.append((args, kwargs))
             return True
 
@@ -2494,9 +2508,9 @@ class TestR:
     @pytest.mark.parametrize(
         ("store_outputs", "message"),
         [
-            pytest.param(lambda *_a, **_k: False, STORE_FAILED, id="false"),
-            pytest.param(_raises(TableWriteError("no table")), "no table", id="table"),
-            pytest.param(_raises(UnsafeRunFile("a link")), "a link", id="unsafe"),
+            pytest.param(_returns(False), STORE_FAILED, id="false"),
+            pytest.param(_raises_async(TableWriteError("no table")), "no table", id="table"),
+            pytest.param(_raises_async(UnsafeRunFile("a link")), "a link", id="unsafe"),
         ],
     )
     async def test_a_failed_store_keeps_the_worker(self, monkeypatch, store_outputs, message):
@@ -2741,7 +2755,7 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
     async def push_to_team_store(cell_id, source, records_key):
         seen.pushed.append(cell_id)
 
-    def store_outputs(*args, **kwargs):
+    async def store_outputs(*args, **kwargs):
         seen.stored.append((args, kwargs))
         return True
 
@@ -3305,7 +3319,7 @@ class TestBatchPersist:
 
         host, context, _seen = _batch_fakes(
             tmp_path,
-            store_outputs=lambda *_args, **_kwargs: False,
+            store_outputs=_returns(False),
             store_display_outputs=lambda *_args, **_kwargs: asked.append(True) or [],
         )
 
@@ -3963,7 +3977,7 @@ class TestPython:
         async def collect(*_args):
             return "collected"
 
-        def store_outputs(*args, **kwargs):
+        async def store_outputs(*args, **kwargs):
             calls.stored.append((args, kwargs))
             kwargs["stage_records"]()
             return True
@@ -4419,7 +4433,7 @@ class TestPython:
         assert [push["records_key"] for push in calls.pushed] == [None]
 
     async def test_a_table_write_failure_is_named_and_not_pushed(self, monkeypatch):
-        def store_outputs(*_args, **_kwargs):
+        async def store_outputs(*_args, **_kwargs):
             raise TableWriteError("no such warehouse")
 
         host, context, calls = self._fakes(monkeypatch, store_outputs=store_outputs)
@@ -4432,7 +4446,7 @@ class TestPython:
         assert calls.pushed == []
 
     async def test_a_false_store_fails_the_run_and_is_not_pushed(self, monkeypatch):
-        host, context, calls = self._fakes(monkeypatch, store_outputs=lambda *_a, **_k: False)
+        host, context, calls = self._fakes(monkeypatch, store_outputs=_returns(False))
 
         result = await self._run(host, context)
 
@@ -4661,7 +4675,7 @@ class TestPython:
 
     async def test_an_unsafe_file_at_the_store_is_named_and_closes_the_run(self, monkeypatch):
         host, context, calls = self._fakes(
-            monkeypatch, store_outputs=_raises(UnsafeRunFile("a link"))
+            monkeypatch, store_outputs=_raises_async(UnsafeRunFile("a link"))
         )
 
         result = await self._run(host, context)

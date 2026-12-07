@@ -827,10 +827,10 @@ class TestInACell:
         read = hashlib.sha256(origin.body).hexdigest()
         original = CellExecutor._store_outputs
 
-        def moved_in_between(self, *args, **kwargs):
+        async def moved_in_between(self, *args, **kwargs):
             origin.body = b"zone,borough\n9,Elsewhere\n"
             _cache(session.path).resolve(FetchSpec(name="zones", url=origin.url()), max_age=0)
-            return original(self, *args, **kwargs)
+            return await original(self, *args, **kwargs)
 
         monkeypatch.setattr(CellExecutor, "_store_outputs", moved_in_between)
 

@@ -3339,7 +3339,39 @@ class CellExecutor:
             return not records
         return True
 
-    def _store_outputs(
+    async def _store_outputs(
+        self,
+        cell_id: str,
+        *args: Any,
+        finalize_later: Callable[[PendingFinal], None] | None = None,
+        **kwargs: Any,
+    ) -> bool:
+        """:meth:`_stage_outputs`; True iff all were stored. Unless *finalize_later* takes
+        it, the finalize (hashing the renamed files, syncing them, making them current)
+        runs in a worker thread, awaited: every session's frames would wait on it.
+
+        The cell is pointed at them here, on the loop, where its uris are read.
+        """
+        finals: list[PendingFinal] = []
+        uris = self._stage_outputs(
+            cell_id, *args, finalize_later=finalize_later or finals.append, **kwargs
+        )
+        if uris is None:
+            return False
+        stored: list[bool] = []
+        try:
+            if finals:
+                await in_thread(lambda: stored.append(finals[0].finish()))
+        finally:
+            # A cancel is raised once they are stored: the cell points at them all the same.
+            cell = self.session.notebook_state.get_cell(cell_id)
+            if cell is not None and (not finals or stored == [True]):
+                for var_name, uri in uris.items():
+                    cell.artifact_uris[var_name] = uri
+                    cell.artifact_uri = uri  # backward compat
+        return not finals or stored == [True]
+
+    def _stage_outputs(
         self,
         cell_id: str,
         output_dir: Path,
@@ -3360,11 +3392,12 @@ class CellExecutor:
         stage_records: Callable[[], list[StagedVersion]] | None = None,
         consume_files: bool = False,
         displayed: Collection[str] = (),
-        finalize_later: Callable[[PendingFinal], None] | None = None,
+        finalize_later: Callable[[PendingFinal], None],
         keep_run_files: bool = False,
         hash_now: bool = False,
-    ) -> bool:
-        """Persist consumed output variables as artifacts; True iff all were stored.
+    ) -> dict[str, str] | None:
+        """Stage consumed output variables as artifacts; the uris the cell's consumed
+        variables will have, or None unless all were staged.
 
         With *consume_files*, each output file is renamed into the store, not read and
         written again: for a run directory only this process's user wrote. A file a
@@ -3388,9 +3421,9 @@ class CellExecutor:
         once its outputs are staged, since a folder's listing is one of the displays; they
         are made current with the variables, and discarded with them.
 
-        With *finalize_later*, the outputs are staged and the cell's uris set, and what
-        is left (hashing the renamed files, the finalize that makes them durable and
-        current) goes to it as a :class:`PendingFinal`: True then says they were staged.
+        The outputs are staged, and what is left (hashing the renamed files, the finalize
+        that makes them durable and current) goes to *finalize_later* as a
+        :class:`PendingFinal`.
         With *keep_run_files*, a file renamed in is linked back from the store, for a
         batch harness that reads it again. With *hash_now*, each is hashed as it is
         staged though its finalize is handed on: a by-content output's digest is read by
@@ -3398,7 +3431,7 @@ class CellExecutor:
         """
         cell = self.session.notebook_state.get_cell(cell_id)
         if cell is None or self.session.dag is None:
-            return self._release_nothing(cell_id, local_run, stage_records)
+            return {} if self._release_nothing(cell_id, local_run, stage_records) else None
 
         artifact_mgr = self.session.get_artifact_manager()
         input_versions = self._input_refs(cell_id, variant)
@@ -3427,7 +3460,7 @@ class CellExecutor:
                 if not (output_dir / f"{safe_filename_stem(name)}.cell_module.json").exists()
             }
         if not consumed_vars and not leaf_vars:
-            return self._release_nothing(cell_id, local_run, stage_records)
+            return {} if self._release_nothing(cell_id, local_run, stage_records) else None
 
         all_stored = True
         staged: list[StagedVersion] = []
@@ -3547,7 +3580,7 @@ class CellExecutor:
                     run_file(
                         output_dir,
                         output_file.name,
-                        hashed=finalize_later is None or hash_now,
+                        hashed=hash_now,
                     )
                     if consume_files
                     and var_name not in written
@@ -3634,7 +3667,7 @@ class CellExecutor:
 
         if not all_stored:
             artifact_mgr.discard_cell_outputs(staged)
-            return False
+            return None
 
         # What the cell held before: put back if these are never kept.
         held = (dict(cell.artifact_uris), cell.artifact_uri)
@@ -3648,8 +3681,7 @@ class CellExecutor:
         def discard() -> None:
             settled()
             artifact_mgr.discard_cell_outputs(staged + records)
-            if finalize_later is not None:
-                cell.artifact_uris, cell.artifact_uri = dict(held[0]), held[1]
+            cell.artifact_uris, cell.artifact_uri = dict(held[0]), held[1]
 
         def finish() -> bool:
             try:
@@ -3693,19 +3725,14 @@ class CellExecutor:
                 )
             return True
 
-        if finalize_later is None:
-            if not finish():
-                return False
-        else:
-            artifact_mgr.pending_digests.update(pending)
-            finalize_later(PendingFinal(finish=finish, discard=discard))
+        artifact_mgr.pending_digests.update(pending)
+        finalize_later(PendingFinal(finish=finish, discard=discard))
         # Known once staged: a cell after it in a batch names them as its inputs.
-        for (var_name, _), item in zip(staged_names, staged, strict=True):
-            if var_name not in leaf_vars:
-                uri = f"strata://artifact/{item.artifact_id}@v={item.version}"
-                cell.artifact_uris[var_name] = uri
-                cell.artifact_uri = uri  # backward compat
-        return True
+        return {
+            var_name: f"strata://artifact/{item.artifact_id}@v={item.version}"
+            for (var_name, _), item in zip(staged_names, staged, strict=True)
+            if var_name not in leaf_vars
+        }
 
     def _write_input_file(
         self, path: Path, artifact_id: str, version: int, content_type: str, *, link: bool = False
