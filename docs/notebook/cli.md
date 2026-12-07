@@ -164,8 +164,11 @@ strata validate <notebook_dir> [--format human|json]
 - the DAG builds without cycles
 - each cell's source can be read: a git merge left in it, or in `notebook.toml`,
   is `merge_conflict` (with the line), and Python that does not parse is
-  `syntax_error`, as `cells/<file>:<line>`. A run still runs such a cell and
-  shows the error where its output goes
+  `syntax_error` (with the line). The notebook's venv compiles its Python cells,
+  or this Python when the notebook pins its minor; with neither, a syntax error
+  is a warning. Markers that are content (in a Python string, a Markdown fence)
+  are not a conflict. A run still runs such a cell and shows the error where its
+  output goes
 - per-cell annotation diagnostics - the **same validation the server runs
   on open / reload** (`worker_unknown`, `loop_missing_carry`,
   `sql_connection_missing`, `fetch_unreadable`, `dataset_unreadable`,

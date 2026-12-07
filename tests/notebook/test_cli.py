@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -817,7 +818,64 @@ class TestValidate:
         assert diags["c1"] == []
         (diag,) = diags["c2"]
         assert (diag["severity"], diag["code"], diag["line"]) == ("error", "syntax_error", 1)
-        assert diag["message"].startswith("cells/c2.py:1: ")
+        assert diag["message"] == "cells/c2.py: '(' was never closed"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a script stands in for its python")
+    def test_the_notebooks_own_python_judges_its_cells(self, tmp_path, capsys):
+        from strata.notebook.project_env import venv_python
+
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 1", None)])
+        python = venv_python(notebook_dir / ".venv")
+        python.parent.mkdir(parents=True)
+        assert not python.exists()  # a fresh file, never a link to a real interpreter
+        python.write_text(
+            '#!/bin/sh\ncat > /dev/null\necho \'{"c1": [3, "not in this Python"]}\'\n'
+        )
+        python.chmod(0o755)
+
+        assert _validate(notebook_dir, fmt="json") == 1
+
+        (cell,) = json.loads(capsys.readouterr().out)["cells"]
+        assert cell["diagnostics"] == [
+            {
+                "severity": "error",
+                "code": "syntax_error",
+                "message": "cells/c1.py: not in this Python",
+                "line": 3,
+            }
+        ]
+
+    def test_another_pythons_verdict_is_a_warning(self, tmp_path, capsys):
+        from strata.notebook.python_versions import format_requires_python
+
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "y = (\n", None)])
+        pyproject = notebook_dir / "pyproject.toml"
+        here = format_requires_python(f"{sys.version_info.major}.{sys.version_info.minor}")
+        pyproject.write_text(pyproject.read_text().replace(here, "==3.99.*"))
+
+        assert _validate(notebook_dir, fmt="json") == 0
+
+        ((diag,),) = [c["diagnostics"] for c in json.loads(capsys.readouterr().out)["cells"]]
+        assert (diag["severity"], diag["code"]) == ("warn", "syntax_error")
+        assert diag["message"].endswith(", not the notebook's)")
+
+    def test_conflict_markers_that_are_content_are_left_alone(self, tmp_path, capsys):
+        from strata.notebook.writer import add_cell_to_notebook, write_cell
+
+        shown = "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> theirs\n"
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", f'S = """\n{shown}"""\n', None)])
+        add_cell_to_notebook(notebook_dir, "m1", "c1", language="markdown")
+        write_cell(
+            notebook_dir, "m1", f"A merge leaves:\n\n```\n{shown}```\n\n>>>>>>> seven deep\n"
+        )
+        toml_path = notebook_dir / "notebook.toml"
+        toml_path.write_text(toml_path.read_text() + f'\n[r]\nnote = """\n{shown}"""\n')
+
+        assert _validate(notebook_dir, fmt="json") == 0
+
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["errors"] == []
+        assert [c["diagnostics"] for c in payload["cells"]] == [[], []]
 
     def test_a_cell_left_in_a_merge_conflict_says_so(self, tmp_path, capsys):
         conflicted = (

@@ -712,45 +712,108 @@ def add_validate_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-# Git's markers around a conflict; ``=======`` alone is also a Markdown heading rule.
-_CONFLICT_MARKER = re.compile(r"^(?:<{7}|>{7}|\|{7})(?: |$)", re.MULTILINE)
+# Git's markers around one conflict, in order; any one alone can be content.
+_CONFLICT = re.compile(r"^<{7}(?: .*)?$.*?^={7}$.*?^>{7}(?: .*)?$", re.MULTILINE | re.DOTALL)
+_FENCE = re.compile(r"^(```|~~~).*?^\1", re.MULTILINE | re.DOTALL)
+# Compiles each source it is sent: in the interpreter that runs the notebook's cells.
+_COMPILE_SCRIPT = """
+import ast, json, sys
+out = {}
+for key, source in json.load(sys.stdin).items():
+    try:
+        compile(source, key, "exec", ast.PyCF_ONLY_AST, dont_inherit=True)
+    except SyntaxError as exc:
+        out[key] = [exc.lineno, exc.msg]
+    except ValueError as exc:  # null bytes, before 3.12
+        out[key] = [None, str(exc)]
+json.dump(out, sys.stdout)
+"""
 
 
-def _conflict_line(text: str) -> int | None:
-    """The 1-based line of the first git conflict marker in *text*, or ``None``."""
-    found = _CONFLICT_MARKER.search(text)
+def _conflict_line(text: str, *, markdown: bool = False) -> int | None:
+    """The 1-based line where a git conflict in *text* starts, or ``None``. A Markdown
+    fence is content: a page may show a conflict."""
+    if markdown:
+        text = _FENCE.sub(lambda m: "\n" * m.group().count("\n"), text)
+    found = _CONFLICT.search(text)
     return None if found is None else text.count("\n", 0, found.start()) + 1
 
 
-def _source_diagnostics(cell: Any, file: str) -> list[AnnotationDiagnostic]:
+def _syntax_errors(
+    notebook_dir: Path, sources: dict[str, str]
+) -> tuple[dict[str, tuple[int | None, str]], bool]:
+    """``{cell id: (line, message)}`` for the Python *sources* that do not compile, and
+    whether the notebook's Python judged them: its venv's, or this one when the notebook
+    pins this minor. Another minor's grammar may accept what this one refuses."""
+    import subprocess
+
+    from strata.notebook.project_env import venv_python
+    from strata.notebook.python_versions import read_requested_python_minor
+
+    if not sources:
+        return {}, True
+    python = venv_python(notebook_dir / ".venv")
+    if python.exists():
+        try:
+            done = subprocess.run(
+                [str(python), "-I", "-c", _COMPILE_SCRIPT],
+                input=json.dumps(sources),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=True,
+            )
+            return {k: (v[0], v[1]) for k, v in json.loads(done.stdout).items()}, True
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            logging.getLogger(__name__).warning(
+                "The notebook's Python could not check its cells: %s", exc
+            )
+    errors: dict[str, tuple[int | None, str]] = {}
+    for key, source in sources.items():
+        try:
+            ast.parse(source)
+        except SyntaxError as exc:
+            errors[key] = (exc.lineno, exc.msg)
+    here = f"{sys.version_info.major}.{sys.version_info.minor}"
+    return errors, read_requested_python_minor(notebook_dir) == here
+
+
+def _source_diagnostics(
+    cell: Any, file: str, syntax_error: tuple[int | None, str] | None, judged: bool
+) -> list[AnnotationDiagnostic]:
     """What keeps *cell*'s source (``cells/<file>``) from being read: a merge left in it,
     or Python that does not parse. A run still runs such a cell and reports the error;
     ``validate`` says so before anything runs."""
     path = f"cells/{file}"
-    line = _conflict_line(cell.source)
-    if line is not None:
-        return [
-            AnnotationDiagnostic(
-                severity=DiagnosticSeverity.ERROR,
-                code="merge_conflict",
-                message=f"unresolved git merge conflict in {path}",
-                line=line,
-            )
-        ]
-    if cell.language != CellLanguage.PYTHON:
+    python = cell.language == CellLanguage.PYTHON
+    # Python is a conflict only if it breaks the parse; markers in a string are content.
+    if not python or syntax_error is not None:
+        line = _conflict_line(cell.source, markdown=cell.language == CellLanguage.MARKDOWN)
+        if line is not None:
+            return [
+                AnnotationDiagnostic(
+                    severity=DiagnosticSeverity.ERROR,
+                    code="merge_conflict",
+                    message=f"unresolved git merge conflict in {path}",
+                    line=line,
+                )
+            ]
+    if syntax_error is None:
         return []
-    try:
-        ast.parse(cell.source)
-    except SyntaxError as exc:
-        return [
-            AnnotationDiagnostic(
-                severity=DiagnosticSeverity.ERROR,
-                code="syntax_error",
-                message=f"{path}:{exc.lineno}: {exc.msg}",
-                line=exc.lineno,
-            )
-        ]
-    return []
+    line, message = syntax_error
+    if not judged:
+        message += (
+            f" (checked with Python {sys.version_info.major}.{sys.version_info.minor}, "
+            "not the notebook's)"
+        )
+    return [
+        AnnotationDiagnostic(
+            severity=DiagnosticSeverity.ERROR if judged else DiagnosticSeverity.WARN,
+            code="syntax_error",
+            message=f"{path}: {message}",
+            line=line,
+        )
+    ]
 
 
 def validate_main(args: argparse.Namespace) -> int:
@@ -773,7 +836,7 @@ def validate_main(args: argparse.Namespace) -> int:
         return 2
 
     from strata.notebook.annotation_validation import validate_cell_annotations
-    from strata.notebook.parser import parse_cell_entry, parse_notebook
+    from strata.notebook.parser import parse_notebook
     from strata.notebook.session import NotebookSession
 
     notebook_errors: list[dict[str, str]] = []
@@ -782,29 +845,22 @@ def validate_main(args: argparse.Namespace) -> int:
     warning_count = 0
 
     session = None
-    # Bytes it cannot decode are the TOML parse's to report.
-    conflict = _conflict_line(
-        (notebook_dir / "notebook.toml").read_bytes().decode("utf-8", errors="replace")
-    )
-    if conflict is not None:
-        # Its TOML error would point at a marker without naming the merge.
+    try:
+        state = parse_notebook(notebook_dir)
+        session = NotebookSession(state, notebook_dir)
+    except Exception as exc:
+        # Bytes it cannot decode are the parse error's to report.
+        text = (notebook_dir / "notebook.toml").read_bytes().decode("utf-8", errors="replace")
+        conflict = _conflict_line(text)
         notebook_errors.append(
+            # The TOML error would point at a marker without naming the merge.
             {
                 "code": "merge_conflict",
                 "message": f"unresolved git merge conflict in notebook.toml (line {conflict})",
             }
+            if conflict is not None
+            else {"code": "parse_failed", "message": f"{type(exc).__name__}: {exc}"}
         )
-    else:
-        try:
-            state = parse_notebook(notebook_dir)
-            session = NotebookSession(state, notebook_dir)
-        except Exception as exc:
-            notebook_errors.append(
-                {
-                    "code": "parse_failed",
-                    "message": f"{type(exc).__name__}: {exc}",
-                }
-            )
 
     if session is not None and session.dag is None:
         # Report the real failure: a duplicate `# @variant` name also fails the build,
@@ -823,16 +879,24 @@ def validate_main(args: argparse.Namespace) -> int:
         )
 
     if session is not None:
-        # As the parse left it: it may have moved runtime fields out.
+        from strata.notebook.writer import EXTENSION_BY_LANGUAGE
+
+        cells = session.notebook_state.cells
+        # Read again, as the parse left it; a cell gone since keeps its default name.
         with open(notebook_dir / "notebook.toml", "rb") as f:
-            files = {
-                meta.id: meta.file
-                for meta in map(parse_cell_entry, tomllib.load(f).get("cells", []))
-            }
-        for cell in session.notebook_state.cells:
-            diagnostics = _source_diagnostics(cell, files[cell.id]) + validate_cell_annotations(
-                cell, session.notebook_state, session.analysis
-            )
+            entries = tomllib.load(f).get("cells", [])
+        files = {e.get("id"): e.get("file") for e in entries if isinstance(e, dict)}
+        syntax_errors, judged = _syntax_errors(
+            notebook_dir,
+            {c.id: c.source for c in cells if c.language == CellLanguage.PYTHON},
+        )
+        for cell in cells:
+            diagnostics = _source_diagnostics(
+                cell,
+                files.get(cell.id) or f"{cell.id}.{EXTENSION_BY_LANGUAGE[cell.language]}",
+                syntax_errors.get(cell.id),
+                judged,
+            ) + validate_cell_annotations(cell, session.notebook_state, session.analysis)
             for diag in diagnostics:
                 if diag.severity == DiagnosticSeverity.ERROR:
                     error_count += 1
