@@ -230,6 +230,22 @@ def _scaffold(anchor: Path) -> None:
         ignore.write_text("*\n")
 
 
+def choose_pixi_environment(anchor: Path, name: str | None) -> None:
+    """Record the pixi environment *anchor*'s scratchpad runs in (``None``: none chosen);
+    its next run detects again."""
+    from strata.notebook.project_env import PIXI_CHOICE
+
+    with daemon_lock(anchor):
+        if not (scratch_dir(anchor) / "notebook.toml").is_file():
+            _scaffold(anchor)
+        path = scratch_dir(anchor) / PIXI_CHOICE
+        if name is None:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name + "\n")
+
+
 # Started by a launcher that exits at once, so the daemon is nobody's child: no client
 # has to reap it, and it outlives the client that started it.
 _LAUNCH = """\

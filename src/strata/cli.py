@@ -831,6 +831,19 @@ def _build_parser() -> argparse.ArgumentParser:
     retire_parser.add_argument("cell", help="The cell id")
     retire_parser.add_argument("--root", help=_root_help("holds it"))
     retire_parser.set_defaults(func=_dispatch_scratch_retire)
+    env_choice = scratch_sub.add_parser(
+        "env",
+        help="Choose the pixi environment the scratchpad's cells run in",
+        description=(
+            "For a pixi project with several environments installed and none `default`. "
+            "The choice is this machine's, kept in the scratchpad; an active `pixi shell` "
+            "still wins. Without NAME, print the choice and what is installed."
+        ),
+    )
+    env_choice.add_argument("name", nargs="?", help="An installed pixi environment")
+    env_choice.add_argument("--unset", action="store_true", help="Forget the choice")
+    env_choice.add_argument("--root", help=_root_help("to choose for"))
+    env_choice.set_defaults(func=_dispatch_scratch_env)
 
     mcp_parser = subparsers.add_parser(
         "mcp",
@@ -1248,6 +1261,37 @@ def _scratch_ops(anchor: Path, running: Any) -> Generator[Any]:
         yield ops
     finally:
         ops.close()
+
+
+def _dispatch_scratch_env(args: argparse.Namespace) -> int:
+    from strata import scratch
+    from strata.notebook.project_env import chosen_pixi_environment, pixi_environments
+
+    anchor = scratch.resolve_anchor(args.root)
+    found = pixi_environments(anchor)
+    if found is None:
+        print(f"error: {anchor} is not a pixi project", file=sys.stderr)
+        return 2
+    root, installed = found
+    listed = ", ".join(installed) or "none"
+    if args.unset:
+        scratch.choose_pixi_environment(anchor, None)
+        print("no pixi environment chosen")
+        return 0
+    if args.name is None:
+        chosen = chosen_pixi_environment(scratch.scratch_dir(anchor))
+        print(f"chosen: {chosen or 'none'}; installed: {listed}")
+        return 0
+    if args.name not in installed:
+        print(
+            f"error: {args.name} is not installed in {root} (installed: {listed}); "
+            f"install it with `pixi install -e {args.name}`",
+            file=sys.stderr,
+        )
+        return 2
+    scratch.choose_pixi_environment(anchor, args.name)
+    print(f"cells run in {root / '.pixi' / 'envs' / args.name} from the scratchpad's next run")
+    return 0
 
 
 def _dispatch_scratch_retire(args: argparse.Namespace) -> int:

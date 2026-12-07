@@ -130,15 +130,18 @@ def read_record(notebook_dir: Path) -> dict[str, str] | None:
         return None
 
 
-def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
-    """The environment *anchor*'s scratchpad runs in."""
+def detect(
+    anchor: Path, environ: dict[str, str] | None = None, scratchpad: Path | None = None
+) -> ProjectEnv:
+    """The environment *anchor*'s scratchpad runs in; *scratchpad* holds its local choice
+    of pixi environment, if any."""
     environ = dict(os.environ) if environ is None else environ
     watched = (anchor / "pyproject.toml", anchor / "uv.lock", anchor / ".venv")
     override = environ.get(PYTHON_OVERRIDE)
     if override:
         return ProjectEnv(anchor, "attached", Path(override), PYTHON_OVERRIDE)
     # Before uv: a project that moved to pixi may keep a uv.lock or a .venv from before.
-    pixi = _pixi(anchor, environ, watched)
+    pixi = _pixi(anchor, environ, watched, scratchpad)
     if pixi is not None:
         return pixi
 
@@ -178,7 +181,7 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
     child = _only_child_project(anchor)
     if child is not None:
         # A repository whose Python project is one folder (``backend/``): its environment.
-        found = detect(child, environ)
+        found = detect(child, environ, scratchpad)
         if found.mode == "attached":
             # The root's listing too: a second project there is detected again.
             both = (*watched, anchor, *found.watched)
@@ -190,34 +193,75 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
 _ROOT_PROJECT = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")
 
 
-def _pixi(anchor: Path, environ: dict[str, str], watched: tuple[Path, ...]) -> ProjectEnv | None:
-    """*anchor*'s pixi environment, when pixi manages it: the active ``pixi shell``'s, else
-    ``default``, else the only one installed; never installed by the scratchpad."""
+# The pixi environment chosen for a scratchpad (`strata scratch env`): a local choice, in
+# the scratchpad, which git ignores.
+PIXI_CHOICE = Path(".strata") / "pixi_environment"
+
+
+def _pixi_manifest(anchor: Path) -> Path | None:
     manifest = anchor / "pixi.toml"
-    if not manifest.is_file():
-        manifest = anchor / "pyproject.toml"
-        if not _has_tool(manifest, "pixi"):
-            return None
-    envs = anchor / ".pixi" / "envs"
-    # The listing: an environment installed later is detected again.
-    watched = tuple(dict.fromkeys((*watched, manifest, anchor / "pixi.lock", envs)))
+    if manifest.is_file():
+        return manifest
+    manifest = anchor / "pyproject.toml"
+    return manifest if _has_tool(manifest, "pixi") else None
+
+
+def pixi_environments(anchor: Path) -> tuple[Path, list[str]] | None:
+    """The pixi project at *anchor*, or its one folder project, and the environments
+    installed there; ``None`` when pixi manages neither."""
+    child = _only_child_project(anchor)
+    for root in (anchor, *([child] if child is not None else [])):
+        if _pixi_manifest(root) is not None:
+            return root, _installed_pixi(root)
+    return None
+
+
+def _installed_pixi(root: Path) -> list[str]:
     try:
-        installed = sorted(d.name for d in envs.iterdir() if (d / "conda-meta").is_dir())
+        envs = (root / ".pixi" / "envs").iterdir()
+        return sorted(d.name for d in envs if (d / "conda-meta").is_dir())
     except OSError:
-        installed = []
+        return []
+
+
+def chosen_pixi_environment(scratchpad: Path) -> str | None:
+    try:
+        return (scratchpad / PIXI_CHOICE).read_text().strip() or None
+    except FileNotFoundError:
+        return None
+
+
+def _pixi(
+    anchor: Path, environ: dict[str, str], watched: tuple[Path, ...], scratchpad: Path | None
+) -> ProjectEnv | None:
+    """*anchor*'s pixi environment, when pixi manages it: the active ``pixi shell``'s, else
+    the scratchpad's choice, else ``default``, else the only one installed; never installed
+    by the scratchpad."""
+    manifest = _pixi_manifest(anchor)
+    if manifest is None:
+        return None
+    envs = anchor / ".pixi" / "envs"
+    # The listing: an environment installed later is detected again; a choice made later.
+    choice = [scratchpad / PIXI_CHOICE] if scratchpad is not None else []
+    watched = tuple(dict.fromkeys((*watched, manifest, anchor / "pixi.lock", envs, *choice)))
+    installed = _installed_pixi(anchor)
     root = environ.get("PIXI_PROJECT_ROOT") or environ.get("PIXI_WORKSPACE_ROOT")
     active = environ.get("PIXI_ENVIRONMENT_NAME")
     if not (root and active and Path(root).resolve() == anchor.resolve()):
         active = None
-    name = active or (
-        "default" if "default" in installed else installed[0] if len(installed) == 1 else None
+    chosen = chosen_pixi_environment(scratchpad) if scratchpad is not None else None
+    name = (
+        active
+        or chosen
+        or ("default" if "default" in installed else installed[0] if len(installed) == 1 else None)
     )
     unplanned = None
     if name is None and installed:
+        where = scratchpad.parent if scratchpad is not None else anchor
         unplanned = (
             f"pixi environments {', '.join(installed)} are installed and none is `default`, "
-            f"so the scratchpad cannot choose: start the agent from `pixi shell -e <name>` in "
-            f"{anchor}, or give `strata mcp` `--python` with that environment's interpreter"
+            f"so the scratchpad cannot choose: choose one with `strata scratch env <name> "
+            f"--root {where}`, or start the agent from `pixi shell -e <name>` in {anchor}"
         )
     elif name not in installed:
         flag = f" -e {name}" if name else ""
@@ -857,7 +901,7 @@ class ProjectEnvBackend:
     def env(self) -> ProjectEnv:
         """Detected when first needed, which runs uv: off the event loop."""
         if self._env is None:
-            self._env = detect(self.notebook_dir.parent)
+            self._env = detect(self.notebook_dir.parent, scratchpad=self.notebook_dir)
         return self._env
 
     def described(self) -> dict[str, str]:

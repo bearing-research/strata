@@ -353,9 +353,9 @@ def test_the_active_pixi_shell_chooses_unless_it_is_another_projects(tmp_path):
         (
             ("py312", "py313"),
             {},
-            "pixi environments py312, py313 are installed and none is "
-            "`default`, so the scratchpad cannot choose: start the agent from `pixi shell -e "
-            "<name>` in {root}",
+            "pixi environments py312, py313 are installed and none is `default`, so the "
+            "scratchpad cannot choose: choose one with `strata scratch env <name> --root "
+            "{root}`, or start the agent from `pixi shell -e <name>` in {root}",
         ),
         (
             ("default",),
@@ -373,11 +373,12 @@ def test_a_pixi_environment_that_cannot_be_chosen_runs_no_cell_and_says_why(
     root = _pixi_project(tmp_path / "proj", *installed)
     if environ:
         environ = {**environ, "PIXI_PROJECT_ROOT": str(root)}
-    found = detect(root, environ)
+    notebook = _scratchpad(root)
+    found = detect(root, environ, notebook)
     assert (found.mode, found.how) == ("attached", "pixi")
-    assert (found.unplanned or "").startswith(says.format(root=root))
+    assert found.unplanned == says.format(root=root)
 
-    result = ProjectEnvBackend(_scratchpad(root), found).sync(python_version=None, timeout=60)
+    result = ProjectEnvBackend(notebook, found).sync(python_version=None, timeout=60)
 
     assert not result.success
     assert result.error == found.unplanned
@@ -385,6 +386,79 @@ def test_a_pixi_environment_that_cannot_be_chosen_runs_no_cell_and_says_why(
     envs = root / ".pixi" / "envs"
     listed = sorted(p.name for p in envs.iterdir()) if envs.exists() else []
     assert listed == sorted(installed)
+
+
+def test_the_scratchpads_choice_picks_a_pixi_environment_and_a_shell_still_wins(tmp_path):
+    root = _pixi_project(tmp_path / "proj", "default", "py314", "typing")
+    notebook = _scratchpad(root)
+    scratch.choose_pixi_environment(root, "py314")
+
+    found = detect(root, {}, notebook)
+
+    assert (found.python, found.unplanned) == (_pixi_python(root, "py314"), None)
+    # A backend opened from its record detects when first needed, with the choice too.
+    assert ProjectEnvBackend(notebook).env.python == _pixi_python(root, "py314")
+    # Watched: a choice made or changed later is detected again.
+    assert notebook / ".strata" / "pixi_environment" in found.watched
+    shell = {"PIXI_PROJECT_ROOT": str(root), "PIXI_ENVIRONMENT_NAME": "typing"}
+    assert detect(root, shell, notebook).python == _pixi_python(root, "typing")
+    scratch.choose_pixi_environment(root, "py313")
+    assert detect(root, {}, notebook).unplanned == (
+        "pixi environment py313 is not installed, and the scratchpad never installs it: "
+        f"run `pixi install -e py313` in {root}"
+    )
+    scratch.choose_pixi_environment(root, None)
+    assert detect(root, {}, notebook).python == _pixi_python(root, "default")
+
+
+def test_scratch_env_chooses_only_an_installed_environment(tmp_path, capsys):
+    root = _pixi_project(tmp_path / "proj", "py314", "typing")
+    (root / ".git").mkdir()
+
+    assert cli.main(["scratch", "env", "py313", "--root", str(root)]) == 2
+    assert capsys.readouterr().err == (
+        f"error: py313 is not installed in {root} (installed: py314, typing); "
+        "install it with `pixi install -e py313`\n"
+    )
+    assert cli.main(["scratch", "env", "py314", "--root", str(root)]) == 0
+    # A scratchpad made for it, which git ignores.
+    assert (root / SCRATCH_DIR / ".gitignore").read_text() == "*\n"
+    assert (root / SCRATCH_DIR / ".strata" / "pixi_environment").read_text() == "py314\n"
+    capsys.readouterr()
+    assert cli.main(["scratch", "env", "--root", str(root)]) == 0
+    assert capsys.readouterr().out == "chosen: py314; installed: py314, typing\n"
+    assert cli.main(["scratch", "env", "--unset", "--root", str(root)]) == 0
+    assert not (root / SCRATCH_DIR / ".strata" / "pixi_environment").exists()
+
+
+def test_scratch_env_refuses_a_project_pixi_does_not_manage(tmp_path, capsys):
+    _pyproject(tmp_path)
+    assert cli.main(["scratch", "env", "py314", "--root", str(tmp_path)]) == 2
+    assert capsys.readouterr().err == f"error: {tmp_path} is not a pixi project\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
+@pytest.mark.skipif(sys.platform == "win32", reason="a venv stands in for the conda environment")
+async def test_a_choice_made_after_a_refusal_runs_the_next_cell_there(project, manager):
+    """pandas: py314 and typing installed, none `default`."""
+    _pixi_project(project)
+    for name, value in (("py314", 314), ("typing", 1)):
+        environment = project / ".pixi" / "envs" / name
+        site = _venv(environment)
+        (environment / "conda-meta").mkdir()
+        (site / "projmod.py").write_text(f"VALUE = {value}\n")
+        (site / "test_packages.pth").write_text(sysconfig.get_path("purelib") + "\n")
+    manager.open_notebook(_scratchpad(project))
+    refused = await mcp_server._scratch_run(manager, "import projmod\nprint(projmod.VALUE)")
+    assert refused["status"] == "error"
+    assert "`strata scratch env <name>" in refused["error"]
+
+    scratch.choose_pixi_environment(project, "py314")
+    out = await mcp_server._scratch_run(manager, "import projmod\nprint(projmod.VALUE)")
+
+    assert out["status"] == "ok", str(out)
+    assert out["stdout"].strip() == "314"
 
 
 def test_a_pixi_projects_dependency_change_is_refused_with_pixis_command(tmp_path):
