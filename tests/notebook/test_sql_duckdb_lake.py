@@ -195,6 +195,48 @@ async def test_a_mount_the_cell_does_not_declare_fails_naming_it(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "-- @sql connection=lake\nSELECT * FROM raw\n",
+        # DuckDB names the table as the query spells it.
+        "-- @sql connection=lake\nSELECT * FROM RAW\n",
+        "-- @sql connection=lake write=true\nCREATE TABLE copied AS SELECT * FROM raw\n",
+    ],
+)
+async def test_a_mount_the_connection_does_not_list_is_named_in_the_error(tmp_path, cell):
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1])
+    nb_dir = _notebook(
+        tmp_path, {"c1": cell}, f'driver = "duckdb"\npath = "{tmp_path / "base.duckdb"}"'
+    )
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+
+    result = await _run(nb_dir, session, "c1")
+
+    assert result.success is False
+    assert "does not exist" in result.error
+    assert result.error.endswith(
+        "`raw` is a mount of this cell, but connection `lake` does not list it in `mounts`"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_missing_table_that_is_no_mount_gets_no_hint(tmp_path):
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT * FROM cooked\n"},
+        'driver = "duckdb"\npath = ":memory:"',
+    )
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+
+    result = await _run(nb_dir, session, "c1")
+
+    assert result.success is False
+    assert "Table with name cooked does not exist" in result.error
+    assert "is a mount" not in result.error
+
+
+@pytest.mark.asyncio
 async def test_a_catalog_the_server_does_not_configure_fails_naming_it(tmp_path, monkeypatch):
     nb_dir = _notebook(
         tmp_path,

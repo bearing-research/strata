@@ -333,6 +333,16 @@ class CredentialResolver:
 CATALOG_CREDENTIAL_KEY = "strata_credential"
 """A catalog's named credential. Not ``credential``: that is pyiceberg's REST OAuth secret."""
 
+# Parts of a catalog property name that hold a secret (``s3.secret-access-key``,
+# ``s3.session-token``, ``adls.account-key``), and pyiceberg's REST ``credential``.
+_SECRET_PROPERTY_PARTS = ("secret", "token", "password", "account-key")
+
+
+def secret_catalog_property(key: str) -> bool:
+    """Whether catalog property *key* holds a secret, which ``notebook.toml`` must not."""
+    lowered = key.lower()
+    return lowered == "credential" or any(part in lowered for part in _SECRET_PROPERTY_PARTS)
+
 
 def resolve_catalog_properties(
     properties: Mapping[str, str], resolver: CredentialResolver

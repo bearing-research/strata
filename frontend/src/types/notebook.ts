@@ -661,6 +661,9 @@ export interface Notebook {
   /** SQL connection definitions, keyed by name. Empty when the
    * notebook has no [connections.<name>] blocks. */
   connections: ConnectionSpec[]
+  /** `[catalogs.<name>]` blocks: PyIceberg properties of the catalogs its DuckDB
+   * connections attach on a personal server. */
+  catalogs: Record<string, Record<string, string>>
   cells: Cell[]
   /** Resolved variant groups; one entry per group declared by ``# @variant``. */
   variantGroups: VariantGroup[]

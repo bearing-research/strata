@@ -2,13 +2,18 @@
 import { computed, ref, watch } from 'vue'
 import type { ConnectionSpec } from '../types/notebook'
 import { connectionExtras } from '../utils/connectionExtras'
+import { mountChoices, toggled } from '../utils/connectionLake'
 
 const props = withDefaults(
   defineProps<{
     connections: ConnectionSpec[]
     readOnly?: boolean
+    /** Mounts the notebook and its cells declare, for a DuckDB connection's `mounts`. */
+    mountNames?: string[]
+    /** Catalogs the notebook defines, offered for a DuckDB connection's `catalog`. */
+    catalogNames?: string[]
   }>(),
-  { readOnly: false },
+  { readOnly: false, mountNames: () => [], catalogNames: () => [] },
 )
 
 const emit = defineEmits<{
@@ -19,8 +24,11 @@ interface DraftConnection {
   _key: string
   name: string
   driver: string
-  // SQLite
+  // SQLite / DuckDB
   path: string
+  // DuckDB's lake: a catalog to attach, and mounts as views
+  catalog: string
+  mounts: string[]
   // Postgres / Snowflake / generic URI drivers
   uri: string
   // Postgres / Snowflake
@@ -63,6 +71,8 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   'dataset_id',
   'credentials_path',
   'write_credentials_path',
+  'catalog',
+  'mounts',
 ])
 
 const DRIVER_OPTIONS = [
@@ -91,6 +101,8 @@ function toDraft(spec?: ConnectionSpec): DraftConnection {
     name: spec?.name ?? '',
     driver: spec?.driver ?? 'sqlite',
     path: typeof spec?.path === 'string' ? spec.path : '',
+    catalog: typeof specAny.catalog === 'string' ? (specAny.catalog as string) : '',
+    mounts: Array.isArray(specAny.mounts) ? (specAny.mounts as unknown[]).map(String) : [],
     uri: typeof spec?.uri === 'string' ? spec.uri : '',
     authUser,
     authPassword,
@@ -196,6 +208,8 @@ function toSpec(d: DraftConnection): ConnectionSpec {
   } else if (d.driver === 'duckdb') {
     if (d.path.trim()) spec.path = d.path.trim()
     else delete spec.path
+    if (d.catalog.trim()) spec.catalog = d.catalog.trim()
+    if (d.mounts.length) spec.mounts = [...d.mounts]
   } else if (d.driver === 'postgresql') {
     if (d.uri.trim()) spec.uri = d.uri.trim()
     else delete spec.uri
@@ -368,6 +382,42 @@ function preservedExtraSummary(d: DraftConnection): string {
               :disabled="readOnly"
             />
           </label>
+          <label class="conn-field">
+            <span class="field-label">Catalog (optional)</span>
+            <input
+              v-model="conn.catalog"
+              type="text"
+              :list="`conn-catalogs-${conn._key}`"
+              placeholder="a catalog to attach, read as catalog.namespace.table"
+              :disabled="readOnly"
+            />
+            <datalist :id="`conn-catalogs-${conn._key}`">
+              <option v-for="name in catalogNames" :key="name" :value="name" />
+            </datalist>
+          </label>
+          <div class="conn-field">
+            <span class="field-label">Mounts</span>
+            <div v-if="mountChoices(mountNames, conn.mounts).length" class="conn-mounts">
+              <label
+                v-for="name in mountChoices(mountNames, conn.mounts)"
+                :key="name"
+                class="conn-mount"
+              >
+                <input
+                  type="checkbox"
+                  :checked="conn.mounts.includes(name)"
+                  :disabled="readOnly"
+                  @change="conn.mounts = toggled(conn.mounts, name)"
+                />
+                <code>{{ name }}</code>
+              </label>
+            </div>
+            <p v-else class="conn-secret-hint">No mounts yet: add one under Mounts.</p>
+            <p class="conn-secret-hint">
+              A query reads each checked mount as a view by its name, over its Parquet, CSV or JSON
+              files.
+            </p>
+          </div>
         </template>
         <template v-else-if="conn.driver === 'postgresql'">
           <label class="conn-field">
@@ -774,6 +824,20 @@ function preservedExtraSummary(d: DraftConnection): string {
 .conn-save-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.conn-mounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.conn-mount {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-primary);
 }
 
 .conn-error {

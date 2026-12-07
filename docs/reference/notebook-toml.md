@@ -351,6 +351,10 @@ wins over a server catalog of the same name, as a notebook's workers do.
   server's catalogs only.
 - A server in service mode ignores them, and a cell whose connection names one
   fails saying so: on a shared server the operator configures the catalogs.
+- The UI edits them under **Notebook settings → Catalogs**. It refuses a
+  property that holds a secret (a name containing `secret`, `token`,
+  `password` or `account-key`, or pyiceberg's `credential`), since this file is
+  committed; `strata_credential` names one instead.
 
 ## `[[variant_group]]` - Active-variant pointers
 

@@ -30,6 +30,7 @@ const NotesPanel = defineAsyncComponent(() => import('../components/NotesPanel.v
 const EnvironmentPanel = defineAsyncComponent(() => import('../components/EnvironmentPanel.vue'))
 const MountsPanel = defineAsyncComponent(() => import('../components/MountsPanel.vue'))
 const ConnectionsPanel = defineAsyncComponent(() => import('../components/ConnectionsPanel.vue'))
+const CatalogsPanel = defineAsyncComponent(() => import('../components/CatalogsPanel.vue'))
 const SchemaPanel = defineAsyncComponent(() => import('../components/SchemaPanel.vue'))
 const RuntimePanel = defineAsyncComponent(() => import('../components/RuntimePanel.vue'))
 const RegistryPanel = defineAsyncComponent(() => import('../components/RegistryPanel.vue'))
@@ -1019,6 +1020,7 @@ function goHome() {
             <MountsPanel :attention="attention.mounts" />
           </div>
           <div v-show="settingsOpen" class="panel-grouped"><ConnectionsPanel /></div>
+          <div v-show="settingsOpen" class="panel-grouped"><CatalogsPanel /></div>
           <div v-show="settingsOpen" class="panel-grouped"><SchemaPanel /></div>
           <div
             v-if="workersPanelShown"

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -493,6 +494,44 @@ def local_database_problem(path: str, notebook_dir: Any, config: Any) -> str | N
     return local_mount_root_problem(str(real), config)
 
 
+def _declared_mounts(session: ExecutorHost, cell_id: str, source: str) -> dict[str, MountSpec]:
+    """The mounts declared for the cell, by name: the notebook's, its entry's, its annotations'."""
+    from strata.notebook.mounts import resolve_cell_mounts
+
+    cell = session.notebook_state.get_cell(cell_id)
+    return {
+        m.name: m
+        for m in resolve_cell_mounts(
+            [], cell.mounts if cell else [], parse_annotations(source, CellLanguage.SQL).mounts
+        )
+    }
+
+
+# DuckDB's error for a name it has no table or view for.
+_MISSING_TABLE = re.compile(r"Table with name (\S+?) does not exist")
+
+
+def unlisted_mount_hint(
+    session: ExecutorHost, cell_id: str, source: str, spec: ConnectionSpec, error: str
+) -> str | None:
+    """What to do when a DuckDB query names a mount of the cell its connection does not list."""
+    if spec.driver != "duckdb":
+        return None
+    match = _MISSING_TABLE.search(error)
+    if match is None:
+        return None
+    # DuckDB folds unquoted names: ``FROM RAW`` misses a view named ``raw``. A listed
+    # mount is a view, so a missing one is never listed.
+    missing = match.group(1).strip('"').casefold()
+    for name in _declared_mounts(session, cell_id, source):
+        if name.casefold() == missing:
+            return (
+                f"`{name}` is a mount of this cell, but connection `{spec.name}` does not "
+                "list it in `mounts`"
+            )
+    return None
+
+
 def _mount_sources(
     session: ExecutorHost,
     cell_id: str,
@@ -507,16 +546,9 @@ def _mount_sources(
         local_mount_path,
         mount_fingerprint_sync,
         parse_mount_uri,
-        resolve_cell_mounts,
     )
 
-    cell = session.notebook_state.get_cell(cell_id)
-    declared = {
-        m.name: m
-        for m in resolve_cell_mounts(
-            [], cell.mounts if cell else [], parse_annotations(source, CellLanguage.SQL).mounts
-        )
-    }
+    declared = _declared_mounts(session, cell_id, source)
     resolver = MountResolver(
         cache_dir=session.path / ".strata" / "mount_cache",
         credential_resolver=CredentialResolver.from_config(

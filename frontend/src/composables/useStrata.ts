@@ -1082,6 +1082,29 @@ async function updateNotebookConnections(
   }>(resp)
 }
 
+async function updateNotebookCatalogs(
+  notebookId: string,
+  catalogs: Record<string, Record<string, string>>,
+): Promise<{ catalogs: Record<string, Record<string, string>>; cells: unknown[] }> {
+  const resp = await fetchWithTimeout(`${STRATA_BASE}/v1/notebooks/${notebookId}/catalogs`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ catalogs }),
+  })
+  if (!resp.ok) {
+    let detail = ''
+    try {
+      detail = ((await readJson<{ detail?: string }>(resp)).detail ?? '').toString()
+    } catch {
+      // no JSON body: report the status alone
+    }
+    throw new Error(
+      `Failed to update notebook catalogs: ${resp.status}${detail ? `: ${detail}` : ''}`,
+    )
+  }
+  return readJson<{ catalogs: Record<string, Record<string, string>>; cells: unknown[] }>(resp)
+}
+
 async function updateNotebookWorker(
   notebookId: string,
   worker: string | null,
@@ -1706,6 +1729,7 @@ export function useStrata() {
     updateNotebookMounts,
     listNotebookConnections,
     updateNotebookConnections,
+    updateNotebookCatalogs,
     getConnectionSchema,
     updateNotebookWorker,
     updateNotebookTimeout,

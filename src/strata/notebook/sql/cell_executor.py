@@ -58,6 +58,7 @@ from strata.notebook.sql.lake import (
     scanned_catalog,
     snapshot_problem,
     snapshot_rows,
+    unlisted_mount_hint,
 )
 from strata.notebook.sql.provenance import (
     CachePolicyError,
@@ -368,10 +369,7 @@ async def execute_sql_cell(
             lake=lake,
         )
     except Exception as exc:  # noqa: BLE001
-        return _error_result(
-            f"SQL execution failed: {_exception_message(exc)}",
-            start_time,
-        )
+        return _error_result(_failed(session, cell_id, source, spec, exc), start_time)
 
     # The query read the live database and mounts, after the key was taken from them. A
     # result keyed on its rows, or never looked up, needs no check.
@@ -599,7 +597,7 @@ async def _execute_write_cell(
                 _execute_write_statements, adapter, runtime_spec, analysis.sql_body, namespace
             )
     except Exception as exc:  # noqa: BLE001
-        return _error_result(f"SQL execution failed: {_exception_message(exc)}", start_time)
+        return _error_result(_failed(session, cell_id, source, spec, exc), start_time)
     # The state it leaves, so a later session can tell the database is as it left it.
     left = None
     if policy.kind == "write" and not annotations.nocache and write_key is not None:
@@ -1669,6 +1667,15 @@ def _execute_query(
             _safely_close(cursor)
     finally:
         _safely_close(conn)
+
+
+def _failed(
+    session: ExecutorHost, cell_id: str, source: str, spec: ConnectionSpec, exc: BaseException
+) -> str:
+    """The error a failed query shows, with what to do when its cause is known."""
+    message = _exception_message(exc)
+    hint = unlisted_mount_hint(session, cell_id, source, spec, message)
+    return f"SQL execution failed: {message}" + (f"\n{hint}" if hint else "")
 
 
 def _exception_message(exc: BaseException) -> str:

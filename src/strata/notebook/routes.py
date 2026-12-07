@@ -69,6 +69,7 @@ from strata.notebook.writer import (
     delete_notebook_directory,
     rename_notebook,
     reorder_cells,
+    update_notebook_catalogs,
     update_notebook_connections,
     update_notebook_env,
     update_notebook_mounts,
@@ -642,6 +643,16 @@ class ConnectionConfigRequest(BaseModel):
     """
 
     connections: list[ConnectionSpec] = Field(default_factory=list)
+
+
+# A catalog's name is how a query names it (``lake.taxi.trips``), so an identifier.
+CATALOG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+class CatalogConfigRequest(BaseModel):
+    """Request to replace the full ``[catalogs.<name>]`` set: an empty one deletes them all."""
+
+    catalogs: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
 class WorkerConfigRequest(BaseModel):
@@ -2377,6 +2388,49 @@ async def update_notebook_connections_endpoint(
         raise HTTPException(status_code=403, detail=str(exc) or "Forbidden")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except NotebookQuiesced as exc:
+        raise _quiesced_conflict(exc) from exc
+    except Exception:
+        logger.exception("Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.put("/{notebook_id}/catalogs")
+async def update_notebook_catalogs_endpoint(
+    notebook_id: str,
+    session: SessionDep,
+    req: CatalogConfigRequest,
+) -> dict:
+    """Replace the notebook's ``[catalogs.<name>]`` blocks, the catalogs its DuckDB
+    connections attach on a personal server.
+
+    A property holding a secret is refused: ``notebook.toml`` is committed, and
+    ``strata_credential`` names a server credential instead.
+    """
+    from strata.notebook.credentials import CATALOG_CREDENTIAL_KEY, secret_catalog_property
+
+    for name, properties in req.catalogs.items():
+        if not CATALOG_NAME.fullmatch(name):
+            raise HTTPException(
+                status_code=400,
+                detail=f"catalog name {name!r} must be letters, digits and underscores, "
+                "not starting with a digit",
+            )
+        for key, value in properties.items():
+            if value and secret_catalog_property(key):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"catalog {name!r}: {key!r} holds a secret, and notebook.toml is "
+                    f"committed; name a server credential with {CATALOG_CREDENTIAL_KEY!r}",
+                )
+    try:
+        update_notebook_catalogs(session.path, req.catalogs)
+        session.reload()
+        return {"catalogs": session.notebook_state.catalogs, "cells": session.serialize_cells()}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc) or "Not found")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc) or "Forbidden")
     except NotebookQuiesced as exc:
         raise _quiesced_conflict(exc) from exc
     except Exception:
