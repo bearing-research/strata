@@ -25,6 +25,7 @@ class _RExecutor:
 
     skips_execution_provenance = False
     has_alternate_cache_scheme = False
+    keys_on_environment = True
 
     async def execute(
         self,

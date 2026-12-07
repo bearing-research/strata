@@ -15,8 +15,8 @@ The provenance hash determines cache identity. It includes:
 | Source code, without whitespace or comments | Yes | Different code = different result |
 | Annotations that change the computation (`@loop`, `@write_table`, `@output_dir`, `@per_variant`) | Yes | They change what the cell does, though they are comments |
 | Upstream artifact hashes | Yes | Different inputs = different result |
-| Environment lockfile hash | Yes | Different packages = different result |
-| Env vars the cell declares (`@env`) or reads by name | Yes | A different setting can change the result |
+| Environment lockfile hash | Python and R cells | Different packages = different result. A SQL, prompt or widget cell does not run in the environment, so an install leaves it as it was |
+| Env vars the cell declares (`@env`) or reads by name | Python and R cells | A different setting can change the result |
 | Mount fingerprints (URI and contents) | Yes | Different mounted data = different result |
 | `@table` snapshot, `@fetch` digest, `@dataset` version | Yes | New data at the source = different result |
 | Cell ID | No | Same code in a different cell = same result |

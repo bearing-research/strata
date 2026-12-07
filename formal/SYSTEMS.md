@@ -152,7 +152,8 @@ Strata-side properties of how it drives the ledger are section 10.
 (`NotebookSession._compute_staleness_locked`) decides each cell's status.
 A cell is ready when every consumed variable's latest stored version has the
 provenance its current key derives (`derive_subkey(K, var)`), where `K` is
-cellgraph's `parts_digest` over its definition, environment, upstream
+cellgraph's `parts_digest` over its definition, environment (empty for a
+language that does not run in it: SQL, prompt, widget), upstream
 outputs and inputs (mounts, tables, fetches, datasets). A leaf, or a SQL,
 prompt or per-variant cell, keeps a ready status it already had while its key
 is unchanged. After a run, `preserve_ready_cell_id` marks the cell ready

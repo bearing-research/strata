@@ -2859,7 +2859,12 @@ class NotebookSession:
 
     def cell_env_hash(self, cell: Any, packages: LocalPackages) -> str:
         """The environment hash staleness folds into ``cell``'s provenance, over *packages*
-        (:func:`~strata.notebook.env.local_packages`)."""
+        (:func:`~strata.notebook.env.local_packages`); empty for a language that does not run
+        in it."""
+        from strata.notebook.languages import get_language_executor
+
+        if not get_language_executor(cell.language).keys_on_environment:
+            return ""
         return compute_execution_env_hash(
             self._collect_runtime_env(cell),
             runtime_identity=self._effective_worker_runtime_identity(cell),

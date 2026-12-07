@@ -54,6 +54,11 @@ class TestBehaviourFlags:
         assert get_language_executor(CellLanguage.MARKDOWN).has_alternate_cache_scheme is False
         assert get_language_executor(CellLanguage.R).has_alternate_cache_scheme is False
 
+    def test_only_python_and_r_key_on_the_environment(self):
+        """The others do not run in the notebook's environment, so an install moves none."""
+        keyed = {lang for lang in CellLanguage if get_language_executor(lang).keys_on_environment}
+        assert keyed == {CellLanguage.PYTHON, CellLanguage.R}
+
 
 class TestErrors:
     """Missing-language path must fail loudly."""
@@ -73,6 +78,7 @@ class TestRegisterIsExtensible:
         class FakeExecutor:
             skips_execution_provenance = False
             has_alternate_cache_scheme = False
+            keys_on_environment = False
 
             async def execute(
                 self,

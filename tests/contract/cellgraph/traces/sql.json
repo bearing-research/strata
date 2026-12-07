@@ -61,8 +61,8 @@
      },
      "keys": {
       "definition_key": "07fcae9cce2ce70a49bb121120b69051ce8479eb4ad8c74bc17a403e6bc614c5",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "2ac2367faf9300aac590ae1d4c2018945f97d674bb376db7d847baeb02133046",
+      "env_hash": "",
+      "execution_key": "4b72442c2848f090f1f64a33b116e625a7717ceeb905f71e6f1d5f2b063c53ab",
       "host_keyed": null,
       "input_hashes": [],
       "source_hash": "07fcae9cce2ce70a49bb121120b69051ce8479eb4ad8c74bc17a403e6bc614c5",
@@ -231,8 +231,8 @@
      },
      "keys": {
       "definition_key": "07fcae9cce2ce70a49bb121120b69051ce8479eb4ad8c74bc17a403e6bc614c5",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "47e236f4a716c0bc94e6df320a2bf4ffd23f744fe0323b75bb71586b1648436a",
+      "env_hash": "",
+      "execution_key": "9dc16cc3a1152b6b9f1143de31ace3267b8c0182a11381425c555c375b9dd84b",
       "host_keyed": [
        {
         "function": "compute_sql_provenance_hash",
@@ -295,7 +295,7 @@
      },
      "run": {
       "cache_hit": false,
-      "provenance_hash": "47e236f4a716c0bc94e6df320a2bf4ffd23f744fe0323b75bb71586b1648436a",
+      "provenance_hash": "9dc16cc3a1152b6b9f1143de31ace3267b8c0182a11381425c555c375b9dd84b",
       "status": "ok"
      },
      "staleness": {
@@ -483,8 +483,8 @@
      },
      "keys": {
       "definition_key": "cdd586ea3c17af15cec4a9dc813567c79c1ba2d8af5f188d3cf49c3c9b66d361",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "d0263d71cd07225ac79d4a8b63c10966a61fcec012b124567b4995b886aff1c3",
+      "env_hash": "",
+      "execution_key": "f8d8a5446caa6413fd83377efb9b97358cd35d98ec59ce9fd10a59f526636295",
       "host_keyed": null,
       "input_hashes": [
        "[\"provenance\",\"4af4f0ab71170d14e06429a5b833b342996ff28e9693daf2c66387500c89ede9\"]"
@@ -673,8 +673,8 @@
      },
      "keys": {
       "definition_key": "cdd586ea3c17af15cec4a9dc813567c79c1ba2d8af5f188d3cf49c3c9b66d361",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "d0263d71cd07225ac79d4a8b63c10966a61fcec012b124567b4995b886aff1c3",
+      "env_hash": "",
+      "execution_key": "f8d8a5446caa6413fd83377efb9b97358cd35d98ec59ce9fd10a59f526636295",
       "host_keyed": [
        {
         "function": "compute_sql_provenance_hash",
@@ -737,7 +737,7 @@
      },
      "run": {
       "cache_hit": false,
-      "provenance_hash": "d0263d71cd07225ac79d4a8b63c10966a61fcec012b124567b4995b886aff1c3",
+      "provenance_hash": "f8d8a5446caa6413fd83377efb9b97358cd35d98ec59ce9fd10a59f526636295",
       "status": "ok"
      },
      "staleness": {
@@ -939,8 +939,8 @@
      },
      "keys": {
       "definition_key": "cdd586ea3c17af15cec4a9dc813567c79c1ba2d8af5f188d3cf49c3c9b66d361",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "d0263d71cd07225ac79d4a8b63c10966a61fcec012b124567b4995b886aff1c3",
+      "env_hash": "",
+      "execution_key": "f8d8a5446caa6413fd83377efb9b97358cd35d98ec59ce9fd10a59f526636295",
       "host_keyed": null,
       "input_hashes": [
        "[\"provenance\",\"4af4f0ab71170d14e06429a5b833b342996ff28e9693daf2c66387500c89ede9\"]"
@@ -1131,8 +1131,8 @@
      },
      "keys": {
       "definition_key": "cdd586ea3c17af15cec4a9dc813567c79c1ba2d8af5f188d3cf49c3c9b66d361",
-      "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "1926042669a8807de5a60de13963858dab08ee1a9696a226743086fc0ab22b9c",
+      "env_hash": "",
+      "execution_key": "d99eaa081bd50706f57aafc0c97c2cb3055a18b6b94b006cb9e9fb96573dd455",
       "host_keyed": [
        {
         "function": "compute_sql_provenance_hash",
@@ -1195,7 +1195,7 @@
      },
      "run": {
       "cache_hit": false,
-      "provenance_hash": "1926042669a8807de5a60de13963858dab08ee1a9696a226743086fc0ab22b9c",
+      "provenance_hash": "d99eaa081bd50706f57aafc0c97c2cb3055a18b6b94b006cb9e9fb96573dd455",
       "status": "ok"
      },
      "staleness": {
