@@ -20,7 +20,7 @@ import sys
 import threading
 import tomllib
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -158,7 +158,31 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
         return ProjectEnv(
             anchor, "attached", venv_python(anchor / ".venv"), ".venv", watched=watched
         )
+    child = _only_child_project(anchor)
+    if child is not None:
+        # A repository whose Python project is one folder (``backend/``): its environment.
+        found = detect(child, environ)
+        if found.mode == "attached":
+            return replace(found, watched=tuple(dict.fromkeys((*watched, *found.watched))))
     return ProjectEnv(anchor, "owned", None, "no project environment", watched=watched)
+
+
+def _only_child_project(anchor: Path) -> Path | None:
+    """The one folder directly below *anchor* holding a ``pyproject.toml``, when *anchor*
+    has none; never a hidden one or a notebook, whose ``pyproject.toml`` is its own."""
+    if (anchor / "pyproject.toml").is_file():
+        return None
+    try:
+        children = [
+            d
+            for d in anchor.iterdir()
+            if not d.name.startswith(".")
+            and (d / "pyproject.toml").is_file()
+            and not (d / "notebook.toml").is_file()
+        ]
+    except OSError:
+        return None
+    return children[0] if len(children) == 1 else None
 
 
 def _locked_root(anchor: Path) -> Path:

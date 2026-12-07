@@ -157,7 +157,9 @@ the environment is missing or behind, as `uv run` does, and a sync that fails co
 back from `run` with uv's error, and no cell runs until it succeeds. A project uv
 does not manage (pip, poetry) is used as it is, never synced: the environment
 `VIRTUAL_ENV` names, unless it is the one Strata runs in, else a `.venv` in the
-project. Anything else (no environment, a project in another language, no
+project. A repository whose root has no `pyproject.toml` but exactly one folder
+directly below it does (`backend/`, not a notebook) runs in that folder's
+environment, found the same way. Anything else (no environment, a project in another language, no
 project) gets one of its own, `.strata-scratch/.venv`, where `add_dependency`
 works; in the project's, it is refused with the project's command (`uv add
 numpy`). The cells' interpreter is `.strata-scratch/.venv-overlay`, which adds the
