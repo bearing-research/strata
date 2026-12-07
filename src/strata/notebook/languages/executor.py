@@ -44,7 +44,9 @@ class LanguageExecutor(Protocol):
     keys_on_environment: bool
     """``True`` when the cell runs in the notebook's environment (Python, R), so its
     key folds the environment hash. A SQL query runs in the server's driver, a prompt
-    is answered by a model and a widget holds a value: an install changes none."""
+    is answered by a model and a widget holds a value: an install changes none. A
+    prompt's text of a pickled input is rendered in the environment, but that value
+    comes from a Python cell, which keys on it."""
 
     async def execute(
         self,
