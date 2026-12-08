@@ -13,6 +13,8 @@ from vestigo.provenance import derive_subkey
 
 from strata.notebook.executor import CellExecutor
 from strata.notebook.writer import _renv_sync
+from strata.notebook.ws import _execution_result_payload
+from strata.notebook.ws_payloads import cell_result_payload
 
 pytestmark = pytest.mark.r(packages=["arrow"])
 # Deliberately not ``@pytest.mark.integration``: that marker opts out of the
@@ -54,12 +56,26 @@ async def test_py_to_r_to_py_arrow_roundtrip(r_notebook):
     # column; ``rows`` / ``columns`` come from harness.R's write_arrow
     # metadata.
     assert r2.outputs["df_r"]["rows"] == 3
-    assert r2.outputs["df_r"]["columns"] == 3
+    assert r2.outputs["df_r"]["columns"] == ["x", "y", "z"]
 
     r3 = await executor.execute_cell("c3", py_c3)
     assert r3.success is True, r3.error
     # 11 + 22 + 33 == 66.
     assert r3.outputs["total"]["preview"] == 66
+
+
+@pytest.mark.asyncio
+async def test_an_r_frames_output_frame_names_its_columns(r_notebook):
+    """The cell_output frame takes an R frame's column names, one column included."""
+    src = "one <- data.frame(term = c('a', 'b'))\ntwo <- data.frame(a = 1, b = 2)\n"
+    _, session = r_notebook(cells=[("c1", None, src, "r")])
+
+    result = await CellExecutor(session).execute_cell("c1", src)
+
+    assert result.success is True, result.error
+    frame = cell_result_payload(True, _execution_result_payload("c1", result))
+    assert frame["outputs"]["one"]["columns"] == ["term"]
+    assert frame["outputs"]["two"]["columns"] == ["a", "b"]
 
 
 @pytest.mark.asyncio

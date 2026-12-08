@@ -409,7 +409,8 @@ write_arrow <- function(value, output_dir, var_name) {
     bytes = file.info(filepath)$size,
     preview = paste(preview, collapse = "\n"),
     rows = nrow(value),
-    columns = ncol(value)
+    # A list, so auto_unbox keeps a one-column frame's names an array.
+    columns = as.list(names(value))
   )
 }
 
