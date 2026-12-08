@@ -1038,10 +1038,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **Initialize renv shows why an install failed, without escape codes, and installs
   binaries on Linux.** The panel kept the first 12,000 characters of a command's output,
   so a failed install ended mid-way with the reason cut off; it now keeps the start and
-  the end. R runs with `NO_COLOR` and escape sequences are stripped. On Linux, in place of
-  the stock CRAN mirror, renv installs from Posit Package Manager's binaries, so `arrow`
-  needs neither a long compile nor `-dev` system libraries. The panel no longer says the
-  compile takes "5–10 minutes on macOS". (#1843)
+  the end. R runs with `NO_COLOR` and escape sequences are stripped, and a character split
+  across two reads is no longer garbled. On Linux, in place of the stock CRAN mirror,
+  renv installs from Posit Package Manager, which serves binaries for the distributions
+  renv recognizes, so there `arrow` needs neither a long compile nor `-dev` system
+  libraries. The panel no longer says the compile takes "5–10 minutes on macOS". (#1843)
 - **An R cell's data frame output reaches the UI.** The R harness reported a frame's
   `columns` as a count, which the `cell_output` frame refuses, so the cell showed a
   validation error in place of its plots, and a Python cell that read the frame stayed

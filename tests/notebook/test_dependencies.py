@@ -1057,7 +1057,39 @@ class TestCommandOutputForThePanel:
 
         assert buffer.text == "✔ rlang 1.3.0link"
 
-    @pytest.mark.skipif(shutil.which("Rscript") is None, reason="needs R")
+    def test_an_unterminated_sequence_takes_no_text_after_it(self):
+        buffer = dependencies._BoundedOutputBuffer()
+        buffer.append("a\x1b]0;title kept\nreal line 1\nreal line 2")
+
+        assert "kept\nreal line 1\nreal line 2" in buffer.text
+
+    def test_a_cut_inside_a_sequence_keeps_the_marker_and_the_end(self, monkeypatch):
+        """A hyperlink across the head's end ran into the marker and the whole tail."""
+        monkeypatch.setattr(dependencies, "_MAX_OPERATION_LOG_CHARS", 60)
+        monkeypatch.setattr(dependencies, "_HEAD_CHARS", 10)
+        buffer = dependencies._BoundedOutputBuffer()
+        buffer.append("x" * 5 + "\x1b]8;;https://cran.r-project.org/x\x07arrow\x1b]8;;\x07")
+        buffer.append("y" * 80 + "\nERROR: compilation failed for package 'arrow'")
+
+        assert buffer.text.startswith("xxxxx\n… [")
+        assert buffer.text.endswith("ERROR: compilation failed for package 'arrow'")
+        assert "\x1b" not in buffer.text
+
+    async def test_a_character_split_across_reads_is_read_whole(self):
+        stream = asyncio.StreamReader()
+        stream.feed_data(b"a" * 4095 + "✔".encode()[:1])
+        stream.feed_data("✔".encode()[1:] + b" done")
+        stream.feed_eof()
+        buffer = dependencies._BoundedOutputBuffer()
+
+        async def nothing() -> None:
+            return None
+
+        await dependencies._read_output(stream, buffer, nothing)
+
+        assert buffer.text.endswith("a✔ done")
+
+    @pytest.mark.r(packages=[])
     async def test_an_rscript_runs_without_colour(self, tmp_path):
         result = await dependencies.run_rscript_command_streaming(
             tmp_path,
@@ -1069,7 +1101,7 @@ class TestCommandOutputForThePanel:
         assert result.success, result.operation_log
         assert result.operation_log.stdout == "1 red"
 
-    @pytest.mark.skipif(shutil.which("Rscript") is None, reason="needs R")
+    @pytest.mark.r(packages=[])
     @pytest.mark.parametrize(
         ("sysname", "repos", "chosen"),
         [
@@ -1095,7 +1127,7 @@ class TestCommandOutputForThePanel:
 
         assert done.stdout == chosen
 
-    @pytest.mark.skipif(shutil.which("Rscript") is None, reason="needs R")
+    @pytest.mark.r(packages=[])
     def test_no_cran_repository_set_is_left_alone(self):
         snippet = dependencies.PPM_ON_LINUX.replace('Sys.info()[["sysname"]]', '"Linux"')
         done = subprocess.run(
@@ -1105,6 +1137,24 @@ class TestCommandOutputForThePanel:
         )
 
         assert done.returncode == 0, done.stderr
+
+    @pytest.mark.r(packages=[])
+    def test_only_the_cran_entry_changes(self):
+        snippet = dependencies.PPM_ON_LINUX.replace('Sys.info()[["sysname"]]', '"Linux"')
+        done = subprocess.run(
+            [
+                shutil.which("Rscript") or "Rscript",
+                "-e",
+                'options(repos = c(CRAN = "@CRAN@", BioCsoft = "https://bioc.example/soft"))\n'
+                f"{snippet}\n"
+                'cat(names(getOption("repos")), getOption("repos")[["BioCsoft"]])',
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        assert done.stdout == "CRAN BioCsoft https://bioc.example/soft"
 
     def test_renv_init_asks_for_binaries_before_it_installs(self):
         import inspect

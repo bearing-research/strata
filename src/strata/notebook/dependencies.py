@@ -6,6 +6,7 @@ Every mutation re-syncs the lockfile so ``uv.lock`` and ``.venv/`` stay consiste
 from __future__ import annotations
 
 import asyncio
+import codecs
 import logging
 import os
 import re
@@ -144,17 +145,43 @@ class _UvCommandResult:
 
 # Of the bounded output, the start: the rest is the end, where a failure says why.
 _HEAD_CHARS = 2_000
-# CSI (colours, cursor moves) and OSC (titles, links) sequences.
-_TERMINAL_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
+# CSI (colours, cursor moves) and OSC (titles, links) sequences, each to its end: an
+# unterminated one would take the text after it.
+_TERMINAL_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+# One a cut or a read ended inside, at the end of a piece.
+_CUT_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b\n]*)?\Z")
+
+
+def _plain(text: str) -> str:
+    return _CUT_ESCAPE.sub("", _TERMINAL_ESCAPES.sub("", text))
 
 
 def _head_and_tail(head: str, tail: str, cut: int) -> str:
     """The output as shown: *cut* characters between *head* and *tail* left out."""
     if cut:
-        text = f"{head}\n… [{cut} characters cut] …\n{tail}"
+        # Apart: a sequence the cut ended in would otherwise run into the marker.
+        text = f"{_plain(head)}\n… [{cut} characters cut] …\n{_plain(tail)}"
     else:
-        text = head + tail
-    return _TERMINAL_ESCAPES.sub("", text).strip()
+        text = _plain(head + tail)
+    return text.strip()
+
+
+async def _read_output(
+    stream: asyncio.StreamReader,
+    buffer: _BoundedOutputBuffer,
+    on_text: Callable[[], Awaitable[None]],
+) -> None:
+    """Read *stream* into *buffer* until EOF; *on_text* after each read."""
+    # A character split across two reads is decoded whole.
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    while True:
+        chunk = await stream.read(4096)
+        text = decoder.decode(chunk, final=not chunk)
+        if text:
+            buffer.append(text)
+            await on_text()
+        if not chunk:
+            return
 
 
 class _BoundedOutputBuffer:
@@ -388,15 +415,10 @@ async def run_uv_command_streaming(
         name: str,
         buffer: _BoundedOutputBuffer,
     ) -> None:
-        if stream is None:
-            return
-        while True:
-            chunk = await stream.read(4096)
-            if not chunk:
-                return
-            text = chunk.decode(errors="replace")
-            buffer.append(text)
-            await _emit_update(name, buffer.text, buffer.truncated)
+        if stream is not None:
+            await _read_output(
+                stream, buffer, lambda: _emit_update(name, buffer.text, buffer.truncated)
+            )
 
     stdout_task = asyncio.create_task(_read_stream(process.stdout, "stdout", stdout_buffer))
     stderr_task = asyncio.create_task(_read_stream(process.stderr, "stderr", stderr_buffer))
@@ -818,15 +840,10 @@ async def run_rscript_command_streaming(
         name: str,
         buffer: _BoundedOutputBuffer,
     ) -> None:
-        if stream is None:
-            return
-        while True:
-            chunk = await stream.read(4096)
-            if not chunk:
-                return
-            text = chunk.decode(errors="replace")
-            buffer.append(text)
-            await _emit_update(name, buffer.text, buffer.truncated)
+        if stream is not None:
+            await _read_output(
+                stream, buffer, lambda: _emit_update(name, buffer.text, buffer.truncated)
+            )
 
     stdout_task = asyncio.create_task(_read_stream(process.stdout, "stdout", stdout_buffer))
     stderr_task = asyncio.create_task(_read_stream(process.stderr, "stderr", stderr_buffer))
@@ -997,9 +1014,12 @@ async def renv_init(
 # whose URL renv turns into the binaries for this distribution and records in renv.lock.
 PPM_ON_LINUX = "\n".join(
     [
-        'if (Sys.info()[["sysname"]] == "Linux" && isTRUE(unname(getOption("repos")["CRAN"]) %in%',
+        'repos <- getOption("repos")',
+        'if (Sys.info()[["sysname"]] == "Linux" && isTRUE(unname(repos["CRAN"]) %in%',
         '    c("@CRAN@", "https://cloud.r-project.org", "https://cloud.r-project.org/"))) {',
-        '  options(repos = c(CRAN = "https://packagemanager.posit.co/cran/latest"))',
+        # The CRAN entry alone: Bioconductor or r-universe repositories stay.
+        '  repos[["CRAN"]] <- "https://packagemanager.posit.co/cran/latest"',
+        "  options(repos = repos)",
         "}",
     ]
 )
