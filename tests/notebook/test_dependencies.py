@@ -19,6 +19,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from strata.notebook import dependencies
 from strata.notebook.dependencies import (
     DependencyChangeResult,
     EnvironmentOperationLog,
@@ -1021,6 +1022,95 @@ class TestDependencyWebSocket:
 
 
 # R package listing
+
+
+class TestCommandOutputForThePanel:
+    """What a long or coloured command's output keeps."""
+
+    def test_a_long_outputs_end_is_kept_with_its_start(self, monkeypatch):
+        monkeypatch.setattr(dependencies, "_MAX_OPERATION_LOG_CHARS", 30)
+        monkeypatch.setattr(dependencies, "_HEAD_CHARS", 10)
+        buffer = dependencies._BoundedOutputBuffer()
+        for chunk in ("(1/16) start ", "x" * 40, " ld: cannot find -lxml2"):
+            buffer.append(chunk)
+
+        assert buffer.truncated
+        assert buffer.text.startswith("(1/16) sta")
+        assert buffer.text.endswith("cannot find -lxml2")
+        cut = len("(1/16) start ") + 40 + len(" ld: cannot find -lxml2") - 30
+        assert f"[{cut} characters cut]" in buffer.text
+
+    def test_a_trimmed_outputs_end_is_kept(self, monkeypatch):
+        monkeypatch.setattr(dependencies, "_MAX_OPERATION_LOG_CHARS", 30)
+        monkeypatch.setattr(dependencies, "_HEAD_CHARS", 10)
+
+        text, truncated = dependencies._trim_output_for_ui("y" * 100 + " the reason")
+
+        assert truncated
+        assert text.endswith("the reason")
+
+    def test_terminal_escapes_are_stripped(self):
+        buffer = dependencies._BoundedOutputBuffer()
+        buffer.append(
+            "\x1b[?25l\x1b[32m✔\x1b[0m rlang 1.3.0\x1b]8;;https://x\x07link\x1b]8;;\x07\n"
+        )
+
+        assert buffer.text == "✔ rlang 1.3.0link"
+
+    @pytest.mark.skipif(shutil.which("Rscript") is None, reason="needs R")
+    async def test_an_rscript_runs_without_colour(self, tmp_path):
+        result = await dependencies.run_rscript_command_streaming(
+            tmp_path,
+            'cat(Sys.getenv("NO_COLOR"), "\\033[31mred\\033[0m")',
+            timeout=60,
+            display_name="probe",
+        )
+
+        assert result.success, result.operation_log
+        assert result.operation_log.stdout == "1 red"
+
+    @pytest.mark.skipif(shutil.which("Rscript") is None, reason="needs R")
+    @pytest.mark.parametrize(
+        ("sysname", "repos", "chosen"),
+        [
+            ("Linux", "https://cloud.r-project.org", "https://packagemanager.posit.co/cran/latest"),
+            ("Linux", "@CRAN@", "https://packagemanager.posit.co/cran/latest"),
+            ("Linux", "https://cran.example.org", "https://cran.example.org"),
+            ("Darwin", "https://cloud.r-project.org", "https://cloud.r-project.org"),
+        ],
+    )
+    def test_linux_installs_binaries_unless_a_mirror_was_chosen(self, sysname, repos, chosen):
+        snippet = dependencies.PPM_ON_LINUX.replace('Sys.info()[["sysname"]]', repr(sysname))
+        done = subprocess.run(
+            [
+                shutil.which("Rscript") or "Rscript",
+                "-e",
+                f'options(repos = c(CRAN = "{repos}"))\n{snippet}\n'
+                'cat(getOption("repos")[["CRAN"]])',
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        assert done.stdout == chosen
+
+    @pytest.mark.skipif(shutil.which("Rscript") is None, reason="needs R")
+    def test_no_cran_repository_set_is_left_alone(self):
+        snippet = dependencies.PPM_ON_LINUX.replace('Sys.info()[["sysname"]]', '"Linux"')
+        done = subprocess.run(
+            [shutil.which("Rscript") or "Rscript", "-e", f"options(repos = NULL)\n{snippet}"],
+            capture_output=True,
+            text=True,
+        )
+
+        assert done.returncode == 0, done.stderr
+
+    def test_renv_init_asks_for_binaries_before_it_installs(self):
+        import inspect
+
+        source = inspect.getsource(dependencies._renv_init_locked)
+        assert source.index("PPM_ON_LINUX") < source.index('"renv::init(bare = TRUE)"')
 
 
 class TestListRPackages:

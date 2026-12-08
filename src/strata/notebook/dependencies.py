@@ -142,31 +142,48 @@ class _UvCommandResult:
     operation_log: EnvironmentOperationLog
 
 
+# Of the bounded output, the start: the rest is the end, where a failure says why.
+_HEAD_CHARS = 2_000
+# CSI (colours, cursor moves) and OSC (titles, links) sequences.
+_TERMINAL_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
+
+
+def _head_and_tail(head: str, tail: str, cut: int) -> str:
+    """The output as shown: *cut* characters between *head* and *tail* left out."""
+    if cut:
+        text = f"{head}\n… [{cut} characters cut] …\n{tail}"
+    else:
+        text = head + tail
+    return _TERMINAL_ESCAPES.sub("", text).strip()
+
+
 class _BoundedOutputBuffer:
-    """Accumulate subprocess output without letting UI payloads grow unbounded."""
+    """Accumulate subprocess output without letting UI payloads grow unbounded: the
+    start and the latest end, as a failed command's reason comes last."""
 
     def __init__(self) -> None:
-        self._text = ""
-        self.truncated = False
+        self._head = ""
+        self._tail = ""
+        self._cut = 0
 
     def append(self, value: str) -> None:
-        if not value:
-            return
-        if self.truncated:
-            return
-        remaining = _MAX_OPERATION_LOG_CHARS - len(self._text)
-        if remaining <= 0:
-            self.truncated = True
-            return
-        if len(value) <= remaining:
-            self._text += value
-            return
-        self._text += value[:remaining]
-        self.truncated = True
+        room = _HEAD_CHARS - len(self._head)
+        if room > 0:
+            self._head += value[:room]
+            value = value[room:]
+        self._tail += value
+        over = len(self._tail) - (_MAX_OPERATION_LOG_CHARS - _HEAD_CHARS)
+        if over > 0:
+            self._tail = self._tail[over:]
+            self._cut += over
+
+    @property
+    def truncated(self) -> bool:
+        return self._cut > 0
 
     @property
     def text(self) -> str:
-        return self._text.strip()
+        return _head_and_tail(self._head, self._tail, self._cut)
 
 
 def _normalize_output_text(value: str | bytes | None) -> str:
@@ -179,11 +196,10 @@ def _normalize_output_text(value: str | bytes | None) -> str:
 
 
 def _trim_output_for_ui(value: str | bytes | None) -> tuple[str, bool]:
-    """Trim command output so REST payloads stay bounded."""
-    text = _normalize_output_text(value)
-    if len(text) <= _MAX_OPERATION_LOG_CHARS:
-        return text, False
-    return text[:_MAX_OPERATION_LOG_CHARS], True
+    """Trim command output so REST payloads stay bounded, as ``_BoundedOutputBuffer``."""
+    buffer = _BoundedOutputBuffer()
+    buffer.append(_normalize_output_text(value))
+    return buffer.text, buffer.truncated
 
 
 def _format_command_for_ui(command: list[str]) -> str:
@@ -752,7 +768,7 @@ async def run_rscript_command_streaming(
     """Run an Rscript ``-e`` snippet asynchronously with streamed stdout/stderr.
 
     The R counterpart of ``run_uv_command_streaming``: an ``arrow`` source compile
-    during ``renv::init`` can take 5 to 10 minutes, and *on_update* lets the env
+    during ``renv::init`` can take minutes, and *on_update* lets the env
     panel show its output live.
     """
     rscript = shutil.which("Rscript")
@@ -784,7 +800,8 @@ async def run_rscript_command_streaming(
             cwd=str(notebook_dir),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env={**os.environ, **env} if env else None,
+            # The cli package's colours and spinners are escapes in a panel.
+            env={**os.environ, **(env or {}), "NO_COLOR": "1"},
         )
     except FileNotFoundError:
         return _RscriptCommandResult(
@@ -975,6 +992,19 @@ async def renv_init(
         lock.release()
 
 
+# On Linux CRAN has sources only, so arrow compiles for minutes and needs -dev system
+# libraries. In place of the stock mirror (never a chosen one), Posit's package manager,
+# whose URL renv turns into the binaries for this distribution and records in renv.lock.
+PPM_ON_LINUX = "\n".join(
+    [
+        'if (Sys.info()[["sysname"]] == "Linux" && isTRUE(unname(getOption("repos")["CRAN"]) %in%',
+        '    c("@CRAN@", "https://cloud.r-project.org", "https://cloud.r-project.org/"))) {',
+        '  options(repos = c(CRAN = "https://packagemanager.posit.co/cran/latest"))',
+        "}",
+    ]
+)
+
+
 async def _renv_init_locked(
     notebook_dir: Path,
     *,
@@ -990,6 +1020,7 @@ async def _renv_init_locked(
             'if (!requireNamespace("renv", quietly = TRUE)) {',
             '  install.packages("renv", repos = "https://cloud.r-project.org", quiet = TRUE)',
             "}",
+            PPM_ON_LINUX,
             "renv::init(bare = TRUE)",
             'renv::install(c("jsonlite", "arrow"))',
             'renv::snapshot(type = "all", prompt = FALSE)',

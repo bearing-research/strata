@@ -880,8 +880,9 @@ function downloadRequirements() {
             <code>{{ environmentOperation.command }}</code>
           </div>
           <p v-if="rOperationIsInit" class="env-r-live-hint">
-            First run compiles the <code>arrow</code> R package from source, typically 5–10 minutes
-            on macOS. Subsequent installs reuse the cached binary.
+            Installs <code>jsonlite</code> and <code>arrow</code> as binaries where there are any
+            (on Linux, from Posit Package Manager). Where there are none, <code>arrow</code>
+            compiles from source, which takes several minutes. Later installs reuse renv's cache.
           </p>
           <pre v-if="rOperationTail" class="env-r-live-tail">{{ rOperationTail }}</pre>
         </div>
