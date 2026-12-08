@@ -1053,6 +1053,7 @@ class CellExecutor:
                 provenance_env,
                 runtime_identity=runtime_identity,
                 local_packages=packages,
+                language=language,
             )
         else:
             # As ``cell_env_hash``: it does not run in the environment.

@@ -14,6 +14,7 @@ import pytest
 
 from strata.notebook.dependencies import add_dependency
 from strata.notebook.env import compute_execution_env_hash, local_packages
+from strata.notebook.models import CellStatus
 from strata.notebook.provenance import compute_source_hash
 from strata.notebook.session import SessionManager
 from strata.notebook.workers import worker_runtime_identity
@@ -82,6 +83,7 @@ class TestComponentHashStorage:
                 None,
             ),
             local_packages=local_packages(session.path),
+            language="python",
         )
 
 
@@ -116,6 +118,22 @@ class TestCausalityEnvChanged:
         chain = session.causality_map["c1"]
         env_details = [d for d in chain.details if d.type == "env_changed"]
         assert len(env_details) > 0, f"Expected env_changed, got {chain.details}"
+
+    @pytest.mark.asyncio
+    async def test_an_r_lock_leaves_a_python_cell_ready(self, tmp_path):
+        """Initialize renv writes renv.lock, which no Python cell runs in (#1833)."""
+        nb_dir, _ = _create_notebook_with_cell(tmp_path, "x = 1")
+        session = SessionManager().open_notebook(nb_dir)
+
+        from strata.notebook.executor import CellExecutor
+
+        assert (await CellExecutor(session).execute_cell("c1", "x = 1")).success
+        (nb_dir / "renv.lock").write_text('{"R": {"Version": "4.4.0"}, "Packages": {}}\n')
+        session.compute_staleness()
+
+        assert session.notebook_state.get_cell("c1").status == CellStatus.READY
+        chain = session.causality_map.get("c1")
+        assert chain is None or not [d for d in chain.details if d.type == "env_changed"]
 
     @pytest.mark.asyncio
     async def test_source_change_not_env(self, tmp_path):
@@ -179,6 +197,7 @@ class TestStoredHashLookup:
                 session.notebook_state,
                 None,
             ),
+            language="python",
         )
         assert stored_src == compute_source_hash("x = 1")
 

@@ -1040,6 +1040,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   validation error in place of its plots, and a Python cell that read the frame stayed
   stale. It now reports the column names, as a Python frame does (#1838).
 
+- **An R package install no longer makes every Python cell stale, nor a `uv add` every
+  R cell.** Both languages' cells keyed on one hash of `uv.lock` and `renv.lock`
+  together. A Python cell now keys on `uv.lock` (or its scratchpad's environment) and an
+  R cell on `renv.lock`, and an `renv.lock` change no longer asks for a `uv sync`. (#1841)
+
 - **A pixi project's scratchpad runs in its pixi environment.** A project that moved to
   pixi and kept a `uv.lock` or `.venv` from before ran in that stale environment. A
   project with a `pixi.toml` or `[tool.pixi]` table now runs in the environment

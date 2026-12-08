@@ -2882,6 +2882,7 @@ class NotebookSession:
             self._collect_runtime_env(cell),
             runtime_identity=self._effective_worker_runtime_identity(cell),
             local_packages=packages,
+            language=cell.language,
         )
 
     def _effective_worker_runtime_identity(self, cell: Any) -> str | None:
@@ -3197,14 +3198,13 @@ class NotebookSession:
         if realized != compute_lockfile_hash(self.path):
             return "the installed environment does not match uv.lock"
 
-        # `compute_lockfile_hash` folds in renv.lock, so a `uv sync` before a failed
-        # `renv::restore()` can satisfy it. Check R against its own last-good hash.
+        # R against its own last-good hash.
         renv_lock = self.path / "renv.lock"
         if renv_lock.exists():
-            from strata.notebook.dependencies import _renv_lockfile_hash
+            from strata.notebook.env import renv_lockfile_hash
 
             state = load_runtime_state(self.path)
-            if state.r.lock_hash != _renv_lockfile_hash(self.path):
+            if state.r.lock_hash != renv_lockfile_hash(self.path):
                 return "the installed R library does not match renv.lock"
 
         return None

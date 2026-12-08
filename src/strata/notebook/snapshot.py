@@ -35,7 +35,7 @@ def write_committed_files(session: NotebookSession, archive: zipfile.ZipFile) ->
 
     Shared by the route and ``strata export`` so they agree on what a bundle is.
     """
-    from strata.notebook.env import compute_lockfile_hash
+    from strata.notebook.env import compute_lockfile_hash, renv_lockfile_hash
     from strata.notebook.layout import committed_paths
     from strata.notebook.provenance import compute_source_hash
 
@@ -50,6 +50,7 @@ def write_committed_files(session: NotebookSession, archive: zipfile.ZipFile) ->
     provenance: dict[str, Any] = {
         "notebook_id": session.notebook_state.id,
         "lockfile_hash": compute_lockfile_hash(nb_dir),
+        "renv_lockfile_hash": renv_lockfile_hash(nb_dir),
         "dag": _format_dag(session),
         "cells": {
             cell.id: {
