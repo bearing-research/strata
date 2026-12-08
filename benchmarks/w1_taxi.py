@@ -8,10 +8,12 @@ warm-up build:
 - build: ``strata run --force --no-sync``
 - edit: a new ``weekly["edit"] = n`` appended to the weekly cell, then ``strata run --no-sync``
 - all hits: ``strata run --no-sync`` with nothing changed
-- baseline: the ten cell files exec'd in order in one process of the notebook's venv
+- baseline: the notebook's ten cell files, as they are then, exec'd in order in one
+  process of the notebook's venv
 
-Every step must finish with every cell ok, the edit must rerun exactly three cells and
-the all-hits run must hit all ten, or the script fails. Prints one JSON object.
+Every step must finish with every cell ok, the edit must rerun exactly three cells, the
+all-hits run must hit all ten, and the notebook's report must equal plain Python's, or the
+script fails. Prints one JSON object.
 
 Usage:
     python benchmarks/w1_taxi.py --data tlc            # NYC TLC yellow taxi, Jan-Jun 2024
@@ -73,9 +75,13 @@ clean["duration_min"] = (
 ).dt.total_seconds() / 60
 """,
     # A numpy week, not `dt.to_period("W")`, which alone took 10 s on the TLC rows:
-    # the cells stay cheap, so what is measured is Strata's overhead.
+    # the cells stay cheap, so what is measured is Strata's overhead. numpy's weeks
+    # start on Thursday (1970-01-01), so the shift makes them start on Monday.
     "weekly": """\
-week = clean["tpep_pickup_datetime"].to_numpy().astype("datetime64[W]")
+import numpy as np
+
+monday = np.timedelta64(3, "D")
+week = (clean["tpep_pickup_datetime"].to_numpy() + monday).astype("datetime64[W]") - monday
 weekly = (
     clean.groupby(week)
     .agg(trips=("total_amount", "size"), revenue=("total_amount", "sum"),
@@ -128,6 +134,8 @@ airport_tip_rate = float(
 )
 """,
     "report": """\
+import json
+
 report = {
     "trips": int(len(clean)),
     "revenue": round(float(clean["total_amount"].sum()), 2),
@@ -136,7 +144,7 @@ report = {
     "airport_trips": int(airport_summary["trips"].sum()),
     "airport_mean_tip": round(airport_tip_rate, 3),
 }
-print(report)
+print(json.dumps(report))
 """,
 }
 
@@ -159,8 +167,9 @@ def fetch_tlc(data_dir: Path) -> None:
             partial.rename(target)
 
 
-def write_synthetic(data_dir: Path, rows: int) -> None:
-    """Parquet files with the TLC columns the cells read, random values, ``rows`` in all."""
+def write_synthetic(data_dir: Path, rows: int) -> int:
+    """Parquet files with the TLC columns the cells read, random values, about ``rows`` in
+    all; returns how many."""
     import numpy as np
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -191,6 +200,7 @@ def write_synthetic(data_dir: Path, rows: int) -> None:
             }
         )
         pq.write_table(table, data_dir / f"yellow_tripdata_{month}.parquet")
+    return per_month * len(MONTHS)
 
 
 def strata(*args: str, cwd: Path | None = None) -> str:
@@ -205,8 +215,8 @@ def strata(*args: str, cwd: Path | None = None) -> str:
     return done.stdout
 
 
-def build_notebook(parent: Path, data_dir: Path) -> tuple[Path, dict[str, str], Path]:
-    """The notebook, each cell name's id, and the folder holding the cell files."""
+def build_notebook(parent: Path, data_dir: Path) -> tuple[Path, dict[str, str]]:
+    """The notebook and each cell name's id."""
     created = json.loads(strata("new", "w1", "--parent", str(parent), "--format", "json"))
     notebook = Path(created["notebook_dir"])
     strata("dep", "add", str(notebook), "numpy", "pandas", "pyarrow", "matplotlib")
@@ -220,7 +230,7 @@ def build_notebook(parent: Path, data_dir: Path) -> tuple[Path, dict[str, str], 
             strata("cell", "add", str(notebook), "--file", str(path), "--format", "json")
         )
         ids[name] = added["id"]
-    return notebook, ids, sources
+    return notebook, ids
 
 
 def run(notebook: Path, *flags: str) -> tuple[float, dict]:
@@ -254,9 +264,16 @@ def check(step: str, cells: dict[str, dict]) -> None:
         raise SystemExit(f"build ran {sorted(ran)}, expected all {len(CELLS)}")
 
 
-def baseline(notebook: Path, sources: Path, work: Path) -> tuple[float, dict]:
+def notebook_report(result: dict, names: dict[str, str]) -> dict:
+    """What the notebook's ``report`` cell printed, in a run where it ran."""
+    (cell,) = (c for c in result["cells"] if c["id"] == names["report"])
+    return json.loads(cell["stdout"].strip().splitlines()[-1])
+
+
+def baseline(notebook: Path, names: dict[str, str], work: Path) -> tuple[float, dict]:
+    """The notebook's cell files as they are now, in order, in one process."""
     python = notebook / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    files = sorted(str(p) for p in sources.glob("*.py"))
+    files = [str(notebook / "cells" / f"{cell_id}.py") for cell_id in names.values()]
     start = time.perf_counter()
     done = subprocess.run(
         [str(python), "-c", BASELINE, *files], cwd=work, capture_output=True, text=True
@@ -292,23 +309,30 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument(
         "--data-dir",
-        type=Path,
-        help="where the TLC files are kept between runs (default: a temporary folder)",
+        type=lambda p: Path(p).expanduser().resolve(),
+        help="where the data files are kept between runs, synthetic ones under synthetic/ "
+        "(default: a temporary folder)",
     )
     args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
 
     with tempfile.TemporaryDirectory(prefix="w1-") as tmp:
         root = Path(tmp)
         data_dir = args.data_dir or root / "data"
+        if args.data == "synthetic":
+            # Never over the TLC files kept beside it.
+            data_dir = data_dir / "synthetic"
         data_dir.mkdir(parents=True, exist_ok=True)
         if args.data == "tlc":
             fetch_tlc(data_dir)
+            rows = None
         else:
-            write_synthetic(data_dir, args.rows)
+            rows = write_synthetic(data_dir, args.rows)
         work = root / "baseline"
         work.mkdir()
 
-        notebook, ids, sources = build_notebook(root, data_dir)
+        notebook, ids = build_notebook(root, data_dir)
         strata("run", str(notebook), "--force", "--format", "json")  # syncs, and warms up
         weekly = notebook / "cells" / f"{ids['weekly']}.py"
         weekly_source = weekly.read_text()
@@ -321,23 +345,28 @@ def main() -> None:
             check("build", cells := cells_of(result, ids))
             times["build"].append(elapsed)
             runs.append({"step": "build", "seconds": elapsed, "cells": cells})
+            reports.append(notebook_report(result, ids))
 
             weekly.write_text(weekly_source + f'weekly["edit"] = {n}\n')
             elapsed, result = run(notebook)
             check("edit", cells := cells_of(result, ids))
             times["edit"].append(elapsed)
             runs.append({"step": "edit", "seconds": elapsed, "cells": cells})
+            reports.append(notebook_report(result, ids))
 
             elapsed, result = run(notebook)
             check("all_hits", cells := cells_of(result, ids))
             times["all_hits"].append(elapsed)
             runs.append({"step": "all_hits", "seconds": elapsed, "cells": cells})
 
-            elapsed, report = baseline(notebook, sources, work)
+            elapsed, report = baseline(notebook, ids, work)
             times["baseline"].append(elapsed)
             runs.append({"step": "baseline", "seconds": elapsed})
             reports.append(report)
 
+        # The notebook computes what plain Python does, every time.
+        if any(report != reports[0] for report in reports):
+            raise SystemExit(f"the reports differ: {reports}")
         if args.data == "tlc" and reports[0]["trips"] != TLC_TRIPS:
             raise SystemExit(f"clean has {reports[0]['trips']} rows, expected {TLC_TRIPS}")
         process_cpu_count = getattr(os, "process_cpu_count", None)
@@ -345,7 +374,7 @@ def main() -> None:
             json.dumps(
                 {
                     "data": args.data,
-                    "rows": args.rows if args.data == "synthetic" else None,
+                    "rows": rows,
                     "trips": reports[0]["trips"],
                     "median_seconds": {k: statistics.median(v) for k, v in times.items()},
                     "runs": runs,
