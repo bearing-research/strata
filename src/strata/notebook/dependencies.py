@@ -231,15 +231,13 @@ def _run_uv_command(
     timeout: int,
     display_name: str,
     env: dict[str, str] | None = None,
-    users_project: bool = False,
 ) -> _UvCommandResult:
     """Run a uv command and capture bounded UI logs.
 
     *env* adds to the inherited environment, e.g. ``UV_PROJECT_ENVIRONMENT``.
-    *users_project* runs the user's own uv first (:func:`resolve_uv`).
     """
     started = time.perf_counter()
-    uv = resolve_uv(users_project=users_project)
+    uv = resolve_uv()
     if uv is None:
         return _UvCommandResult(
             success=False,
