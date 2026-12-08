@@ -1,6 +1,7 @@
 """A scratchpad's environment: its project's when it has one, else one of its own.
 
-The project's environment is found by asking uv with a dry run, which changes nothing;
+A pixi project's is one of its installed pixi environments. Otherwise the project's
+environment is found by asking uv with a dry run, which changes nothing;
 whether uv manages it is decided by files (a ``uv.lock``, a ``[tool.uv]`` table), since
 the dry run succeeds on any ``pyproject.toml``. Cells run in an overlay venv,
 ``.venv-overlay``, which adds the project's site-packages and only the runtime packages
@@ -88,7 +89,7 @@ class ProjectEnv:
     how: str
     # uv manages it, and its dry run reported changes: it is run as it is, and said so.
     behind: bool = False
-    # uv manages it, and its dry run failed with this error: no cell runs.
+    # Why no cell runs: uv cannot plan it, or no pixi environment can be chosen.
     unplanned: str | None = None
     # The files whose change means detecting again.
     watched: tuple[Path, ...] = field(default=())
@@ -129,20 +130,40 @@ def read_record(notebook_dir: Path) -> dict[str, str] | None:
         return None
 
 
-def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
-    """The environment *anchor*'s scratchpad runs in."""
+def detect(
+    anchor: Path, environ: dict[str, str] | None = None, scratchpad: Path | None = None
+) -> ProjectEnv:
+    """The environment *anchor*'s scratchpad runs in; *scratchpad* holds its local choice
+    of pixi environment, if any."""
     environ = dict(os.environ) if environ is None else environ
     watched = (anchor / "pyproject.toml", anchor / "uv.lock", anchor / ".venv")
     override = environ.get(PYTHON_OVERRIDE)
     if override:
         return ProjectEnv(anchor, "attached", Path(override), PYTHON_OVERRIDE)
+    # Before uv: a project that moved to pixi may keep a uv.lock or a .venv from before.
+    pixi = _pixi(anchor, environ, watched, scratchpad)
+    if pixi is None:
+        return _project(anchor, environ, watched, scratchpad)
+    if pixi.unplanned is None or pixi.how != _PIXI_UNINSTALLED:
+        return pixi
+    # No pixi environment installed or named: one a uv or a .venv user made, if any,
+    # until a pixi one is installed; else pixi's refusal, not an environment of its own.
+    found = _project(anchor, environ, watched, scratchpad)
+    if found.mode == "attached":
+        return replace(found, watched=tuple(dict.fromkeys((*found.watched, *pixi.watched))))
+    return replace(pixi, how="pixi")
 
+
+def _project(
+    anchor: Path, environ: dict[str, str], watched: tuple[Path, ...], scratchpad: Path | None
+) -> ProjectEnv:
+    """The environment *anchor*'s scratchpad runs in when pixi does not choose it."""
     found = _dry_run(anchor, environ)
     unplanned = None
     if not isinstance(found, tuple):
         # uv's, but uv cannot plan it (a broken lock, an unresolvable dependency): its
         # error is reported and no cell runs, rather than a fresh environment of its own.
-        unplanned = found or "uv could not plan the project's environment"
+        unplanned = "uv cannot plan the project's environment" + (f": {found}" if found else "")
         found = None
         workspace = _locked_root(anchor)
         if _uv_managed(anchor, workspace):
@@ -173,7 +194,7 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
     child = _only_child_project(anchor)
     if child is not None:
         # A repository whose Python project is one folder (``backend/``): its environment.
-        found = detect(child, environ)
+        found = detect(child, environ, scratchpad)
         if found.mode == "attached":
             # The root's listing too: a second project there is detected again.
             both = (*watched, anchor, *found.watched)
@@ -183,6 +204,121 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
 
 # A Python project at the root, by the files that describe one.
 _ROOT_PROJECT = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")
+
+
+# The pixi environment chosen for a scratchpad (`strata scratch env`): a local choice, in
+# the scratchpad, which git ignores.
+PIXI_CHOICE = Path(".strata") / "pixi_environment"
+
+
+def _pixi_manifest(anchor: Path) -> Path | None:
+    manifest = anchor / "pixi.toml"
+    if manifest.is_file():
+        return manifest
+    manifest = anchor / "pyproject.toml"
+    return manifest if _has_tool(manifest, "pixi") else None
+
+
+def _pixi_root(anchor: Path) -> tuple[Path, Path] | None:
+    """The pixi project *anchor* is in and its manifest: the nearest directory at or above
+    it with either, as pixi finds it, within its repository and below home."""
+    home = Path.home()
+    for directory in [anchor, *anchor.parents]:
+        manifest = _pixi_manifest(directory)
+        if manifest is not None:
+            return directory, manifest
+        if (directory / ".git").exists() or directory == home:
+            break
+    return None
+
+
+def pixi_environments(anchor: Path) -> tuple[Path, list[str]] | None:
+    """The pixi project *anchor* is in, or its one folder project's, and the environments
+    installed there; ``None`` when pixi manages neither."""
+    child = _only_child_project(anchor)
+    for start in (anchor, *([child] if child is not None else [])):
+        found = _pixi_root(start)
+        if found is not None:
+            return found[0], _installed_pixi(found[0])
+    return None
+
+
+def _installed_pixi(root: Path) -> list[str]:
+    try:
+        envs = (root / ".pixi" / "envs").iterdir()
+        return sorted(d.name for d in envs if (d / "conda-meta").is_dir())
+    except OSError:
+        return []
+
+
+def chosen_pixi_environment(scratchpad: Path) -> str | None:
+    try:
+        return (scratchpad / PIXI_CHOICE).read_text().strip() or None
+    except FileNotFoundError:
+        return None
+
+
+# What :func:`_pixi` reports for a pixi project with no environment installed or named,
+# which :func:`detect` may run in another one the user made instead.
+_PIXI_UNINSTALLED = "pixi, none installed"
+
+
+def _pixi(
+    anchor: Path, environ: dict[str, str], watched: tuple[Path, ...], scratchpad: Path | None
+) -> ProjectEnv | None:
+    """*anchor*'s pixi environment, when pixi manages it: the scratchpad's choice, else
+    the ``pixi shell`` the daemon started in, else ``default``, else the only one
+    installed; never installed by the scratchpad."""
+    found = _pixi_root(anchor)
+    if found is None:
+        return None
+    root, manifest = found
+    envs = root / ".pixi" / "envs"
+    # The listing: an environment installed later is detected again; a choice made later.
+    choice = [scratchpad / PIXI_CHOICE] if scratchpad is not None else []
+    watched = tuple(dict.fromkeys((*watched, manifest, root / "pixi.lock", envs, *choice)))
+    installed = _installed_pixi(root)
+    shell = environ.get("PIXI_PROJECT_ROOT") or environ.get("PIXI_WORKSPACE_ROOT")
+    active = environ.get("PIXI_ENVIRONMENT_NAME")
+    if not (shell and active and Path(shell).resolve() == root.resolve()):
+        active = None
+    # Chosen beats the shell: the daemon keeps the environment of whoever started it.
+    chosen = chosen_pixi_environment(scratchpad) if scratchpad is not None else None
+    name = (
+        chosen
+        or active
+        or ("default" if "default" in installed else installed[0] if len(installed) == 1 else None)
+    )
+    prefix = envs / (name or "default")
+    shell_prefix = Path(environ.get("CONDA_PREFIX") or envs)
+    if name is not None and name == active and (shell_prefix / "conda-meta").is_dir():
+        # Wherever pixi keeps it (``detached-environments``).
+        prefix = shell_prefix
+    how = "pixi"
+    unplanned = None
+    if name is None and installed:
+        where = scratchpad.parent if scratchpad is not None else root
+        unplanned = (
+            f"pixi environments {', '.join(installed)} are installed and none is `default`, "
+            f"so the scratchpad cannot choose: choose one with `strata scratch env <name> "
+            f"--root {where}`, or start the agent from `pixi shell -e <name>` in {root}"
+        )
+    elif not (prefix / "conda-meta").is_dir():
+        flag = f" -e {name}" if name else ""
+        unplanned = (
+            f"pixi environment {name or 'default'} is not installed, and the scratchpad "
+            f"never installs it: run `pixi install{flag}` in {root}"
+        )
+        if name is None:
+            how = _PIXI_UNINSTALLED
+    return ProjectEnv(
+        root, "attached", _conda_python(prefix), how, unplanned=unplanned, watched=watched
+    )
+
+
+def _conda_python(prefix: Path) -> Path:
+    """A conda environment's interpreter, which Windows keeps at its root."""
+    return prefix / ("python.exe" if sys.platform == "win32" else "bin/python")
 
 
 def _only_child_project(anchor: Path) -> Path | None:
@@ -274,21 +410,21 @@ def parse_dry_run(stdout: str, stderr: str, cwd: Path) -> tuple[Path, Path, bool
     return environment.parent, environment, True
 
 
-def _has_tool_uv(pyproject: Path) -> bool:
+def _has_tool(pyproject: Path, name: str) -> bool:
     try:
         with open(pyproject, "rb") as f:
             data = tomllib.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return False
     tool = data.get("tool")
-    return isinstance(tool, dict) and isinstance(tool.get("uv"), dict)
+    return isinstance(tool, dict) and isinstance(tool.get(name), dict)
 
 
 def _uv_managed(anchor: Path, workspace: Path) -> bool:
     return (
         (workspace / "uv.lock").is_file()
-        or _has_tool_uv(anchor / "pyproject.toml")
-        or _has_tool_uv(workspace / "pyproject.toml")
+        or _has_tool(anchor / "pyproject.toml", "uv")
+        or _has_tool(workspace / "pyproject.toml", "uv")
     )
 
 
@@ -439,7 +575,11 @@ def _reconcile(notebook_dir: Path, project_python: Path, runtime: list[str]) -> 
         # After the overlay's own site-packages, so it fills gaps and shadows nothing.
         lines = [f"import site; site.addsitedir({str(s)!r})\n" for s in probed["site"]]
         (Path(own_site) / _PTH).write_text("".join(lines))
-        state = {"base": probed["base"], "installed": sorted(missing)}
+        state = {
+            "base": probed["base"],
+            "installed": sorted(missing),
+            "project_scripts": str(project_python.parent),
+        }
         state_path.write_text(json.dumps(state, indent=2) + "\n")
         identity = _probe_identity(notebook_dir, probed["site"])
     except (
@@ -472,8 +612,9 @@ def _cell_env() -> tuple[dict[str, str], dict[str, Any]]:
 
 
 # Raised when a probe would find another E with nothing observed changing, so a record
-# from before is probed again. 2: the probe starts with -P, as a cell does.
-_PROBE_FORMAT = 2
+# from before is probed again. 2: the probe starts with -P, as a cell does. 3: a conda
+# environment's packages.
+_PROBE_FORMAT = 3
 
 
 def _probe_identity(notebook_dir: Path, sites: list[str], *, owned: bool = False) -> str:
@@ -797,7 +938,7 @@ class ProjectEnvBackend:
     def env(self) -> ProjectEnv:
         """Detected when first needed, which runs uv: off the event loop."""
         if self._env is None:
-            self._env = detect(self.notebook_dir.parent)
+            self._env = detect(self.notebook_dir.parent, scratchpad=self.notebook_dir)
         return self._env
 
     def described(self) -> dict[str, str]:
@@ -829,7 +970,7 @@ class ProjectEnvBackend:
         env = self.env
         assert env.python is not None  # attached
         if env.unplanned is not None:
-            return _refused("uv sync", f"uv cannot plan the project's environment: {env.unplanned}")
+            return _refused("uv sync", env.unplanned)
         if env.behind and not env.python.exists():
             return _refused(
                 "uv sync",
@@ -859,9 +1000,9 @@ class ProjectEnvBackend:
     def _mutation(self, verb: str, packages: Sequence[str]) -> _UvCommandResult:
         package = " ".join(packages)
         described = self.described()
-        if described.get("found_by") == "uv":
+        if described.get("found_by") in ("uv", "pixi"):
             where = described.get("project") or self.notebook_dir.parent
-            fix = f"`uv {verb} {package}` in {where}"
+            fix = f"`{described['found_by']} {verb} {package}` in {where}"
         elif described.get("attach"):
             fix = f"{verb} it there ({described['attach']})"
         else:

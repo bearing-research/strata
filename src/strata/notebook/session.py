@@ -3109,7 +3109,7 @@ class NotebookSession:
             write_record,
         )
 
-        found = detect(self.path.parent)
+        found = detect(self.path.parent, scratchpad=self.path)
         write_record(self.path, found)
         if found.mode == "attached":
             self.backend = ProjectEnvBackend(self.path, found)
