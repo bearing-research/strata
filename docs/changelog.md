@@ -499,7 +499,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   (`@dataset` files, an upstream's output folder, a loop's carry, an `@each` item) are
   still its own copies. An R cell run as the server's own user now renames its outputs
   into the store, as a Python cell does. A stored output is flushed to disk once, when
-  it is made current. (#PRNUM)
+  it is made current. (#1846)
 - **A single cell run hashes, syncs and finalizes its outputs off the event loop.** A
   run's outputs were hashed, synced to disk and made current on the server's event loop,
   so every session's frames and requests waited on one cell's output: about 2.5 s of
