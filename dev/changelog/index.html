@@ -6038,6 +6038,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Initialize renv shows why an install failed, without escape codes, and installs
+  binaries on Linux.</strong> The panel kept the first 12,000 characters of a command's output,
+  so a failed install ended mid-way with the reason cut off; it now keeps the start and
+  the end. R runs with <code>NO_COLOR</code> and escape sequences are stripped, and a character split
+  across two reads is no longer garbled. On Linux, in place of the stock CRAN mirror,
+  renv installs from Posit Package Manager, which serves binaries for the distributions
+  renv recognizes, so there <code>arrow</code> needs neither a long compile nor <code>-dev</code> system
+  libraries. The panel no longer says the compile takes "5–10 minutes on macOS". (#1843)</li>
 <li>
 <p><strong>An R cell's data frame output reaches the UI.</strong> The R harness reported a frame's
   <code>columns</code> as a count, which the <code>cell_output</code> frame refuses, so the cell showed a
