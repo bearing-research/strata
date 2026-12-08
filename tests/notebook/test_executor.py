@@ -1771,8 +1771,6 @@ class Person:
     ):
         """Secrets ride only in the manifest; the artifact and build rows, which
         ``GET /v1/artifacts/{id}/v/{n}`` returns, name the keys and digest the values."""
-        import json
-
         self._signed_worker(sample_notebook, notebook_executor_server, notebook_build_server)
         seen = self._capture_manifest_metadata(monkeypatch)
         cell1 = next(c for c in sample_notebook.notebook_state.cells if c.id == "cell1")
@@ -2942,6 +2940,104 @@ class TestPromptCellExecution:
         assert mock_chat.await_count == 1
 
     @pytest.mark.asyncio
+    async def test_a_prompt_hit_shows_the_usage_of_the_answer_it_serves(self, tmp_path):
+        """Undoing an edit serves the first answer, so its console says the first run's usage."""
+        from unittest.mock import AsyncMock, patch
+
+        from strata.notebook.llm import LlmCompletionResult
+        from strata.notebook.writer import (
+            add_cell_to_notebook,
+            create_notebook,
+            load_cell_console_output,
+        )
+
+        notebook_dir = create_notebook(tmp_path, "prompt_hit_usage")
+        add_cell_to_notebook(notebook_dir, "p1", language="prompt")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.notebook_state.env["STRATA_AI_API_KEY"] = "sk-test"
+        executor = CellExecutor(session)
+        answers = [
+            LlmCompletionResult(content="a", model="llama8", input_tokens=303, output_tokens=245),
+            LlmCompletionResult(content="b", model="llama8", input_tokens=312, output_tokens=245),
+        ]
+
+        with patch(
+            "strata.notebook.prompt_executor.chat_completion",
+            new_callable=AsyncMock,
+            side_effect=answers,
+        ):
+            runs = []
+            for source in ("Say a.", "Say a, please.", "Say a."):
+                runs.append(await executor.execute_cell("p1", source))
+                # As the route does with each result.
+                session.apply_execution_result_metadata("p1", runs[-1])
+        first, edited, back = runs
+
+        assert first.stderr == "Model: llama8 | Tokens: 303→245"
+        assert edited.stderr == "Model: llama8 | Tokens: 312→245"
+        assert back.cache_hit is True
+        assert back.stderr == first.stderr
+        assert session.notebook_state.get_cell("p1").console_stderr == first.stderr
+        assert load_cell_console_output(notebook_dir, "p1") == ("", first.stderr)
+
+    @pytest.mark.parametrize(
+        ("sources", "kept"),
+        [
+            # The hit is of the key the console came from: it stays.
+            (("Say a.", "Say a."), True),
+            # Of another key: the edited prompt's line goes.
+            (("Say a.", "Say a, please.", "Say a."), False),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_prompt_hit_with_no_usage_on_record_keeps_only_its_own_console(
+        self, tmp_path, monkeypatch, sources, kept
+    ):
+        """A version an older writer stored has no usage, so the hit has no line to show."""
+        import dataclasses
+        from unittest.mock import AsyncMock, patch
+
+        from strata.notebook.llm import LlmCompletionResult
+        from strata.notebook.local_runs import LocalRuns
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook
+
+        current_version = LocalRuns.current_version
+
+        def without_usage(self, **kwargs):
+            version = current_version(self, **kwargs)
+            if version is None:
+                return None
+            spec = json.loads(version.transform_spec)
+            for name in ("response_model", "input_tokens", "output_tokens"):
+                spec["params"].pop(name)
+            return dataclasses.replace(version, transform_spec=json.dumps(spec))
+
+        monkeypatch.setattr(LocalRuns, "current_version", without_usage)
+        notebook_dir = create_notebook(tmp_path, "prompt_hit_no_usage")
+        add_cell_to_notebook(notebook_dir, "p1", language="prompt")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.notebook_state.env["STRATA_AI_API_KEY"] = "sk-test"
+        executor = CellExecutor(session)
+        answers = [
+            LlmCompletionResult(content=c, model="llama8", input_tokens=n, output_tokens=5)
+            for c, n in (("a", 303), ("b", 312))
+        ]
+
+        with patch(
+            "strata.notebook.prompt_executor.chat_completion",
+            new_callable=AsyncMock,
+            side_effect=answers,
+        ):
+            for source in sources:
+                last = await executor.execute_cell("p1", source)
+                session.apply_execution_result_metadata("p1", last)
+
+        assert last.cache_hit is True
+        assert "None" not in last.stderr
+        shown = session.notebook_state.get_cell("p1").console_stderr
+        assert shown == ("Model: llama8 | Tokens: 303→5" if kept else "")
+
+    @pytest.mark.asyncio
     async def test_prompt_cell_passes_temperature_to_llm(self, tmp_path):
         """Prompt-cell @temperature should be sent to the provider call."""
         import unittest.mock as mock
@@ -3390,7 +3486,6 @@ class TestLoopCellExecution:
         # Forked iter 0 multiplies the donor's iter 1 state (n=2) → 20.
         forked_iter0_blob = artifact_mgr.load_iteration_blob("forked", "state", 0)
         assert forked_iter0_blob is not None
-        import json
 
         forked_iter0 = json.loads(forked_iter0_blob)
         assert forked_iter0 == {"n": 20}

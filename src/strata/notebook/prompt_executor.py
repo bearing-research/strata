@@ -296,13 +296,28 @@ async def execute_prompt_cell(
                     "markdown_text": display_text if "\n" in display_text else None,
                 }
 
+                usage = [
+                    canonical.params.get(name)
+                    for name in ("response_model", "input_tokens", "output_tokens")
+                ]
                 return {
                     "success": True,
                     "outputs": {output_name: display_entry, "_": display_entry},
                     "display_outputs": [display_output],
                     "display_output": display_output,
                     "stdout": "",
-                    "stderr": "",
+                    # The served version's usage, not the console of the last run. A
+                    # version that kept none (an older writer's) leaves it to the path.
+                    **(
+                        {
+                            "stderr": _usage_line(
+                                *usage, canonical.params.get("validation_retries")
+                            ),
+                            "replaces_console": True,
+                        }
+                        if None not in usage
+                        else {"stderr": ""}
+                    ),
                     "error": None,
                     "cache_hit": True,
                     "duration_ms": int(duration_ms),
@@ -461,6 +476,8 @@ async def execute_prompt_cell(
                 params={
                     "content_type": content_type,
                     "model": model,
+                    # The model the provider says answered, which the console shows.
+                    "response_model": result.model,
                     "temperature": temperature,
                     "output_type": output_type,
                     # Totals across retries, so cost accounting reflects what was spent.
@@ -515,16 +532,14 @@ async def execute_prompt_cell(
         "markdown_text": display_text if "\n" in display_text else None,
     }
 
-    retries_suffix = f" | Validation retries: {validation_retries}" if validation_retries else ""
     return {
         "success": True,
         "outputs": outputs,
         "display_outputs": [display_output],
         "display_output": display_output,
         "stdout": "",
-        "stderr": (
-            f"Model: {result.model} | "
-            f"Tokens: {total_input_tokens}→{total_output_tokens}{retries_suffix}"
+        "stderr": _usage_line(
+            result.model, total_input_tokens, total_output_tokens, validation_retries
         ),
         "error": None,
         "cache_hit": False,
@@ -534,6 +549,12 @@ async def execute_prompt_cell(
         "mutation_warnings": [],
         "validation_retries": validation_retries,
     }
+
+
+def _usage_line(model: Any, input_tokens: Any, output_tokens: Any, retries: Any) -> str:
+    """The console line a prompt cell shows for one stored answer."""
+    retries_suffix = f" | Validation retries: {retries}" if retries else ""
+    return f"Model: {model} | Tokens: {input_tokens}→{output_tokens}{retries_suffix}"
 
 
 def _publish(session: ExecutorHost, cell_id: str, output_name: str, uri: str) -> None:

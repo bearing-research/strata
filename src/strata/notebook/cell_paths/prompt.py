@@ -6,7 +6,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from strata.notebook.execution_result import CellExecutionResult
+from strata.notebook.execution_result import CellExecutionResult, hit_console
 
 if TYPE_CHECKING:
     from strata.notebook.cell_paths.context import PathContext
@@ -67,6 +67,14 @@ async def run_prompt_cell(
         on_delta=on_delta,
     )
 
+    replaces_console = result_dict.get("replaces_console")
+    if replaces_console is None and result_dict.get("cache_hit"):
+        # A hit with no usage on record, as any cell kind's with no console record (before
+        # the record below moves the cell's key on).
+        cell = host.notebook_state.get_cell(cell_id)
+        shown = cell is not None and cell.last_provenance_hash == standard_provenance
+        replaces_console = hit_console(None, shows_this_key=shown)["replaces_console"]
+
     if result_dict.get("success"):
         # Persisted, like every other cell kind's, or a prompt cell is idle after a restart
         # and re-issues a paid call.
@@ -90,6 +98,7 @@ async def run_prompt_cell(
         stderr=result_dict.get("stderr", ""),
         error=result_dict.get("error"),
         cache_hit=result_dict.get("cache_hit", False),
+        replaces_console=bool(replaces_console),
         duration_ms=result_dict.get("duration_ms", 0),
         execution_method=result_dict.get("execution_method", "llm"),
         artifact_uri=result_dict.get("artifact_uri"),
