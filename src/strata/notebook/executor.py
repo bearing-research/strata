@@ -19,6 +19,7 @@ import functools
 import json
 import logging
 import os
+import sys
 import tempfile as tempfile
 import time
 import uuid
@@ -454,6 +455,15 @@ def _worker_mount_bytes(result: Any, mount_specs: list[MountSpec]) -> dict[str, 
         ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
         moved[mount.name] = value if ok else None
     return moved
+
+
+def _serves(server: Any) -> bool:
+    """Whether the loaded ``strata.server`` module has a running app in this process."""
+    try:
+        server.get_state()
+    except RuntimeError:
+        return False
+    return True
 
 
 class CellExecutor:
@@ -2624,19 +2634,18 @@ class CellExecutor:
                 "This cell uses the ambient `strata` client, and the server this run "
                 "started for it does not answer: it ended (its log is in the run's output)"
             )
-        try:
-            from strata.server import get_state
-
-            get_state()
-        except RuntimeError:
-            why = served.why_not if served is not None else ""
-            return (
-                "This cell uses the ambient `strata` client, which needs a running Strata "
-                f"server, and none serves this run{f' ({why})' if why else ''}. Run the "
-                "notebook in strata-notebook, or the cell against a server with "
-                "`strata cell run --server URL --session ID`"
-            )
-        return ""
+        # A process that serves has loaded the server; importing it here would build the
+        # whole app only to find it empty (#1847).
+        server = sys.modules.get("strata.server")
+        if server is not None and _serves(server):
+            return ""
+        why = served.why_not if served is not None else ""
+        return (
+            "This cell uses the ambient `strata` client, which needs a running Strata "
+            f"server, and none serves this run{f' ({why})' if why else ''}. Run the "
+            "notebook in strata-notebook, or the cell against a server with "
+            "`strata cell run --server URL --session ID`"
+        )
 
     def _cell_strata_url(self) -> str:
         """Where a cell's ambient client points: this server, never the team store.
