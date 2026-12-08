@@ -1033,6 +1033,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A pixi project's scratchpad runs in its pixi environment.** A project that moved to
+  pixi and kept a `uv.lock` or `.venv` from before ran in that stale environment. A
+  project with a `pixi.toml` or `[tool.pixi]` table now runs in the active `pixi shell`'s
+  environment, else the one `strata scratch env <name>` chose for this machine, else
+  `default`, else the only one installed, and is never installed by the scratchpad. Its
+  conda packages are part of what cells are keyed on, and cells get its `bin` on `PATH`
+  and `CONDA_PREFIX`, so an editable pandas rebuilding on import finds `cython`. (#1837)
 - **A repository whose Python project is one folder runs in its environment.** At the
   root of a repository whose project is `backend/`, the scratchpad found no project and
   made an environment of its own, so the project's package and its dependencies did not
