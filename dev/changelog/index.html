@@ -5446,6 +5446,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   (#1736)</p>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>The scratchpad never syncs a project's environment.</strong> A scratchpad attached to a
+  uv project ran <code>uv sync --inexact</code> there whenever uv said the environment was behind,
+  which in a pandas checkout reinstalled the editable pandas in a build environment uv
+  then deleted, breaking every later import. Now an environment that is behind runs as
+  it is, and <code>run</code>'s result says to run <code>uv sync</code> in the project (<code>environment_note</code>);
+  one that does not exist yet is refused with that command, and nothing is created.
+  (#1824)</li>
 <li>
 <p><strong>A single cell run hashes, syncs and finalizes its outputs off the event loop.</strong> A
   run's outputs were hashed, synced to disk and made current on the server's event loop,

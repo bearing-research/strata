@@ -152,10 +152,12 @@ Cells read the project read-only as `project` (`project / "data.csv"`).
 Cells run in the project's own environment when it has one: the one `uv run
 python` would use there, found by uv's dry run, which creates nothing. A project
 is uv's when its workspace root has a `uv.lock` or its `pyproject.toml` has a
-`[tool.uv]` table; the scratchpad then runs `uv sync --inexact` first when uv says
-the environment is missing or behind, as `uv run` does, and a sync that fails comes
-back from `run` with uv's error, and no cell runs until it succeeds. A project uv
-does not manage (pip, poetry) is used as it is, never synced: the environment
+`[tool.uv]` table. The scratchpad never syncs it: when uv says the environment is
+behind, cells run in it as it is and `run`'s result carries an `environment_note`
+saying to run `uv sync` there; when it does not exist yet, `run` refuses with that
+command, and no cell runs until it exists; when uv cannot plan it (a broken lock), `run`
+refuses with uv's error. A project uv does not manage (pip,
+poetry) is used as it is too: the environment
 `VIRTUAL_ENV` names, unless it is the one Strata runs in, else a `.venv` in the
 project. A repository whose root has no `pyproject.toml` but exactly one folder
 directly below it does (`backend/`, not a notebook), and no `setup.py`, `setup.cfg`
@@ -191,7 +193,7 @@ the project began to shadow a module it loaded, is replaced when claimed, never
 used. The read audit counts what is
 installed in the project's environment as the environment and does not warn about it. Before each
 `run`, a change to the project's `pyproject.toml` files, its `uv.lock` or its
-installed packages syncs it again, once no cell is running; whether a project has an environment at all is
+installed packages has it detected and probed again, once no cell is running; whether a project has an environment at all is
 decided again when the scratchpad opens, and recorded in
 `.strata-scratch/.strata/scratchpad_environment.json`. `--python PATH` on `strata
 mcp` or `strata scratch start`, `run` or `show`, or `STRATA_SCRATCH_PYTHON`, names the interpreter

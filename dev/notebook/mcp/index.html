@@ -4567,10 +4567,12 @@ Cells read the project read-only as <code>project</code> (<code>project / "data.
 <p>Cells run in the project's own environment when it has one: the one <code>uv run
 python</code> would use there, found by uv's dry run, which creates nothing. A project
 is uv's when its workspace root has a <code>uv.lock</code> or its <code>pyproject.toml</code> has a
-<code>[tool.uv]</code> table; the scratchpad then runs <code>uv sync --inexact</code> first when uv says
-the environment is missing or behind, as <code>uv run</code> does, and a sync that fails comes
-back from <code>run</code> with uv's error, and no cell runs until it succeeds. A project uv
-does not manage (pip, poetry) is used as it is, never synced: the environment
+<code>[tool.uv]</code> table. The scratchpad never syncs it: when uv says the environment is
+behind, cells run in it as it is and <code>run</code>'s result carries an <code>environment_note</code>
+saying to run <code>uv sync</code> there; when it does not exist yet, <code>run</code> refuses with that
+command, and no cell runs until it exists; when uv cannot plan it (a broken lock), <code>run</code>
+refuses with uv's error. A project uv does not manage (pip,
+poetry) is used as it is too: the environment
 <code>VIRTUAL_ENV</code> names, unless it is the one Strata runs in, else a <code>.venv</code> in the
 project. A repository whose root has no <code>pyproject.toml</code> but exactly one folder
 directly below it does (<code>backend/</code>, not a notebook), and no <code>setup.py</code>, <code>setup.cfg</code>
@@ -4605,7 +4607,7 @@ the project began to shadow a module it loaded, is replaced when claimed, never
 used. The read audit counts what is
 installed in the project's environment as the environment and does not warn about it. Before each
 <code>run</code>, a change to the project's <code>pyproject.toml</code> files, its <code>uv.lock</code> or its
-installed packages syncs it again, once no cell is running; whether a project has an environment at all is
+installed packages has it detected and probed again, once no cell is running; whether a project has an environment at all is
 decided again when the scratchpad opens, and recorded in
 <code>.strata-scratch/.strata/scratchpad_environment.json</code>. <code>--python PATH</code> on <code>strata
 mcp</code> or <code>strata scratch start</code>, <code>run</code> or <code>show</code>, or <code>STRATA_SCRATCH_PYTHON</code>, names the interpreter
