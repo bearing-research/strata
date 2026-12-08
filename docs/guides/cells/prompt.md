@@ -170,7 +170,7 @@ A prompt cell's provenance hash mixes together:
 
 - The rendered template text (after `{{ var }}` injection)
 - The provenance hash of each upstream variable the template reads (rendering truncates, so the text alone would miss an edit past the cut)
-- Model name
+- Model name, and the provider's base URL (two servers can both serve `llama3`)
 - Temperature
 - `@max_tokens`
 - System prompt
@@ -213,7 +213,7 @@ base_url = "http://localhost:11434/v1"
 model = "llama3"
 ```
 
-An empty field removes that key, and clearing every field removes the section. The panel takes no key: a key goes in the Runtime panel's env, as above.
+An empty field removes that key, and clearing every field removes the section unless it holds keys the panel does not edit (`api_key`, `max_output_tokens`). Saving marks a prompt cell that ran under the old base URL or model stale. The panel takes no key: a key goes in the Runtime panel's env, as above.
 
 A `base_url` on this machine (`localhost`, `127.0.0.1`, `::1`) needs no key outside service mode; without one, the request is sent with no `Authorization` header.
 

@@ -3334,6 +3334,10 @@ async function updateNotebookAiAction(settings: AiSettingsRequest) {
   const strata = useStrata()
   const data = await strata.updateNotebookAi(sid, settings)
   notebook.ai = parseAiSettings(data.ai)
+  // A prompt cell keyed on the old provider or model is stale now.
+  if (Array.isArray(data.cells)) {
+    syncCellsFromBackend(data.cells)
+  }
 }
 
 async function getConnectionSchemaAction(name: string) {

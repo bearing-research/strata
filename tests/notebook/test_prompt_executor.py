@@ -17,6 +17,7 @@ from strata.notebook.prompt_executor import (
 
 _BASE_ARGS = {
     "rendered": "Summarize this dataset",
+    "base_url": "https://api.openai.com/v1",
     "model": "gpt-5.4",
     "temperature": 0.0,
     "system_prompt": None,
@@ -61,6 +62,17 @@ def test_schema_key_order_does_not_affect_hash():
         },
     )
     assert a == b
+
+
+def test_another_provider_serving_the_model_is_another_answer():
+    """Ollama and vLLM can both serve ``llama3``; a trailing slash is the same provider."""
+    args = {**_BASE_ARGS, "output_schema": None, "model": "llama3"}
+    ollama = compute_prompt_provenance_hash(**{**args, "base_url": "http://localhost:11434/v1"})
+    vllm = compute_prompt_provenance_hash(**{**args, "base_url": "http://localhost:8000/v1"})
+    slash = compute_prompt_provenance_hash(**{**args, "base_url": "http://localhost:11434/v1/"})
+
+    assert ollama != vllm
+    assert ollama == slash
 
 
 def test_adding_schema_changes_hash():
@@ -673,6 +685,20 @@ class TestWhatAReopenedPromptCellRestsOn:
         with_other = self._identity(tmp_path, source, '[ai]\nmodel = "claude-opus-5"\n')
 
         assert with_one != with_other
+
+    def test_the_notebook_base_url_counts(self, tmp_path):
+        """Another server for the same model name answers differently (Notebook settings, AI)."""
+        source = "Summarize {{ data }}"
+        model = 'model = "llama3"\n'
+
+        ollama = self._identity(
+            tmp_path, source, f'[ai]\nbase_url = "http://localhost:11434/v1"\n{model}'
+        )
+        vllm = self._identity(
+            tmp_path, source, f'[ai]\nbase_url = "http://localhost:8000/v1"\n{model}'
+        )
+
+        assert ollama != vllm
 
 
 class TestUpstreamScalars:

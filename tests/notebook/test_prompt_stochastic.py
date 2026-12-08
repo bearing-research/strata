@@ -47,6 +47,7 @@ async def test_a_stochastic_prompt_keeps_every_response(tmp_path):
     assert len({r.provenance_hash for r in rows}) == 2
     plain = compute_prompt_provenance_hash(
         rendered="Name a colour.",
+        base_url=config.base_url,
         model="m",
         temperature=0.8,
         system_prompt=None,

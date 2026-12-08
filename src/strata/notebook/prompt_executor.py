@@ -142,6 +142,7 @@ def prompt_reopen_identity(cell: Any, session: Any) -> str | None:
     # key, so it depends on the caller's context and the identity would never match.
     notebook_ai = read_notebook_ai_config(session) or {}
     payload = {
+        "base_url": str(notebook_ai.get("base_url") or "").rstrip("/"),
         "model": analysis.model or notebook_ai.get("model"),
         "temperature": analysis.temperature if analysis.temperature is not None else 0.0,
         "max_tokens": analysis.max_tokens or notebook_ai.get("max_output_tokens"),
@@ -158,6 +159,7 @@ def prompt_reopen_identity(cell: Any, session: Any) -> str | None:
 def compute_prompt_provenance_hash(
     *,
     rendered: str,
+    base_url: str,
     model: str,
     temperature: float,
     system_prompt: str | None,
@@ -168,8 +170,9 @@ def compute_prompt_provenance_hash(
 ) -> str:
     """Stable cache key for a prompt-cell invocation.
 
-    Folds in the schema fingerprint and ``max_tokens`` (both change the answer
-    asked for) and each upstream's provenance hash: rendering truncates variables
+    Folds in the provider (one model name can be served by several), the schema
+    fingerprint and ``max_tokens`` (both change the answer asked for) and each
+    upstream's provenance hash: rendering truncates variables
     at ``max_tokens_per_var``, so the rendered template alone misses edits past
     the cut.
     """
@@ -181,6 +184,7 @@ def compute_prompt_provenance_hash(
     inputs_fp = json.dumps(sorted((input_hashes or {}).items()), separators=(",", ":"))
     parts = [
         rendered,
+        base_url.rstrip("/"),
         model,
         str(temperature),
         system_prompt or "",
@@ -243,6 +247,7 @@ async def execute_prompt_cell(
 
     provenance_hash = compute_prompt_provenance_hash(
         rendered=rendered,
+        base_url=llm_config.base_url,
         model=model,
         temperature=temperature,
         system_prompt=system_prompt,

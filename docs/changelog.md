@@ -27,8 +27,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   (`PUT /v1/notebooks/{id}/ai`), so a notebook pointed at a local model such as Ollama
   no longer needs a hand edit on the server. An empty field removes its key and other
   `[ai]` keys stay; keys still go in the Runtime panel's env, and the notebook state says
-  only whether `[ai]` holds one. The "LLM not configured" error names the section.
-  (#1844)
+  only whether `[ai]` holds one. The "LLM not configured" error names the section. A
+  prompt cell now keys on its provider's base URL too, since two servers can serve one
+  model name, so each prompt cell calls its model once more after the upgrade. (#1844)
 - **Each cell's entry is its own file, so two branches that add a cell merge.** A cell's
   language, place and overrides move from `notebook.toml`'s `[[cells]]` list to
   `cells/<id>.toml` beside its source. Its `order` is a key that sorts between any two

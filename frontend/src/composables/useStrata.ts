@@ -1109,7 +1109,7 @@ async function updateNotebookCatalogs(
 async function updateNotebookAi(
   notebookId: string,
   settings: AiSettingsRequest,
-): Promise<{ ai: unknown }> {
+): Promise<{ ai: unknown; cells: unknown[] }> {
   const resp = await fetchWithTimeout(`${STRATA_BASE}/v1/notebooks/${notebookId}/ai`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -1126,7 +1126,7 @@ async function updateNotebookAi(
       `Failed to update notebook AI settings: ${resp.status}${detail ? `: ${detail}` : ''}`,
     )
   }
-  return readJson<{ ai: unknown }>(resp)
+  return readJson<{ ai: unknown; cells: unknown[] }>(resp)
 }
 
 async function updateNotebookWorker(

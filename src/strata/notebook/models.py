@@ -1019,6 +1019,12 @@ class AiSettings(BaseModel):
     def from_table(cls, ai: dict[str, Any]) -> AiSettings:
         """The settings of an ``[ai]`` table; a value of the wrong type reads as unset."""
         timeout = ai.get("timeout_seconds")
+        if isinstance(timeout, str):
+            # Prompt cells read a numeric string (``resolve_llm_config``), so the panel shows it.
+            try:
+                timeout = float(timeout)
+            except ValueError:
+                timeout = None
         return cls(
             base_url=ai["base_url"] if isinstance(ai.get("base_url"), str) else None,
             model=ai["model"] if isinstance(ai.get("model"), str) else None,

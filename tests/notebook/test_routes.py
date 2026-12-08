@@ -2126,13 +2126,11 @@ def test_update_notebook_ai_writes_and_clears_the_settings(client, tmp_path):
     )
 
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {
-        "ai": {
-            "base_url": "http://localhost:11434/v1",
-            "model": "llama3",
-            "timeout_seconds": 120.0,
-            "api_key_set": False,
-        }
+    assert resp.json()["ai"] == {
+        "base_url": "http://localhost:11434/v1",
+        "model": "llama3",
+        "timeout_seconds": 120.0,
+        "api_key_set": False,
     }
     with open(notebook_dir / "notebook.toml", "rb") as f:
         assert tomllib.load(f)["ai"] == {
@@ -2174,6 +2172,14 @@ def test_the_notebook_payload_says_a_key_is_in_ai_without_sending_it(client, tmp
         assert tomllib.load(f)["ai"] == {"api_key": "sk-never-sent", "model": "gpt-5.4"}
 
 
+@pytest.mark.parametrize(("written", "shown"), [(300, 300.0), ("300", 300.0), ("soon", None)])
+def test_the_panel_shows_the_timeout_prompt_cells_read(written, shown):
+    """Shown unset, a numeric string would be dropped by the next save of another field."""
+    from strata.notebook.models import AiSettings
+
+    assert AiSettings.from_table({"timeout_seconds": written}).timeout_seconds == shown
+
+
 @pytest.mark.parametrize(
     ("body", "said"),
     [
@@ -2181,6 +2187,9 @@ def test_the_notebook_payload_says_a_key_is_in_ai_without_sending_it(client, tmp
         ({"base_url": "ftp://models.example/v1"}, "is not an http(s) URL"),
         ({"base_url": "http://"}, "is not an http(s) URL"),
         ({"base_url": "http://[::1/v1"}, "is not an http(s) URL"),
+        ({"base_url": "http:localhost:11434/v1"}, "is not an http(s) URL"),
+        ({"base_url": "http://localhost:99999/v1"}, "is not an http(s) URL"),
+        ({"base_url": "http://a b/v1"}, "is not an http(s) URL"),
         ({"model": "  "}, "model is empty"),
         ({"timeout_seconds": 0}, "timeout_seconds must be a positive number"),
         ({"timeout_seconds": -5}, "timeout_seconds must be a positive number"),
@@ -2196,6 +2205,36 @@ def test_update_notebook_ai_refuses_before_writing(client, tmp_path, body, said)
     assert resp.status_code == 400
     assert said in resp.json()["detail"]
     assert (notebook_dir / "notebook.toml").read_bytes() == before
+
+
+def test_a_saved_model_makes_a_prompt_cell_that_ran_stale(client, monkeypatch, tmp_path):
+    """The reply carries the cells, so the UI does not keep showing the old answer as ready."""
+    from unittest import mock
+
+    from strata.notebook.executor import CellExecutor
+    from strata.notebook.llm import LlmCompletionResult
+
+    set_server_state(monkeypatch, deployment_mode="personal")
+    notebook_dir = create_notebook(tmp_path, "AI Stale")
+    add_cell_to_notebook(notebook_dir, "p1", None, language="prompt")
+    write_cell(notebook_dir, "p1", "Name a colour.")
+    nb_id = open_session_id(client, notebook_dir)
+    local = {"base_url": "http://localhost:11434/v1", "timeout_seconds": None}
+    assert client.put(f"/v1/notebooks/{nb_id}/ai", json={**local, "model": "llama3"}).is_success
+    session = get_session_manager().get_session(nb_id)
+
+    async def fake(_config, _messages, **_kwargs):
+        return LlmCompletionResult(content="red", model="llama3", input_tokens=1, output_tokens=1)
+
+    with mock.patch("strata.notebook.prompt_executor.chat_completion", fake):
+        ran = asyncio.run(CellExecutor(session).execute_cell("p1", "Name a colour."))
+    assert ran.success, ran.error
+    session.mark_executed_ready("p1")
+
+    resp = client.put(f"/v1/notebooks/{nb_id}/ai", json={**local, "model": "qwen3"})
+
+    (p1,) = [cell for cell in resp.json()["cells"] if cell["id"] == "p1"]
+    assert p1["status"] == "stale"
 
 
 def test_a_saved_local_base_url_is_what_prompt_cells_resolve(client, monkeypatch, tmp_path):

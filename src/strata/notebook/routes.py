@@ -2464,9 +2464,14 @@ async def update_notebook_catalogs_endpoint(
 
 
 def _http_url(url: str) -> bool:
+    """As the AI panel's check (``aiDraft.ts``): ``http://`` spelled out, no whitespace,
+    a host, a valid port."""
+    if any(c.isspace() for c in url):
+        return False
     try:
         parts = urlsplit(url)
-    except ValueError:  # an unclosed ``[`` host
+        _ = parts.port  # raises on a port past 65535
+    except ValueError:  # an unclosed ``[`` host, or that port
         return False
     return parts.scheme in ("http", "https") and bool(parts.hostname)
 
@@ -2502,7 +2507,8 @@ async def update_notebook_ai_endpoint(
             timeout_seconds=timeout,
         )
         session.reload()
-        return {"ai": session.notebook_state.ai.model_dump()}
+        # A prompt cell keyed on the old provider or model is stale now.
+        return {"ai": session.notebook_state.ai.model_dump(), "cells": session.serialize_cells()}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc) or "Not found")
     except ValueError as exc:

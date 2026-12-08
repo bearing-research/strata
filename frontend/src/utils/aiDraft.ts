@@ -47,7 +47,9 @@ export function trimDraft(draft: AiDraft): AiDraft {
   }
 }
 
+// As the route's `_http_url`: `http://` spelled out, no whitespace, a host, a valid port.
 function httpUrl(value: string): boolean {
+  if (!/^https?:\/\//i.test(value) || /\s/.test(value)) return false
   try {
     const url = new URL(value)
     return ['http:', 'https:'].includes(url.protocol) && url.hostname !== ''

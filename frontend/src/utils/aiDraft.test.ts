@@ -49,6 +49,12 @@ test('the form refuses what the server would', () => {
   assert.match(aiDraftProblem({ ...ok, baseUrl: 'localhost:11434' }) ?? '', /http\(s\) URL/)
   assert.match(aiDraftProblem({ ...ok, baseUrl: 'ftp://llm.example' }) ?? '', /http\(s\) URL/)
   assert.match(aiDraftProblem({ ...ok, baseUrl: 'not a url' }) ?? '', /http\(s\) URL/)
+  assert.match(aiDraftProblem({ ...ok, baseUrl: 'http:localhost:11434/v1' }) ?? '', /http\(s\) URL/)
+  assert.match(
+    aiDraftProblem({ ...ok, baseUrl: 'http://localhost:99999/v1' }) ?? '',
+    /http\(s\) URL/,
+  )
+  assert.match(aiDraftProblem({ ...ok, baseUrl: 'http://a b/v1' }) ?? '', /http\(s\) URL/)
   assert.match(aiDraftProblem({ ...ok, timeoutSeconds: '0' }) ?? '', /positive/)
   assert.match(aiDraftProblem({ ...ok, timeoutSeconds: 'soon' }) ?? '', /positive/)
   assert.equal(aiDraftProblem({ ...ok, timeoutSeconds: '90.5' }), null)
