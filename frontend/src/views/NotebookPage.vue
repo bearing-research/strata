@@ -33,6 +33,7 @@ const ConnectionsPanel = defineAsyncComponent(() => import('../components/Connec
 const CatalogsPanel = defineAsyncComponent(() => import('../components/CatalogsPanel.vue'))
 const SchemaPanel = defineAsyncComponent(() => import('../components/SchemaPanel.vue'))
 const RuntimePanel = defineAsyncComponent(() => import('../components/RuntimePanel.vue'))
+const AiPanel = defineAsyncComponent(() => import('../components/AiPanel.vue'))
 const RegistryPanel = defineAsyncComponent(() => import('../components/RegistryPanel.vue'))
 const LineageModal = defineAsyncComponent(() => import('../components/LineageModal.vue'))
 const WorkersPanel = defineAsyncComponent(() => import('../components/WorkersPanel.vue'))
@@ -1030,6 +1031,7 @@ function goHome() {
             <WorkersPanel :attention="attention.worker" />
           </div>
           <div v-show="settingsOpen" class="panel-grouped"><RuntimePanel /></div>
+          <div v-show="settingsOpen" class="panel-grouped"><AiPanel /></div>
           <div
             v-show="settingsOpen || attention.environment"
             :class="attention.environment ? 'panel-attention' : 'panel-grouped'"

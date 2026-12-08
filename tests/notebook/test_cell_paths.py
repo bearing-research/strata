@@ -387,6 +387,7 @@ class TestPrompt:
         assert calls.asked == []
         assert result.success is False
         assert result.error.startswith("LLM not configured.")
+        assert "under Notebook settings, AI" in result.error
         assert result.execution_method == "llm"
         assert result.duration_ms > 0
 

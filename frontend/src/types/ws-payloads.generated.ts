@@ -9,6 +9,17 @@ export interface AgentNotePayload {
   text: string
 }
 
+export interface AiSettings {
+  /** Base URL of the LLM provider */
+  base_url?: string | null
+  /** Default model for prompt cells */
+  model?: string | null
+  /** Seconds a prompt cell waits for the provider */
+  timeout_seconds?: number | null
+  /** Whether ``[ai]`` holds an ``api_key`` (its value is not sent) */
+  api_key_set: boolean
+}
+
 export interface AnnotationDiagnostic {
   /** Diagnostic severity */
   severity: DiagnosticSeverity
@@ -625,6 +636,8 @@ export interface NotebookStatePayload {
   malformed_connections: MalformedConnection[]
   /** Parsed ``[catalogs.<name>]`` blocks: catalogs a DuckDB connection can name in personal mode, beside the server's. */
   catalogs: Record<string, Record<string, unknown>>
+  /** The ``[ai]`` settings prompt cells use, without its key */
+  ai: AiSettings
   /** Parsed [secret_manager] block from notebook.toml: provider / project_id / environment / path routing. Non-sensitive; the token that authenticates to the manager lives in the process environment, never here. */
   secret_manager_config: Record<string, unknown>
   /** A legacy ``[r]`` block, written back as it was read. The R runtime (lockfile hash, last sync, R version) lives in ``.strata/runtime.json`` as ``RRuntime``. */

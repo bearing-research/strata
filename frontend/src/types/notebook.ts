@@ -639,6 +639,15 @@ export interface EnvironmentImportPreview {
   unchanged: DependencyInfo[]
 }
 
+/** The `[ai]` settings prompt cells use. A key written there is never sent, only whether
+ * there is one. */
+export interface AiSettings {
+  baseUrl: string | null
+  model: string | null
+  timeoutSeconds: number | null
+  apiKeySet: boolean
+}
+
 export interface Notebook {
   id: string
   name: string
@@ -664,6 +673,7 @@ export interface Notebook {
   /** `[catalogs.<name>]` blocks: PyIceberg properties of the catalogs its DuckDB
    * connections attach on a personal server. */
   catalogs: Record<string, Record<string, unknown>>
+  ai: AiSettings
   cells: Cell[]
   /** Resolved variant groups; one entry per group declared by ``# @variant``. */
   variantGroups: VariantGroup[]

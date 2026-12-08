@@ -46,7 +46,9 @@ async def run_prompt_cell(
                 "STRATA_AI_API_KEY in the notebook's environment (the Runtime panel, "
                 "or [env] in notebook.toml), or STRATA_AI_API_KEY where the server starts. "
                 "The server's key is not sent to an [ai] base_url of the notebook's own. "
-                "A server on this machine (an http://localhost base_url) needs none."
+                "For another provider or a local model, set its base URL and model under "
+                "Notebook settings, AI; a server on this machine (an http://localhost "
+                "base_url) needs no key."
             ),
             cache_hit=False,
             duration_ms=int((time.time() - start_time) * 1000),

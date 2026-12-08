@@ -1000,6 +1000,37 @@ class CellState(BaseModel):
         return data
 
 
+class AiSettings(BaseModel):
+    """The ``[ai]`` keys the Notebook settings' AI section edits.
+
+    A key written under ``[ai]`` is never sent to a client, only whether one is there.
+    """
+
+    base_url: str | None = Field(default=None, description="Base URL of the LLM provider")
+    model: str | None = Field(default=None, description="Default model for prompt cells")
+    timeout_seconds: float | None = Field(
+        default=None, description="Seconds a prompt cell waits for the provider"
+    )
+    api_key_set: bool = Field(
+        default=False, description="Whether ``[ai]`` holds an ``api_key`` (its value is not sent)"
+    )
+
+    @classmethod
+    def from_table(cls, ai: dict[str, Any]) -> AiSettings:
+        """The settings of an ``[ai]`` table; a value of the wrong type reads as unset."""
+        timeout = ai.get("timeout_seconds")
+        return cls(
+            base_url=ai["base_url"] if isinstance(ai.get("base_url"), str) else None,
+            model=ai["model"] if isinstance(ai.get("model"), str) else None,
+            timeout_seconds=(
+                timeout
+                if isinstance(timeout, int | float) and not isinstance(timeout, bool)
+                else None
+            ),
+            api_key_set=bool(ai.get("api_key")),
+        )
+
+
 class NotebookState(BaseModel):
     """Full notebook state for API responses."""
 
@@ -1066,6 +1097,10 @@ class NotebookState(BaseModel):
             "Parsed ``[catalogs.<name>]`` blocks: catalogs a DuckDB "
             "connection can name in personal mode, beside the server's."
         ),
+    )
+    ai: AiSettings = Field(
+        default_factory=AiSettings,
+        description="The ``[ai]`` settings prompt cells use, without its key",
     )
     secret_manager_config: dict[str, Any] = Field(
         default_factory=dict,

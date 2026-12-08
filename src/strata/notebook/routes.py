@@ -7,6 +7,7 @@ import functools
 import io
 import json
 import logging
+import math
 import re
 import tempfile
 import time
@@ -15,6 +16,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import anyio.to_thread
 import httpx
@@ -69,6 +71,7 @@ from strata.notebook.writer import (
     delete_notebook_directory,
     rename_notebook,
     reorder_cells,
+    update_notebook_ai,
     update_notebook_catalogs,
     update_notebook_connections,
     update_notebook_env,
@@ -654,6 +657,14 @@ class CatalogConfigRequest(BaseModel):
 
     # As TOML holds them: PyIceberg reads ``rest.sigv4-enabled = true`` too.
     catalogs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class AiConfigRequest(BaseModel):
+    """The ``[ai]`` keys the AI settings edit; ``None`` removes one. A key is not one."""
+
+    base_url: str | None = None
+    model: str | None = None
+    timeout_seconds: float | None = None
 
 
 class WorkerConfigRequest(BaseModel):
@@ -2439,6 +2450,59 @@ async def update_notebook_catalogs_endpoint(
         update_notebook_catalogs(session.path, req.catalogs)
         session.reload()
         return {"catalogs": session.notebook_state.catalogs, "cells": session.serialize_cells()}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc) or "Not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc) or "Forbidden")
+    except NotebookQuiesced as exc:
+        raise _quiesced_conflict(exc) from exc
+    except Exception:
+        logger.exception("Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+def _http_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # an unclosed ``[`` host
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname)
+
+
+@router.put("/{notebook_id}/ai")
+async def update_notebook_ai_endpoint(
+    notebook_id: str,
+    session: SessionDep,
+    req: AiConfigRequest,
+) -> dict:
+    """Set the ``[ai]`` base URL, default model and timeout prompt cells use.
+
+    Other ``[ai]`` keys stay; the API key belongs in the notebook's env, not here.
+    """
+    base_url = req.base_url.strip() if req.base_url is not None else None
+    if base_url is not None and not _http_url(base_url):
+        raise HTTPException(status_code=400, detail=f"base_url {base_url!r} is not an http(s) URL")
+    model = req.model.strip() if req.model is not None else None
+    if model == "":
+        raise HTTPException(status_code=400, detail="model is empty; send null to remove it")
+    timeout = req.timeout_seconds
+    if timeout is not None and not (math.isfinite(timeout) and timeout > 0):
+        raise HTTPException(
+            status_code=400, detail=f"timeout_seconds must be a positive number, not {timeout}"
+        )
+    if timeout is not None and timeout.is_integer():
+        timeout = int(timeout)  # ``120``, not ``120.0``, in the committed file
+    try:
+        update_notebook_ai(
+            session.path,
+            base_url=base_url,
+            model=model,
+            timeout_seconds=timeout,
+        )
+        session.reload()
+        return {"ai": session.notebook_state.ai.model_dump()}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc) or "Not found")
     except ValueError as exc:

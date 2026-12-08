@@ -2113,6 +2113,117 @@ def test_update_notebook_catalogs_refuses_before_writing(client, tmp_path, catal
     assert (notebook_dir / "notebook.toml").read_bytes() == before
 
 
+# AI settings
+
+
+def test_update_notebook_ai_writes_and_clears_the_settings(client, tmp_path):
+    notebook_dir = create_notebook(tmp_path, "AI Routes")
+    nb_id = open_session_id(client, notebook_dir)
+
+    resp = client.put(
+        f"/v1/notebooks/{nb_id}/ai",
+        json={"base_url": " http://localhost:11434/v1 ", "model": "llama3", "timeout_seconds": 120},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "ai": {
+            "base_url": "http://localhost:11434/v1",
+            "model": "llama3",
+            "timeout_seconds": 120.0,
+            "api_key_set": False,
+        }
+    }
+    with open(notebook_dir / "notebook.toml", "rb") as f:
+        assert tomllib.load(f)["ai"] == {
+            "base_url": "http://localhost:11434/v1",
+            "model": "llama3",
+            "timeout_seconds": 120,
+        }
+
+    resp = client.put(
+        f"/v1/notebooks/{nb_id}/ai",
+        json={"base_url": None, "model": None, "timeout_seconds": None},
+    )
+
+    assert resp.json()["ai"]["base_url"] is None
+    with open(notebook_dir / "notebook.toml", "rb") as f:
+        assert "ai" not in tomllib.load(f)
+
+
+def test_the_notebook_payload_says_a_key_is_in_ai_without_sending_it(client, tmp_path):
+    notebook_dir = create_notebook(tmp_path, "AI Key")
+    with open(notebook_dir / "notebook.toml", "a", encoding="utf-8") as f:
+        f.write('\n[ai]\napi_key = "sk-never-sent"\nmodel = "gpt-4o"\n')
+
+    opened = client.post("/v1/notebooks/open", json={"path": str(notebook_dir)})
+
+    assert opened.json()["ai"] == {
+        "base_url": None,
+        "model": "gpt-4o",
+        "timeout_seconds": None,
+        "api_key_set": True,
+    }
+    assert "sk-never-sent" not in opened.text
+    resp = client.put(
+        f"/v1/notebooks/{opened.json()['session_id']}/ai",
+        json={"base_url": None, "model": "gpt-5.4", "timeout_seconds": None},
+    )
+    assert "sk-never-sent" not in resp.text
+    with open(notebook_dir / "notebook.toml", "rb") as f:
+        assert tomllib.load(f)["ai"] == {"api_key": "sk-never-sent", "model": "gpt-5.4"}
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ({"base_url": "localhost:11434/v1"}, "is not an http(s) URL"),
+        ({"base_url": "ftp://models.example/v1"}, "is not an http(s) URL"),
+        ({"base_url": "http://"}, "is not an http(s) URL"),
+        ({"base_url": "http://[::1/v1"}, "is not an http(s) URL"),
+        ({"model": "  "}, "model is empty"),
+        ({"timeout_seconds": 0}, "timeout_seconds must be a positive number"),
+        ({"timeout_seconds": -5}, "timeout_seconds must be a positive number"),
+    ],
+)
+def test_update_notebook_ai_refuses_before_writing(client, tmp_path, body, said):
+    notebook_dir = create_notebook(tmp_path, "AI Refusals")
+    nb_id = open_session_id(client, notebook_dir)
+    before = (notebook_dir / "notebook.toml").read_bytes()
+
+    resp = client.put(f"/v1/notebooks/{nb_id}/ai", json=body)
+
+    assert resp.status_code == 400
+    assert said in resp.json()["detail"]
+    assert (notebook_dir / "notebook.toml").read_bytes() == before
+
+
+def test_a_saved_local_base_url_is_what_prompt_cells_resolve(client, monkeypatch, tmp_path):
+    """The issue's case: a local model, no key, set from the AI section rather than by hand."""
+    from strata.notebook.llm.config import llm_config_for_session
+
+    set_server_state(monkeypatch, deployment_mode="personal")
+    notebook_dir = create_notebook(tmp_path, "AI Local")
+    nb_id = open_session_id(client, notebook_dir)
+    session = get_session_manager().get_session(nb_id)
+    assert llm_config_for_session(session) is None
+
+    resp = client.put(
+        f"/v1/notebooks/{nb_id}/ai",
+        json={"base_url": "http://localhost:11434/v1", "model": "llama3", "timeout_seconds": 300},
+    )
+    assert resp.status_code == 200, resp.text
+
+    config = llm_config_for_session(session)
+    assert config is not None
+    assert (config.base_url, config.model, config.api_key, config.timeout_seconds) == (
+        "http://localhost:11434/v1",
+        "llama3",
+        "",
+        300.0,
+    )
+
+
 # Connections
 
 

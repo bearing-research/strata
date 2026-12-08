@@ -140,6 +140,7 @@ further calls are required before showing a useful UI. The shape is
 | `id`, `name`, `scratchpad`, `worker`, `timeout`, `env`, `created_at`, `updated_at` | `notebook.toml` (`updated_at`: when it or `cells/` last changed on disk), plus fetched secrets in `env`; secret values are masked (see [Update Notebook Default Env](rest-api.md#update-notebook-default-env)) |
 | `env_sources`, `env_fetch_error`, `env_fetched_at` | Secret-manager fetch status |
 | `workers`, `mounts`, `connections`, `malformed_connections`, `catalogs`, `r`, `secret_manager_config`, `variant_groups`, `variant_active_selections`, `variant_modes` | `notebook.toml` |
+| `ai` | `notebook.toml`'s `[ai]`: `base_url`, `model`, `timeout_seconds`, and `api_key_set` in place of any key it holds |
 | `cells` (full) | Source, status, display outputs, console stdout/stderr, provenance hashes, causality chains, DAG shadow warnings, per-cell overrides. |
 | `environment` | Live: Python version, lockfile hash, package counts, last-synced timestamp, sync status. |
 | `environment_job` / `environment_job_history` | Currently-running env mutation + recent past jobs. |

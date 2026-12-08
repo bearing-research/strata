@@ -55,6 +55,9 @@ model = "claude-sonnet-4-6"
 | `max_output_tokens` | integer | Max output tokens requested. Default `4096`. |
 | `timeout_seconds` | float | Request timeout. Default `60.0`. |
 
+The UI edits `base_url`, `model` and `timeout_seconds` under **Notebook settings → AI**; an
+empty field removes its key, and the other keys stay as written.
+
 Every key is optional and overrides the same setting from the notebook's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY`, `STRATA_AI_API_KEY`) and from the server's `STRATA_AI_*`. See [Provider configuration](../guides/cells/prompt.md#provider-configuration).
 
 ## `[secret_manager]` - External secret-manager wiring

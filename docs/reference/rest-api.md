@@ -969,6 +969,29 @@ name, and a property that holds a secret (see the linked section);
 `strata_credential` names a server credential instead.
 Returns `{"catalogs": {...}, "cells": [...]}`.
 
+### Set notebook AI settings
+
+```
+PUT /v1/notebooks/{session_id}/ai
+```
+
+```json
+{
+  "base_url": "http://localhost:11434/v1",
+  "model": "llama3",
+  "timeout_seconds": 120
+}
+```
+
+Sets the base URL, default model and timeout of the notebook's
+[`[ai]`](notebook-toml.md#ai-llm-configuration-for-prompt-cells) section; a
+`null` (or missing) field removes that key, and `[ai]` left empty is dropped.
+Other `[ai]` keys (`max_output_tokens`, `api_key`) stay. Refused with `400`: a
+`base_url` that is not an `http` or `https` URL with a host, a blank `model`,
+and a `timeout_seconds` that is not a positive number. Returns
+`{"ai": {"base_url": ..., "model": ..., "timeout_seconds": ..., "api_key_set": false}}`:
+`api_key_set` says whether `[ai]` holds a key, whose value is never returned.
+
 ### Enumerate connection schema
 
 ```

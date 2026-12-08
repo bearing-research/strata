@@ -18,6 +18,7 @@ from strata.notebook.layout import (
     notebook_updated_at,
 )
 from strata.notebook.models import (
+    AiSettings,
     AnnotationDiagnostic,
     CellLanguage,
     CellMeta,
@@ -420,6 +421,7 @@ def parse_notebook(directory: Path, *, migrate: bool = True) -> NotebookState:
         connections=list(notebook_toml.connections),
         malformed_connections=list(notebook_toml.malformed_connections),
         catalogs=dict(notebook_toml.catalogs),
+        ai=AiSettings.from_table(notebook_toml.ai),
         secret_manager_config=dict(notebook_toml.secret_manager),
         r=dict(notebook_toml.r),
         cells=cell_states,

@@ -7,6 +7,7 @@ import type {
   MaterializeResponse,
   MountSpec,
 } from '../types/notebook'
+import type { AiSettingsRequest } from '../utils/aiDraft'
 import { type CheckpointRunInfo, parseCheckpointRuns } from '../utils/checkpoints'
 import type { DatasetReader } from '../utils/datasetReaders'
 import { BASE_PATH, strataHttpBase } from '../utils/strataBase'
@@ -1105,6 +1106,29 @@ async function updateNotebookCatalogs(
   return readJson<{ catalogs: Record<string, Record<string, unknown>>; cells: unknown[] }>(resp)
 }
 
+async function updateNotebookAi(
+  notebookId: string,
+  settings: AiSettingsRequest,
+): Promise<{ ai: unknown }> {
+  const resp = await fetchWithTimeout(`${STRATA_BASE}/v1/notebooks/${notebookId}/ai`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  })
+  if (!resp.ok) {
+    let detail = ''
+    try {
+      detail = ((await readJson<{ detail?: string }>(resp)).detail ?? '').toString()
+    } catch {
+      // no JSON body: report the status alone
+    }
+    throw new Error(
+      `Failed to update notebook AI settings: ${resp.status}${detail ? `: ${detail}` : ''}`,
+    )
+  }
+  return readJson<{ ai: unknown }>(resp)
+}
+
 async function updateNotebookWorker(
   notebookId: string,
   worker: string | null,
@@ -1730,6 +1754,7 @@ export function useStrata() {
     listNotebookConnections,
     updateNotebookConnections,
     updateNotebookCatalogs,
+    updateNotebookAi,
     getConnectionSchema,
     updateNotebookWorker,
     updateNotebookTimeout,

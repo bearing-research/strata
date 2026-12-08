@@ -20,7 +20,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.
   CI runs it small to check the edit reruns three cells and the all-hits run hits ten
   (#1840).
-
+- **Notebook settings has an AI section for prompt cells' provider.** It sets the base
+  URL, default model and timeout under `[ai]` in `notebook.toml`
+  (`PUT /v1/notebooks/{id}/ai`), so a notebook pointed at a local model such as Ollama
+  no longer needs a hand edit on the server. An empty field removes its key and other
+  `[ai]` keys stay; keys still go in the Runtime panel's env, and the notebook state says
+  only whether `[ai]` holds one. The "LLM not configured" error names the section.
+  (#PRNUM)
 - **Each cell's entry is its own file, so two branches that add a cell merge.** A cell's
   language, place and overrides move from `notebook.toml`'s `[[cells]]` list to
   `cells/<id>.toml` beside its source. Its `order` is a key that sorts between any two
