@@ -17,6 +17,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **`benchmarks/w1_taxi.py` times the dogfood taxi notebook.** It builds the ten-cell
+  W1 notebook with the CLI and prints, as JSON, the build, edit, all-hits and
+  plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.
+  CI runs it small to check the edit reruns three cells and the all-hits run hits ten
+  (#1840).
+
 - **Each cell's entry is its own file, so two branches that add a cell merge.** A cell's
   language, place and overrides move from `notebook.toml`'s `[[cells]]` list to
   `cells/<id>.toml` beside its source. Its `order` is a key that sorts between any two

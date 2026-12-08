@@ -13,6 +13,7 @@ on:
     paths:
       - 'src/**'
       - 'examples/**'
+      - 'benchmarks/w1_taxi.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/examples.yml'
@@ -21,6 +22,7 @@ on:
     paths:
       - 'src/**'
       - 'examples/**'
+      - 'benchmarks/w1_taxi.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/examples.yml'
@@ -96,6 +98,7 @@ jobs:
       # each example's requires-python names; --force ignores the cache so a
       # previous run's artifacts cannot mask a cell-execution regression.
       - name: Run every example
+        id: examples
         shell: bash
         # UV_PYTHON (from setup-uv) would override each example's own pin.
         env:
@@ -118,3 +121,11 @@ jobs:
             echo "Failed examples: ${failed[*]}"
             exit 1
           fi
+
+      # The W1 benchmark's notebook, small: checks the steps' cache hits, never times.
+      # Runs after a failed example, not after a failed setup.
+      - name: W1 benchmark (synthetic)
+        if: ${{ success() || steps.examples.outcome == 'failure' }}
+        env:
+          UV_PYTHON: ""
+        run: uv run python benchmarks/w1_taxi.py --data synthetic --rows 200000 --repeat 1
