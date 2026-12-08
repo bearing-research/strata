@@ -9,6 +9,8 @@ import errno
 import hashlib
 import json
 import os
+import signal
+import stat
 import tempfile
 import time
 from contextlib import contextmanager
@@ -2685,6 +2687,12 @@ def _runs_parent(tmp_path: Path) -> Path:
     return path
 
 
+def _batch_inputs(tmp_path, *, link=False, other_user=False):
+    directory = tmp_path / "inputs"
+    directory.mkdir(exist_ok=True)
+    return batch.BatchInputs(directory=directory, other_user=other_user, link=link)
+
+
 def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x",), **overrides):
     """A host and a context with nothing behind them, and a record of what they were asked."""
     seen = SimpleNamespace(
@@ -2695,6 +2703,7 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         persisted=[],
         pushed=[],
         written=[],
+        linked=[],
         tokens=[],
         outputs={},
         blobs={},
@@ -2727,6 +2736,7 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
             cell_artifact_id=lambda cell_id, var: f"{cell_id}.{var}",
             artifact_store=SimpleNamespace(
                 read_blob=lambda artifact_id, _version: seen.blobs.get(artifact_id),
+                blob_exists=lambda artifact_id, _version: artifact_id in seen.blobs,
                 get_latest_version=seen.latest.get,
                 get_artifact=lambda artifact_id, _version: seen.latest.get(artifact_id),
             ),
@@ -2759,8 +2769,9 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         seen.stored.append((args, kwargs))
         return True
 
-    def write_input_file(path, *_args):
+    def write_input_file(path, *_args, link=False):
         seen.written.append(path)
+        seen.linked.append(link)
         return True
 
     fields = {
@@ -2848,6 +2859,7 @@ class TestBatchServiceLoop:
                 executed_sources={},
                 provenance={},
                 use_cache=True,
+                inputs=_batch_inputs(tmp_path),
                 on_cell_event=on_cell_event,
                 on_cell_start=on_cell_start,
                 watchdog_state=watchdog_state,
@@ -2991,22 +3003,60 @@ class TestBatchInputs:
         )
         for artifact_id in ("art", "other", "inside"):
             seen.latest[artifact_id] = _batch_art(artifact_id)
+        inputs = _batch_inputs(tmp_path)
+        inputs.ran.add("inside")
 
-        staged = batch.batch_resolve_upstream_inputs(
-            host, context, [{"cell_id": "c"}, {"cell_id": "inside"}], tmp_path
-        )
+        unheld = batch.unheld_inputs(host, "c", inputs)
+        staged = batch.stage_inputs(host, context, unheld, inputs)
 
-        assert staged == {"x": {"content_type": "json/object", "file": "__upstream__/x.json"}}
+        assert unheld == [("outside", "x", URI)]
+        assert staged == {"x": {"content_type": "json/object", "file": "outside/x.json"}}
+        assert seen.written == [inputs.directory / "outside" / "x.json"]
+
+    async def test_an_input_sent_once_is_not_sent_again(self, tmp_path):
+        host, context, seen = _batch_fakes(tmp_path)
+        seen.cell.upstream_ids = ["hit"]
+        seen.cells["hit"] = SimpleNamespace(artifact_uris={"x": URI})
+        inputs = _batch_inputs(tmp_path)
+        inputs.staged.add(("hit", "x"))
+
+        assert batch.unheld_inputs(host, "c", inputs) == []
 
     async def test_a_failed_write_is_not_staged(self, tmp_path):
-        host, context, seen = _batch_fakes(tmp_path, write_input_file=lambda *_args: False)
+        host, context, seen = _batch_fakes(
+            tmp_path, write_input_file=lambda *_args, **_kwargs: False
+        )
         seen.cell.upstream_ids = ["outside"]
         seen.cells["outside"] = SimpleNamespace(artifact_uris={"x": URI})
         seen.latest["art"] = _batch_art()
+        inputs = _batch_inputs(tmp_path)
 
-        staged = batch.batch_resolve_upstream_inputs(host, context, [{"cell_id": "c"}], tmp_path)
+        staged = batch.stage_inputs(host, context, batch.unheld_inputs(host, "c", inputs), inputs)
 
-        assert staged == {}
+        assert staged == f"Blob data not found for {URI}"
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+    async def test_a_harness_users_inputs_are_readable_whatever_the_umask(self, tmp_path):
+        def private_copy(path, *_args, link=False):
+            path.write_bytes(b"{}")
+            path.chmod(0o600)  # as a clone of the store's private file is
+            return True
+
+        host, context, seen = _batch_fakes(tmp_path, write_input_file=private_copy)
+        seen.cell.upstream_ids = ["outside"]
+        seen.cells["outside"] = SimpleNamespace(artifact_uris={"x": URI})
+        seen.latest["art"] = _batch_art()
+        inputs = _batch_inputs(tmp_path, other_user=True)
+
+        previous = os.umask(0o077)
+        try:
+            batch.stage_inputs(host, context, batch.unheld_inputs(host, "c", inputs), inputs)
+        finally:
+            os.umask(previous)
+
+        folder = inputs.directory / "outside"
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o755
+        assert stat.S_IMODE((folder / "x.json").stat().st_mode) == 0o644
 
     async def test_a_missing_artifact_is_not_written(self, tmp_path):
         host, context, seen = _batch_fakes(tmp_path)
@@ -3067,6 +3117,7 @@ class TestBatchCacheCheck:
             executed_sources={"c": "ran"},
             provenance={"c": _batch_prov()} if provenance is None else provenance,
             use_cache=True,
+            inputs=_batch_inputs(tmp_path),
         )
 
     async def test_a_hit_names_its_outputs_on_the_cell(self, tmp_path):
@@ -3078,7 +3129,8 @@ class TestBatchCacheCheck:
 
         assert answer["cache_hit"] is True
         assert answer["cached_outputs"] == {"x": {"content_type": "json/object", "file": "x.json"}}
-        assert (tmp_path / "c" / "x.json").read_bytes() == b"bytes"
+        # Staged only for a cell that runs and reads it.
+        assert not (tmp_path / "c" / "x.json").exists()
         assert seen.cell.cache_hit is True
         assert seen.cell.artifact_uris == {"x": URI}
         assert seen.cell.artifact_uri == URI
@@ -3094,6 +3146,8 @@ class TestBatchCacheCheck:
             "provenance_hash": "prov",
             "mount_manifest": {},
             "table_manifest": {},
+            "inputs": {},
+            "inputs_dir": str(tmp_path / "inputs"),
         }
         assert seen.cell.cache_hit is False
 
@@ -3371,6 +3425,7 @@ class TestRunBatch:
     @pytest.fixture
     def harness(self, monkeypatch):
         seen = SimpleNamespace(
+            returncode=0,
             frames=[],
             hangs=False,
             spawned=[],
@@ -3407,6 +3462,7 @@ class TestRunBatch:
                 stdout=output,
                 stderr=output,
                 wait=wait,
+                returncode=seen.returncode,
             )
             return seen.proc
 
@@ -3540,6 +3596,49 @@ class TestRunBatch:
 
         assert (ran.end_reason, ran.failed_cell_id) == ("subprocess_died", None)
         assert [r.status for r in ran.cell_results] == ["ok"]
+
+    async def test_a_harness_users_inputs_are_copied_where_it_cannot_write(
+        self, tmp_path, harness, monkeypatch
+    ):
+        """Staged mid-batch, so never in the folder handed over, where it could plant a
+        link for the server to write through."""
+        served = []
+        serve = batch.batch_service_loop
+
+        async def serving(*args, inputs, **kwargs):
+            served.append((inputs, stat.S_IMODE(inputs.directory.stat().st_mode)))
+            return await serve(*args, inputs=inputs, **kwargs)
+
+        monkeypatch.setattr(batch, "batch_service_loop", serving)
+
+        await self._run(tmp_path)
+
+        ((inputs, mode),) = served
+        assert (inputs.link, mode) == (False, 0o755)
+        assert inputs.directory.parent == tmp_path / ".strata"
+        assert all(not inputs.directory.is_relative_to(path) for path, _ in harness.handed)
+        assert not inputs.directory.exists()
+
+    async def test_a_broken_pipe_is_a_harness_that_died_on_its_cell(
+        self, tmp_path, harness, monkeypatch, caplog
+    ):
+        """Not the cell's error: Run All runs it alone (``_died_mid_cell``)."""
+
+        async def serving(
+            _host, _context, _reader, _send, _cell_results, *_args, watchdog_state, **_kw
+        ):
+            watchdog_state["active_cell_id"] = "c"
+            raise BrokenPipeError(32, "Broken pipe")
+
+        monkeypatch.setattr(batch, "batch_service_loop", serving)
+        harness.returncode = -signal.SIGKILL
+
+        ran, _ = await self._run(tmp_path)
+
+        assert (ran.end_reason, ran.failed_cell_id) == ("subprocess_died", "c")
+        assert [r.status for r in ran.cell_results] == ["not_run"]
+        assert "killed (SIGKILL), probably for running out of memory" in caplog.text
+        assert harness.terminated
 
     async def test_serving_that_raised_between_cells_ends_as_a_died_harness(
         self, tmp_path, harness, monkeypatch
@@ -4859,7 +4958,7 @@ class TestPythonHarness:
                 raise seen.outcome
             return seen.outcome
 
-        seen.proc = SimpleNamespace(pid=1, communicate=communicate)
+        seen.proc = SimpleNamespace(pid=1, communicate=communicate, returncode=1)
 
         async def create_subprocess_exec(*cmd, **kwargs):
             seen.spawn = (cmd, kwargs)
@@ -5055,6 +5154,32 @@ class TestPythonHarness:
         assert result["error"] == "err"
         assert result["stderr"] == "err"
         assert result["stdout"] == "out"
+
+    async def test_a_killed_harness_says_how_it_ended(self, spawned, tmp_path):
+        """The OOM killer's SIGKILL is named, not left to whatever it printed (#1830)."""
+        spawned.proc.returncode = -signal.SIGKILL
+
+        result = await self._run(tmp_path)
+
+        assert result["success"] is False
+        assert result["error"] == (
+            "The cell's process was killed (SIGKILL), probably for running out of memory\n\nerr"
+        )
+        assert result["stderr"] == "err"
+
+    async def test_a_killed_harness_ends_its_error_with_the_last_it_printed(
+        self, spawned, tmp_path
+    ):
+        """A fault handler's trace is in the error, not only the console."""
+        spawned.proc.returncode = -signal.SIGSEGV
+        lines = [f"line {n}" for n in range(30)]
+        spawned.outcome = (b"out", "\n".join(lines).encode())
+
+        result = await self._run(tmp_path)
+
+        assert result["error"] == "The cell's process was killed (SIGSEGV)\n\n" + "\n".join(
+            lines[-20:]
+        )
 
     async def test_a_result_file_is_the_result(self, spawned, tmp_path):
         (tmp_path / "harness-result.json").write_text('{"success": true, "variables": {"x": 1}}')

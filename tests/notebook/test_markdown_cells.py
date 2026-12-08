@@ -129,6 +129,7 @@ class TestHarnessCrashDiagnostic:
 
         class _FakeProc:
             pid = 0
+            returncode = 1
 
             async def communicate(self, input=None):
                 return (

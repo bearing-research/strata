@@ -34,16 +34,35 @@ class _Executor:
 
 
 class _Steps:
-    """Records what Run All asked for; a batch fails at *batch_fails*, a cell in *fails*."""
+    """Records what Run All asked for; a batch fails at *batch_fails*, or its harness dies
+    on *batch_dies*; a cell in *fails* fails alone."""
 
-    def __init__(self, *, batch_fails: str | None = None, fails: set[str] = frozenset()):
+    def __init__(
+        self,
+        *,
+        batch_fails: str | None = None,
+        batch_dies: str | None = None,
+        fails: set[str] = frozenset(),
+    ):
         self.calls: list[tuple[str, object]] = []
         self.batch_fails = batch_fails
+        self.batch_dies = batch_dies
         self.fails = fails
 
     async def run_batch(self, cells):
         ids = [c.id for c in cells]
         self.calls.append(("batch", ids))
+        if self.batch_dies is not None:
+            at = ids.index(self.batch_dies)
+            return BatchExecutionResult(
+                cell_results=[
+                    BatchCellResult(cell_id=i, status="ok" if n < at else "not_run")
+                    for n, i in enumerate(ids)
+                ],
+                completed=False,
+                failed_cell_id=self.batch_dies,
+                end_reason="subprocess_died",
+            )
         if self.batch_fails is None:
             return BatchExecutionResult(
                 cell_results=[BatchCellResult(cell_id=i, status="ok") for i in ids], completed=True
@@ -150,3 +169,37 @@ async def test_a_consumer_above_its_failed_producer_is_blocked_too(monkeypatch):
     await run_all.run_all(_session({"p": [], "q": ["p"], "r": ["q"]}), _Executor(), [], steps)
 
     assert steps.calls == [("one", "p"), ("blocked", "q"), ("blocked", "r")]
+
+
+@pytest.mark.parametrize("continue_on_error", [True, False])
+async def test_a_cell_whose_batch_harness_died_runs_alone(monkeypatch, continue_on_error):
+    """The OOM killer ends a batch over its whole namespace: no cell has failed yet."""
+    _plan(monkeypatch, [("batch", ["a", "b", "c"])])
+    steps = _Steps(batch_dies="b")
+
+    await run_all.run_all(
+        _session({"a": [], "b": ["a"], "c": ["b"]}),
+        _Executor(),
+        [],
+        steps,
+        continue_on_error=continue_on_error,
+    )
+
+    assert steps.calls == [("batch", ["a", "b", "c"]), ("one", "b"), ("one", "c")]
+
+
+async def test_a_died_cell_that_fails_alone_stops_the_rest_without_continue_on_error(
+    monkeypatch,
+):
+    _plan(monkeypatch, [("batch", ["a", "b", "c"]), ("single", ["d"])])
+    steps = _Steps(batch_dies="b", fails={"b"})
+
+    await run_all.run_all(
+        _session({"a": [], "b": [], "c": [], "d": []}),
+        _Executor(),
+        [],
+        steps,
+        continue_on_error=False,
+    )
+
+    assert steps.calls == [("batch", ["a", "b", "c"]), ("one", "b")]

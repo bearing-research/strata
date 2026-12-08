@@ -4882,9 +4882,13 @@ def partition_batchable_runs(
     current: list[Any] = []
     # Whether a cell in ``current`` writes a table.
     writes = False
+    # A cell upstream of one above it (``@after`` a later cell) runs alone, which runs
+    # that one first; a batch runs in this order.
+    later = {cell.id for cell in cells}
 
     for cell in cells:
-        if is_cell_batchable(executor, cell):
+        later.discard(cell.id)
+        if is_cell_batchable(executor, cell) and later.isdisjoint(cell.upstream_ids):
             annotations = parse_annotations(cell.source, cell.language)
             # A batch resolves its cells' ``@table`` reads before any of them runs, so a
             # read of a table one of them writes would find it unwritten. A catalog name

@@ -141,6 +141,7 @@ async def test_batch_service_loop_survives_oversized_frame(tmp_path):
         executed_sources={},
         provenance={},
         use_cache=True,
+        inputs=batch.BatchInputs(directory=tmp_path, other_user=False, link=False),
     )
     assert end_reason == "subprocess_died"
     assert failed_cell_id is None

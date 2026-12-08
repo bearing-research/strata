@@ -6,6 +6,7 @@ They spawn the real harness subprocess against a real notebook venv.
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import sys
 import textwrap
@@ -197,6 +198,134 @@ async def test_batch_cache_hit_skips_execution(tmp_path: Path):
     assert second.completed, f"second batch failed: {second.end_reason}"
     statuses = {r.cell_id: r.status for r in second.cell_results}
     assert statuses["c1"] == "cache_hit", f"c1 should cache-hit on re-run; got {statuses}"
+
+
+def _spy_staging(monkeypatch, session: NotebookSession) -> dict[str, list]:
+    """Every input file written for the harness, every whole read of the store's bytes, and
+    every run-file write, by artifact."""
+    seen: dict[str, list] = {"read": [], "copied": [], "linked": [], "written": []}
+    store = session.get_artifact_manager().artifact_store
+    read_blob = store.read_blob
+    write_input_file = CellExecutor._write_input_file
+    write_run_file = batch.write_run_file
+
+    def reading(artifact_id, version):
+        seen["read"].append(artifact_id)
+        return read_blob(artifact_id, version)
+
+    def copying(self, path, artifact_id, version, content_type, *, link=False):
+        done = write_input_file(self, path, artifact_id, version, content_type, link=link)
+        seen["copied"].append(artifact_id)
+        with store.open_blob_reader(artifact_id, version) as reader:
+            # The same file, not a copy of it: what a single run does.
+            seen["linked"].append(os.fstat(reader.fileno()).st_ino == path.stat().st_ino)
+        return done
+
+    def writing(directory, name, data):
+        seen["written"].append(name)
+        return write_run_file(directory, name, data)
+
+    monkeypatch.setattr(store, "read_blob", reading)
+    monkeypatch.setattr(CellExecutor, "_write_input_file", copying)
+    monkeypatch.setattr(batch, "write_run_file", writing)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_a_batch_stages_a_hits_output_only_for_a_cell_that_runs_and_reads_it(
+    tmp_path: Path, monkeypatch
+):
+    """A and B are hits and only C and D run, both reading B: A's output is never read or
+    staged, and B's is staged once, as a link to the store's file (#1828)."""
+    cells = [
+        ("a", "a = list(range(5))\n"),
+        ("b", "b = sum(a)\n"),
+        ("c", "c = b * 2\n"),
+        ("d", "d = b + c\n"),
+    ]
+    session = _make_session_with_cells(tmp_path, cells)
+    executor = CellExecutor(session)
+    first = await executor.execute_batch(
+        _populate_consumed_vars([_cell_spec(*cell) for cell in cells], session)
+    )
+    assert first.completed
+    a_uri = session.notebook_state.get_cell("a").artifact_uris["a"]
+    b_uri = session.notebook_state.get_cell("b").artifact_uris["b"]
+    session.notebook_state.get_cell("c").source = "c = b * 3\n"
+    cells[2] = ("c", "c = b * 3\n")
+    seen = _spy_staging(monkeypatch, session)
+
+    second = await executor.execute_batch(
+        _populate_consumed_vars([_cell_spec(*cell) for cell in cells], session)
+    )
+
+    assert second.completed, second.cell_results
+    assert [r.status for r in second.cell_results] == ["cache_hit", "cache_hit", "ok", "ok"]
+    a_id, b_id = (uri.removeprefix("strata://artifact/").split("@v=")[0] for uri in (a_uri, b_uri))
+    assert a_id not in seen["read"] + seen["copied"]
+    assert seen["copied"] == [b_id]
+    # Nothing of the outputs is read whole; a hit's console record still is.
+    assert b_id not in seen["read"]
+    assert seen["written"] == []
+    if os.name != "nt":
+        assert seen["linked"] == [True]
+    # Every hit still names its outputs, so C keys on them as before.
+    assert session.notebook_state.get_cell("a").artifact_uris["a"] == a_uri
+    assert session.notebook_state.get_cell("b").artifact_uris["b"] == b_uri
+    single = await executor.execute_cell("c", "c = b * 3\n")
+    assert single.cache_hit, "the batch keyed C as a single run does"
+
+
+@pytest.mark.asyncio
+async def test_a_hits_function_and_class_reach_a_cell_that_runs(tmp_path: Path):
+    """A stored function, with the value it reads, and a cell-defined class, both from a
+    hit, are staged for the cell that calls them."""
+    cells = [
+        ("k", "k = 10\n"),
+        (
+            "f",
+            "def scale(v):\n    return v * k\n\n"
+            "class Box:\n    def __init__(self, v):\n        self.v = v\n",
+        ),
+        ("u", "out = scale(Box(4).v)\n"),
+        ("w", "check = out\n"),
+    ]
+    session = _make_session_with_cells(tmp_path, cells)
+    executor = CellExecutor(session)
+    first = await executor.execute_batch(
+        _populate_consumed_vars([_cell_spec(*cell) for cell in cells], session)
+    )
+    assert first.completed, first.cell_results
+    session.notebook_state.get_cell("u").source = "out = scale(Box(5).v)\n"
+    cells[2] = ("u", "out = scale(Box(5).v)\n")
+
+    second = await executor.execute_batch(
+        _populate_consumed_vars([_cell_spec(*cell) for cell in cells], session)
+    )
+
+    assert second.completed, second.cell_results
+    statuses = {r.cell_id: r.status for r in second.cell_results}
+    assert statuses == {"k": "cache_hit", "f": "cache_hit", "u": "ok", "w": "ok"}
+    assert next(r for r in second.cell_results if r.cell_id == "u").outputs["out"]["preview"] == 50
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no SIGKILL")
+@pytest.mark.asyncio
+async def test_a_batch_whose_process_is_killed_leaves_its_cell_to_run_alone(tmp_path: Path, caplog):
+    """As the kernel's OOM killer ends it (#1830): the cell it was on failed nothing yet,
+    and the log says how the harness ended."""
+    killer = "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n"
+    cells = [("a", "a = 1\n"), ("k", killer), ("c", "c = 2\n")]
+    session = _make_session_with_cells(tmp_path, cells)
+
+    result = await CellExecutor(session).execute_batch(
+        _populate_consumed_vars([_cell_spec(*cell) for cell in cells], session)
+    )
+
+    assert (result.end_reason, result.failed_cell_id) == ("subprocess_died", "k")
+    statuses = {r.cell_id: r.status for r in result.cell_results}
+    assert statuses == {"a": "ok", "k": "not_run", "c": "not_run"}
+    assert "killed (SIGKILL), probably for running out of memory" in caplog.text
 
 
 @pytest.mark.asyncio

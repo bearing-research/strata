@@ -123,19 +123,25 @@ async def run_all(
                 result = await steps.run_batch(cells_in_run)
                 if result.completed:
                     continue
-                had_failure = True
+                failures = [r.cell_id for r in result.cell_results if r.status not in _CLEAN]
+                # A harness that died mid-cell failed no cell yet: that cell runs alone,
+                # out of the batch's namespace, before it counts.
+                died = result.end_reason == "subprocess_died" and result.failed_cell_id
+                if failures or not died:
+                    had_failure = True
                 # Cells after the failure are not_run. With continue_on_error, run
                 # them single-cell; any with a failed upstream is marked blocked.
                 not_run = {r.cell_id for r in result.cell_results if r.status == "not_run"}
-                failed.update(r.cell_id for r in result.cell_results if r.status not in _CLEAN)
+                failed.update(failures)
                 for cell in cells_in_run:
                     if cell.id not in not_run:
                         continue
-                    if not continue_on_error:
+                    if had_failure and not continue_on_error:
                         break
                     if await blocked(cell.id):
                         continue
                     if not await steps.run_one(cell):
+                        had_failure = True
                         failed.add(cell.id)
                 continue
 
