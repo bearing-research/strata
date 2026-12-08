@@ -1771,8 +1771,6 @@ class Person:
     ):
         """Secrets ride only in the manifest; the artifact and build rows, which
         ``GET /v1/artifacts/{id}/v/{n}`` returns, name the keys and digest the values."""
-        import json
-
         self._signed_worker(sample_notebook, notebook_executor_server, notebook_build_server)
         seen = self._capture_manifest_metadata(monkeypatch)
         cell1 = next(c for c in sample_notebook.notebook_state.cells if c.id == "cell1")
@@ -3488,7 +3486,6 @@ class TestLoopCellExecution:
         # Forked iter 0 multiplies the donor's iter 1 state (n=2) → 20.
         forked_iter0_blob = artifact_mgr.load_iteration_blob("forked", "state", 0)
         assert forked_iter0_blob is not None
-        import json
 
         forked_iter0 = json.loads(forked_iter0_blob)
         assert forked_iter0 == {"n": 20}
