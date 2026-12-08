@@ -181,13 +181,13 @@
      "keys": {
       "definition_key": "f216562e7f3d05227788279089b1797c41ceaa5d027027edf0f2a70e166830e7",
       "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "b4e66bac7ce639835ae3fb412165fbcc044a912af915d056eba59671fbac0c25",
+      "execution_key": "449b36f45731260a3ef61272ac0f30749471cb198965bc899d61943d8b03cff9",
       "input_hashes": [
-       "[\"provenance\",\"c37c21b48f7df15f0dd7e7e3fc714fe58b7b8b92af935b4d60f8978ad34e5771\"]"
+       "[\"provenance\",\"5ff528a18848d35ce05dc963a8b4a8c8ef3d83956c74677faf82191963ca3f62\"]"
       ],
       "source_hash": "f216562e7f3d05227788279089b1797c41ceaa5d027027edf0f2a70e166830e7",
       "upstream_hashes": [
-       "[\"provenance\",\"c37c21b48f7df15f0dd7e7e3fc714fe58b7b8b92af935b4d60f8978ad34e5771\"]"
+       "[\"provenance\",\"5ff528a18848d35ce05dc963a8b4a8c8ef3d83956c74677faf82191963ca3f62\"]"
       ]
      },
      "language": "python",
@@ -206,7 +206,7 @@
      },
      "run": {
       "cache_hit": false,
-      "provenance_hash": "b4e66bac7ce639835ae3fb412165fbcc044a912af915d056eba59671fbac0c25",
+      "provenance_hash": "449b36f45731260a3ef61272ac0f30749471cb198965bc899d61943d8b03cff9",
       "status": "ok",
       "stdout": "[m-one] Tell me about graphs.\n"
      },
@@ -237,6 +237,7 @@
        {
         "function": "compute_prompt_provenance_hash",
         "inputs": {
+         "base_url": "https://llm.invalid/v1",
          "input_hashes": {
           "topic": "0de75398d0d9b33788afefe56557ddf9ced275f3f69d0ca25bae9ab1a1eb98e0"
          },
@@ -248,7 +249,7 @@
          "system_prompt": null,
          "temperature": 0.0
         },
-        "key": "200c7f3f0058b8f1c3725050cdf4473a13e364373391e2c5f4810f61e167ded6"
+        "key": "b38cee60c0843d67c44c5be26bee25f97cd1f8c20d2c5873feee07acb9d1565f"
        }
       ],
       "input_hashes": [
@@ -266,7 +267,7 @@
        "answer": {
         "artifact": "nb_cellgraph-prompt_cell_p2_var_answer@v=1",
         "content_sha256": "0db32a8426b9263483bde2d4ad9242db60466b25ae0f617a6781b256110a56ab",
-        "provenance_hash": "c37c21b48f7df15f0dd7e7e3fc714fe58b7b8b92af935b4d60f8978ad34e5771"
+        "provenance_hash": "5ff528a18848d35ce05dc963a8b4a8c8ef3d83956c74677faf82191963ca3f62"
        }
       },
       "instances": {}
@@ -423,13 +424,13 @@
      "keys": {
       "definition_key": "f216562e7f3d05227788279089b1797c41ceaa5d027027edf0f2a70e166830e7",
       "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "b4e66bac7ce639835ae3fb412165fbcc044a912af915d056eba59671fbac0c25",
+      "execution_key": "449b36f45731260a3ef61272ac0f30749471cb198965bc899d61943d8b03cff9",
       "input_hashes": [
-       "[\"provenance\",\"c37c21b48f7df15f0dd7e7e3fc714fe58b7b8b92af935b4d60f8978ad34e5771\"]"
+       "[\"provenance\",\"5ff528a18848d35ce05dc963a8b4a8c8ef3d83956c74677faf82191963ca3f62\"]"
       ],
       "source_hash": "f216562e7f3d05227788279089b1797c41ceaa5d027027edf0f2a70e166830e7",
       "upstream_hashes": [
-       "[\"provenance\",\"c37c21b48f7df15f0dd7e7e3fc714fe58b7b8b92af935b4d60f8978ad34e5771\"]"
+       "[\"provenance\",\"5ff528a18848d35ce05dc963a8b4a8c8ef3d83956c74677faf82191963ca3f62\"]"
       ]
      },
      "language": "python",
@@ -487,7 +488,7 @@
        "answer": {
         "artifact": "nb_cellgraph-prompt_cell_p2_var_answer@v=1",
         "content_sha256": "0db32a8426b9263483bde2d4ad9242db60466b25ae0f617a6781b256110a56ab",
-        "provenance_hash": "c37c21b48f7df15f0dd7e7e3fc714fe58b7b8b92af935b4d60f8978ad34e5771"
+        "provenance_hash": "5ff528a18848d35ce05dc963a8b4a8c8ef3d83956c74677faf82191963ca3f62"
        }
       },
       "instances": {}
@@ -609,13 +610,13 @@
      "keys": {
       "definition_key": "f216562e7f3d05227788279089b1797c41ceaa5d027027edf0f2a70e166830e7",
       "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "2116105d493487a771eafd217691279238601fb7860c60d1003492bcca13b043",
+      "execution_key": "fba7c5725fbad27f922c48389a9548a8759cbc16c7c57f42462c3a6d73dcf2fe",
       "input_hashes": [
-       "[\"provenance\",\"1edfdaf17e1009ab7f91ebe725deb72827b5d0706daaa76cec186332996e085b\"]"
+       "[\"provenance\",\"eb731c122cc9976714899f739bd1a4b59d6fef57977e9f1a72a1c13c27f9960c\"]"
       ],
       "source_hash": "f216562e7f3d05227788279089b1797c41ceaa5d027027edf0f2a70e166830e7",
       "upstream_hashes": [
-       "[\"provenance\",\"1edfdaf17e1009ab7f91ebe725deb72827b5d0706daaa76cec186332996e085b\"]"
+       "[\"provenance\",\"eb731c122cc9976714899f739bd1a4b59d6fef57977e9f1a72a1c13c27f9960c\"]"
       ]
      },
      "language": "python",
@@ -634,7 +635,7 @@
      },
      "run": {
       "cache_hit": false,
-      "provenance_hash": "2116105d493487a771eafd217691279238601fb7860c60d1003492bcca13b043",
+      "provenance_hash": "fba7c5725fbad27f922c48389a9548a8759cbc16c7c57f42462c3a6d73dcf2fe",
       "status": "ok",
       "stdout": "[m-two] Tell me about graphs.\n"
      },
@@ -665,6 +666,7 @@
        {
         "function": "compute_prompt_provenance_hash",
         "inputs": {
+         "base_url": "https://llm.invalid/v1",
          "input_hashes": {
           "topic": "0de75398d0d9b33788afefe56557ddf9ced275f3f69d0ca25bae9ab1a1eb98e0"
          },
@@ -676,7 +678,7 @@
          "system_prompt": null,
          "temperature": 0.0
         },
-        "key": "33a52155e58ff140c05fab849fc7f2ec65a28330dae77a04375184bfece35989"
+        "key": "7d489ccaa08abad168612dd0345074e25095ef0dd02644c5cc0987989a264382"
        }
       ],
       "input_hashes": [
@@ -694,7 +696,7 @@
        "answer": {
         "artifact": "nb_cellgraph-prompt_cell_p2_var_answer@v=2",
         "content_sha256": "9d1273ec031ab0be2a2b5d182a86493d9815cd629f9bfcdf2a622511a3f89c33",
-        "provenance_hash": "1edfdaf17e1009ab7f91ebe725deb72827b5d0706daaa76cec186332996e085b"
+        "provenance_hash": "eb731c122cc9976714899f739bd1a4b59d6fef57977e9f1a72a1c13c27f9960c"
        }
       },
       "instances": {}
@@ -822,13 +824,13 @@
      "keys": {
       "definition_key": "f216562e7f3d05227788279089b1797c41ceaa5d027027edf0f2a70e166830e7",
       "env_hash": "9164ef08fb49041d1128f09558365fdf529e1fa197cd3bc707c938d50465c8de",
-      "execution_key": "2116105d493487a771eafd217691279238601fb7860c60d1003492bcca13b043",
+      "execution_key": "fba7c5725fbad27f922c48389a9548a8759cbc16c7c57f42462c3a6d73dcf2fe",
       "input_hashes": [
-       "[\"provenance\",\"1edfdaf17e1009ab7f91ebe725deb72827b5d0706daaa76cec186332996e085b\"]"
+       "[\"provenance\",\"eb731c122cc9976714899f739bd1a4b59d6fef57977e9f1a72a1c13c27f9960c\"]"
       ],
       "source_hash": "f216562e7f3d05227788279089b1797c41ceaa5d027027edf0f2a70e166830e7",
       "upstream_hashes": [
-       "[\"provenance\",\"1edfdaf17e1009ab7f91ebe725deb72827b5d0706daaa76cec186332996e085b\"]"
+       "[\"provenance\",\"eb731c122cc9976714899f739bd1a4b59d6fef57977e9f1a72a1c13c27f9960c\"]"
       ]
      },
      "language": "python",
@@ -847,7 +849,7 @@
      },
      "run": {
       "cache_hit": true,
-      "provenance_hash": "2116105d493487a771eafd217691279238601fb7860c60d1003492bcca13b043",
+      "provenance_hash": "fba7c5725fbad27f922c48389a9548a8759cbc16c7c57f42462c3a6d73dcf2fe",
       "status": "ok",
       "stdout": "[m-two] Tell me about graphs.\n"
      },
@@ -878,6 +880,7 @@
        {
         "function": "compute_prompt_provenance_hash",
         "inputs": {
+         "base_url": "https://llm.invalid/v1",
          "input_hashes": {
           "topic": "0de75398d0d9b33788afefe56557ddf9ced275f3f69d0ca25bae9ab1a1eb98e0"
          },
@@ -889,7 +892,7 @@
          "system_prompt": null,
          "temperature": 0.0
         },
-        "key": "33a52155e58ff140c05fab849fc7f2ec65a28330dae77a04375184bfece35989"
+        "key": "7d489ccaa08abad168612dd0345074e25095ef0dd02644c5cc0987989a264382"
        }
       ],
       "input_hashes": [
@@ -907,7 +910,7 @@
        "answer": {
         "artifact": "nb_cellgraph-prompt_cell_p2_var_answer@v=2",
         "content_sha256": "9d1273ec031ab0be2a2b5d182a86493d9815cd629f9bfcdf2a622511a3f89c33",
-        "provenance_hash": "1edfdaf17e1009ab7f91ebe725deb72827b5d0706daaa76cec186332996e085b"
+        "provenance_hash": "eb731c122cc9976714899f739bd1a4b59d6fef57977e9f1a72a1c13c27f9960c"
        }
       },
       "instances": {}

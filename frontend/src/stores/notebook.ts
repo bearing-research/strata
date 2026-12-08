@@ -41,6 +41,7 @@ import {
   isCachedAgain,
   restoredTimes,
 } from '../utils/cacheBadge'
+import { type AiSettingsRequest, parseAiSettings } from '../utils/aiDraft'
 import { parseCatalogs } from '../utils/catalogDraft'
 import { storedErrorOutput } from '../utils/storedError'
 import { lastGotOf } from '../utils/provenanceLine'
@@ -112,6 +113,7 @@ const notebook = reactive<Notebook>({
   mounts: [],
   connections: [],
   catalogs: {},
+  ai: parseAiSettings(undefined),
   cells: [],
   variantGroups: [],
   environment: {
@@ -1379,6 +1381,7 @@ function loadNotebookStateFromBackend(data: any) {
     ? (data.connections as ConnectionSpec[])
     : []
   notebook.catalogs = parseCatalogs(data.catalogs)
+  notebook.ai = parseAiSettings(data.ai)
   syncEnvironmentPayloadFromBackend(data)
   notebook.createdAt = data.created_at ? new Date(data.created_at).getTime() : Date.now()
   notebook.updatedAt = data.updated_at ? new Date(data.updated_at).getTime() : Date.now()
@@ -3324,6 +3327,19 @@ async function updateNotebookCatalogsAction(catalogs: Record<string, Record<stri
   }
 }
 
+async function updateNotebookAiAction(settings: AiSettingsRequest) {
+  const sid = sessionId()
+  // Thrown, not returned: the panel keeps the edits and says so.
+  if (!sid) throw new Error('Not connected to a notebook session')
+  const strata = useStrata()
+  const data = await strata.updateNotebookAi(sid, settings)
+  notebook.ai = parseAiSettings(data.ai)
+  // A prompt cell keyed on the old provider or model is stale now.
+  if (Array.isArray(data.cells)) {
+    syncCellsFromBackend(data.cells)
+  }
+}
+
 async function getConnectionSchemaAction(name: string) {
   const sid = sessionId()
   if (!sid) {
@@ -3849,6 +3865,7 @@ export function useNotebook() {
     updateNotebookMountsAction,
     updateNotebookConnectionsAction,
     updateNotebookCatalogsAction,
+    updateNotebookAiAction,
     getConnectionSchemaAction,
   }
 }

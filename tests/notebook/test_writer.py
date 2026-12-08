@@ -33,6 +33,7 @@ from strata.notebook.writer import (
     set_variant_active,
     update_cell_console_output,
     update_environment_metadata,
+    update_notebook_ai,
     update_notebook_connections,
     update_notebook_env,
     update_notebook_mounts,
@@ -509,6 +510,72 @@ def test_update_notebook_env_preserves_ai_config():
             "model": "gpt-4o",
             "base_url": "https://api.openai.com/v1",
         }
+
+
+def _ai_table(notebook_dir: Path) -> dict | None:
+    with open(notebook_dir / "notebook.toml", "rb") as f:
+        return tomllib.load(f).get("ai")
+
+
+def test_update_notebook_ai_sets_changes_and_removes_its_keys(tmp_path):
+    notebook_dir = create_notebook(tmp_path, "AI Settings", initialize_environment=False)
+
+    update_notebook_ai(
+        notebook_dir, base_url="http://localhost:11434/v1", model="llama3", timeout_seconds=120
+    )
+    assert _ai_table(notebook_dir) == {
+        "base_url": "http://localhost:11434/v1",
+        "model": "llama3",
+        "timeout_seconds": 120,
+    }
+
+    update_notebook_ai(
+        notebook_dir, base_url="http://localhost:11434/v1", model="qwen3", timeout_seconds=None
+    )
+    assert _ai_table(notebook_dir) == {"base_url": "http://localhost:11434/v1", "model": "qwen3"}
+
+    update_notebook_ai(notebook_dir, base_url=None, model=None, timeout_seconds=None)
+    assert _ai_table(notebook_dir) is None
+
+
+def test_update_notebook_ai_keeps_the_keys_it_does_not_edit(tmp_path):
+    """A hand-written key and token limit stay, and keep ``[ai]`` when the rest is cleared."""
+    notebook_dir = create_notebook(tmp_path, "AI Kept", initialize_environment=False)
+    with open(notebook_dir / "notebook.toml", "a", encoding="utf-8") as f:
+        f.write('\n[ai]\napi_key = "sk-hand"\nmax_output_tokens = 2048\nmodel = "gpt-4o"\n')
+
+    update_notebook_ai(
+        notebook_dir, base_url="https://llm.example/v1", model="m", timeout_seconds=30.5
+    )
+    assert _ai_table(notebook_dir) == {
+        "api_key": "sk-hand",
+        "max_output_tokens": 2048,
+        "model": "m",
+        "base_url": "https://llm.example/v1",
+        "timeout_seconds": 30.5,
+    }
+
+    update_notebook_ai(notebook_dir, base_url=None, model=None, timeout_seconds=None)
+    assert _ai_table(notebook_dir) == {"api_key": "sk-hand", "max_output_tokens": 2048}
+    ai = parse_notebook(notebook_dir).ai
+    assert (ai.base_url, ai.model, ai.api_key_set) == (None, None, True)
+
+
+@pytest.mark.parametrize("seeded", [True, False])
+def test_update_notebook_ai_does_not_write_an_unchanged_file(tmp_path, monkeypatch, seeded):
+    notebook_dir = create_notebook(tmp_path, "AI Once", initialize_environment=False)
+    settings = {"base_url": "http://localhost:11434/v1", "model": "llama3", "timeout_seconds": 90}
+    if not seeded:
+        settings = dict.fromkeys(settings)
+    update_notebook_ai(notebook_dir, **settings)
+    writes = []
+    monkeypatch.setattr(
+        writer_module, "_write_notebook_toml_atomic", lambda *args: writes.append(args)
+    )
+
+    update_notebook_ai(notebook_dir, **settings)
+
+    assert writes == []
 
 
 def test_sensitive_only_env_block_is_not_persisted():

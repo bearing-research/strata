@@ -1132,6 +1132,39 @@ def update_notebook_catalogs(notebook_dir: Path, catalogs: dict[str, dict[str, A
 
 
 @refuses_while_held
+def update_notebook_ai(
+    notebook_dir: Path,
+    *,
+    base_url: str | None,
+    model: str | None,
+    timeout_seconds: float | None,
+) -> None:
+    """Set the ``[ai]`` keys the AI settings edit; ``None`` removes one.
+
+    Other keys (``max_output_tokens``, a hand-written ``api_key``) stay. An ``[ai]``
+    left empty is dropped.
+    """
+    settings = {"base_url": base_url, "model": model, "timeout_seconds": timeout_seconds}
+
+    def mutate(toml_data: dict[str, Any]) -> bool:
+        current = toml_data.get("ai", {})
+        ai = dict(current)
+        for key, value in settings.items():
+            if value is None:
+                ai.pop(key, None)
+            else:
+                ai[key] = value
+        if not ai:
+            return toml_data.pop("ai", None) is not None
+        if ai == current:
+            return False
+        toml_data["ai"] = ai
+        return True
+
+    _apply_notebook_toml_update(notebook_dir, mutate)
+
+
+@refuses_while_held
 def update_notebook_worker(notebook_dir: Path, worker: str | None) -> None:
     """Persist the notebook-level default worker."""
 

@@ -170,7 +170,7 @@ A prompt cell's provenance hash mixes together:
 
 - The rendered template text (after `{{ var }}` injection)
 - The provenance hash of each upstream variable the template reads (rendering truncates, so the text alone would miss an edit past the cut)
-- Model name
+- Model name, and the provider's base URL (two servers can both serve `llama3`)
 - Temperature
 - `@max_tokens`
 - System prompt
@@ -196,7 +196,7 @@ Set an API key in the **Runtime panel**, under **Notebook settings** in the side
 
 **Resolution order** (highest priority wins):
 
-1. `notebook.toml` `[ai]` section, per-notebook advanced overrides (see below)
+1. `notebook.toml` `[ai]` section, set under **Notebook settings → AI** (see below)
 2. Runtime panel env vars, set in the UI
 3. Server config (`STRATA_AI_*` env vars), the admin default
 
@@ -205,7 +205,7 @@ For standard providers you only need step 2: drop your API key into the Runtime 
 !!! note "Process environment is not consulted"
     A shell-exported `OPENAI_API_KEY` does **not** leak into notebooks. This is intentional: each notebook must explicitly opt in to an AI provider.
 
-For self-hosted models (Ollama, vLLM) or custom endpoints, add an `[ai]` section to `notebook.toml` directly:
+For self-hosted models (Ollama, vLLM) or custom endpoints, open **Notebook settings** in the sidebar, then **AI**, and set the base URL and default model (and a timeout, if the model is slow). The panel saves them to `notebook.toml` as an `[ai]` section:
 
 ```toml
 [ai]
@@ -213,9 +213,11 @@ base_url = "http://localhost:11434/v1"
 model = "llama3"
 ```
 
+An empty field removes that key, and clearing every field removes the section unless it holds keys the panel does not edit (`api_key`, `max_output_tokens`). Saving marks a prompt cell that ran under the old base URL or model stale. The panel takes no key: a key goes in the Runtime panel's env, as above.
+
 A `base_url` on this machine (`localhost`, `127.0.0.1`, `::1`) needs no key outside service mode; without one, the request is sent with no `Authorization` header.
 
-The `[ai]` section accepts `api_key` (use sparingly: it persists in `notebook.toml`; prefer the Runtime panel), `base_url`, `model`, `max_output_tokens` and `timeout_seconds` (default 60, or the server's `STRATA_AI_TIMEOUT_SECONDS`; a prompt cell ignores `# @timeout`). `model` is the notebook's default for every prompt cell, and there is no UI for it: set it here, or override it for one cell with `# @model`. Any service that implements the OpenAI `/v1/chat/completions` endpoint works, including OpenAI, Anthropic, Google and Mistral through their OpenAI-compatible endpoints, Ollama, and self-hosted vLLM, TGI or LiteLLM.
+The `[ai]` section accepts `api_key` (use sparingly: it persists in `notebook.toml`; prefer the Runtime panel), `base_url`, `model`, `max_output_tokens` and `timeout_seconds` (default 60, or the server's `STRATA_AI_TIMEOUT_SECONDS`; a prompt cell ignores `# @timeout`). `model` is the notebook's default for every prompt cell: set it in the AI section, or override it for one cell with `# @model`. The AI section edits `base_url`, `model` and `timeout_seconds` and leaves the other keys as they are; `max_output_tokens` and `api_key` are set by hand. Any service that implements the OpenAI `/v1/chat/completions` endpoint works, including OpenAI, Anthropic, Google and Mistral through their OpenAI-compatible endpoints, Ollama, and self-hosted vLLM, TGI or LiteLLM.
 
 On a server in service mode the request is made by the server, so a `base_url` set here is checked like an `@fetch` URL: a host on a private, loopback or link-local address is refused unless the operator lists it in `STRATA_NOTEBOOK_FETCH_ALLOWED_HOSTS`. Personal mode reaches `localhost` as before.
 
