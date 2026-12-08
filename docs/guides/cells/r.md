@@ -9,7 +9,7 @@ R environments are managed from the **Environment** panel, at parity with Python
 - **System R by default.** A notebook with no `renv.lock` runs R cells against your system R library. The R card reads **System R** and shows the detected R version - cells work immediately as long as `arrow` + `jsonlite` are available system-wide.
 - **One-click renv bootstrap.** **Initialize renv** creates a project-scoped, reproducible environment: it installs `renv` if missing, inits a bare project library, installs `jsonlite` + `arrow`, and snapshots to `renv.lock`. Progress streams live on the card (the first run compiles `arrow` from source, which takes a few minutes). When it finishes the card flips to **In sync**.
 - **Per-package install.** A missing-package error in an R cell surfaces a structured hint with an **Install** button that runs `renv::install()` + `renv::snapshot()` for the named package.
-- **Automatic restore on open.** Opening a notebook that has an `renv.lock` restores the project library automatically - the `uv sync` analogue for R. Editing `renv.lock` invalidates R cells' cache the same way editing `uv.lock` invalidates Python cells'.
+- **Automatic restore on open.** Opening a notebook that has an `renv.lock` restores the project library automatically - the `uv sync` analogue for R - and a run restores an `renv.lock` that changed since (a pull, a hand edit) before it starts. Editing `renv.lock` invalidates R cells' cache the same way editing `uv.lock` invalidates Python cells'.
 
 `renv.lock` is committed config (like `uv.lock`); the built `renv/library/` is gitignored.
 

@@ -136,6 +136,38 @@ class TestCausalityEnvChanged:
         assert chain is None or not [d for d in chain.details if d.type == "env_changed"]
 
     @pytest.mark.asyncio
+    async def test_an_r_job_reports_its_own_lock_changed(self, tmp_path, monkeypatch):
+        """``uv.lock`` does not move, so only ``renv.lock`` says the job changed a lock."""
+        from strata.notebook import dependencies
+        from strata.notebook.environment_jobs import EnvironmentJobSnapshot
+        from strata.notebook.parser import parse_notebook
+        from strata.notebook.session import NotebookSession
+
+        nb_dir, _ = _create_notebook_with_cell(tmp_path)
+        (nb_dir / "renv.lock").write_text("before")
+
+        async def renv_add(notebook_dir, package, *, on_update):
+            (notebook_dir / "renv.lock").write_text("after")
+            return dependencies.RJobResult(
+                success=True, action="r_add", package=package, lockfile_changed=True
+            )
+
+        monkeypatch.setattr(dependencies, "renv_add", renv_add)
+        session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+        job = EnvironmentJobSnapshot(
+            id="j",
+            action="r_add",
+            package="glue",
+            command="",
+            status="running",
+            phase="",
+            started_at=0,
+        )
+
+        await session.environment_jobs._run_r(job)
+
+        assert job.lockfile_changed is True
+
     async def test_source_change_not_env(self, tmp_path):
         """After changing source (not env), causality reports source_changed."""
         nb_dir, cell_id = _create_notebook_with_cell(tmp_path, "x = 1")

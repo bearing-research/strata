@@ -418,12 +418,10 @@ class EnvironmentJobs:
         """Run ``r_init`` / ``r_add`` as a background job.
 
         ``renv_init`` / ``renv_add`` stream, so ``environment_job_progress`` frames go
-        out live during a long compile. A changed ``renv.lock`` changes the shared
-        lockfile hash, so Python cells go stale along with R cells (over-stale).
+        out live during a long compile. A changed ``renv.lock`` makes the R cells stale.
         """
         from strata.notebook.dependencies import renv_add, renv_init
 
-        old_lockfile_hash = compute_lockfile_hash(self.host.path)
         on_update = lambda stream, text, truncated: self._update_stream(  # noqa: E731
             job,
             stream=stream,
@@ -456,7 +454,7 @@ class EnvironmentJobs:
                 r_version=self.host._cached_system_r_version,
             )
 
-        job.lockfile_changed = compute_lockfile_hash(self.host.path) != old_lockfile_hash
+        job.lockfile_changed = result.lockfile_changed
         return await self._finalize(job, lockfile_changed=job.lockfile_changed)
 
     async def _run_dependency(

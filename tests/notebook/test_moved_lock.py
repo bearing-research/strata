@@ -15,7 +15,7 @@ import pytest
 from fastapi import HTTPException, WebSocket
 
 from strata.notebook import routes, ws
-from strata.notebook.env import compute_lockfile_hash
+from strata.notebook.env import compute_lockfile_hash, renv_lockfile_hash
 from strata.notebook.environment_jobs import EnvironmentJobSnapshot
 from strata.notebook.mcp_server import _run_cell, _scratch_run
 from strata.notebook.parser import parse_notebook
@@ -71,6 +71,23 @@ async def test_a_moved_lock_is_synced_and_the_run_waits_for_it(session, monkeypa
 
     assert jobs.submitted == ["sync"]
     assert jobs.waited == 1
+
+
+async def test_a_moved_renv_lock_is_synced(session, monkeypatch):
+    """An R cell keys on ``renv.lock`` alone; the sync's restore installs it."""
+    (session.path / "renv.lock").write_text("as restored")
+    session._persist_r_runtime_success(
+        lock_hash=renv_lockfile_hash(session.path), last_synced_at=0, r_version=None
+    )
+    jobs = _Jobs(session, monkeypatch, installs=False)
+
+    await session.sync_a_moved_lock()
+    assert jobs.submitted == []
+
+    (session.path / "renv.lock").write_text("pulled")
+    await session.sync_a_moved_lock()
+    await session.sync_a_moved_lock()
+    assert jobs.submitted == ["sync"]
 
 
 async def test_a_lock_where_it_was_asks_for_no_sync(session, monkeypatch):
