@@ -311,8 +311,9 @@ async def test_a_hits_function_and_class_reach_a_cell_that_runs(tmp_path: Path):
 
 @pytest.mark.skipif(os.name == "nt", reason="no SIGKILL")
 @pytest.mark.asyncio
-async def test_a_batch_whose_process_is_killed_says_so(tmp_path: Path):
-    """As the kernel's OOM killer ends it: the cell it was on says how (#1830)."""
+async def test_a_batch_whose_process_is_killed_leaves_its_cell_to_run_alone(tmp_path: Path, caplog):
+    """As the kernel's OOM killer ends it (#1830): the cell it was on failed nothing yet,
+    and the log says how the harness ended."""
     killer = "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n"
     cells = [("a", "a = 1\n"), ("k", killer), ("c", "c = 2\n")]
     session = _make_session_with_cells(tmp_path, cells)
@@ -322,10 +323,9 @@ async def test_a_batch_whose_process_is_killed_says_so(tmp_path: Path):
     )
 
     assert (result.end_reason, result.failed_cell_id) == ("subprocess_died", "k")
-    killed = next(r for r in result.cell_results if r.cell_id == "k")
-    assert killed.error == (
-        "The cell's process was killed (SIGKILL), probably for running out of memory"
-    )
+    statuses = {r.cell_id: r.status for r in result.cell_results}
+    assert statuses == {"a": "ok", "k": "not_run", "c": "not_run"}
+    assert "killed (SIGKILL), probably for running out of memory" in caplog.text
 
 
 @pytest.mark.asyncio

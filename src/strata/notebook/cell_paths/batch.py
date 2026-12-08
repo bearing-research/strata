@@ -125,7 +125,8 @@ class BatchInputs:
 
     # Server-owned: a harness user can read it, never write it.
     directory: Path
-    batch_cell_ids: frozenset[str]
+    # Read by a harness user, which never owns it: made readable whatever the umask.
+    other_user: bool
     # Links to the store's files where a single run's inputs are (``load_input_blobs``).
     link: bool
     # Batch cells whose code ran: the harness holds what they bound.
@@ -170,6 +171,23 @@ async def _drain_stream(stream: asyncio.StreamReader) -> None:
             return
 
 
+def _died_mid_cell(
+    proc: Any, cell_results: dict[str, BatchCellResult], watchdog_state: dict[str, Any]
+) -> tuple[str, str | None]:
+    """A harness that died on its own: the cell it was on, if its result is not in, stays
+    ``not_run`` as ``failed_cell_id``, for Run All to run alone: most likely the OOM
+    killer ended it, over the batch's whole namespace, which that cell alone may fit in."""
+    cell_id = watchdog_state["active_cell_id"]
+    if cell_id is None or cell_results[cell_id].status != "not_run":
+        cell_id = None
+    logger.warning(
+        "A batch's harness ended during cell %s: %s",
+        cell_id,
+        ended_early_message(proc.returncode),
+    )
+    return "subprocess_died", cell_id
+
+
 def _refused_batch(cell_specs: list[dict[str, Any]], error: str) -> BatchExecutionResult:
     """A batch result for cells this session would not start, each with *error*."""
     return BatchExecutionResult(
@@ -193,17 +211,17 @@ async def _served_with_an_error(
     """Stop a batch whose serving raised, and fail the cell it was on with *exc*.
 
     Returned as a failed batch, so Run All's policy runs the cells after it; raised, it
-    would leave that cell running and end Run All.
+    would leave that cell running and end Run All. A harness that is gone fails no cell:
+    the batch ends as one that died (``_died_mid_cell``).
     """
-    logger.exception("Serving a batch failed; stopping its harness")
     watchdog_state["stopped"] = True
-    error = f"Execution failed: {exc}"
     if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
-        # Its harness is gone: say how, not that the answer found no reader.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(proc.wait(), _DIED_WAIT_SECONDS)
-        if proc.returncode is not None:
-            error = ended_early_message(proc.returncode)
+        await terminate_subprocess_tree(proc)
+        return _died_mid_cell(proc, cell_results, watchdog_state)
+    logger.exception("Serving a batch failed; stopping its harness")
+    error = f"Execution failed: {exc}"
     await terminate_subprocess_tree(proc)
     cell_id = watchdog_state["active_cell_id"]
     if cell_id is None or cell_results[cell_id].status != "not_run":
@@ -274,7 +292,7 @@ async def run_batch(
         inputs_dir.chmod(0o755)
     inputs = BatchInputs(
         directory=inputs_dir,
-        batch_cell_ids=frozenset(spec["cell_id"] for spec in cell_specs),
+        other_user=not consume_files,
         link=consume_files and os.name != "nt",
     )
 
@@ -477,19 +495,8 @@ async def run_batch(
                     failed_cell_id = timed_out_id
                     completed = False
                 elif end_reason == "subprocess_died" and not watchdog_state.get("stopped"):
-                    # It died on its own mid-cell (the OOM killer, a crash): that cell says so.
                     await proc.wait()
-                    died_id = watchdog_state["active_cell_id"]
-                    if died_id is not None and cell_results[died_id].status == "not_run":
-                        died = BatchCellResult(
-                            cell_id=died_id,
-                            status="cell_error",
-                            error=ended_early_message(proc.returncode),
-                        )
-                        cell_results[died_id] = died
-                        failed_cell_id = died_id
-                        if on_cell_event is not None:
-                            await on_cell_event(died)
+                    end_reason, failed_cell_id = _died_mid_cell(proc, cell_results, watchdog_state)
 
                 await proc.wait()
                 await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
@@ -958,8 +965,21 @@ def stage_inputs(
         if spec is None:
             return f"Blob data not found for {uri}"
         attach_injected(host, context, spec, folder, var_name, link=inputs.link)
+        if inputs.other_user:
+            _readable(folder)
         staged[var_name] = _under(spec, upstream_id)
     return staged
+
+
+def _readable(folder: Path) -> None:
+    """Let another user read *folder*: the store's files are private, and copies and
+    clones keep that, or take the server's umask."""
+    folder.chmod(0o755)
+    for root, dirs, files in os.walk(folder):
+        for name in dirs:
+            (Path(root) / name).chmod(0o755)
+        for name in files:
+            (Path(root) / name).chmod(0o644)
 
 
 def _under(spec: dict[str, Any], folder: str) -> dict[str, Any]:

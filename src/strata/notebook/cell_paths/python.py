@@ -97,6 +97,8 @@ logger = logging.getLogger(__name__)
 _KEYED_READS = frozenset({UNDECLARED_IMPORT, UNDECLARED_READ, UNDECLARED_LISTING})
 
 _OUTPUT_VARIABLE = re.compile(r"_var_([^@]+)")
+# A killed run's error ends with this many of the last lines it wrote to stderr.
+_STDERR_LINES_IN_ERROR = 20
 
 
 def _short_component(component: str) -> str:
@@ -1326,8 +1328,11 @@ async def run_harness(
     if not result_path.exists():
         stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
         if proc.returncode is not None and proc.returncode < 0:
-            # Killed (the OOM killer, a crash): the cell says so, its stderr stays its console.
+            # Killed (the OOM killer, a crash): the cell says so, then the last of what it
+            # printed (a fault handler's trace), all of which stays its console.
             error = ended_early_message(proc.returncode)
+            if last := stderr_text.strip().splitlines()[-_STDERR_LINES_IN_ERROR:]:
+                error += "\n\n" + "\n".join(last)
         else:
             error = stderr_text.strip() or "Harness exited without producing a result manifest"
         return {

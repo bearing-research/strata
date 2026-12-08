@@ -110,6 +110,20 @@ def test_partition_worker_cell_splits_into_three_runs(tmp_path: Path):
     assert cells_per_run == [["c1"], ["c2"], ["c3"]]
 
 
+def test_a_cell_after_a_later_cell_runs_alone(tmp_path: Path):
+    """Display order is not topological: batched, ``c1`` would run before ``c3``."""
+    session = _make_session(
+        tmp_path,
+        [("c1", "# @after c3\na = 1\n"), ("c2", "c = 1\n"), ("c3", "b = 1\n"), ("c4", "d = a\n")],
+    )
+    executor = CellExecutor(session)
+    runs = partition_batchable_runs(executor, session.notebook_state.cells)
+    assert [(k, [c.id for c in cs]) for k, cs in runs] == [
+        ("single", ["c1"]),
+        ("batch", ["c2", "c3", "c4"]),
+    ]
+
+
 def test_partition_preserves_notebook_order(tmp_path: Path):
     """The partitioner walks cells in the order given, not in topological order."""
     session = _make_session(

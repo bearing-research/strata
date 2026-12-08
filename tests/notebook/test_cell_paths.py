@@ -2687,10 +2687,10 @@ def _runs_parent(tmp_path: Path) -> Path:
     return path
 
 
-def _batch_inputs(tmp_path, *, cells=("c",), link=False):
+def _batch_inputs(tmp_path, *, link=False, other_user=False):
     directory = tmp_path / "inputs"
     directory.mkdir(exist_ok=True)
-    return batch.BatchInputs(directory=directory, batch_cell_ids=frozenset(cells), link=link)
+    return batch.BatchInputs(directory=directory, other_user=other_user, link=link)
 
 
 def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x",), **overrides):
@@ -3003,7 +3003,7 @@ class TestBatchInputs:
         )
         for artifact_id in ("art", "other", "inside"):
             seen.latest[artifact_id] = _batch_art(artifact_id)
-        inputs = _batch_inputs(tmp_path, cells=("c", "inside"))
+        inputs = _batch_inputs(tmp_path)
         inputs.ran.add("inside")
 
         unheld = batch.unheld_inputs(host, "c", inputs)
@@ -3017,7 +3017,7 @@ class TestBatchInputs:
         host, context, seen = _batch_fakes(tmp_path)
         seen.cell.upstream_ids = ["hit"]
         seen.cells["hit"] = SimpleNamespace(artifact_uris={"x": URI})
-        inputs = _batch_inputs(tmp_path, cells=("hit", "c"))
+        inputs = _batch_inputs(tmp_path)
         inputs.staged.add(("hit", "x"))
 
         assert batch.unheld_inputs(host, "c", inputs) == []
@@ -3034,6 +3034,29 @@ class TestBatchInputs:
         staged = batch.stage_inputs(host, context, batch.unheld_inputs(host, "c", inputs), inputs)
 
         assert staged == f"Blob data not found for {URI}"
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+    async def test_a_harness_users_inputs_are_readable_whatever_the_umask(self, tmp_path):
+        def private_copy(path, *_args, link=False):
+            path.write_bytes(b"{}")
+            path.chmod(0o600)  # as a clone of the store's private file is
+            return True
+
+        host, context, seen = _batch_fakes(tmp_path, write_input_file=private_copy)
+        seen.cell.upstream_ids = ["outside"]
+        seen.cells["outside"] = SimpleNamespace(artifact_uris={"x": URI})
+        seen.latest["art"] = _batch_art()
+        inputs = _batch_inputs(tmp_path, other_user=True)
+
+        previous = os.umask(0o077)
+        try:
+            batch.stage_inputs(host, context, batch.unheld_inputs(host, "c", inputs), inputs)
+        finally:
+            os.umask(previous)
+
+        folder = inputs.directory / "outside"
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o755
+        assert stat.S_IMODE((folder / "x.json").stat().st_mode) == 0o644
 
     async def test_a_missing_artifact_is_not_written(self, tmp_path):
         host, context, seen = _batch_fakes(tmp_path)
@@ -3596,7 +3619,11 @@ class TestRunBatch:
         assert all(not inputs.directory.is_relative_to(path) for path, _ in harness.handed)
         assert not inputs.directory.exists()
 
-    async def test_a_broken_pipe_says_how_the_harness_ended(self, tmp_path, harness, monkeypatch):
+    async def test_a_broken_pipe_is_a_harness_that_died_on_its_cell(
+        self, tmp_path, harness, monkeypatch, caplog
+    ):
+        """Not the cell's error: Run All runs it alone (``_died_mid_cell``)."""
+
         async def serving(
             _host, _context, _reader, _send, _cell_results, *_args, watchdog_state, **_kw
         ):
@@ -3608,10 +3635,10 @@ class TestRunBatch:
 
         ran, _ = await self._run(tmp_path)
 
-        assert (ran.end_reason, ran.failed_cell_id) == ("cell_error", "c")
-        assert ran.cell_results[0].error == (
-            "The cell's process was killed (SIGKILL), probably for running out of memory"
-        )
+        assert (ran.end_reason, ran.failed_cell_id) == ("subprocess_died", "c")
+        assert [r.status for r in ran.cell_results] == ["not_run"]
+        assert "killed (SIGKILL), probably for running out of memory" in caplog.text
+        assert harness.terminated
 
     async def test_serving_that_raised_between_cells_ends_as_a_died_harness(
         self, tmp_path, harness, monkeypatch
@@ -5136,9 +5163,23 @@ class TestPythonHarness:
 
         assert result["success"] is False
         assert result["error"] == (
-            "The cell's process was killed (SIGKILL), probably for running out of memory"
+            "The cell's process was killed (SIGKILL), probably for running out of memory\n\nerr"
         )
         assert result["stderr"] == "err"
+
+    async def test_a_killed_harness_ends_its_error_with_the_last_it_printed(
+        self, spawned, tmp_path
+    ):
+        """A fault handler's trace is in the error, not only the console."""
+        spawned.proc.returncode = -signal.SIGSEGV
+        lines = [f"line {n}" for n in range(30)]
+        spawned.outcome = (b"out", "\n".join(lines).encode())
+
+        result = await self._run(tmp_path)
+
+        assert result["error"] == "The cell's process was killed (SIGSEGV)\n\n" + "\n".join(
+            lines[-20:]
+        )
 
     async def test_a_result_file_is_the_result(self, spawned, tmp_path):
         (tmp_path / "harness-result.json").write_text('{"success": true, "variables": {"x": 1}}')
