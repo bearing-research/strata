@@ -4546,7 +4546,7 @@ this is blocking you.</p>
 <ul>
 <li>The rendered template text (after <code>{{ var }}</code> injection)</li>
 <li>The provenance hash of each upstream variable the template reads (rendering truncates, so the text alone would miss an edit past the cut)</li>
-<li>Model name</li>
+<li>Model name, and the provider's base URL (two servers can both serve <code>llama3</code>)</li>
 <li>Temperature</li>
 <li><code>@max_tokens</code></li>
 <li>System prompt</li>
@@ -4598,7 +4598,7 @@ this is blocking you.</p>
 </table>
 <p><strong>Resolution order</strong> (highest priority wins):</p>
 <ol>
-<li><code>notebook.toml</code> <code>[ai]</code> section, per-notebook advanced overrides (see below)</li>
+<li><code>notebook.toml</code> <code>[ai]</code> section, set under <strong>Notebook settings → AI</strong> (see below)</li>
 <li>Runtime panel env vars, set in the UI</li>
 <li>Server config (<code>STRATA_AI_*</code> env vars), the admin default</li>
 </ol>
@@ -4607,13 +4607,14 @@ this is blocking you.</p>
 <p class="admonition-title">Process environment is not consulted</p>
 <p>A shell-exported <code>OPENAI_API_KEY</code> does <strong>not</strong> leak into notebooks. This is intentional: each notebook must explicitly opt in to an AI provider.</p>
 </div>
-<p>For self-hosted models (Ollama, vLLM) or custom endpoints, add an <code>[ai]</code> section to <code>notebook.toml</code> directly:</p>
+<p>For self-hosted models (Ollama, vLLM) or custom endpoints, open <strong>Notebook settings</strong> in the sidebar, then <strong>AI</strong>, and set the base URL and default model (and a timeout, if the model is slow). The panel saves them to <code>notebook.toml</code> as an <code>[ai]</code> section:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">[ai]</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">base_url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"http://localhost:11434/v1"</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"llama3"</span>
 </code></pre></div>
+<p>An empty field removes that key, and clearing every field removes the section unless it holds keys the panel does not edit (<code>api_key</code>, <code>max_output_tokens</code>). Saving marks a prompt cell that ran under the old base URL or model stale. The panel takes no key: a key goes in the Runtime panel's env, as above.</p>
 <p>A <code>base_url</code> on this machine (<code>localhost</code>, <code>127.0.0.1</code>, <code>::1</code>) needs no key outside service mode; without one, the request is sent with no <code>Authorization</code> header.</p>
-<p>The <code>[ai]</code> section accepts <code>api_key</code> (use sparingly: it persists in <code>notebook.toml</code>; prefer the Runtime panel), <code>base_url</code>, <code>model</code>, <code>max_output_tokens</code> and <code>timeout_seconds</code> (default 60, or the server's <code>STRATA_AI_TIMEOUT_SECONDS</code>; a prompt cell ignores <code># @timeout</code>). <code>model</code> is the notebook's default for every prompt cell, and there is no UI for it: set it here, or override it for one cell with <code># @model</code>. Any service that implements the OpenAI <code>/v1/chat/completions</code> endpoint works, including OpenAI, Anthropic, Google and Mistral through their OpenAI-compatible endpoints, Ollama, and self-hosted vLLM, TGI or LiteLLM.</p>
+<p>The <code>[ai]</code> section accepts <code>api_key</code> (use sparingly: it persists in <code>notebook.toml</code>; prefer the Runtime panel), <code>base_url</code>, <code>model</code>, <code>max_output_tokens</code> and <code>timeout_seconds</code> (default 60, or the server's <code>STRATA_AI_TIMEOUT_SECONDS</code>; a prompt cell ignores <code># @timeout</code>). <code>model</code> is the notebook's default for every prompt cell: set it in the AI section, or override it for one cell with <code># @model</code>. The AI section edits <code>base_url</code>, <code>model</code> and <code>timeout_seconds</code> and leaves the other keys as they are; <code>max_output_tokens</code> and <code>api_key</code> are set by hand. Any service that implements the OpenAI <code>/v1/chat/completions</code> endpoint works, including OpenAI, Anthropic, Google and Mistral through their OpenAI-compatible endpoints, Ollama, and self-hosted vLLM, TGI or LiteLLM.</p>
 <p>On a server in service mode the request is made by the server, so a <code>base_url</code> set here is checked like an <code>@fetch</code> URL: a host on a private, loopback or link-local address is refused unless the operator lists it in <code>STRATA_NOTEBOOK_FETCH_ALLOWED_HOSTS</code>. Personal mode reaches <code>localhost</code> as before.</p>
 <p>The server's <code>STRATA_AI_API_KEY</code> is sent only to the server's own <code>STRATA_AI_BASE_URL</code> or a provider's default URL. A <code>base_url</code> set here that names another host needs a key from the notebook (the Runtime panel, or <code>api_key</code>), in every mode; otherwise the cell reports that the LLM is not configured.</p>
 

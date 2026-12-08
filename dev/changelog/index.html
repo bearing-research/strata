@@ -4995,21 +4995,25 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
-<li>
-<p><strong><code>benchmarks/w1_taxi.py</code> times the dogfood taxi notebook.</strong> It builds the ten-cell
+<li><strong><code>benchmarks/w1_taxi.py</code> times the dogfood taxi notebook.</strong> It builds the ten-cell
   W1 notebook with the CLI and prints, as JSON, the build, edit, all-hits and
   plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.
   CI runs it small to check the edit reruns three cells and the all-hits run hits ten
-  (#1840).</p>
-</li>
-<li>
-<p><strong>Each cell's entry is its own file, so two branches that add a cell merge.</strong> A cell's
+  (#1840).</li>
+<li><strong>Notebook settings has an AI section for prompt cells' provider.</strong> It sets the base
+  URL, default model and timeout under <code>[ai]</code> in <code>notebook.toml</code>
+  (<code>PUT /v1/notebooks/{id}/ai</code>), so a notebook pointed at a local model such as Ollama
+  no longer needs a hand edit on the server. An empty field removes its key and other
+  <code>[ai]</code> keys stay; keys still go in the Runtime panel's env, and the notebook state says
+  only whether <code>[ai]</code> holds one. The "LLM not configured" error names the section. A
+  prompt cell now keys on its provider's base URL too, since two servers can serve one
+  model name, so each prompt cell calls its model once more after the upgrade. (#1844)</li>
+<li><strong>Each cell's entry is its own file, so two branches that add a cell merge.</strong> A cell's
   language, place and overrides move from <code>notebook.toml</code>'s <code>[[cells]]</code> list to
   <code>cells/&lt;id&gt;.toml</code> beside its source. Its <code>order</code> is a key that sorts between any two
   others, so adding or moving a cell writes that cell's files alone, and <code>updated_at</code> is
   no longer stored. A notebook with a <code>[[cells]]</code> list moves it to entries on open, the
-  same files on every machine, keeping <code>notebook.toml</code>'s comments. (#1812)</p>
-</li>
+  same files on every machine, keeping <code>notebook.toml</code>'s comments. (#1812)</li>
 <li><strong>A lost remote run's folder files are kept.</strong> A run on a worker whose result never
   comes back (a dropped SSH tunnel, a timeout, a killed worker) leaves its
   <code># @output_dir</code> files on the worker, which serves them at <code>GET /v1/left-runs</code> until

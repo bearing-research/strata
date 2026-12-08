@@ -8892,7 +8892,7 @@ A prompt cell's provenance hash mixes together:
 
 - The rendered template text (after `{{ var }}` injection)
 - The provenance hash of each upstream variable the template reads (rendering truncates, so the text alone would miss an edit past the cut)
-- Model name
+- Model name, and the provider's base URL (two servers can both serve `llama3`)
 - Temperature
 - `@max_tokens`
 - System prompt
@@ -8918,7 +8918,7 @@ Set an API key in the **Runtime panel**, under **Notebook settings** in the side
 
 **Resolution order** (highest priority wins):
 
-1. `notebook.toml` `[ai]` section, per-notebook advanced overrides (see below)
+1. `notebook.toml` `[ai]` section, set under **Notebook settings → AI** (see below)
 2. Runtime panel env vars, set in the UI
 3. Server config (`STRATA_AI_*` env vars), the admin default
 
@@ -8927,7 +8927,7 @@ For standard providers you only need step 2: drop your API key into the Runtime 
 !!! note "Process environment is not consulted"
     A shell-exported `OPENAI_API_KEY` does **not** leak into notebooks. This is intentional: each notebook must explicitly opt in to an AI provider.
 
-For self-hosted models (Ollama, vLLM) or custom endpoints, add an `[ai]` section to `notebook.toml` directly:
+For self-hosted models (Ollama, vLLM) or custom endpoints, open **Notebook settings** in the sidebar, then **AI**, and set the base URL and default model (and a timeout, if the model is slow). The panel saves them to `notebook.toml` as an `[ai]` section:
 
 ```toml
 [ai]
@@ -8935,9 +8935,11 @@ base_url = "http://localhost:11434/v1"
 model = "llama3"
 ```
 
+An empty field removes that key, and clearing every field removes the section unless it holds keys the panel does not edit (`api_key`, `max_output_tokens`). Saving marks a prompt cell that ran under the old base URL or model stale. The panel takes no key: a key goes in the Runtime panel's env, as above.
+
 A `base_url` on this machine (`localhost`, `127.0.0.1`, `::1`) needs no key outside service mode; without one, the request is sent with no `Authorization` header.
 
-The `[ai]` section accepts `api_key` (use sparingly: it persists in `notebook.toml`; prefer the Runtime panel), `base_url`, `model`, `max_output_tokens` and `timeout_seconds` (default 60, or the server's `STRATA_AI_TIMEOUT_SECONDS`; a prompt cell ignores `# @timeout`). `model` is the notebook's default for every prompt cell, and there is no UI for it: set it here, or override it for one cell with `# @model`. Any service that implements the OpenAI `/v1/chat/completions` endpoint works, including OpenAI, Anthropic, Google and Mistral through their OpenAI-compatible endpoints, Ollama, and self-hosted vLLM, TGI or LiteLLM.
+The `[ai]` section accepts `api_key` (use sparingly: it persists in `notebook.toml`; prefer the Runtime panel), `base_url`, `model`, `max_output_tokens` and `timeout_seconds` (default 60, or the server's `STRATA_AI_TIMEOUT_SECONDS`; a prompt cell ignores `# @timeout`). `model` is the notebook's default for every prompt cell: set it in the AI section, or override it for one cell with `# @model`. The AI section edits `base_url`, `model` and `timeout_seconds` and leaves the other keys as they are; `max_output_tokens` and `api_key` are set by hand. Any service that implements the OpenAI `/v1/chat/completions` endpoint works, including OpenAI, Anthropic, Google and Mistral through their OpenAI-compatible endpoints, Ollama, and self-hosted vLLM, TGI or LiteLLM.
 
 On a server in service mode the request is made by the server, so a `base_url` set here is checked like an `@fetch` URL: a host on a private, loopback or link-local address is refused unless the operator lists it in `STRATA_NOTEBOOK_FETCH_ALLOWED_HOSTS`. Personal mode reaches `localhost` as before.
 
@@ -17130,6 +17132,9 @@ model = "claude-sonnet-4-6"
 | `max_output_tokens` | integer | Max output tokens requested. Default `4096`. |
 | `timeout_seconds` | float | Request timeout. Default `60.0`. |
 
+The UI edits `base_url`, `model` and `timeout_seconds` under **Notebook settings → AI**; an
+empty field removes its key, and the other keys stay as written.
+
 Every key is optional and overrides the same setting from the notebook's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY`, `STRATA_AI_API_KEY`) and from the server's `STRATA_AI_*`. See [Provider configuration](https://bearingresearch.com/strata/dev/guides/cells/prompt/#provider-configuration).
 
 ## `[secret_manager]` - External secret-manager wiring
@@ -19311,6 +19316,32 @@ name, and a property that holds a secret (see the linked section);
 `strata_credential` names a server credential instead.
 Returns `{"catalogs": {...}, "cells": [...]}`.
 
+### Set notebook AI settings
+
+```
+PUT /v1/notebooks/{session_id}/ai
+```
+
+```json
+{
+  "base_url": "http://localhost:11434/v1",
+  "model": "llama3",
+  "timeout_seconds": 120
+}
+```
+
+Sets the base URL, default model and timeout of the notebook's
+[`[ai]`](https://bearingresearch.com/strata/dev/reference/notebook-toml/#ai-llm-configuration-for-prompt-cells) section; a
+`null` (or missing) field removes that key, and `[ai]` left empty is dropped.
+Other `[ai]` keys (`max_output_tokens`, `api_key`) stay. Refused with `400`: a
+`base_url` that is not an `http` or `https` URL with a host (and a valid port, no
+whitespace), a blank `model`, and a `timeout_seconds` that is not positive; a
+`timeout_seconds` that is not a number is `422`. Returns
+`{"ai": {"base_url": ..., "model": ..., "timeout_seconds": ..., "api_key_set": false}, "cells": [...]}`:
+`api_key_set` says whether `[ai]` holds a key, whose value is never returned, and
+`cells` the cells' states, since a prompt cell run under another base URL or model is
+stale now.
+
 ### Enumerate connection schema
 
 ```
@@ -20119,6 +20150,7 @@ further calls are required before showing a useful UI. The shape is
 | `id`, `name`, `scratchpad`, `worker`, `timeout`, `env`, `created_at`, `updated_at` | `notebook.toml` (`updated_at`: when it or `cells/` last changed on disk), plus fetched secrets in `env`; secret values are masked (see [Update Notebook Default Env](https://bearingresearch.com/strata/dev/reference/rest-api/#update-notebook-default-env)) |
 | `env_sources`, `env_fetch_error`, `env_fetched_at` | Secret-manager fetch status |
 | `workers`, `mounts`, `connections`, `malformed_connections`, `catalogs`, `r`, `secret_manager_config`, `variant_groups`, `variant_active_selections`, `variant_modes` | `notebook.toml` |
+| `ai` | `notebook.toml`'s `[ai]`: `base_url`, `model`, `timeout_seconds`, and `api_key_set` in place of any key it holds |
 | `cells` (full) | Source, status, display outputs, console stdout/stderr, provenance hashes, causality chains, DAG shadow warnings, per-cell overrides. |
 | `environment` | Live: Python version, lockfile hash, package counts, last-synced timestamp, sync status. |
 | `environment_job` / `environment_job_history` | Currently-running env mutation + recent past jobs. |
