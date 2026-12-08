@@ -6053,14 +6053,20 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   stale. It now reports the column names, as a Python frame does (#1838).</p>
 </li>
 <li>
-<p><strong>A pixi project's scratchpad runs in its pixi environment.</strong> A project that moved to
+<p><strong>An R package install no longer makes every Python cell stale, nor a <code>uv add</code> every
+  R cell.</strong> Both languages' cells keyed on one hash of <code>uv.lock</code> and <code>renv.lock</code>
+  together. A Python cell now keys on <code>uv.lock</code> (or its scratchpad's environment) and an
+  R cell on <code>renv.lock</code>. A run restores an <code>renv.lock</code> that moved (a pull, a hand edit)
+  before it starts, as it syncs a moved <code>uv.lock</code>. A notebook with an <code>renv.lock</code> syncs
+  once after the upgrade, since its recorded <code>uv.lock</code> hash took <code>renv.lock</code> in. (#1841)</p>
+</li>
+<li><strong>A pixi project's scratchpad runs in its pixi environment.</strong> A project that moved to
   pixi and kept a <code>uv.lock</code> or <code>.venv</code> from before ran in that stale environment. A
   project with a <code>pixi.toml</code> or <code>[tool.pixi]</code> table now runs in the environment
   <code>strata scratch env &lt;name&gt;</code> chose for this machine, else its <code>pixi shell</code>'s, else
   <code>default</code>, else the only one installed, and is never installed by the scratchpad. Its
   conda packages are part of what cells are keyed on, and cells get its <code>bin</code> on <code>PATH</code>
-  and <code>CONDA_PREFIX</code>, so an editable pandas rebuilding on import finds <code>cython</code>. (#1837)</p>
-</li>
+  and <code>CONDA_PREFIX</code>, so an editable pandas rebuilding on import finds <code>cython</code>. (#1837)</li>
 <li><strong>An import the environment lacks says which environment and how to add it.</strong> A
   scratchpad cell that failed with <code>ModuleNotFoundError</code> returned only its traceback. Now
   <code>run</code>'s <code>fix</code> line names the environment the cell ran in and the command that adds the
