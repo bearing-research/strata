@@ -2882,6 +2882,7 @@ class NotebookSession:
             self._collect_runtime_env(cell),
             runtime_identity=self._effective_worker_runtime_identity(cell),
             local_packages=packages,
+            language=cell.language,
         )
 
     def _effective_worker_runtime_identity(self, cell: Any) -> str | None:
@@ -3140,8 +3141,9 @@ class NotebookSession:
                 await self.sync_environment()
 
     async def sync_a_moved_lock(self) -> None:
-        """Before a run: install a lock that moved since the environment was last synced
-        (a pull, a branch switch, ``uv lock`` in a terminal), as the Sync button would.
+        """Before a run: install a lock (``uv.lock`` or ``renv.lock``) that moved since the
+        environment was last synced (a pull, a branch switch, ``uv lock`` in a terminal), as
+        the Sync button would.
 
         The cell's key reads the lock on disk, so a run in the environment as it was is
         stored as the new lock's. Asked once per lock: when the sync fails the run goes
@@ -3166,11 +3168,18 @@ class NotebookSession:
             await asyncio.shield(self.environment_jobs.wait())
 
     def _moved_lock(self) -> str | None:
-        """The lock's hash when it is not the one last installed, else ``None``. ``None``
-        too when no sync was recorded: an open's own sync sees to that."""
+        """The hash of a lock (``uv.lock``, or ``renv.lock``, whose restore the sync runs
+        too) that is not the one last installed, else ``None``. ``None`` too when no sync
+        was recorded: an open's own sync sees to that."""
+        from strata.notebook.env import renv_lockfile_hash
+
         installed = self._read_persisted_environment_metadata().synced_lockfile_hash
         current = compute_lockfile_hash(self.path)
-        return current if installed and installed != current else None
+        if installed and installed != current:
+            return current
+        restored = load_runtime_state(self.path).r.lock_hash
+        current = renv_lockfile_hash(self.path)
+        return f"renv:{current}" if restored and restored != current else None
 
     def environment_attestation_error(self) -> str | None:
         """Why this environment cannot be published from, or ``None`` if it can.
@@ -3197,14 +3206,13 @@ class NotebookSession:
         if realized != compute_lockfile_hash(self.path):
             return "the installed environment does not match uv.lock"
 
-        # `compute_lockfile_hash` folds in renv.lock, so a `uv sync` before a failed
-        # `renv::restore()` can satisfy it. Check R against its own last-good hash.
+        # R against its own last-good hash.
         renv_lock = self.path / "renv.lock"
         if renv_lock.exists():
-            from strata.notebook.dependencies import _renv_lockfile_hash
+            from strata.notebook.env import renv_lockfile_hash
 
             state = load_runtime_state(self.path)
-            if state.r.lock_hash != _renv_lockfile_hash(self.path):
+            if state.r.lock_hash != renv_lockfile_hash(self.path):
                 return "the installed R library does not match renv.lock"
 
         return None

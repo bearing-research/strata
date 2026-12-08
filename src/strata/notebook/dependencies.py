@@ -904,21 +904,6 @@ class RJobResult:
     operation_log: EnvironmentOperationLog | None = None
 
 
-def _renv_lockfile_hash(notebook_dir: Path) -> str:
-    """SHA-256 of ``renv.lock``, or of ``b""`` when absent.
-
-    Goes through ``_fold_lockfile_into_hash`` so the read takes the path CodeQL's
-    ``py/path-injection`` model accepts.
-    """
-    import hashlib
-
-    from strata.notebook.env import _fold_lockfile_into_hash
-
-    hasher = hashlib.sha256()
-    _fold_lockfile_into_hash(hasher, notebook_dir, "renv.lock", tag=None)
-    return hasher.hexdigest()
-
-
 async def _run_renv_mutation(
     notebook_dir: Path,
     snippet: str,
@@ -1031,7 +1016,9 @@ async def _renv_init_locked(
     timeout: int,
     on_update: Callable[[str, str, bool], Awaitable[None] | None] | None,
 ) -> RJobResult:
-    old_hash = _renv_lockfile_hash(notebook_dir)
+    from strata.notebook.env import renv_lockfile_hash
+
+    old_hash = renv_lockfile_hash(notebook_dir)
     # The harness needs jsonlite + arrow in the project library (activate
     # scopes ``.libPaths()`` to it). ``bare = TRUE`` skips the post-init
     # snapshot, so snapshot explicitly or ``renv.lock`` never appears.
@@ -1061,7 +1048,7 @@ async def _renv_init_locked(
             error=result.error,
             operation_log=result.operation_log,
         )
-    new_hash = _renv_lockfile_hash(notebook_dir)
+    new_hash = renv_lockfile_hash(notebook_dir)
     return RJobResult(
         success=True,
         action="r_init",
@@ -1130,7 +1117,9 @@ async def _renv_add_locked(
     timeout: int,
     on_update: Callable[[str, str, bool], Awaitable[None] | None] | None,
 ) -> RJobResult:
-    old_hash = _renv_lockfile_hash(notebook_dir)
+    from strata.notebook.env import renv_lockfile_hash
+
+    old_hash = renv_lockfile_hash(notebook_dir)
     # Safe to embed unescaped: ``is_valid_r_package_name`` allows only [A-Za-z0-9.].
     snippet = f'renv::install("{package}"); renv::snapshot(type = "all", prompt = FALSE)'
     result = await _run_renv_mutation(
@@ -1148,7 +1137,7 @@ async def _renv_add_locked(
             error=result.error,
             operation_log=result.operation_log,
         )
-    new_hash = _renv_lockfile_hash(notebook_dir)
+    new_hash = renv_lockfile_hash(notebook_dir)
     return RJobResult(
         success=True,
         action="r_add",

@@ -1282,8 +1282,8 @@ def test_a_directly_constructed_session_can_still_publish(tmp_path):
 
 
 def test_a_stale_r_library_does_not_publish(tmp_path):
-    """The Python attestation folds ``renv.lock`` in, so a ``uv sync`` before a failed
-    ``renv::restore()`` would otherwise pass the gate with a stale R library.
+    """R is checked against its own last-good hash: a ``uv sync`` that succeeded says
+    nothing of a ``renv::restore()`` that failed.
     """
     session = _synced_notebook(tmp_path, "rnotebook")
 

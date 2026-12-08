@@ -2,6 +2,8 @@
 
 import hashlib
 
+import pytest
+
 from strata.notebook.env import (
     _runtime_uv_closure_fingerprint,
     collect_referenced_env_keys,
@@ -344,40 +346,40 @@ def test_unparseable_lock_falls_back_to_raw_bytes(tmp_path):
     assert actual == expected
 
 
-def test_lockfile_hash_renv_lock_changes_digest(tmp_path):
-    """Changing only renv.lock changes the hash, invalidating every R cell."""
+@pytest.mark.parametrize("edited", ["uv.lock", "renv.lock"])
+def test_each_lock_keys_its_own_languages_cells_alone(tmp_path, edited):
+    """Installing an R package leaves Python cells' keys alone, and a uv add R cells'."""
+    from strata.notebook.env import compute_execution_env_hash, local_packages
+
     (tmp_path / "uv.lock").write_text("[[package]]\nname = 'pandas'\n")
     (tmp_path / "renv.lock").write_text('{"Packages": {"arrow": "1.0"}}')
-    before = compute_lockfile_hash(tmp_path)
 
-    (tmp_path / "renv.lock").write_text('{"Packages": {"arrow": "2.0"}}')
-    after = compute_lockfile_hash(tmp_path)
+    def keys():
+        packages = local_packages(tmp_path)
+        return {
+            lang: compute_execution_env_hash(local_packages=packages, language=lang)
+            for lang in ("python", "r")
+        }
 
-    assert before != after, "renv.lock edit must invalidate the lockfile hash"
+    before = keys()
+    lock = tmp_path / edited
+    lock.write_text(lock.read_text().replace("pandas", "numpy").replace("1.0", "2.0"))
+    after = keys()
+
+    moved = "python" if edited == "uv.lock" else "r"
+    still = "r" if moved == "python" else "python"
+    assert after[moved] != before[moved]
+    assert after[still] == before[still]
 
 
-def test_lockfile_hash_renv_only_notebook(tmp_path):
-    """An R-only notebook (renv.lock, no uv.lock) hashes without crashing, and stably."""
+def test_an_r_only_notebook_keys_its_r_cells_on_its_lock(tmp_path):
+    from strata.notebook.env import renv_lockfile_hash
+
+    empty = renv_lockfile_hash(tmp_path)
     (tmp_path / "renv.lock").write_text('{"R": {"Version": "4.4.0"}}')
 
-    a = compute_lockfile_hash(tmp_path)
-    b = compute_lockfile_hash(tmp_path)
-    assert a == b
-
-    # Sanity: the renv tag prefix makes the R-only hash distinct
-    # from the no-lockfiles sentinel (empty sha256).
-    assert a != hashlib.sha256(b"").hexdigest()
-
-
-def test_lockfile_hash_uv_and_renv_combined(tmp_path):
-    """Adding renv.lock to a uv-only notebook changes the hash too."""
-    (tmp_path / "uv.lock").write_text("[[package]]\nname = 'pandas'\n")
-    uv_only = compute_lockfile_hash(tmp_path)
-
-    (tmp_path / "renv.lock").write_text('{"Packages": {"arrow": "1.0"}}')
-    uv_plus_renv = compute_lockfile_hash(tmp_path)
-
-    assert uv_only != uv_plus_renv
+    assert renv_lockfile_hash(tmp_path) != empty
+    assert compute_lockfile_hash(tmp_path) == hashlib.sha256(b"").hexdigest()
 
 
 def test_collect_referenced_env_keys_subscript():

@@ -1,6 +1,7 @@
 """Environment hashing for notebook dependencies.
 
-The env hash folds ``uv.lock`` (and ``renv.lock``). The uv part is a fingerprint
+A Python cell's env hash folds ``uv.lock``, an R cell's ``renv.lock``, so a change to
+one language's lock leaves the other's cells alone. The uv part is a fingerprint
 of the runtime closure only, so adding or removing a dev tool, the first one
 included, never invalidates a cell's cache. It does not depend on the notebook
 project's own name. A cell's env hash also holds what its local path packages hold.
@@ -154,12 +155,11 @@ def _recorded_attached(notebook_dir: Path) -> bool:
 
 
 def compute_lockfile_hash(notebook_dir: Path) -> str:
-    """SHA-256 over the notebook's ``uv.lock`` and ``renv.lock``.
+    """SHA-256 over the notebook's ``uv.lock``; ``renv.lock`` is :func:`renv_lockfile_hash`.
 
     ``uv.lock`` enters without the notebook project's own name, so notebooks with the
-    same resolved dependencies get one hash. ``renv.lock`` is folded under a
-    ``\\0renv=`` tag so it cannot collide with uv.lock bytes. Missing lockfiles
-    contribute nothing, so with neither present this is the digest of empty input.
+    same resolved dependencies get one hash. A missing lockfile contributes nothing,
+    so without one this is the digest of empty input.
     An attached scratchpad's environment identity, as last found, stands in for
     ``uv.lock``. What a sync changed and what a publish attests; a cell's key folds the
     identity checked again (:func:`environment_hash`).
@@ -199,9 +199,13 @@ def _lockfile_hash(notebook_dir: Path, attached: bytes | None, owned: bytes | No
             # A scratchpad's own environment: also where imports resolve.
             hasher.update(b"\0environment=")
             hasher.update(owned)
-    # Tag prefix keeps a uv-only and an renv-only notebook with identical
-    # lockfile bytes from colliding.
-    _fold_lockfile_into_hash(hasher, notebook_dir, "renv.lock", tag=b"\0renv=")
+    return hasher.hexdigest()
+
+
+def renv_lockfile_hash(notebook_dir: Path) -> str:
+    """SHA-256 of ``renv.lock``, or of ``b""`` when absent: what an R cell's key folds."""
+    hasher = hashlib.sha256()
+    _fold_lockfile_into_hash(hasher, notebook_dir, "renv.lock", tag=None)
     return hasher.hexdigest()
 
 
@@ -445,12 +449,14 @@ class LocalPackages:
     enter by content, through the notebook's digest cache. One built from a directory
     runs from what the last sync installed, so its installed ``RECORD``.
 
-    ``lockfile_hash`` is :func:`environment_hash` as read with them, so keying many
-    cells reads the lock once.
+    ``lockfile_hash`` is :func:`environment_hash` and ``renv_hash`` is
+    :func:`renv_lockfile_hash`, as read with them, so keying many cells reads each lock
+    once.
     """
 
     notebook_dir: Path
     lockfile_hash: str
+    renv_hash: str
     keys: Mapping[str, str] = field(default_factory=dict)
 
     @property
@@ -479,21 +485,22 @@ def local_packages(notebook_dir: Path, *, check: bool = True) -> LocalPackages:
     on the event loop run it in a thread, or pass ``check=False``.
     """
     lockfile_hash = environment_hash(notebook_dir, check=check)
+    renv_hash = renv_lockfile_hash(notebook_dir)
     if is_attached(notebook_dir):
         # The identity covers what is installed; an editable's code, what runs read.
-        return LocalPackages(notebook_dir, lockfile_hash)
+        return LocalPackages(notebook_dir, lockfile_hash, renv_hash)
     try:
         with open(notebook_dir / "uv.lock", "rb") as f:
             raw = f.read()
     except OSError:
         # An unreadable lock is logged by compute_lockfile_hash.
-        return LocalPackages(notebook_dir, lockfile_hash)
+        return LocalPackages(notebook_dir, lockfile_hash, renv_hash)
     if not _LOCAL_SOURCE.search(raw):
-        return LocalPackages(notebook_dir, lockfile_hash)
+        return LocalPackages(notebook_dir, lockfile_hash, renv_hash)
     try:
         closure = _runtime_packages(tomllib.loads(raw.decode("utf-8")))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return LocalPackages(notebook_dir, lockfile_hash)
+        return LocalPackages(notebook_dir, lockfile_hash, renv_hash)
     digests_path = notebook_dir / ".strata" / DIGESTS_FILE
     skip_dir = _not_package_source(notebook_dir)
     keys: dict[str, str] = {}
@@ -520,7 +527,7 @@ def local_packages(notebook_dir: Path, *, check: bool = True) -> LocalPackages:
             hasher.update(b"\0record=")
             hasher.update(record[1] if record is not None else b"")
         keys[pkg["name"]] = hasher.hexdigest()
-    return LocalPackages(notebook_dir, lockfile_hash, keys)
+    return LocalPackages(notebook_dir, lockfile_hash, renv_hash, keys)
 
 
 def moved_input(
@@ -720,20 +727,25 @@ def compute_execution_env_hash(
     runtime_identity: str | None = None,
     *,
     local_packages: LocalPackages,
+    language: str,
 ) -> str:
-    """The cell's execution env hash: the lockfile hash, the local packages' content and
-    the provenance-relevant env vars.
+    """The cell's execution env hash: its *language*'s lockfile hash, a Python cell's local
+    packages' content, and the provenance-relevant env vars.
 
     *local_packages* is :func:`local_packages`, read once by a caller keying several cells.
-    Equals :func:`environment_hash` when the lock names no local package and
-    ``runtime_env`` and ``runtime_identity`` are empty. The local packages and a checked
+    For a Python cell, equals :func:`environment_hash` when the lock names no local package
+    and ``runtime_env`` and ``runtime_identity`` are empty. The local packages and a checked
     environment identity stay out of ``compute_lockfile_hash``, which says whether the
-    venv was synced from the lock.
+    venv was synced from the lock. An R cell runs in the R library ``renv.lock`` restores,
+    and imports nothing from the venv.
     """
-    lockfile_hash = local_packages.lockfile_hash
-    local = local_packages.key
-    if local is not None:
-        lockfile_hash = hashlib.sha256(f"{lockfile_hash}\0local={local}".encode()).hexdigest()
+    if language == "r":
+        lockfile_hash = local_packages.renv_hash
+    else:
+        lockfile_hash = local_packages.lockfile_hash
+        local = local_packages.key
+        if local is not None:
+            lockfile_hash = hashlib.sha256(f"{lockfile_hash}\0local={local}".encode()).hexdigest()
     if not runtime_env and not runtime_identity:
         return lockfile_hash
 

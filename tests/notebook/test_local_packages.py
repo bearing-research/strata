@@ -153,7 +153,7 @@ def test_a_lock_without_local_packages_keys_as_before(tmp_path):
 
     assert local_packages(nb_dir).key is None
     assert compute_execution_env_hash(
-        local_packages=local_packages(nb_dir)
+        local_packages=local_packages(nb_dir), language="python"
     ) == compute_lockfile_hash(nb_dir)
 
 
@@ -162,13 +162,16 @@ def test_the_lockfile_hash_leaves_local_packages_out(tmp_path):
     nb_dir, lib = _editable(tmp_path)
     lock_hash, env_hash = (
         compute_lockfile_hash(nb_dir),
-        compute_execution_env_hash(local_packages=local_packages(nb_dir)),
+        compute_execution_env_hash(local_packages=local_packages(nb_dir), language="python"),
     )
 
     (lib / "src" / "mylib" / "__init__.py").write_text(LIB_SOURCE.format("two"))
 
     assert compute_lockfile_hash(nb_dir) == lock_hash
-    assert compute_execution_env_hash(local_packages=local_packages(nb_dir)) != env_hash
+    assert (
+        compute_execution_env_hash(local_packages=local_packages(nb_dir), language="python")
+        != env_hash
+    )
 
 
 def test_a_package_folder_that_cannot_be_read_does_not_fail_the_key(tmp_path):

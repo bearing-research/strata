@@ -227,6 +227,7 @@ async def test_a_plain_chain_keeps_its_provenance(tmp_path: Path):
         session._collect_runtime_env(cell),
         runtime_identity=session._effective_worker_runtime_identity(cell),
         local_packages=local_packages(session.path),
+        language=cell.language,
     )
     parts = cell.last_key_parts
     assert parts is not None
