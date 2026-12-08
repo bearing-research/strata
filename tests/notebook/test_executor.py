@@ -2982,6 +2982,64 @@ class TestPromptCellExecution:
         assert session.notebook_state.get_cell("p1").console_stderr == first.stderr
         assert load_cell_console_output(notebook_dir, "p1") == ("", first.stderr)
 
+    @pytest.mark.parametrize(
+        ("sources", "kept"),
+        [
+            # The hit is of the key the console came from: it stays.
+            (("Say a.", "Say a."), True),
+            # Of another key: the edited prompt's line goes.
+            (("Say a.", "Say a, please.", "Say a."), False),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_prompt_hit_with_no_usage_on_record_keeps_only_its_own_console(
+        self, tmp_path, monkeypatch, sources, kept
+    ):
+        """A version an older writer stored has no usage, so the hit has no line to show."""
+        import dataclasses
+        import json
+        from unittest.mock import AsyncMock, patch
+
+        from strata.notebook.llm import LlmCompletionResult
+        from strata.notebook.local_runs import LocalRuns
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook
+
+        current_version = LocalRuns.current_version
+
+        def without_usage(self, **kwargs):
+            version = current_version(self, **kwargs)
+            if version is None:
+                return None
+            spec = json.loads(version.transform_spec)
+            for name in ("response_model", "input_tokens", "output_tokens"):
+                spec["params"].pop(name)
+            return dataclasses.replace(version, transform_spec=json.dumps(spec))
+
+        monkeypatch.setattr(LocalRuns, "current_version", without_usage)
+        notebook_dir = create_notebook(tmp_path, "prompt_hit_no_usage")
+        add_cell_to_notebook(notebook_dir, "p1", language="prompt")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.notebook_state.env["STRATA_AI_API_KEY"] = "sk-test"
+        executor = CellExecutor(session)
+        answers = [
+            LlmCompletionResult(content=c, model="llama8", input_tokens=n, output_tokens=5)
+            for c, n in (("a", 303), ("b", 312))
+        ]
+
+        with patch(
+            "strata.notebook.prompt_executor.chat_completion",
+            new_callable=AsyncMock,
+            side_effect=answers,
+        ):
+            for source in sources:
+                last = await executor.execute_cell("p1", source)
+                session.apply_execution_result_metadata("p1", last)
+
+        assert last.cache_hit is True
+        assert "None" not in last.stderr
+        shown = session.notebook_state.get_cell("p1").console_stderr
+        assert shown == ("Model: llama8 | Tokens: 303→5" if kept else "")
+
     @pytest.mark.asyncio
     async def test_prompt_cell_passes_temperature_to_llm(self, tmp_path):
         """Prompt-cell @temperature should be sent to the provider call."""
