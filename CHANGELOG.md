@@ -480,6 +480,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **`strata run` no longer loads the server app to word a message.** Each cell's spec
+  carries why its ambient `strata` client may find no server, and working that out
+  imported `strata.server`, building the whole app, in a process that serves nothing.
+  It now looks only when this process has loaded the server, which takes about 0.45 s
+  off a `strata run` whose cells are all cached. (#PRNUM)
 - **The scratchpad never syncs a project's environment.** A scratchpad attached to a
   uv project ran `uv sync --inexact` there whenever uv said the environment was behind,
   which in a pandas checkout reinstalled the editable pandas in a build environment uv

@@ -424,6 +424,31 @@ def test_a_table_scan_runs_under_strata_run(tmp_path: Path, capsys, stores):
     assert report["cells"][1]["stdout"] == "COUNT 3\n"
 
 
+def test_a_run_never_loads_the_server_app_to_word_the_reason(tmp_path: Path, stores):
+    """``strata run`` imported the whole server app (184 routes) per process only to find no
+    server in it (#1847); a cell that needs one is still told why there is none."""
+    import subprocess
+
+    nb = _build_notebook(tmp_path, cells=[("keep", KEEPS, None)])
+    _mk_fake_venv(nb)
+    script = (
+        "import json, sys\n"
+        "from strata.cli import main\n"
+        "from strata.notebook import served_run\n"
+        "served_run._started = lambda *args: False\n"
+        f"code = main(['run', {str(nb)!r}, '--no-sync', '--format', 'json'])\n"
+        "print(json.dumps({'loaded': 'strata.server' in sys.modules}), file=sys.stderr)\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=300
+    )
+
+    assert json.loads(done.stderr.strip().splitlines()[-1]) == {"loaded": False}, done.stderr
+    [cell] = json.loads(done.stdout)["cells"]
+    assert "none serves this run (the server this run starts for it did not" in cell["error"]
+
+
 def test_a_run_the_server_executes_has_no_reason(tmp_path: Path, monkeypatch):
     from strata import server
     from strata.notebook.executor import CellExecutor
