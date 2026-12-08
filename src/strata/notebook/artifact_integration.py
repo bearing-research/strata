@@ -824,21 +824,17 @@ class NotebookArtifactManager:
         written by the first run that asks and read by every other; ``None`` if it has none.
 
         For a harness user, which reads it through a link but can neither change it (the
-        server's, ``0440``) nor remove it (the directory is the server's). Named by its
-        digest, so versions of the same bytes share it; a row from before digests, by a
-        hash of the version and when it was made. Either way a name there only ever holds
-        those bytes, and is short whatever the variable's name.
+        server's, ``0440``) nor remove it (the directory is the server's). Named by a hash
+        of the version and its digest, or for a row from before digests when it was made,
+        so a name there only ever holds those bytes, and is short whatever the variable's.
         """
         assert self.shared_inputs is not None  # a session's manager
         artifact = self.artifact_store.get_artifact(artifact_id, version)
         if artifact is None:
             return None
-        name = artifact.content_sha256 or (
-            "v"
-            + hashlib.sha256(
-                f"{artifact_id}@v={version}@{artifact.created_at!r}".encode()
-            ).hexdigest()
-        )
+        # Hashed, never the row's text: an imported digest could name a path anywhere.
+        key = artifact.content_sha256 or repr(artifact.created_at)
+        name = hashlib.sha256(f"{artifact_id}@v={version}@{key}".encode()).hexdigest()
         with self.shared_inputs.writing() as (directory, group):
             path = directory / name
             if path.exists():

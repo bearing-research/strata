@@ -918,7 +918,9 @@ class TestAHarnessUsersOutputs:
 
         _run_cells(session, "b")
 
-        assert (tmp_path / "kept").stat().st_nlink == 2
+        manager = session.get_artifact_manager()
+        a_x, b_x = manager.cell_artifact_id("a", "x"), manager.cell_artifact_id("b", "x")
+        assert manager.artifact_store.read_blob(b_x, 1) == manager.artifact_store.read_blob(a_x, 1)
 
     def test_a_link_the_run_repointed_is_never_read(self, tmp_path, monkeypatch):
         from strata.notebook.executor import CellExecutor
@@ -1173,3 +1175,60 @@ class TestAHarnessUsersInputs:
         shared = manager.shared_blob(stored.id, stored.version)
 
         assert shared is not None and shared.read_bytes() == b"[1]"
+
+    @pytest.mark.parametrize("digest", ["../x", "/{root}/abs", "not hex"])
+    def test_a_rows_digest_never_names_a_path(self, tmp_path, monkeypatch, digest):
+        """An imported row's digest is its bundle's text: never part of a path."""
+        from dataclasses import replace
+
+        session, _ = self._consumers(tmp_path, monkeypatch)
+        manager = session.get_artifact_manager()
+        store = manager.artifact_store
+        a_x = manager.cell_artifact_id("a", "x")
+        digest = digest.format(root=str(tmp_path).lstrip("/"))
+        get_artifact = store.get_artifact
+        monkeypatch.setattr(
+            store,
+            "get_artifact",
+            lambda artifact_id, version: replace(
+                get_artifact(artifact_id, version), content_sha256=digest
+            ),
+        )
+
+        shared = manager.shared_blob(a_x, 1)
+
+        assert shared is not None and shared.parent == self._shared(session)
+        assert not (tmp_path / "abs").exists()
+        assert not (self._shared(session) / digest).exists()
+
+    def test_another_users_copies_are_its_groups_alone(self, tmp_path, monkeypatch):
+        """Let through to the harness user's group: the directories ``0710``, the file
+        ``0440``, the server's, in that group."""
+        import stat
+
+        from strata.notebook import harness_user
+
+        session = _cells(tmp_path, ("a", "x = [1]\n"))
+        manager = session.get_artifact_manager()
+        stored = manager.store_cell_output(
+            cell_id="a",
+            variable_name="x",
+            blob_data=b"[1]",
+            content_type="json/object",
+            provenance_hash="p" * 64,
+        )
+        user = harness_user.HarnessUser("cells", os.geteuid() + 1, 4242, "/home/cells")
+        monkeypatch.setattr(harness_user, "resolve_harness_user", lambda: user)
+        groups: dict[Path, int] = {}
+        monkeypatch.setattr(os, "chown", lambda path, uid, gid: groups.update({Path(path): gid}))
+
+        shared = manager.shared_blob(stored.id, stored.version)
+
+        assert shared is not None
+        held, parent = shared.parent, shared.parent.parent
+        assert [stat.S_IMODE(path.stat().st_mode) for path in (parent, held)] == [0o710, 0o710]
+        assert stat.S_IMODE(shared.stat().st_mode) == 0o440
+        assert shared.stat().st_uid == os.geteuid()
+        assert groups[parent] == groups[held] == 4242
+        # Given to the copy before it took its name.
+        assert [gid for path, gid in groups.items() if path.parent == held] == [4242]
