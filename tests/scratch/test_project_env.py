@@ -795,6 +795,60 @@ def test_the_record_chooses_the_backend(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_server")
+async def test_a_module_a_uv_projects_environment_lacks_names_uv_add_there(
+    tmp_path, monkeypatch, manager
+):
+    monkeypatch.delenv(PYTHON_OVERRIDE, raising=False)
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    _pyproject(tmp_path, extra="\n[tool.uv]\npackage = false\n")
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    subprocess.run(["uv", "sync", "-q", "--offline"], cwd=tmp_path, check=True, env=env)
+    # The test's packages, the runtime ones among them, so the overlay installs nothing.
+    (_site(tmp_path / ".venv") / "test_packages.pth").write_text(
+        sysconfig.get_path("purelib") + "\n"
+    )
+    manager.open_notebook(_scratchpad(tmp_path))
+
+    out = await mcp_server._scratch_run(manager, "import strata_no_such_module_anywhere")
+
+    assert out["fix"] == (
+        "`strata_no_such_module_anywhere` is not installed in the project's environment "
+        f"({venv_python(tmp_path / '.venv')}); add the package that provides it to the "
+        f"project (`uv add <package>` in {tmp_path}), then call `run` again"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
+async def test_the_projects_own_code_is_never_a_package_to_add(project, manager):
+    """`uv add` of that name would fetch whatever PyPI has under it."""
+    (project / "src" / "mypkg").mkdir(parents=True)
+    (project / "src" / "mypkg" / "__init__.py").write_text("")
+    manager.open_notebook(_scratchpad(project))
+
+    out = await mcp_server._scratch_run(manager, "import mypkg")
+
+    assert out["fix"].startswith(
+        f"`mypkg` is the project's own code ({project / 'src' / 'mypkg'}), not installed"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
+async def test_a_module_another_tools_environment_lacks_is_left_to_that_tool(project, manager):
+    manager.open_notebook(_scratchpad(project))
+
+    out = await mcp_server._scratch_run(manager, "import strata_no_such_module_anywhere")
+
+    assert out["fix"] == (
+        "`strata_no_such_module_anywhere` is not installed in the project's environment "
+        f"({venv_python(project / '.venv')}); install the package that provides it there, "
+        "with the tool that manages it, then call `run` again"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
 async def test_a_scratchpad_at_a_repositorys_root_imports_its_folder_project(
     tmp_path, monkeypatch, manager
 ):
