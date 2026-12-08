@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from strata.auth.principal import get_principal, principal_context
@@ -1072,6 +1073,9 @@ async def _scratch_run(
         if run.traceback:
             # The cell's own exception: the traceback is the next step.
             out["traceback"] = run.traceback
+            missing = _missing_module_fix(session, run.error, run.traceback)
+            if missing is not None:
+                out["fix"] = missing
         elif run.error_code == "cancelled":
             out["fix"] = f"the run was cancelled; call `run` again with cell={cell!r}"
         else:
@@ -1087,6 +1091,63 @@ async def _scratch_run(
     if behind:
         out["environment_note"] = behind
     return out
+
+
+_NO_MODULE = re.compile(r"^ModuleNotFoundError: No module named '([A-Za-z_][A-Za-z0-9_]*)'$")
+_FRAME = re.compile(r'^  File "([^"]+)"', re.M)
+
+
+def _missing_module_fix(session: Any, error: str | None, traceback: str | None) -> str | None:
+    """The fix for a cell whose own top-level import its environment lacks, or None: which
+    environment that is, and how to add the package to it. A module missing inside a
+    library, or a submodule, is the traceback's to explain."""
+    from pathlib import Path
+
+    from strata.notebook.env_backend import UvBackend
+    from strata.notebook.project_env import ProjectEnvBackend
+    from strata.scratch import SCRATCH_DIR
+
+    found = _NO_MODULE.match((error or "").strip())
+    if found is None:
+        return None
+    # The import that failed is the cell's own: no library's frame after the cell's.
+    frames = _FRAME.findall(traceback or "")
+    if not frames or not frames[-1].startswith("<cell "):
+        return None
+    module = found.group(1)
+    backend = session.backend
+    if isinstance(backend, ProjectEnvBackend):
+        described = backend.described()
+        project = Path(described.get("project") or session.path.parent)
+        own = [
+            p
+            for p in (project / module, project / f"{module}.py", project / "src" / module)
+            if p.exists()
+        ]
+        if own:
+            return (
+                f"`{module}` is the project's own code ({own[0]}), not installed in its "
+                "environment: install the project into it (editable), not a package of "
+                "that name, then call `run` again"
+            )
+        where = f" ({described['attach']})" if described.get("attach") else ""
+        if described.get("found_by") == "uv":
+            how = (
+                f"add the package that provides it to the project (`uv add <package>` in {project})"
+            )
+        else:
+            how = "install the package that provides it there, with the tool that manages it"
+        return (
+            f"`{module}` is not installed in the project's environment{where}; {how}, "
+            "then call `run` again"
+        )
+    if not isinstance(backend, UvBackend):
+        return None  # a shared environment: a command run beside the server would miss it
+    whose = "scratchpad's" if session.path.name == SCRATCH_DIR else "notebook's"
+    return (
+        f"`{module}` is not installed in the {whose} own environment; add the package that "
+        f"provides it with `uv add --project {session.path} <package>`, then call `run` again"
+    )
 
 
 def _retired_source(session: Any, references: list[str], error: str | None) -> str | None:
@@ -1816,7 +1877,7 @@ def build_mcp_app(
             environment is behind what it declares, and how to sync it) and ``url``
             (the notebook, for a person).
             A failure that is not the cell's own exception carries a ``fix`` line
-            saying what to do next.
+            saying what to do next, and so does an import the environment lacks.
             """
             return await _scratch_run(session_manager, source, cell, fresh)
 

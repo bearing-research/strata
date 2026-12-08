@@ -1033,6 +1033,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **An import the environment lacks says which environment and how to add it.** A
+  scratchpad cell that failed with `ModuleNotFoundError` returned only its traceback. Now
+  `run`'s `fix` line names the environment the cell ran in and the command that adds the
+  package there: `uv add` in a uv project, that tool in another's, and
+  `uv add --project <scratchpad>` in the scratchpad's own. (#1827)
 - **A repository whose Python project is one folder runs in its environment.** At the
   root of a repository whose project is `backend/`, the scratchpad found no project and
   made an environment of its own, so the project's package and its dependencies did not
