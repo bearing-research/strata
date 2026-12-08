@@ -4597,8 +4597,8 @@ different Strata commits:</p>
   by the git root or your home directory): cells, values, and the digest the hooks
   read. It carries its own <code>.gitignore</code> (<code>*</code>), so git never sees it and your
   <code>.gitignore</code> needs no entry; deleting it costs reruns only.</li>
-<li>Cells run in the project's environment when it has one (a uv project's, else
-  <code>$VIRTUAL_ENV</code>, else <code>.venv</code>), else in the scratchpad's own. Their cwd is the scratchpad's <code>work/</code>
+<li>Cells run in the project's environment when it has one (a pixi project's, a uv
+  project's, else <code>$VIRTUAL_ENV</code>, else <code>.venv</code>), else in the scratchpad's own. Their cwd is the scratchpad's <code>work/</code>
   directory, so the agent uses absolute paths for project files.</li>
 <li>One daemon per scratchpad, started by the first call and stopped after 30 idle
   minutes; agents in the same project share it.</li>

@@ -299,6 +299,7 @@ an environment you have activated), drop the `uv run` prefix and call
 | `uv run strata agent <notebook-dir>` | One-command on-ramp for driving a notebook with a coding agent: create-or-open the notebook, start (or reuse) a server with the MCP endpoint enabled, open a session, write the `.mcp.json` + `CLAUDE.md` the agent needs, and attach the TUI (skip it with `--no-tui` and watch in the web UI instead). Then run `claude` in the notebook directory to drive it live. Needs the `[mcp]` extra, plus `[tui]` unless you pass `--no-tui`. See [Use a coding agent](https://bearingresearch.com/strata/dev/notebook/agent/). |
 | `uv run strata scratch start\|stop\|status [--root DIR]` | Start, stop or show a project's scratchpad daemon: a server with the [scratchpad MCP profile](https://bearingresearch.com/strata/dev/notebook/mcp/#a-projects-own-daemon) serving `<DIR>/.strata-scratch/`, which it creates on first start. `DIR` defaults to the project the command runs in: the nearest directory at or above it holding a `pyproject.toml`, within its git repository, else the repository ([which project](https://bearingresearch.com/strata/dev/notebook/mcp/#a-projects-own-daemon)). One per project, shared by every client there; it stops itself after 30 idle minutes. |
 | `uv run strata scratch ls\|gc\|rm\|retire` | List every project's scratchpad (size, last use, overage, daemon up), retire its idle cells and sweep it now (`gc [--root DIR \| --all]`), stop its daemon and delete it (`rm [--root DIR]`, which costs reruns only), or retire one cell by hand (`retire <cell> [--root DIR]`). See [A project's own daemon](https://bearingresearch.com/strata/dev/notebook/mcp/#a-projects-own-daemon). |
+| `uv run strata scratch env [NAME] [--unset] [--root DIR]` | Choose the pixi environment a pixi project's scratchpad runs in, when several are installed and none is `default`; without `NAME`, print the choice and what is installed. It beats the `pixi shell` the daemon started in. See [A project's own daemon](https://bearingresearch.com/strata/dev/notebook/mcp/#a-projects-own-daemon). |
 | `uv run strata scratch run\|show [--root DIR]` | Run Python in the project's scratchpad (`run -c CODE`, or `--file`, `--cell ID` to replace one, `--fresh`) or print what it holds (`show [NAME]`), as the MCP `run` and `scratchpad` tools do, starting its daemon if none runs; prints JSON. For an agent with only a shell. Needs the `[mcp]` extra. See [From a shell](https://bearingresearch.com/strata/dev/notebook/mcp/#from-a-shell-strata-scratch-run-and-show). |
 | `strata agent install\|uninstall` | From a `uv tool` or `pipx` install of Strata, since the config it writes runs that `strata` in every project: wire the project scratchpad into Claude Code's or Codex's own config (`--target claude,codex`, default every one on PATH; `--yes` skips the question): the MCP entry, its permission, and a block in `CLAUDE.md` / `AGENTS.md`. `uninstall` removes exactly that. See [Install it into the agent](https://bearingresearch.com/strata/dev/notebook/mcp/#install-it-into-the-agent-strata-agent-install). |
 | `uv run strata mcp [--root DIR]` | Serve a project's scratchpad to a coding agent as a stdio MCP server, for the agent's MCP config: it lists the tools at once and starts the project's scratchpad daemon as the session opens when the project has a scratchpad, else on the first tool call. Needs the `[mcp]` extra. See [MCP server](https://bearingresearch.com/strata/dev/notebook/mcp/#from-an-agents-config-strata-mcp). |
@@ -13422,7 +13423,17 @@ output goes to `.strata-scratch/.strata/server.log`; it keeps remote-mount copie
 and shared environments under `~/.strata`, as a personal server does.
 Cells read the project read-only as `project` (`project / "data.csv"`).
 
-Cells run in the project's own environment when it has one: the one `uv run
+Cells run in the project's own environment when it has one. A pixi project's (a
+`pixi.toml`, or a `[tool.pixi]` table, here or in a folder above as pixi finds it) is
+one of its installed pixi environments: the one chosen with `strata scratch env <name>`
+(kept in the scratchpad, so this machine's alone), else that of the `pixi shell` the
+scratchpad's daemon started in, else `default`, else the only one installed. With none
+installed or named, a uv or `.venv` environment the project has is used until one is;
+with several installed and none of those, or the one named not installed, `run`
+refuses and says why, and the scratchpad never runs `pixi install`. Its conda packages are part of what cells are
+keyed on, so installing a library with no Python metadata (BLAS, say) reruns them.
+Cells get `CONDA_PREFIX` and the environment's `bin` on `PATH` (an editable pandas
+rebuilds with its `cython` on import), but its activation scripts do not run. Otherwise it is the one `uv run
 python` would use there, found by uv's dry run, which creates nothing. A project
 is uv's when its workspace root has a `uv.lock` or its `pyproject.toml` has a
 `[tool.uv]` table. The scratchpad never syncs it: when uv says the environment is
@@ -13439,7 +13450,7 @@ way: what is installed there imports, and the project's commands are named in th
 folder. Anything else (no environment, a project in another language, no
 project) gets one of its own, `.strata-scratch/.venv`, where `add_dependency`
 works; in the project's, it is refused with the project's command (`uv add
-numpy`). The cells' interpreter is `.strata-scratch/.venv-overlay`, which adds the
+numpy`, `pixi add numpy`). The cells' interpreter is `.strata-scratch/.venv-overlay`, which adds the
 project's site-packages and only those of `pyarrow`, `orjson` and `cloudpickle`
 the project lacks (at Strata's minimum version, without their dependencies), so
 the project's versions win; a project whose own is older than Strata needs is
@@ -14289,8 +14300,8 @@ different Strata commits:
   by the git root or your home directory): cells, values, and the digest the hooks
   read. It carries its own `.gitignore` (`*`), so git never sees it and your
   `.gitignore` needs no entry; deleting it costs reruns only.
-- Cells run in the project's environment when it has one (a uv project's, else
-  `$VIRTUAL_ENV`, else `.venv`), else in the scratchpad's own. Their cwd is the scratchpad's `work/`
+- Cells run in the project's environment when it has one (a pixi project's, a uv
+  project's, else `$VIRTUAL_ENV`, else `.venv`), else in the scratchpad's own. Their cwd is the scratchpad's `work/`
   directory, so the agent uses absolute paths for project files.
 - One daemon per scratchpad, started by the first call and stopped after 30 idle
   minutes; agents in the same project share it.

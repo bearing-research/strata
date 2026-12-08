@@ -6029,6 +6029,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A pixi project's scratchpad runs in its pixi environment.</strong> A project that moved to
+  pixi and kept a <code>uv.lock</code> or <code>.venv</code> from before ran in that stale environment. A
+  project with a <code>pixi.toml</code> or <code>[tool.pixi]</code> table now runs in the environment
+  <code>strata scratch env &lt;name&gt;</code> chose for this machine, else its <code>pixi shell</code>'s, else
+  <code>default</code>, else the only one installed, and is never installed by the scratchpad. Its
+  conda packages are part of what cells are keyed on, and cells get its <code>bin</code> on <code>PATH</code>
+  and <code>CONDA_PREFIX</code>, so an editable pandas rebuilding on import finds <code>cython</code>. (#1837)</li>
 <li><strong>An import the environment lacks says which environment and how to add it.</strong> A
   scratchpad cell that failed with <code>ModuleNotFoundError</code> returned only its traceback. Now
   <code>run</code>'s <code>fix</code> line names the environment the cell ran in and the command that adds the
