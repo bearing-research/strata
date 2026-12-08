@@ -12,7 +12,7 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from strata.cli_version import VersionAction
 from strata.notebook.agent_launch import add_agent_arguments, agent_main
@@ -76,7 +76,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Execute every cell in a Strata notebook directory.",
     )
     add_run_arguments(run_parser)
-    run_parser.set_defaults(func=_dispatch_run)
+    run_parser.set_defaults(func=_dispatch_run, quick_exit=True)
 
     validate_parser = subparsers.add_parser(
         "validate",
@@ -1374,7 +1374,14 @@ def _dispatch_watch(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def entry() -> int:
+    """The ``strata`` command: :func:`main`, ending a finished run's process at once."""
+    return main(exiting=True)
+
+
+def main(argv: list[str] | None = None, *, exiting: bool = False) -> int:
+    """Run one ``strata`` command. With *exiting*, a command that sets ``quick_exit`` ends
+    the process itself (:func:`_exit_now`); in-process callers leave it unset."""
     from strata._uv_runtime import assert_uv_available
 
     words = sys.argv[1:] if argv is None else argv
@@ -1396,7 +1403,37 @@ def main(argv: list[str] | None = None) -> int:
     # else does.
     assert_uv_available()
 
-    return args.func(args)
+    code = args.func(args)
+    if exiting and getattr(args, "quick_exit", False):
+        _exit_now(code)
+    return code
+
+
+def _exit_now(code: int) -> NoReturn:
+    """End the process as a normal exit would, minus finalizing the interpreter.
+
+    Tearing down the ~800 modules a run loads took about 0.24 s (#1848). What a normal
+    exit does before that still happens, in its order: threading's exit hooks (which stop
+    an executor nobody shut down, as pyiceberg's) and a wait for threads still working,
+    every exit handler (logging's, a GCS key file's removal, ``weakref.finalize``'s), and
+    a flush of stdout and stderr, whose failure exits 120.
+    """
+    import atexit
+    import threading
+
+    # What the interpreter calls first at exit; typeshed does not declare it.
+    threading._shutdown()  # ty: ignore[missing-attribute]
+    atexit._run_exitfuncs()
+    flushed = True
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None or stream.closed:
+            continue
+        try:
+            stream.flush()
+        except OSError:
+            # A reader that closed the pipe: the interpreter's own exit says 120.
+            flushed = False
+    os._exit(code if flushed else 120)
 
 
 def run_main(argv: list[str] | None = None) -> int:
@@ -1405,4 +1442,4 @@ def run_main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(entry())

@@ -30,6 +30,10 @@ from strata.notebook import console_relay, output_dirs, output_file_relay
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.cell_paths.context import RemoteExecutionError
 from strata.notebook.credentials import CredentialResolver
+from strata.notebook.executor_protocol import (
+    NOTEBOOK_EXECUTOR_PROTOCOL_VERSION,
+    NOTEBOOK_EXECUTOR_TRANSFORM_REF,
+)
 from strata.notebook.left_runs import worker_route
 from strata.notebook.local_runs import LocalRun
 from strata.notebook.models import CellLanguage, MountSpec, WorkerBackendType
@@ -39,10 +43,6 @@ from strata.notebook.remote_bundle import (
     pack_notebook_output_bundle,
     read_notebook_output_bundle_manifest_path,
     unpack_notebook_output_bundle,
-)
-from strata.notebook.remote_executor import (
-    NOTEBOOK_EXECUTOR_PROTOCOL_VERSION,
-    NOTEBOOK_EXECUTOR_TRANSFORM_REF,
 )
 from strata.notebook.run_scope import in_thread
 from strata.notebook.serializer import ContentType

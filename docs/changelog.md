@@ -487,6 +487,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   imported `strata.server`, building the whole app, in a process that serves nothing.
   It now looks only when this process has loaded the server, which takes about 0.45 s
   off a `strata run` whose cells are all cached. (#1849)
+- **A `strata run` or `strata cell run` process starts and ends faster.** The CLI no
+  longer loads FastAPI: the two worker-protocol constants it needed moved out of the
+  worker's HTTP app to `strata.notebook.executor_protocol`, and a session asks whether a
+  run is active without importing the WebSocket module where nothing loaded it. Once a
+  run is done, the process does what a normal exit does (threading's exit hooks and a
+  wait for working threads, every exit handler, a flush of its output, exit 120 if that
+  fails), then exits without finalizing the interpreter, which took about 0.24 s of a
+  cached run. Other `strata` commands, and `strata.cli.main` called in-process, exit as
+  they did. (#PRNUM)
 - **The scratchpad never syncs a project's environment.** A scratchpad attached to a
   uv project ran `uv sync --inexact` there whenever uv said the environment was behind,
   which in a pandas checkout reinstalled the editable pandas in a build environment uv
