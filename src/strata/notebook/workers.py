@@ -1037,8 +1037,7 @@ async def probe_worker_health(
     ):
         return cached.latest
 
-    # Here, not at the top: the executor module builds a FastAPI app (#1730).
-    from strata.notebook.remote_executor import NOTEBOOK_EXECUTOR_TRANSFORM_REF
+    from strata.notebook.executor_protocol import NOTEBOOK_EXECUTOR_TRANSFORM_REF
 
     try:
         started_at = time.perf_counter()

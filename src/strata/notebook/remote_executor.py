@@ -34,6 +34,10 @@ from strata._uv_runtime import resolve_uv
 from strata.notebook import output_dirs
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.credentials import CredentialError, CredentialResolver
+from strata.notebook.executor_protocol import (
+    NOTEBOOK_EXECUTOR_PROTOCOL_VERSION,
+    NOTEBOOK_EXECUTOR_TRANSFORM_REF,
+)
 from strata.notebook.hardware import hardware_report
 from strata.notebook.harness_user import UnsafeRunFile, open_tree_file
 from strata.notebook.layout import WORK_DIR
@@ -58,8 +62,6 @@ logger = logging.getLogger(__name__)
 # per-line printing isn't one HTTP request per line.
 _LOG_READ_CHUNK_BYTES = 8192
 
-NOTEBOOK_EXECUTOR_PROTOCOL_VERSION = "notebook-cell-v1"
-NOTEBOOK_EXECUTOR_TRANSFORM_REF = "notebook_cell@v1"
 NOTEBOOK_EXECUTOR_MANIFEST_VERSION = "notebook-build-manifest@v1"
 
 # --- Signed-URL manifest defenses ---

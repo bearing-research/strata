@@ -203,7 +203,7 @@ docs = [
 ]
 
 [project.scripts]
-strata = "strata.cli:main"
+strata = "strata.cli:entry"
 strata-notebook = "strata.server:main"
 strata-notebook-tui = "strata.notebook.tui.cli:main"
 strata-worker = "strata.notebook.remote_executor:main"

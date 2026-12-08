@@ -1544,7 +1544,7 @@ def add_cell_arguments(parser: argparse.ArgumentParser) -> None:
         help="Branch: start the cell from this accepted release's parts (strata.restore())",
     )
     run_p.add_argument("--format", choices=["human", "json"], default="json")
-    run_p.set_defaults(func=cell_run_main)
+    run_p.set_defaults(func=cell_run_main, quick_exit=True)
 
     cancel_p = sub.add_parser("cancel", help="Cancel a cell's run on a server (--server/--session)")
     cancel_p.add_argument(

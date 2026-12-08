@@ -12,6 +12,7 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time as _time
 import tomllib
@@ -2510,10 +2511,13 @@ class NotebookSession:
         """Return whether cell execution is currently active for this notebook."""
         if any(cell.status == CellStatus.RUNNING for cell in self.notebook_state.cells):
             return True
+        # Executions are registered in the WebSocket module; where nothing loaded it (a CLI
+        # run), none are, and importing it would load FastAPI (#1848).
+        ws = sys.modules.get("strata.notebook.ws")
+        if ws is None:
+            return False
         try:
-            from strata.notebook.ws import notebook_has_active_execution
-
-            return notebook_has_active_execution(self.id)
+            return ws.notebook_has_active_execution(self.id)
         except Exception:
             return False
 
