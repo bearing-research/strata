@@ -1035,6 +1035,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **An R cell's data frame output reaches the UI.** The R harness reported a frame's
+  `columns` as a count, which the `cell_output` frame refuses, so the cell showed a
+  validation error in place of its plots, and a Python cell that read the frame stayed
+  stale. It now reports the column names, as a Python frame does (#1838).
+
 - **A pixi project's scratchpad runs in its pixi environment.** A project that moved to
   pixi and kept a `uv.lock` or `.venv` from before ran in that stale environment. A
   project with a `pixi.toml` or `[tool.pixi]` table now runs in the environment

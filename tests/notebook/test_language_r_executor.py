@@ -160,7 +160,7 @@ class TestExecuteSimpleRCell:
         assert "df" in result.outputs
         assert result.outputs["df"]["content_type"] == "arrow/ipc"
         assert result.outputs["df"]["rows"] == 3
-        assert result.outputs["df"]["columns"] == 2
+        assert result.outputs["df"]["columns"] == ["id", "value"]
 
     @pytest.mark.asyncio
     async def test_stdout_is_captured(self, tmp_path):
@@ -241,7 +241,7 @@ class TestHarnessVariableSelection:
             "value change via identical()."
         )
         assert result["variables"]["df"]["content_type"] == "arrow/ipc"
-        assert result["variables"]["df"]["columns"] == 3
+        assert result["variables"]["df"]["columns"] == ["a", "b", "c"]
 
     def test_rds_fallback_emits_for_r_only_values(self, tmp_path):
         """Non-Arrow, non-JSON values are emitted as ``.rds`` with the R-only tag."""
