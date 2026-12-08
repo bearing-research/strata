@@ -800,7 +800,7 @@ class TestCellTests:
                 prepare_mounts=prepare_mounts,
                 resolve_runtime_env=lambda cell_id, env: {},
                 fanout_variants=lambda cell_id: (),
-                load_input_blobs=lambda cell_id, directory, fanout_variant: {},
+                load_input_blobs=lambda cell_id, directory, fanout_variant, share: {},
                 add_dataset_inputs=lambda specs, datasets, directory: None,
                 harness_env=lambda env: {},
             )
@@ -939,7 +939,7 @@ class TestLoop:
             "canonical_output": unused,
             "table_write_refusal": lambda _source: None,
             "prepare_mounts": no_mounts,
-            "load_input_blobs": lambda *_args: {},
+            "load_input_blobs": lambda *_args, **_kwargs: {},
             "keep_failed_output_dirs": lambda *_args: None,
             "write_manifest": lambda *_args, **_kwargs: Path("manifest.json"),
             "run_token": run_token,
@@ -2049,7 +2049,7 @@ class TestR:
             "moved": lambda _cell_id: ({}, {}),
             "table_write_refusal": lambda _source: None,
             "restore_gone_tables": _nothing_gone,
-            "load_input_blobs": lambda *_args: [],
+            "load_input_blobs": lambda *_args, **_kwargs: [],
             "dispatch_http_executor": dispatch_http_executor,
             "prepare_mounts": prepare_mounts,
             "write_manifest": lambda *_args: Path("manifest.json"),
@@ -2769,10 +2769,10 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         seen.stored.append((args, kwargs))
         return True
 
-    def write_input_file(path, *_args, link=False):
+    def write_input_file(path, *_args, link=False, share=False):
         seen.written.append(path)
         seen.linked.append(link)
-        return True
+        return path
 
     fields = {
         "harness_path": Path("harness.py"),
@@ -3024,7 +3024,7 @@ class TestBatchInputs:
 
     async def test_a_failed_write_is_not_staged(self, tmp_path):
         host, context, seen = _batch_fakes(
-            tmp_path, write_input_file=lambda *_args, **_kwargs: False
+            tmp_path, write_input_file=lambda *_args, **_kwargs: None
         )
         seen.cell.upstream_ids = ["outside"]
         seen.cells["outside"] = SimpleNamespace(artifact_uris={"x": URI})
@@ -3037,10 +3037,10 @@ class TestBatchInputs:
 
     @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
     async def test_a_harness_users_inputs_are_readable_whatever_the_umask(self, tmp_path):
-        def private_copy(path, *_args, link=False):
+        def private_copy(path, *_args, link=False, share=False):
             path.write_bytes(b"{}")
             path.chmod(0o600)  # as a clone of the store's private file is
-            return True
+            return path
 
         host, context, seen = _batch_fakes(tmp_path, write_input_file=private_copy)
         seen.cell.upstream_ids = ["outside"]
@@ -3057,6 +3057,33 @@ class TestBatchInputs:
         folder = inputs.directory / "outside"
         assert stat.S_IMODE(folder.stat().st_mode) == 0o755
         assert stat.S_IMODE((folder / "x.json").stat().st_mode) == 0o644
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+    async def test_a_harness_users_input_links_to_the_shared_copy_left_read_only(self, tmp_path):
+        """Made readable by name, a link would make the session's copy writable by mode."""
+        shared = tmp_path / "shared"
+        shared.mkdir()
+        sent: list[bool] = []
+
+        def shared_copy(path, *_args, link=False, share=False):
+            sent.append(share)
+            copy = shared / "x"
+            copy.write_bytes(b"{}")
+            copy.chmod(0o444)
+            path.symlink_to(copy)
+            return copy
+
+        host, context, seen = _batch_fakes(tmp_path, write_input_file=shared_copy)
+        seen.cell.upstream_ids = ["outside"]
+        seen.cells["outside"] = SimpleNamespace(artifact_uris={"x": URI})
+        seen.latest["art"] = _batch_art()
+        inputs = _batch_inputs(tmp_path, other_user=True)
+
+        batch.stage_inputs(host, context, batch.unheld_inputs(host, "c", inputs), inputs)
+
+        assert sent == [True]
+        assert (inputs.directory / "outside" / "x.json").is_symlink()
+        assert stat.S_IMODE((shared / "x").stat().st_mode) == 0o444
 
     async def test_a_missing_artifact_is_not_written(self, tmp_path):
         host, context, seen = _batch_fakes(tmp_path)
@@ -4039,7 +4066,7 @@ class TestPython:
             calls.promoted.append(args)
             return False
 
-        def load_input_blobs(cell_id, output_dir, fanout_variant=None, link=False):
+        def load_input_blobs(cell_id, output_dir, fanout_variant=None, link=False, share=False):
             calls.loaded.append(fanout_variant)
             return {}
 

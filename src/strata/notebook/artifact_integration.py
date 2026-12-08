@@ -12,11 +12,13 @@ The ``@iter={k}`` suffix lets downstream cells, the inspector and
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import os
 import shutil
+import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -35,6 +37,7 @@ from strata.artifact.upgrades import complete_upgrade
 from strata.auth.principal import get_principal
 from strata.notebook.file_clone import clone_reader
 from strata.notebook.models import ArtifactInfo
+from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.quiesce import assert_writable
 from strata.notebook.run_dirs import dead_run, run_names
 
@@ -114,8 +117,7 @@ class RunFile:
 
     path: Path
     byte_size: int
-    # ``None``: hashed once in the store (``hash_blob``), and made durable by the
-    # finalize, off the run's path.
+    # ``None``: hashed once in the store (``hash_blob``), off the run's path.
     content_sha256: str | None
     # (inode, size, mtime_ns, ctime_ns) when hashed: Linux reuses a freed inode
     identity: tuple[int, int, int, int]
@@ -159,7 +161,10 @@ def copied_run_file(directory: Path, name: str, target: Path) -> RunFile:
 
 
 def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFile) -> None:
-    """Rename *run_file* into the store, if it is still the file that was hashed."""
+    """Rename *run_file* into the store, if it is still the file that was hashed.
+
+    Not flushed here: every finalize flushes what it makes ready (``sync_blobs``).
+    """
     from strata.notebook.harness_user import UnsafeRunFile
 
     info = os.lstat(run_file.path)
@@ -169,9 +174,7 @@ def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFi
         or not os.path.isfile(run_file.path)
     ):
         raise UnsafeRunFile(f"{run_file.path.name} changed after the run ended")
-    store.adopt_blob_file(
-        artifact_id, version, run_file.path, durable=run_file.content_sha256 is not None
-    )
+    store.adopt_blob_file(artifact_id, version, run_file.path, durable=False)
 
 
 def hash_blob(store: ArtifactStore, artifact_id: str, version: int) -> str:
@@ -723,6 +726,36 @@ class NotebookArtifactManager:
             path.unlink(missing_ok=True)
             raise
         return True
+
+    def shared_blob(self, artifact_id: str, version: int, directory: Path) -> Path | None:
+        """A version's blob as one read-only file in *directory*, written by the first
+        run that asks and read by every other; ``None`` if it has none.
+
+        For a harness user, which reads it through a link but can neither change it (the
+        server's, 0444) nor remove it (*directory* is the server's). Named by the
+        version and its digest, so a name there only ever holds those bytes.
+        """
+        artifact = self.artifact_store.get_artifact(artifact_id, version)
+        if artifact is None:
+            return None
+        # Rows from before digests were recorded have none.
+        digest = artifact.content_sha256 or self.artifact_store.blob_digest(artifact_id, version)
+        if digest is None:
+            return None
+        path = directory / f"{safe_filename_stem(artifact_id)}@v={version}.{digest[:16]}"
+        if path.exists():
+            return path
+        partial = directory / f".{uuid.uuid4().hex}.partial"
+        if not self.copy_blob(artifact_id, version, partial):
+            return None
+        try:
+            partial.chmod(0o444)
+            # Linked, not renamed: a file another run put there first stays the one read.
+            with contextlib.suppress(FileExistsError):
+                os.link(partial, path)
+        finally:
+            partial.unlink()
+        return path
 
     def copy_ready_blob(self, artifact_id: str, version: int, path: Path) -> None:
         """:meth:`copy_blob` of a version that must be there.

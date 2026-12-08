@@ -671,16 +671,16 @@ class TestOneRunsOutputsTogether:
         executor = CellExecutor(session)
         assert self._run(executor, tmp_path / "out", 1)
 
-        real_write = LocalBlobStore.write_blob
-        writes = []
+        real_adopt = LocalBlobStore.adopt_blob_file
+        adopted = []
 
-        def write_then_die(self, artifact_id, version, data):
-            writes.append(artifact_id)
-            if len(writes) == 2:
+        def adopt_then_die(self, artifact_id, version, source_path, *, durable=True):
+            adopted.append(artifact_id)
+            if len(adopted) == 2:
                 raise TestOneRunsOutputsTogether._Crash
-            return real_write(self, artifact_id, version, data)
+            return real_adopt(self, artifact_id, version, source_path, durable=durable)
 
-        monkeypatch.setattr(LocalBlobStore, "write_blob", write_then_die)
+        monkeypatch.setattr(LocalBlobStore, "adopt_blob_file", adopt_then_die)
         with pytest.raises(self._Crash):
             self._run(executor, tmp_path / "out", 2)
         monkeypatch.undo()

@@ -12,6 +12,7 @@ import logging
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time as _time
 import tomllib
@@ -379,6 +380,9 @@ class NotebookSession:
         # not start pools that nothing will drain.
         self.closed = False
         self.r_warm_pool: WarmProcessPool | None = None
+        # The read-only input copies a harness user reads (``shared_inputs_dir``).
+        self._shared_inputs: Path | None = None
+        self._shared_inputs_lock = threading.Lock()
 
         # The manager swaps in its own clock, so tests can age a session.
         self.activity_clock: Callable[[], float] = _time.time
@@ -914,6 +918,32 @@ class NotebookSession:
 
     def get_artifact_manager(self) -> NotebookArtifactManager:
         return self.artifact_manager
+
+    def shared_inputs_dir(self) -> Path:
+        """Where a harness user's runs read their inputs from: one read-only copy of each
+        version for the session (``NotebookArtifactManager.shared_blob``), in a directory
+        the server owns. Made on first use, removed by :meth:`remove_shared_inputs`."""
+        with self._shared_inputs_lock:
+            if self._shared_inputs is None:
+                path = Path(
+                    tempfile.mkdtemp(prefix="strata_shared_inputs_", dir=self.path / ".strata")
+                )
+                # mkdtemp's is private to the server.
+                path.chmod(0o755)
+                self._shared_inputs = path
+            return self._shared_inputs
+
+    @property
+    def shared_inputs(self) -> Path | None:
+        """:meth:`shared_inputs_dir` if a run has made it."""
+        return self._shared_inputs
+
+    def remove_shared_inputs(self) -> None:
+        """Remove the session's shared inputs, when it closes."""
+        with self._shared_inputs_lock:
+            if self._shared_inputs is not None:
+                shutil.rmtree(self._shared_inputs, ignore_errors=True)
+                self._shared_inputs = None
 
     async def compute_staleness_async(
         self, executing: str | Collection[str] | None = None, *, hash_mounts: bool = True
@@ -4255,6 +4285,7 @@ class SessionManager:
             # Or SQLite keeps the notebook's database open, and Windows refuses to
             # delete it.
             session.artifact_manager.close()
+            session.remove_shared_inputs()
         return tasks
 
     def list_sessions(self) -> list[str]:

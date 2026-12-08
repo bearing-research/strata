@@ -125,7 +125,8 @@ class BatchInputs:
 
     # Server-owned: a harness user can read it, never write it.
     directory: Path
-    # Read by a harness user, which never owns it: made readable whatever the umask.
+    # Read by a harness user, which never owns it: made readable whatever the umask, each
+    # file a link to the session's one read-only copy (``shared_blob``).
     other_user: bool
     # Links to the store's files where a single run's inputs are (``load_input_blobs``).
     link: bool
@@ -160,7 +161,7 @@ class BatchContext:
     run_dir_parent: Callable[[], Path]
     store_console_outputs: Callable[..., Any]
     store_display_outputs: Callable[..., Any]
-    write_input_file: Callable[..., bool]
+    write_input_file: Callable[..., Path | None]
 
 
 async def _drain_stream(stream: asyncio.StreamReader) -> None:
@@ -961,10 +962,14 @@ def stage_inputs(
     for upstream_id, var_name, uri in unheld:
         folder = inputs.directory / upstream_id
         folder.mkdir(exist_ok=True)
-        spec = materialize_artifact_to_dir(host, context, uri, folder, var_name, link=inputs.link)
+        spec = materialize_artifact_to_dir(
+            host, context, uri, folder, var_name, link=inputs.link, share=inputs.other_user
+        )
         if spec is None:
             return f"Blob data not found for {uri}"
-        attach_injected(host, context, spec, folder, var_name, link=inputs.link)
+        attach_injected(
+            host, context, spec, folder, var_name, link=inputs.link, share=inputs.other_user
+        )
         if inputs.other_user:
             _readable(folder)
         staged[var_name] = _under(spec, upstream_id)
@@ -973,13 +978,15 @@ def stage_inputs(
 
 def _readable(folder: Path) -> None:
     """Let another user read *folder*: the store's files are private, and copies and
-    clones keep that, or take the server's umask."""
+    clones keep that, or take the server's umask. A link is to a shared copy, readable
+    already, and chmod would follow it."""
     folder.chmod(0o755)
     for root, dirs, files in os.walk(folder):
         for name in dirs:
             (Path(root) / name).chmod(0o755)
         for name in files:
-            (Path(root) / name).chmod(0o644)
+            if not (Path(root) / name).is_symlink():
+                (Path(root) / name).chmod(0o644)
 
 
 def _under(spec: dict[str, Any], folder: str) -> dict[str, Any]:
@@ -1001,16 +1008,18 @@ def attach_injected(
     var_name: str,
     *,
     link: bool = False,
+    share: bool = False,
 ) -> None:
     """Give a stored function's spec the upstream values it reads, as a single run's
     inputs carry them; without them, calling it raises NameError."""
     if spec["content_type"] != "module/cell":
         return
+    # *target_dir* is the server's, so the file there is the one it wrote or linked.
     descriptor = json.loads((target_dir / spec["file"]).read_text(encoding="utf-8"))
     injected: dict[str, dict[str, str]] = {}
     for name, uri in (descriptor.get("injected") or {}).items():
         sub = materialize_artifact_to_dir(
-            host, context, uri, target_dir, f"{var_name}__inj__{name}", link=link
+            host, context, uri, target_dir, f"{var_name}__inj__{name}", link=link, share=share
         )
         if sub is None:
             # As a single run logs it: calling the function will raise NameError.
@@ -1034,9 +1043,10 @@ def materialize_artifact_to_dir(
     var_name: str,
     *,
     link: bool = False,
+    share: bool = False,
 ) -> dict[str, str] | None:
-    """Write an artifact's blob to ``target_dir/<var><ext>`` (*link*: ``copy_blob``'s);
-    return the spec or None."""
+    """Write an artifact's blob to ``target_dir/<var><ext>`` (*link* and *share*:
+    ``write_input_file``'s); return the spec or None."""
     artifact_id, version = host.parse_artifact_uri(uri)
     artifact_mgr = host.get_artifact_manager()
     art = artifact_mgr.artifact_store.get_artifact(artifact_id, version)
@@ -1045,8 +1055,11 @@ def materialize_artifact_to_dir(
     content_type = _artifact_content_type(art)
     ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".bin")
     file_name = f"{safe_filename_stem(var_name)}{ext}"
-    if not context.write_input_file(
-        target_dir / file_name, artifact_id, version, content_type, link=link
+    if (
+        context.write_input_file(
+            target_dir / file_name, artifact_id, version, content_type, link=link, share=share
+        )
+        is None
     ):
         return None
     return {"content_type": content_type, "file": file_name}

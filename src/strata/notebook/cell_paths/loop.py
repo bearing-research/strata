@@ -524,7 +524,8 @@ async def _run_loop(
         with run_directory(run_parent) as output_dir:
             # This writes the upstream seed for the carry too; it is overwritten below so iter k
             # sees iter k-1's output.
-            input_specs = context.load_input_blobs(cell_id, output_dir)
+            # A harness user's link to the session's one read-only copy of each.
+            input_specs = context.load_input_blobs(cell_id, output_dir, share=not owned)
 
             ext = _LOOP_CONTENT_TYPE_EXT.get(carry_content_type, ".pickle")
             carry_file = input_file_name(loop.carry, ext)

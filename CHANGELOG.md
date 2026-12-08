@@ -480,6 +480,19 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   it is, and `run`'s result says to run `uv sync` in the project (`environment_note`);
   one that does not exist yet is refused with that command, and nothing is created.
   (#1824)
+- **With a harness user, a run's outputs are copied out once, off the event loop, and
+  each input is one shared copy.** With `STRATA_NOTEBOOK_HARNESS_USER` set, every output
+  was read back whole into the server's memory, then written to the store and hashed on
+  the event loop, and every cell got its own copy of every input: 2.9 s and 2.8 GB of
+  memory for the producer of #1717's frame, and 2.5 s plus a copy on disk per consumer.
+  The server now copies each output out of the run directory in a worker thread,
+  hashing it in the same pass, and renames that copy into the store. Each input version
+  is written once per session into a directory of the server's under the notebook's
+  `.strata/`, read-only (`0444`), and every run's input is a link to it, so a cell still
+  cannot change a value after its digest is recorded; the directory goes when the
+  session closes. R cells, loops, cell tests and Run All read their inputs the same way,
+  and an R cell's outputs are copied out the same way whoever runs it. A stored output
+  is flushed to disk once, when it is made current. (#PRNUM)
 - **A single cell run hashes, syncs and finalizes its outputs off the event loop.** A
   run's outputs were hashed, synced to disk and made current on the server's event loop,
   so every session's frames and requests waited on one cell's output: about 2.5 s of

@@ -526,6 +526,15 @@ not synced), and the artifact store is never read by the cell. The server, in tu
 unpickles what a cell stored: prompt and SQL cells do not load a pickled value,
 and cell tests load their inputs in the test process.
 
+A cell's inputs are links into a directory of the server's under the notebook's
+`.strata/`, which holds one copy of each stored value the session's runs read,
+written once and read-only (`0444`): every cell that reads a value maps the same
+file, and none can change it after its digest was recorded, or remove it, only
+replace its own link. The directory goes when the session closes. A cell's
+outputs are copied out of its run directory by the server, without following a
+link and hashed as they are copied, and the copies are renamed into the store,
+so nothing the cell does afterwards reaches what was hashed.
+
 A cell run this way still shares the host's kernel and sees what any local user
 can. A process a cell leaves running is stopped before the next run is handed a
 directory, so it cannot read or change what later runs are given. On Linux,

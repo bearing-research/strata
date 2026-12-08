@@ -213,8 +213,10 @@ def _spy_staging(monkeypatch, session: NotebookSession) -> dict[str, list]:
         seen["read"].append(artifact_id)
         return read_blob(artifact_id, version)
 
-    def copying(self, path, artifact_id, version, content_type, *, link=False):
-        done = write_input_file(self, path, artifact_id, version, content_type, link=link)
+    def copying(self, path, artifact_id, version, content_type, *, link=False, share=False):
+        done = write_input_file(
+            self, path, artifact_id, version, content_type, link=link, share=share
+        )
         seen["copied"].append(artifact_id)
         with store.open_blob_reader(artifact_id, version) as reader:
             # The same file, not a copy of it: what a single run does.

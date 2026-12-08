@@ -70,7 +70,9 @@ class InspectSession:
 
         executor = CellExecutor(session, session.warm_pool)
         await executor._materialize_upstreams(self.cell_id)
-        input_specs = executor._load_input_blobs(self.cell_id, self._manifest_dir)
+        input_specs = executor._load_input_blobs(
+            self.cell_id, self._manifest_dir, share=harness_user is not None
+        )
 
         manifest = {
             "inputs": input_specs,

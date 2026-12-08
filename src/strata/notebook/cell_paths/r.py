@@ -70,7 +70,7 @@ class RContext:
     moved: Callable[[str], tuple[dict[str, int | None], dict[str, int]]]
     table_write_refusal: Callable[[str], str | None]
     restore_gone_tables: Callable[[str, str], Awaitable[str | None]]
-    load_input_blobs: Callable[[str, Path], Any]
+    load_input_blobs: Callable[..., Any]
     dispatch_http_executor: Callable[..., Awaitable[tuple[Any, Path, str, Any]]]
     prepare_mounts: Callable[..., Awaitable[dict[str, ResolvedMount]]]
     write_manifest: Callable[..., Path]
@@ -362,11 +362,16 @@ async def run_r_cell(
                     cell_id=cell_id, success=False, error=refusal, execution_method="error"
                 ),
             )
+        try:
+            # A harness user's inputs link to the session's one read-only copy of each.
+            share_inputs = resolve_harness_user() is not None
+        except LocalExecutionRefused:
+            share_inputs = False
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir)
             # Off the loop: an input folder can hold gigabytes.
             input_specs = await anyio.to_thread.run_sync(
-                context.load_input_blobs, cell_id, output_dir
+                functools.partial(context.load_input_blobs, cell_id, output_dir, share=share_inputs)
             )
             result_output_dir = output_dir
             if remote is not None:

@@ -190,7 +190,9 @@ async def run_cell_tests(
         for index, variant in enumerate(context.fanout_variants(cell_id) or (None,)):
             blob_dir = Path(tmp) / f"inputs-{index}"
             blob_dir.mkdir()
-            input_specs = context.load_input_blobs(cell_id, blob_dir, fanout_variant=variant)
+            input_specs = context.load_input_blobs(
+                cell_id, blob_dir, fanout_variant=variant, share=harness_user is not None
+            )
             context.add_dataset_inputs(input_specs, prov.datasets, blob_dir)
             runs.append((variant, blob_dir, input_specs))
 
