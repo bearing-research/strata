@@ -142,9 +142,22 @@ def detect(
         return ProjectEnv(anchor, "attached", Path(override), PYTHON_OVERRIDE)
     # Before uv: a project that moved to pixi may keep a uv.lock or a .venv from before.
     pixi = _pixi(anchor, environ, watched, scratchpad)
-    if pixi is not None:
+    if pixi is None:
+        return _project(anchor, environ, watched, scratchpad)
+    if pixi.unplanned is None or pixi.how != _PIXI_UNINSTALLED:
         return pixi
+    # No pixi environment installed or named: one a uv or a .venv user made, if any,
+    # until a pixi one is installed; else pixi's refusal, not an environment of its own.
+    found = _project(anchor, environ, watched, scratchpad)
+    if found.mode == "attached":
+        return replace(found, watched=tuple(dict.fromkeys((*found.watched, *pixi.watched))))
+    return replace(pixi, how="pixi")
 
+
+def _project(
+    anchor: Path, environ: dict[str, str], watched: tuple[Path, ...], scratchpad: Path | None
+) -> ProjectEnv:
+    """The environment *anchor*'s scratchpad runs in when pixi does not choose it."""
     found = _dry_run(anchor, environ)
     unplanned = None
     if not isinstance(found, tuple):
@@ -206,13 +219,27 @@ def _pixi_manifest(anchor: Path) -> Path | None:
     return manifest if _has_tool(manifest, "pixi") else None
 
 
+def _pixi_root(anchor: Path) -> tuple[Path, Path] | None:
+    """The pixi project *anchor* is in and its manifest: the nearest directory at or above
+    it with either, as pixi finds it, within its repository and below home."""
+    home = Path.home()
+    for directory in [anchor, *anchor.parents]:
+        manifest = _pixi_manifest(directory)
+        if manifest is not None:
+            return directory, manifest
+        if (directory / ".git").exists() or directory == home:
+            break
+    return None
+
+
 def pixi_environments(anchor: Path) -> tuple[Path, list[str]] | None:
-    """The pixi project at *anchor*, or its one folder project, and the environments
+    """The pixi project *anchor* is in, or its one folder project's, and the environments
     installed there; ``None`` when pixi manages neither."""
     child = _only_child_project(anchor)
-    for root in (anchor, *([child] if child is not None else [])):
-        if _pixi_manifest(root) is not None:
-            return root, _installed_pixi(root)
+    for start in (anchor, *([child] if child is not None else [])):
+        found = _pixi_root(start)
+        if found is not None:
+            return found[0], _installed_pixi(found[0])
     return None
 
 
@@ -231,51 +258,61 @@ def chosen_pixi_environment(scratchpad: Path) -> str | None:
         return None
 
 
+# What :func:`_pixi` reports for a pixi project with no environment installed or named,
+# which :func:`detect` may run in another one the user made instead.
+_PIXI_UNINSTALLED = "pixi, none installed"
+
+
 def _pixi(
     anchor: Path, environ: dict[str, str], watched: tuple[Path, ...], scratchpad: Path | None
 ) -> ProjectEnv | None:
-    """*anchor*'s pixi environment, when pixi manages it: the active ``pixi shell``'s, else
-    the scratchpad's choice, else ``default``, else the only one installed; never installed
-    by the scratchpad."""
-    manifest = _pixi_manifest(anchor)
-    if manifest is None:
+    """*anchor*'s pixi environment, when pixi manages it: the scratchpad's choice, else
+    the ``pixi shell`` the daemon started in, else ``default``, else the only one
+    installed; never installed by the scratchpad."""
+    found = _pixi_root(anchor)
+    if found is None:
         return None
-    envs = anchor / ".pixi" / "envs"
+    root, manifest = found
+    envs = root / ".pixi" / "envs"
     # The listing: an environment installed later is detected again; a choice made later.
     choice = [scratchpad / PIXI_CHOICE] if scratchpad is not None else []
-    watched = tuple(dict.fromkeys((*watched, manifest, anchor / "pixi.lock", envs, *choice)))
-    installed = _installed_pixi(anchor)
-    root = environ.get("PIXI_PROJECT_ROOT") or environ.get("PIXI_WORKSPACE_ROOT")
+    watched = tuple(dict.fromkeys((*watched, manifest, root / "pixi.lock", envs, *choice)))
+    installed = _installed_pixi(root)
+    shell = environ.get("PIXI_PROJECT_ROOT") or environ.get("PIXI_WORKSPACE_ROOT")
     active = environ.get("PIXI_ENVIRONMENT_NAME")
-    if not (root and active and Path(root).resolve() == anchor.resolve()):
+    if not (shell and active and Path(shell).resolve() == root.resolve()):
         active = None
+    # Chosen beats the shell: the daemon keeps the environment of whoever started it.
     chosen = chosen_pixi_environment(scratchpad) if scratchpad is not None else None
     name = (
-        active
-        or chosen
+        chosen
+        or active
         or ("default" if "default" in installed else installed[0] if len(installed) == 1 else None)
     )
+    prefix = envs / (name or "default")
+    shell_prefix = Path(environ.get("CONDA_PREFIX") or envs)
+    if name is not None and name == active and (shell_prefix / "conda-meta").is_dir():
+        # Wherever pixi keeps it (``detached-environments``).
+        prefix = shell_prefix
+    how = "pixi"
     unplanned = None
     if name is None and installed:
-        where = scratchpad.parent if scratchpad is not None else anchor
+        where = scratchpad.parent if scratchpad is not None else root
         unplanned = (
             f"pixi environments {', '.join(installed)} are installed and none is `default`, "
             f"so the scratchpad cannot choose: choose one with `strata scratch env <name> "
-            f"--root {where}`, or start the agent from `pixi shell -e <name>` in {anchor}"
+            f"--root {where}`, or start the agent from `pixi shell -e <name>` in {root}"
         )
-    elif name not in installed:
+    elif not (prefix / "conda-meta").is_dir():
         flag = f" -e {name}" if name else ""
         unplanned = (
             f"pixi environment {name or 'default'} is not installed, and the scratchpad "
-            f"never installs it: run `pixi install{flag}` in {anchor}"
+            f"never installs it: run `pixi install{flag}` in {root}"
         )
+        if name is None:
+            how = _PIXI_UNINSTALLED
     return ProjectEnv(
-        anchor,
-        "attached",
-        _conda_python(envs / (name or "default")),
-        "pixi",
-        unplanned=unplanned,
-        watched=watched,
+        root, "attached", _conda_python(prefix), how, unplanned=unplanned, watched=watched
     )
 
 

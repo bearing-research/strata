@@ -150,10 +150,12 @@ and shared environments under `~/.strata`, as a personal server does.
 Cells read the project read-only as `project` (`project / "data.csv"`).
 
 Cells run in the project's own environment when it has one. A pixi project's (a
-`pixi.toml`, or a `[tool.pixi]` table) is one of its installed pixi environments:
-the active `pixi shell`'s, else the one chosen with `strata scratch env <name>` (kept in
-the scratchpad, so this machine's alone), else `default`, else the only one installed;
-with several installed and none of those, or the one wanted not installed, `run`
+`pixi.toml`, or a `[tool.pixi]` table, here or in a folder above as pixi finds it) is
+one of its installed pixi environments: the one chosen with `strata scratch env <name>`
+(kept in the scratchpad, so this machine's alone), else that of the `pixi shell` the
+scratchpad's daemon started in, else `default`, else the only one installed. With none
+installed or named, a uv or `.venv` environment the project has is used until one is;
+with several installed and none of those, or the one named not installed, `run`
 refuses and says why, and the scratchpad never runs `pixi install`. Its conda packages are part of what cells are
 keyed on, so installing a library with no Python metadata (BLAS, say) reruns them.
 Cells get `CONDA_PREFIX` and the environment's `bin` on `PATH` (an editable pandas

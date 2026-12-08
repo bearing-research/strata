@@ -242,6 +242,26 @@ class TestInItsEnvironment:
         assert env["PATH"].split(os.pathsep) == [str(python.parent), str(project), "/usr/bin"]
         assert env.get("CONDA_PREFIX") == (str(tmp_path / "project") if conda else None)
 
+    def test_a_conda_environment_with_its_interpreter_at_its_root_adds_its_scripts(self, tmp_path):
+        """Windows: python.exe at the root, cython.exe in Scripts, DLLs in Library/bin."""
+        from strata.notebook.env import OVERLAY_STATE
+
+        python = self._venv(tmp_path)
+        prefix = tmp_path / "project"
+        (prefix / "conda-meta").mkdir(parents=True)
+        (tmp_path / "env" / OVERLAY_STATE).write_text(json.dumps({"project_scripts": str(prefix)}))
+
+        env = in_environment({"PATH": "/usr/bin"}, python)
+
+        assert env["PATH"].split(os.pathsep) == [
+            str(python.parent),
+            str(prefix),
+            str(prefix / "Scripts"),
+            str(prefix / "Library" / "bin"),
+            "/usr/bin",
+        ]
+        assert env["CONDA_PREFIX"] == str(prefix)
+
     def test_an_interpreter_in_no_environment_changes_nothing(self):
         assert in_environment(None, "python") is None
         assert in_environment({"PATH": "/usr/bin"}, "/usr/bin/python3") == {"PATH": "/usr/bin"}

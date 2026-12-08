@@ -836,12 +836,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Choose the pixi environment the scratchpad's cells run in",
         description=(
             "For a pixi project with several environments installed and none `default`. "
-            "The choice is this machine's, kept in the scratchpad; an active `pixi shell` "
-            "still wins. Without NAME, print the choice and what is installed."
+            "The choice is this machine's, kept in the scratchpad, and beats the `pixi "
+            "shell` the daemon started in. Without NAME, print the choice and what is "
+            "installed."
         ),
     )
-    env_choice.add_argument("name", nargs="?", help="An installed pixi environment")
-    env_choice.add_argument("--unset", action="store_true", help="Forget the choice")
+    env_target = env_choice.add_mutually_exclusive_group()
+    env_target.add_argument("name", nargs="?", help="An installed pixi environment")
+    env_target.add_argument("--unset", action="store_true", help="Forget the choice")
     env_choice.add_argument("--root", help=_root_help("to choose for"))
     env_choice.set_defaults(func=_dispatch_scratch_env)
 

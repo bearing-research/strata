@@ -117,13 +117,17 @@ def in_environment(env: dict[str, str] | None, python: str | Path) -> dict[str, 
         active.pop(name, None)
     active["VIRTUAL_ENV"] = str(scripts.parent)
     project = _project_scripts(scripts.parent)
-    path = [str(scripts), *([str(project)] if project else []), active.get("PATH", "")]
-    active["PATH"] = os.pathsep.join(filter(None, path))
+    extra = [project] if project is not None else []
     if project is not None:
-        # A conda environment's (pixi's): Windows keeps its interpreter at the root.
+        # A conda environment's (pixi's): Windows keeps its interpreter at the root, its
+        # console scripts in Scripts and its libraries in Library/bin.
         prefix = project if (project / "conda-meta").is_dir() else project.parent
         if (prefix / "conda-meta").is_dir():
             active["CONDA_PREFIX"] = str(prefix)
+            if prefix == project:
+                extra += [prefix / "Scripts", prefix / "Library" / "bin"]
+    path = [str(scripts), *map(str, extra), active.get("PATH", "")]
+    active["PATH"] = os.pathsep.join(filter(None, path))
     return active
 
 
