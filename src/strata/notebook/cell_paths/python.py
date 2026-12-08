@@ -966,6 +966,7 @@ async def run_python_cell(
                         run_outputs=exec_result.outputs,
                         stage_records=stage_records,
                         consume_files=consume_files,
+                        inputs=input_specs,
                         # Staged after the outputs, from the same files a display can reuse.
                         displayed={
                             str(output.get("file") or "") for output in exec_result.display_outputs

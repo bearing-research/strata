@@ -607,6 +607,7 @@ async def test_cell_execute_uses_warm_pool_when_available(notebook_session, monk
         finalize_later=None,
         keep_run_files=False,
         hash_now=False,
+        inputs=None,
     ):
         return True
 

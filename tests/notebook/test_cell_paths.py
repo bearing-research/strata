@@ -12,6 +12,7 @@ import os
 import signal
 import stat
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import replace
@@ -762,7 +763,9 @@ class TestCellTests:
 
     @pytest.fixture
     def path(self, tmp_path, monkeypatch):
-        calls = SimpleNamespace(order=[], handed=[], recorded=[], fingerprint=[], ran=[])
+        calls = SimpleNamespace(
+            order=[], handed=[], recorded=[], fingerprint=[], ran=[], loaded_in=[]
+        )
 
         def build(prov):
             cell = SimpleNamespace(id="c1", source="x = 1\n", mounts=[])
@@ -800,7 +803,9 @@ class TestCellTests:
                 prepare_mounts=prepare_mounts,
                 resolve_runtime_env=lambda cell_id, env: {},
                 fanout_variants=lambda cell_id: (),
-                load_input_blobs=lambda cell_id, directory, fanout_variant, share: {},
+                load_input_blobs=lambda cell_id, directory, fanout_variant, share: (
+                    calls.loaded_in.append(threading.current_thread()) or {}
+                ),
                 add_dataset_inputs=lambda specs, datasets, directory: None,
                 harness_env=lambda env: {},
             )
@@ -860,6 +865,12 @@ class TestCellTests:
         await path(self._provenance())()
 
         assert path.calls.handed == ["inputs-0"]
+
+    async def test_the_inputs_are_read_off_the_event_loop(self, path):
+        await path(self._provenance())()
+
+        assert path.calls.loaded_in
+        assert threading.current_thread() not in path.calls.loaded_in
 
     @pytest.mark.parametrize(
         "problem",
@@ -1152,6 +1163,34 @@ class TestLoop:
         )
         # A refused run still hands over; the refusal is reported where the cell would start.
         assert handed == [(folders, None if refused else user)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("user", "shared"), [(None, False), ("cells", True), ("refused", False)]
+    )
+    async def test_only_a_harness_users_inputs_are_shared_and_off_the_loop(
+        self, tmp_path, monkeypatch, user, shared
+    ):
+        """As a single run's: a refused host shares nothing, and the first run to share an
+        input copies it, which no session's frames wait on."""
+        self._reach_the_harness(monkeypatch)
+
+        def resolve_user():
+            if user == "refused":
+                raise LocalExecutionRefused("no user")
+            return user
+
+        monkeypatch.setattr(loop, "resolve_harness_user", resolve_user)
+        loaded: list[tuple[bool, threading.Thread]] = []
+
+        def load_input_blobs(cell_id, output_dir, *, share):
+            loaded.append((share, threading.current_thread()))
+            return {}
+
+        await self._run(tmp_path, self._context(load_input_blobs=load_input_blobs))
+
+        assert loaded and loaded[0][0] is shared
+        assert loaded[0][1] is not threading.current_thread()
 
     @pytest.mark.parametrize(
         ("params", "expected"),
@@ -1974,6 +2013,7 @@ class TestR:
             get_artifact_manager=lambda: SimpleNamespace(
                 cell_artifact_id=lambda cell_id, var: f"{cell_id}.{var}",
                 artifact_store=SimpleNamespace(get_latest_version=lambda _id: hit),
+                run_dir_parent=lambda: Path(tempfile.gettempdir()),
             ),
             resolve_cached_display_outputs=resolve_cached_display_outputs,
             resolve_cached_console=lambda *_args: console,

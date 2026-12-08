@@ -55,6 +55,7 @@ from strata.notebook.artifact_integration import (
     copied_run_file,
     hash_blob,
     run_file,
+    stored_copy,
 )
 from strata.notebook.cell_paths.batch import (
     BatchCellResult,
@@ -3385,31 +3386,36 @@ class CellExecutor:
         )
 
     def _copied_outputs(
-        self, output_dir: Path, names: Collection[str], keep: Path
+        self,
+        output_dir: Path,
+        names: Collection[str],
+        keep: Path,
+        inputs: Mapping[str, Any],
     ) -> dict[str, tuple[RunFile | Exception, str]]:
         """The server's copy of each file a run directory another user writes holds for
         *names*, hashed as it is copied into *keep*, with its extension; what failed is
-        the copy's exception. Blocking: in a worker thread.
+        that variable's exception. Blocking: in a worker thread.
 
-        The run's inputs are not copied, except one a variable is rebound to unchanged,
-        whose bytes are the session's shared copy (``shared_blob``) its link names.
+        The run's inputs (*inputs*, its specs) are not read: a variable rebound to one
+        unchanged is a copy of the stored version it was handed.
         """
+        manager = self.session.get_artifact_manager()
         copied: dict[str, tuple[RunFile | Exception, str]] = {}
         for var_name in names:
-            found = _output_file(output_dir, var_name)
-            if found is None:
-                continue
-            output_file, ext, reused_input = found
-            directory, name = output_dir, output_file.name
-            shared = self.session.shared_inputs
-            if reused_input and shared is not None and output_file.is_symlink():
-                # The run can point its link anywhere: only a file in the shared directory,
-                # which the server alone writes, is read.
-                target = Path(os.readlink(output_file))
-                if target.parent == shared:
-                    directory, name = shared, target.name
+            ext = ""
             try:
-                copied[var_name] = (copied_run_file(directory, name, keep / output_file.name), ext)
+                found = _output_file(output_dir, var_name)
+                if found is None:
+                    continue
+                output_file, ext, reused_input = found
+                target = keep / output_file.name
+                if reused_input:
+                    ref = self.session.parse_artifact_uri(inputs[var_name]["uri"])
+                    stored = manager.artifact_store.get_artifact(*ref)
+                    digest = stored.content_sha256 if stored is not None else None
+                    copied[var_name] = (stored_copy(manager, ref, target, digest), ext)
+                else:
+                    copied[var_name] = (copied_run_file(output_dir, output_file.name, target), ext)
             except Exception as exc:
                 copied[var_name] = (exc, ext)
         return copied
@@ -3424,6 +3430,7 @@ class CellExecutor:
         source: str = "",
         variant: str | None = None,
         stochastic: bool = False,
+        inputs: Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> bool:
         """:meth:`_stage_outputs`; True iff all were stored. Unless *finalize_later* takes
@@ -3432,7 +3439,8 @@ class CellExecutor:
 
         Without *consume_files* (a harness user's run directory), the files it stores are
         first copied out in a worker thread, hashed as they are copied, into a directory
-        beside the store, which staging renames them in from (#1826).
+        beside the store, which staging renames them in from (#1826). *inputs*, the run's
+        input specs, name the version a variable rebound to its input was handed.
 
         The cell is pointed at them here, on the loop, where its uris are read.
         """
@@ -3450,7 +3458,9 @@ class CellExecutor:
                     keep = copies.enter_context(
                         run_directory(self.session.get_artifact_manager().run_dir_parent())
                     )
-                    copied = await in_thread(self._copied_outputs, output_dir, to_store.files, keep)
+                    copied = await in_thread(
+                        self._copied_outputs, output_dir, to_store.files, keep, inputs or {}
+                    )
             # A copy the store did not take goes with its directory.
             uris = self._stage_outputs(
                 cell_id,
@@ -3828,9 +3838,7 @@ class CellExecutor:
         artifact_mgr = self.session.get_artifact_manager()
         source = path
         if share:
-            shared = artifact_mgr.shared_blob(
-                artifact_id, version, self.session.shared_inputs_dir()
-            )
+            shared = artifact_mgr.shared_blob(artifact_id, version)
             if shared is None:
                 return None
             path.unlink(missing_ok=True)
@@ -4932,10 +4940,10 @@ def _output_file(output_dir: Path, var_name: str) -> tuple[Path, str, bool] | No
             if (output_dir / f"{stem}{ext}").exists():
                 return output_dir / f"{stem}{ext}", ext, False
     # Rebound to the same object (``model = model.eval()``): the harness wrote nothing,
-    # and the value is its input's bytes.
+    # and the value is its input's bytes. A link is not followed: it may be the run's.
     for ext in _OUTPUT_EXTS:
         candidate = output_dir / input_file_name(var_name, ext)
-        if candidate.exists():
+        if os.path.lexists(candidate):
             return candidate, ext, True
     return None
 
