@@ -69,7 +69,7 @@ from strata.notebook.mounts import (
     moved_line,
     moved_parts,
 )
-from strata.notebook.process_tree import is_a_deadline
+from strata.notebook.process_tree import ended_early_message, is_a_deadline
 from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.read_audit import UNDECLARED_IMPORT, UNDECLARED_LISTING, UNDECLARED_READ
 from strata.notebook.run_channel import CHECKPOINTS_DIR, EVENTS_FD_ENV
@@ -1325,9 +1325,14 @@ async def run_harness(
     result_path = manifest_path.parent / "harness-result.json"
     if not result_path.exists():
         stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
+        if proc.returncode is not None and proc.returncode < 0:
+            # Killed (the OOM killer, a crash): the cell says so, its stderr stays its console.
+            error = ended_early_message(proc.returncode)
+        else:
+            error = stderr_text.strip() or "Harness exited without producing a result manifest"
         return {
             "success": False,
-            "error": (stderr_text.strip() or "Harness exited without producing a result manifest"),
+            "error": error,
             "stderr": stderr_text,
             "stdout": stdout.decode("utf-8", errors="replace") if stdout else "",
             "variables": {},

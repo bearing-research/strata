@@ -537,28 +537,12 @@ def _run_one_batched_cell(
             inject_tables({"tables": response.get("table_manifest") or {}}, view)
 
             if response.get("cache_hit"):
-                # Parent has already materialized blobs into cell_output_dir.
+                # Nothing is loaded: the parent stages these for a cell that runs and reads
+                # them. Not held, so no later view takes an earlier cell's value instead.
                 cached_outputs: dict = response.get("cached_outputs") or {}
-                for var_name, spec in cached_outputs.items():
-                    content_type = spec.get("content_type", "")
-                    file_name = spec.get("file", "")
-                    if not content_type or not file_name:
-                        continue
-                    blob_path = cell_output_dir / file_name
-                    if not blob_path.exists():
-                        continue
-                    try:
-                        value = _deserialize_one(var_name, spec, cell_output_dir)
-                    except Exception as exc:
-                        print(
-                            f"Warning: failed to load cached {var_name} for {cell_id}: {exc}",
-                            file=sys.stderr,
-                        )
-                    else:
-                        if value is not _MISSING:
-                            namespace[var_name] = value
-                            published[var_name] = (content_type, blob_path)
-                            stored_globals.track(value, spec, cell_output_dir)
+                for var_name in cached_outputs:
+                    namespace.pop(var_name, None)
+                    published.pop(var_name, None)
                 _send_frame(
                     frame_out,
                     "cell_output",
@@ -575,7 +559,33 @@ def _run_one_batched_cell(
                 )
                 return ("ok", None)
 
-            # Cache miss: execute the body.
+            # Cache miss: its inputs the batch does not hold yet, as a single run loads them.
+            inputs_dir = Path(response.get("inputs_dir") or output_dir)
+            for var_name, spec in (response.get("inputs") or {}).items():
+                try:
+                    value = _deserialize_one(var_name, spec, inputs_dir)
+                except Exception as exc:
+                    _send_frame(
+                        frame_out,
+                        "cell_error",
+                        {
+                            "cell_id": cell_id,
+                            "error": str(exc),
+                            "traceback_full": "".join(traceback.format_exception(exc)),
+                            "duration_ms": _elapsed_ms(started),
+                            "stdout": "",
+                            "stderr": "",
+                        },
+                    )
+                    return ("cell_error", "cell_error")
+                if value is _MISSING:
+                    continue
+                namespace[var_name] = value
+                if var_name in inputs:
+                    view[var_name] = value
+                published[var_name] = (spec["content_type"], inputs_dir / spec["file"])
+                stored_globals.track(value, spec, inputs_dir)
+
             display_capture = _display.DisplayCapture()
             display_capture.install(view)
             stdout_capture = io.StringIO()
@@ -729,35 +739,8 @@ def _run_one_batched_cell(
         close_client(ambient_client)
 
 
-def _seed_upstream_namespace(
-    upstream_inputs: dict,
-    output_dir: Path,
-    namespace: dict[str, Any],
-    tainted_inputs: dict[str, Exception],
-    stored_globals: _StoredGlobals,
-) -> None:
-    """Load a batch's non-batched upstream artifacts into the shared namespace.
-
-    Done inline (not via ``deserialize_inputs``) so one unreadable artifact (e.g.
-    R-only) does not kill the subprocess before ``cell_start``. Per-variable
-    failures surface as a ``cell_error`` on the first cell that references them.
-    """
-    for var_name, spec in (upstream_inputs or {}).items():
-        # As a single run's inputs: a stored function gets the values it reads.
-        try:
-            value = _deserialize_one(var_name, spec, output_dir)
-        except (_ser.StrataPrecisionError, _ser.StrataRArtifactError) as exc:
-            # Already named after the variable.
-            tainted_inputs[var_name] = exc
-            continue
-        if value is not _MISSING:
-            namespace[var_name] = value
-            stored_globals.track(value, spec, output_dir)
-
-
 def execute_batch(
     cells: list[dict],
-    upstream_inputs: dict,
     output_dir: Path,
     frame_out: Any,
     resp_in: Any,
@@ -767,51 +750,19 @@ def execute_batch(
 
     ``cells`` is ``[{cell_id, source, consumed_vars, inputs, env, source_hash,
     env_hash}, ...]`` in notebook order; each cell's ``cache_check`` response carries
-    its ``mount_manifest`` and ``table_manifest``. ``upstream_inputs`` seeds the
-    shared namespace (same shape ``deserialize_inputs`` reads). Streams frames to
-    ``frame_out``, reads responses from ``resp_in``, and returns after
-    ``batch_end``; the caller closes the pipes.
+    its ``mount_manifest`` and ``table_manifest``, and a miss's the inputs the batch
+    does not hold yet. Streams frames to ``frame_out``, reads responses from
+    ``resp_in``, and returns after ``batch_end``; the caller closes the pipes.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     namespace: dict[str, Any] = {}
-    tainted_inputs: dict[str, Exception] = {}
-
-    # Deserializing imports value libraries, and some read config once at import
-    # (jax and JAX_ENABLE_X64), configuring them for the whole one-process batch.
-    # Apply only entries common to every cell: a value one cell sets and another
-    # doesn't is ambiguous. The notebook-level ``[env]`` is the case that matters.
-    batch_envs = [dict(cell.get("env") or {}) for cell in cells]
-    shared_env = {
-        key: value
-        for key, value in (batch_envs[0] if batch_envs else {}).items()
-        if all(env.get(key) == value for env in batch_envs)
-    }
-
     stored_globals = _StoredGlobals()
     views: list[dict[str, Any]] = []
-    with apply_env_overrides({"env": shared_env}):
-        _seed_upstream_namespace(
-            upstream_inputs, output_dir, namespace, tainted_inputs, stored_globals
-        )
-    published = {
-        var_name: (spec.get("content_type", ""), output_dir / spec["file"])
-        for var_name, spec in (upstream_inputs or {}).items()
-        if spec.get("file") and var_name in namespace
-    }
+    published: dict[str, tuple[str, Path]] = {}
 
     for cell in cells:
-        blocker = _first_tainted_reference(cell["source"], tainted_inputs)
-        if blocker is not None:
-            _emit_tainted_cell_error(cell["cell_id"], blocker, frame_out)
-            _send_frame(
-                frame_out,
-                "batch_end",
-                {"reason": "cell_error", "failed_cell_id": cell["cell_id"]},
-            )
-            return
-
         status, reason = _run_one_batched_cell(
             cell,
             namespace,
@@ -832,49 +783,6 @@ def execute_batch(
             return
 
     _send_frame(frame_out, "batch_end", {"reason": "complete"})
-
-
-def _first_tainted_reference(
-    source: str,
-    tainted_inputs: dict[str, Exception],
-) -> Exception | None:
-    """Return the first tainted-upstream error that a cell's source references.
-
-    A word-boundary regex (not an AST walk), so ``fit`` does not match
-    ``unfit_data``.
-    """
-    if not tainted_inputs:
-        return None
-    import re
-
-    for var_name, exc in tainted_inputs.items():
-        if re.search(rf"\b{re.escape(var_name)}\b", source):
-            return exc
-    return None
-
-
-def _emit_tainted_cell_error(
-    cell_id: str,
-    exc: _ser.StrataRArtifactError,
-    frame_out: Any,
-) -> None:
-    """Emit ``cell_start`` + ``cell_error`` for a cell blocked on a tainted upstream.
-
-    Same frame shape as a body-level exception in ``_run_one_batched_cell``.
-    """
-    _send_frame(frame_out, "cell_start", {"cell_id": cell_id})
-    _send_frame(
-        frame_out,
-        "cell_error",
-        {
-            "cell_id": cell_id,
-            "error": str(exc),
-            # The message says what happened; no frame of it is the cell's.
-            "traceback_full": "".join(traceback.format_exception(exc)),
-            "stdout": "",
-            "stderr": "",
-        },
-    )
 
 
 # --- Entry point ---
@@ -904,7 +812,6 @@ def batch_main() -> None:
 
     execute_batch(
         cells=manifest.get("cells", []),
-        upstream_inputs=manifest.get("upstream_inputs", {}),
         output_dir=output_dir,
         frame_out=frame_out,
         resp_in=resp_in,

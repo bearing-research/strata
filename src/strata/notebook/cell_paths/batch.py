@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -48,6 +49,7 @@ from strata.notebook.models import CellOutput
 from strata.notebook.mounts import moved_key, moved_line, moved_parts
 from strata.notebook.process_tree import (
     SUBPROCESS_LINE_LIMIT,
+    ended_early_message,
     is_a_deadline,
     subprocess_kwargs_for_new_group,
     terminate_subprocess_tree,
@@ -65,6 +67,9 @@ if TYPE_CHECKING:
     from strata.notebook.executor_host import ExecutorHost
 
 logger = logging.getLogger(__name__)
+
+# How long a harness whose pipe broke is given to be reaped, so its end can be named.
+_DIED_WAIT_SECONDS = 5.0
 
 
 @dataclass(kw_only=True)
@@ -111,6 +116,22 @@ class BatchKeyed:
 
     provenance: _CellProvenance
     table_manifest: dict[str, dict[str, Any]]
+
+
+@dataclass(kw_only=True)
+class BatchInputs:
+    """The inputs a batch's harness holds, staged as a cell that runs first reads them:
+    a hit no running cell reads after costs its key check alone."""
+
+    # Server-owned: a harness user can read it, never write it.
+    directory: Path
+    batch_cell_ids: frozenset[str]
+    # Links to the store's files where a single run's inputs are (``load_input_blobs``).
+    link: bool
+    # Batch cells whose code ran: the harness holds what they bound.
+    ran: set[str] = field(default_factory=set)
+    # (cell, variable) the harness was sent.
+    staged: set[tuple[str, str]] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -175,13 +196,21 @@ async def _served_with_an_error(
     would leave that cell running and end Run All.
     """
     logger.exception("Serving a batch failed; stopping its harness")
+    watchdog_state["stopped"] = True
+    error = f"Execution failed: {exc}"
+    if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+        # Its harness is gone: say how, not that the answer found no reader.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(proc.wait(), _DIED_WAIT_SECONDS)
+        if proc.returncode is not None:
+            error = ended_early_message(proc.returncode)
     await terminate_subprocess_tree(proc)
     cell_id = watchdog_state["active_cell_id"]
     if cell_id is None or cell_results[cell_id].status != "not_run":
         # Between cells, or after the cell's result was recorded (its outputs may be
         # stored): the batch ends as a harness that died.
         return "subprocess_died", None
-    failed = BatchCellResult(cell_id=cell_id, status="cell_error", error=f"Execution failed: {exc}")
+    failed = BatchCellResult(cell_id=cell_id, status="cell_error", error=error)
     cell_results[cell_id] = failed
     if on_cell_event is not None:
         try:
@@ -234,6 +263,20 @@ async def run_batch(
         )
     )
     manifest_path = batch_tmpdir / "batch_manifest.json"
+    if consume_files:
+        inputs_dir = batch_tmpdir / "__inputs__"
+        inputs_dir.mkdir()
+    else:
+        # Not handed over: a cell could change an input in its own directory, or plant a
+        # link the server would write through.
+        inputs_dir = Path(tempfile.mkdtemp(prefix="strata_inputs_", dir=str(host.path / ".strata")))
+        dir_scope.callback(shutil.rmtree, inputs_dir, True)
+        inputs_dir.chmod(0o755)
+    inputs = BatchInputs(
+        directory=inputs_dir,
+        batch_cell_ids=frozenset(spec["cell_id"] for spec in cell_specs),
+        link=consume_files and os.name != "nt",
+    )
 
     # Pipe pairs: frame_r/w (harness -> parent), resp_r/w (parent -> harness), made in the
     # try below, whose finally removes the directory.
@@ -257,18 +300,13 @@ async def run_batch(
             # harness's process tree and its drains before the files below go: none may
             # leave the user's code running, unreaped.
             async with RunScope("Batch execution") as scope:
-                upstream_inputs = batch_resolve_upstream_inputs(
-                    host, context, cell_specs, batch_tmpdir
-                )
                 # One token for the batch: Run All acts as whoever started it, and each
-                # cell's scans count under it by cell id. Minted after the inputs are
-                # staged, since the batch's timeout runs from the spawn.
+                # cell's scans count under it by cell id.
                 run_token = token_scope.enter_context(context.run_token(batch_timeout_seconds))
                 manifest = {
                     "cells": [
                         {**spec, "inputs": batch_cell_inputs(host, spec)} for spec in cell_specs
                     ],
-                    "upstream_inputs": upstream_inputs,
                     **await in_thread(context.harness_fields),
                 }
                 manifest["run_token_on_stdin"] = True
@@ -396,6 +434,7 @@ async def run_batch(
                             # Each cell's key, as its cache check prepared it, for its persist.
                             provenance={},
                             use_cache=use_cache,
+                            inputs=inputs,
                             on_cell_event=on_cell_event,
                             on_cell_start=on_cell_start,
                             watchdog_state=watchdog_state,
@@ -407,6 +446,7 @@ async def run_batch(
                     if isinstance(exc, TimeoutError) and is_a_deadline(exc):
                         # SIGTERM the whole tree; proc.kill() alone would leak user-spawned
                         # children.
+                        watchdog_state["stopped"] = True
                         await terminate_subprocess_tree(proc)
                         end_reason = "subprocess_died"
                     else:
@@ -436,6 +476,20 @@ async def run_batch(
                     end_reason = "cell_timeout"
                     failed_cell_id = timed_out_id
                     completed = False
+                elif end_reason == "subprocess_died" and not watchdog_state.get("stopped"):
+                    # It died on its own mid-cell (the OOM killer, a crash): that cell says so.
+                    await proc.wait()
+                    died_id = watchdog_state["active_cell_id"]
+                    if died_id is not None and cell_results[died_id].status == "not_run":
+                        died = BatchCellResult(
+                            cell_id=died_id,
+                            status="cell_error",
+                            error=ended_early_message(proc.returncode),
+                        )
+                        cell_results[died_id] = died
+                        failed_cell_id = died_id
+                        if on_cell_event is not None:
+                            await on_cell_event(died)
 
                 await proc.wait()
                 await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
@@ -486,6 +540,7 @@ async def batch_service_loop(
     executed_sources: dict[str, str],
     provenance: dict[str, _CellProvenance],
     use_cache: bool,
+    inputs: BatchInputs,
     on_cell_event: Callable[[BatchCellResult], Awaitable[None]] | None = None,
     on_cell_start: Callable[[str], Awaitable[None]] | None = None,
     watchdog_state: dict[str, Any] | None = None,
@@ -622,6 +677,7 @@ async def batch_service_loop(
             SUBPROCESS_LINE_LIMIT,
         )
         if watchdog_state is not None:
+            watchdog_state["stopped"] = True
             try:
                 await terminate_subprocess_tree(watchdog_state["proc"])
             except Exception:
@@ -695,6 +751,7 @@ async def batch_service_loop(
                         executed_sources=executed_sources,
                         provenance=provenance,
                         use_cache=use_cache,
+                        inputs=inputs,
                     )
                 )
                 cell_id_check = payload.get("cell_id", "")
@@ -702,6 +759,7 @@ async def batch_service_loop(
                     # A miss: its code starts now. A hit or a refusal runs none (``runs``).
                     await _serviced(runs.mint(host.path, cell_id_check))
                     running.add(cell_id_check)
+                    inputs.ran.add(cell_id_check)
                 # Parent-side only: the harness has no use for it and it isn't JSON.
                 team_pull = response.pop("team_pull", None)
                 if team_pull is not None:
@@ -858,54 +916,61 @@ def batch_cell_inputs(host: ExecutorHost, spec: dict[str, Any]) -> list[str]:
     return sorted({name for up in cell.upstream_ids for name in host.wired_variables(cell.id, up)})
 
 
-def batch_resolve_upstream_inputs(
+def unheld_inputs(
+    host: ExecutorHost, cell_id: str, inputs: BatchInputs
+) -> list[tuple[str, str, str]]:
+    """``(upstream, variable, uri)`` of each input of *cell_id* the harness does not hold:
+    one from a cell before the batch, or from a hit in it, not yet sent."""
+    cell = host.notebook_state.get_cell(cell_id)
+    if cell is None:
+        return []
+    unheld: list[tuple[str, str, str]] = []
+    named: set[str] = set()
+    for upstream_id in cell.upstream_ids:
+        if upstream_id in inputs.ran:
+            continue
+        upstream = host.notebook_state.get_cell(upstream_id)
+        if upstream is None:
+            continue
+        wired = host.wired_variables(cell_id, upstream_id)
+        for var_name, uri in upstream.artifact_uris.items():
+            if var_name in named or var_name not in wired:
+                continue
+            named.add(var_name)
+            if (upstream_id, var_name) not in inputs.staged:
+                unheld.append((upstream_id, var_name, uri))
+    return unheld
+
+
+def stage_inputs(
     host: ExecutorHost,
     context: BatchContext,
-    cell_specs: list[dict[str, Any]],
-    batch_tmpdir: Path,
-) -> dict[str, dict[str, str]]:
-    """Materialize artifacts of cells upstream of the batch into batch_tmpdir.
+    unheld: list[tuple[str, str, str]],
+    inputs: BatchInputs,
+) -> dict[str, dict[str, Any]] | str:
+    """Stage *unheld* in ``inputs.directory``, one folder per upstream; their specs, files
+    relative to it, or why one cannot be read. Blocking: a copy may be gigabytes."""
+    staged: dict[str, dict[str, Any]] = {}
+    for upstream_id, var_name, uri in unheld:
+        folder = inputs.directory / upstream_id
+        folder.mkdir(exist_ok=True)
+        spec = materialize_artifact_to_dir(host, context, uri, folder, var_name, link=inputs.link)
+        if spec is None:
+            return f"Blob data not found for {uri}"
+        attach_injected(host, context, spec, folder, var_name, link=inputs.link)
+        staged[var_name] = _under(spec, upstream_id)
+    return staged
 
-    The harness seeds its namespace from these. Variables produced inside
-    the batch must not be included.
-    """
-    batch_cell_ids = {spec["cell_id"] for spec in cell_specs}
-    inputs: dict[str, dict[str, str]] = {}
-    upstream_dir = batch_tmpdir / "__upstream__"
-    upstream_dir.mkdir(parents=True, exist_ok=True)
 
-    for spec in cell_specs:
-        cell_id = spec["cell_id"]
-        cell = host.notebook_state.get_cell(cell_id)
-        if cell is None:
-            continue
-        for upstream_id in cell.upstream_ids:
-            if upstream_id in batch_cell_ids:
-                continue
-            upstream_cell = host.notebook_state.get_cell(upstream_id)
-            if upstream_cell is None:
-                continue
-            wired = host.wired_variables(cell_id, upstream_id)
-            for var_name, uri in upstream_cell.artifact_uris.items():
-                if var_name in inputs or var_name not in wired:
-                    continue
-                spec_dict = materialize_artifact_to_dir(host, context, uri, upstream_dir, var_name)
-                if spec_dict is not None:
-                    attach_injected(host, context, spec_dict, upstream_dir, var_name)
-                    inputs[var_name] = spec_dict
-
-    # Paths are relative to batch_tmpdir (the harness deserializes with
-    # output_dir=batch_tmpdir).
-    def under_upstream(spec: dict[str, Any]) -> dict[str, Any]:
-        moved: dict[str, Any] = {
-            "content_type": spec["content_type"],
-            "file": f"__upstream__/{spec['file']}",
-        }
-        if "injected" in spec:
-            moved["injected"] = {n: under_upstream(sub) for n, sub in spec["injected"].items()}
-        return moved
-
-    return {name: under_upstream(spec) for name, spec in inputs.items()}
+def _under(spec: dict[str, Any], folder: str) -> dict[str, Any]:
+    """*spec* with its files, and its injected values' files, under *folder*."""
+    moved: dict[str, Any] = {
+        "content_type": spec["content_type"],
+        "file": f"{folder}/{spec['file']}",
+    }
+    if "injected" in spec:
+        moved["injected"] = {n: _under(sub, folder) for n, sub in spec["injected"].items()}
+    return moved
 
 
 def attach_injected(
@@ -914,6 +979,8 @@ def attach_injected(
     spec: dict[str, Any],
     target_dir: Path,
     var_name: str,
+    *,
+    link: bool = False,
 ) -> None:
     """Give a stored function's spec the upstream values it reads, as a single run's
     inputs carry them; without them, calling it raises NameError."""
@@ -923,7 +990,7 @@ def attach_injected(
     injected: dict[str, dict[str, str]] = {}
     for name, uri in (descriptor.get("injected") or {}).items():
         sub = materialize_artifact_to_dir(
-            host, context, uri, target_dir, f"{var_name}__inj__{name}"
+            host, context, uri, target_dir, f"{var_name}__inj__{name}", link=link
         )
         if sub is None:
             # As a single run logs it: calling the function will raise NameError.
@@ -945,8 +1012,11 @@ def materialize_artifact_to_dir(
     uri: str,
     target_dir: Path,
     var_name: str,
+    *,
+    link: bool = False,
 ) -> dict[str, str] | None:
-    """Write an artifact's blob to ``target_dir/<var><ext>``; return the spec or None."""
+    """Write an artifact's blob to ``target_dir/<var><ext>`` (*link*: ``copy_blob``'s);
+    return the spec or None."""
     artifact_id, version = host.parse_artifact_uri(uri)
     artifact_mgr = host.get_artifact_manager()
     art = artifact_mgr.artifact_store.get_artifact(artifact_id, version)
@@ -955,7 +1025,9 @@ def materialize_artifact_to_dir(
     content_type = _artifact_content_type(art)
     ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".bin")
     file_name = f"{safe_filename_stem(var_name)}{ext}"
-    if not context.write_input_file(target_dir / file_name, artifact_id, version, content_type):
+    if not context.write_input_file(
+        target_dir / file_name, artifact_id, version, content_type, link=link
+    ):
         return None
     return {"content_type": content_type, "file": file_name}
 
@@ -991,33 +1063,29 @@ def materialize_batch_cache_hit(
     cell_id: str,
     provenance_hash: str,
     consumed_vars: set[str] | list[str],
-    cell_output_dir: Path,
 ) -> dict[str, dict[str, str]] | None:
-    """Write every consumed variable's cached bytes where the harness reads.
+    """Every consumed variable's cached version, as the cell's outputs: staged only when a
+    cell that runs reads it (``stage_inputs``).
 
-    ``None`` as soon as one is missing or does not match this cell's hash: a
-    partial hit is a miss. Separate so it can be retried after a team pull.
+    ``None`` as soon as one is missing, does not match this cell's hash, or has lost its
+    bytes: a partial hit is a miss. Separate so it can be retried after a team pull.
     """
-    artifact_mgr = host.get_artifact_manager()
+    store = host.get_artifact_manager().artifact_store
     cached_outputs: dict[str, dict[str, str]] = {}
+    found: dict[str, str] = {}
     for var_name in consumed_vars:
         canonical_art = context.canonical_output(cell_id, var_name, provenance_hash)
-        if canonical_art is None:
-            return None
-        blob = artifact_mgr.artifact_store.read_blob(canonical_art.id, canonical_art.version)
-        if blob is None:
+        if canonical_art is None or not store.blob_exists(canonical_art.id, canonical_art.version):
             return None
         content_type = _artifact_content_type(canonical_art)
         ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".bin")
-        file_name = f"{safe_filename_stem(var_name)}{ext}"
-        write_run_file(cell_output_dir, file_name, blob)
         cached_outputs[var_name] = {
             "content_type": content_type,
-            "file": file_name,
+            "file": f"{safe_filename_stem(var_name)}{ext}",
         }
-        attach_injected(host, context, cached_outputs[var_name], cell_output_dir, var_name)
-        # Populate artifact_uris, as single-cell does, so later batch cells key on them.
-        uri = f"strata://artifact/{canonical_art.id}@v={canonical_art.version}"
+        found[var_name] = f"strata://artifact/{canonical_art.id}@v={canonical_art.version}"
+    # As single-cell does, so later batch cells key on them.
+    for var_name, uri in found.items():
         cell.artifact_uris[var_name] = uri
         cell.artifact_uri = uri
     return cached_outputs
@@ -1032,15 +1100,16 @@ async def batch_service_cache_check(
     executed_sources: dict[str, str],
     provenance: dict[str, _CellProvenance],
     use_cache: bool,
+    inputs: BatchInputs,
 ) -> dict[str, Any]:
     """Service a ``cache_check`` request from the batch harness.
 
     The cell is keyed now (``BatchContext.key_cell``), over its inputs as the cells before
     it left them, and on a miss its mounts are prepared and it is keyed again over the
     listing it reads (``mount_cell``), in a single run's order; the key goes in
-    *provenance* for its persist. On a hit, writes cached blobs to
-    ``batch_tmpdir/<cell_id>/{var}{ext}`` and sets ``cell.artifact_uris`` and
-    ``display_outputs`` as single-cell does.
+    *provenance* for its persist. A miss is sent the inputs the harness does not hold
+    (``stage_inputs``); a hit sets ``cell.artifact_uris`` and ``display_outputs`` as
+    single-cell does, and stages nothing.
     """
     cell = host.notebook_state.get_cell(cell_id)
     if cell is None:
@@ -1061,11 +1130,18 @@ async def batch_service_cache_check(
         if isinstance(mounted, str):
             return {"cache_hit": False, "provenance_hash": "", "error": mounted}
         provenance[cell_id], mounts = mounted
+        unheld = unheld_inputs(host, cell_id, inputs)
+        staged = await in_thread(lambda: stage_inputs(host, context, unheld, inputs))
+        if isinstance(staged, str):
+            return {"cache_hit": False, "provenance_hash": "", "error": staged}
+        inputs.staged.update((upstream_id, var_name) for upstream_id, var_name, _ in unheld)
         return {
             "cache_hit": False,
             "provenance_hash": provenance[cell_id].provenance_hash,
             "mount_manifest": mounts,
             "table_manifest": keyed.table_manifest,
+            "inputs": staged,
+            "inputs_dir": str(inputs.directory),
         }
 
     provenance_hash = prov.provenance_hash
@@ -1152,14 +1228,14 @@ async def batch_service_cache_check(
         return await miss()
 
     cached_outputs = materialize_batch_cache_hit(
-        host, context, cell, cell_id, provenance_hash, consumed_vars, cell_output_dir
+        host, context, cell, cell_id, provenance_hash, consumed_vars
     )
     if cached_outputs is None and consumed_vars and local_hit:
         # Its rows are here but cannot be served (a blob gone): the team may have them.
         team_pull = await pull()
         if team_pull is not None:
             cached_outputs = materialize_batch_cache_hit(
-                host, context, cell, cell_id, provenance_hash, consumed_vars, cell_output_dir
+                host, context, cell, cell_id, provenance_hash, consumed_vars
             )
     if cached_outputs is None:
         return await miss()

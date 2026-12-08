@@ -1060,6 +1060,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   R cell on `renv.lock`. A run restores an `renv.lock` that moved (a pull, a hand edit)
   before it starts, as it syncs a moved `uv.lock`. A notebook with an `renv.lock` syncs
   once after the upgrade, since its recorded `uv.lock` hash took `renv.lock` in. (#1841)
+- **Run All loads a cached cell's outputs only for a cell that runs and reads them.** A
+  batch read, copied and loaded every hit's outputs into its process, so a fully cached
+  notebook could run out of memory doing nothing. A hit now loads nothing; when a cell
+  misses, the outputs it reads from hits (and from cells before the batch) are staged
+  then, once each, linked to the store's file as a single run's are. A batch process
+  killed by a signal says so ("killed (SIGKILL), probably for running out of memory")
+  instead of "Broken pipe", and so does a single run's. (#1842)
 - **A pixi project's scratchpad runs in its pixi environment.** A project that moved to
   pixi and kept a `uv.lock` or `.venv` from before ran in that stale environment. A
   project with a `pixi.toml` or `[tool.pixi]` table now runs in the environment

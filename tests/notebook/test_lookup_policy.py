@@ -286,6 +286,9 @@ class TestBatch:
             executed_sources={},
             provenance={},
             use_cache=True,
+            inputs=batch.BatchInputs(
+                directory=tmp_path, batch_cell_ids=frozenset({cell_id}), link=False
+            ),
         )
 
     async def test_a_key_with_no_row_asks_the_team_store(self, tmp_path, pulls):

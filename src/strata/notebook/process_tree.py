@@ -23,6 +23,20 @@ logger = logging.getLogger(__name__)
 SUBPROCESS_LINE_LIMIT = 256 * 1024 * 1024
 
 
+def ended_early_message(returncode: int | None) -> str:
+    """What a cell says of its process ending before the cell did, with *returncode*."""
+    if returncode is not None and returncode < 0:
+        try:
+            name = signal.Signals(-returncode).name
+        except ValueError:
+            name = f"signal {-returncode}"
+        if -returncode == getattr(signal, "SIGKILL", None):
+            # What the kernel's OOM killer sends, and nothing of Strata's but a stop.
+            return f"The cell's process was killed ({name}), probably for running out of memory"
+        return f"The cell's process was killed ({name})"
+    return f"The cell's process exited (code {returncode}) before the cell finished"
+
+
 def is_a_deadline(exc: TimeoutError) -> bool:
     """Whether *exc* is a deadline's (``asyncio.wait_for``, ``asyncio.timeout``): Python
     raises the OS's ETIMEDOUT as TimeoutError too, from a network filesystem's chown, say,

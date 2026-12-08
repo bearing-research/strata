@@ -57,7 +57,6 @@ def batch_pipes(tmp_path):
 
 def _run_in_thread(
     cells: list[dict],
-    upstream_inputs: dict,
     output_dir: Path,
     frame_w_f: Any,
     resp_r_f: Any,
@@ -67,7 +66,7 @@ def _run_in_thread(
 
     def target() -> None:
         try:
-            execute_batch(cells, upstream_inputs, output_dir, frame_w_f, resp_r_f, manifest or {})
+            execute_batch(cells, output_dir, frame_w_f, resp_r_f, manifest or {})
         except BaseException as exc:
             errors.append(exc)
         finally:
@@ -106,7 +105,7 @@ def test_batch_display_that_is_a_variable_reuses_its_payload(batch_pipes):
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -158,7 +157,7 @@ def test_batch_runs_two_cells_with_cache_miss_then_persist(batch_pipes):
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -241,7 +240,7 @@ def test_batch_ends_on_cell_error(batch_pipes):
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -278,36 +277,8 @@ def test_batch_ends_on_cell_error(batch_pipes):
 # Cache hit
 
 
-def test_batch_cache_hit_loads_from_disk_and_continues(batch_pipes, tmp_path):
-    """Cache hit on c1: parent has materialized the blob; harness loads
-    it into the namespace and c2 sees the value.
-    """
-    frame_r, frame_w, resp_r, resp_w, output_dir = batch_pipes
-
-    # Pre-write a cached blob for c1.x as if the parent had materialized it
-    # from the artifact store.
-    cached_x_path = output_dir / "c1" / "x.json"
-    cached_x_path.parent.mkdir(parents=True, exist_ok=True)
-    cached_x_path.write_bytes(orjson.dumps(7))
-
-    cells = [
-        {
-            "cell_id": "c1",
-            "source": "x = 41",  # differs from the cached value, so a load is visible
-            "consumed_vars": ["x"],
-            "env": {},
-        },
-        {
-            "cell_id": "c2",
-            "source": "y = x * 2",
-            "inputs": ["x"],
-            "consumed_vars": ["y"],
-            "env": {},
-        },
-    ]
-
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
-
+def _serve_hit_then_reader(frame_r, resp_w, staged_for_c2: dict, inputs_dir) -> list[dict]:
+    """c1 a hit on x, every other cell a miss; c2 is sent *staged_for_c2*."""
     frames: list[dict] = []
     while True:
         frame = _read_frame(frame_r)
@@ -327,20 +298,79 @@ def test_batch_cache_hit_loads_from_disk_and_continues(batch_pipes, tmp_path):
                     },
                 )
             else:
-                _send_response(resp_w, {"cache_hit": False, "provenance_hash": "p2"})
+                response: dict = {"cache_hit": False, "provenance_hash": "p2"}
+                if cell_id == "c2":
+                    response |= {"inputs": staged_for_c2, "inputs_dir": str(inputs_dir)}
+                _send_response(resp_w, response)
         elif frame["type"] == "persist":
             _send_response(resp_w, {"ok": True, "uri": "strata://test"})
         elif frame["type"] == "batch_end":
             break
+    return frames
 
+
+def test_a_hit_loads_nothing_and_its_reader_gets_the_staged_value(batch_pipes, monkeypatch):
+    """c1 is a hit on x, which c0 defined before it: c2 reads the stored x the parent
+    stages for it, never c0's, and the hit itself deserializes nothing (#1828)."""
+    from strata.notebook import harness
+
+    frame_r, frame_w, resp_r, resp_w, output_dir = batch_pipes
+    inputs_dir = output_dir.parent / "inputs"
+    (inputs_dir / "c1").mkdir(parents=True)
+    (inputs_dir / "c1" / "x.json").write_bytes(orjson.dumps(7))
+    loads: list[tuple[str, str]] = []
+    real_load = harness._deserialize_one
+
+    def _spy(var_name, spec, base_dir):
+        loads.append((var_name, spec["file"]))
+        return real_load(var_name, spec, base_dir)
+
+    monkeypatch.setattr(harness, "_deserialize_one", _spy)
+    cells = [
+        {"cell_id": "c0", "source": "x = 1", "consumed_vars": ["x"], "env": {}},
+        {"cell_id": "c1", "source": "x = 41", "consumed_vars": ["x"], "env": {}},
+        {
+            "cell_id": "c2",
+            "source": "y = x * 2",
+            "inputs": ["x"],
+            "consumed_vars": ["y"],
+            "env": {},
+        },
+    ]
+
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
+    staged = {"x": {"content_type": "json/object", "file": "c1/x.json"}}
+    frames = _serve_hit_then_reader(frame_r, resp_w, staged, inputs_dir)
     thread.join(timeout=5)
     assert not errors
 
     persist_c2 = next(
         f["payload"] for f in frames if f["type"] == "persist" and f["payload"]["cell_id"] == "c2"
     )
-    # c2 used the CACHED x=7, so y = 14.
     assert persist_c2["outputs"]["y"]["preview"] == 14
+    assert loads == [("x", "c1/x.json")]
+
+
+def test_a_hit_no_running_cell_reads_is_never_loaded(batch_pipes, monkeypatch):
+    from strata.notebook import harness
+
+    frame_r, frame_w, resp_r, resp_w, output_dir = batch_pipes
+    loads: list[str] = []
+    monkeypatch.setattr(
+        harness, "_deserialize_one", lambda var_name, spec, base_dir: loads.append(var_name)
+    )
+    cells = [
+        {"cell_id": "c1", "source": "x = 41", "consumed_vars": ["x"], "env": {}},
+        {"cell_id": "c2", "source": "y = 2", "consumed_vars": ["y"], "env": {}},
+    ]
+
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
+    frames = _serve_hit_then_reader(frame_r, resp_w, {}, output_dir)
+    thread.join(timeout=5)
+
+    assert not errors
+    assert frames[-1]["payload"] == {"reason": "complete"}
+    assert loads == []
 
 
 # Mount name save/restore
@@ -371,7 +401,7 @@ def test_display_capture_reinstalls_per_cell(batch_pipes):
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -411,7 +441,7 @@ def test_display_filenames_use_serializer_convention(batch_pipes):
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -468,7 +498,7 @@ def test_mount_name_save_restore(batch_pipes, tmp_path):
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -507,55 +537,33 @@ def test_mount_name_save_restore(batch_pipes, tmp_path):
     assert persist_c3["outputs"]["still_user"]["preview"] == "user value"
 
 
-# R-only artifact (RDS) seeding
+# R-only artifact (RDS) input
 
 
-def test_batch_surfaces_rds_input_as_first_consumer_cell_error(batch_pipes):
-    """An RDS upstream consumed by a Python cell is a cell_error on the first consumer, not
-    subprocess_died.
-
-    The error waits for the first cell referencing the tainted variable, which gets
-    ``cell_start``, ``cell_error`` and ``batch_end`` with the "re-export as data.frame" message.
-    """
+def test_batch_surfaces_rds_input_as_its_readers_cell_error(batch_pipes):
+    """An RDS input sent to a Python cell that runs is that cell's error, not
+    subprocess_died, and the batch ends there."""
     frame_r, frame_w, resp_r, resp_w, output_dir = batch_pipes
-
-    # Drop an RDS blob in the dir the harness reads upstream inputs from.
+    inputs_dir = output_dir.parent / "inputs"
+    (inputs_dir / "u1").mkdir(parents=True)
     # Bytes are irrelevant: the dispatcher rejects on content_type.
-    rds_path = output_dir / "fit.rds"
-    rds_path.write_bytes(b"\x1f\x8b\x08\x00fakerds")
-
-    upstream_inputs = {
-        "fit": {
-            "content_type": "application/x-r-rds",
-            "file": "fit.rds",
-        }
-    }
+    (inputs_dir / "u1" / "fit.rds").write_bytes(b"\x1f\x8b\x08\x00fakerds")
+    staged = {"fit": {"content_type": "application/x-r-rds", "file": "u1/fit.rds"}}
 
     cells = [
-        # c1 doesn't reference `fit`, so it runs cleanly.
-        {
-            "cell_id": "c1",
-            "source": "x = 1",
-            "consumed_vars": ["x"],
-            "env": {},
-        },
-        # c2 references `fit`: the first cell to hit the tainted error.
+        {"cell_id": "c1", "source": "x = 1", "consumed_vars": ["x"], "env": {}},
         {
             "cell_id": "c2",
             "source": "score = fit + 1",
             "consumed_vars": ["score"],
+            "inputs": ["fit"],
             "env": {},
         },
-        # c3 must NOT start once c2 errors.
-        {
-            "cell_id": "c3",
-            "source": "y = 2",
-            "consumed_vars": ["y"],
-            "env": {},
-        },
+        # Must not start once c2 errors.
+        {"cell_id": "c3", "source": "y = 2", "consumed_vars": ["y"], "env": {}},
     ]
 
-    thread, errors = _run_in_thread(cells, upstream_inputs, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -564,80 +572,29 @@ def test_batch_surfaces_rds_input_as_first_consumer_cell_error(batch_pipes):
             break
         frames.append(frame)
         if frame["type"] == "cache_check":
-            _send_response(resp_w, {"cache_hit": False, "provenance_hash": "abc"})
+            response: dict = {"cache_hit": False, "provenance_hash": "abc"}
+            if frame["payload"]["cell_id"] == "c2":
+                response |= {"inputs": staged, "inputs_dir": str(inputs_dir)}
+            _send_response(resp_w, response)
         elif frame["type"] == "persist":
             _send_response(resp_w, {"ok": True, "uri": "strata://test"})
         elif frame["type"] == "batch_end":
             break
 
     thread.join(timeout=5)
-    # No exception may escape execute_batch.
     assert not errors, f"execute_batch let the error escape: {errors}"
 
     types = [f["type"] for f in frames]
-    # c1 ran normally (cell_start + cache_check + persist).
     assert types.count("cell_start") == 2, f"expected only c1+c2 to start, got: {types}"
-
     cell_errors = [f for f in frames if f["type"] == "cell_error"]
     assert len(cell_errors) == 1
     err_payload = cell_errors[0]["payload"]
     assert err_payload["cell_id"] == "c2"
-    # The structured message (variable name, saveRDS, data.frame suggestion)
-    # must be present so the UI shows actionable text rather than NameError.
+    # Actionable text rather than NameError.
     assert "fit" in err_payload["error"]
     assert "saveRDS" in err_payload["error"]
     assert "data.frame" in err_payload["error"]
-
-    end_frame = frames[-1]
-    assert end_frame["type"] == "batch_end"
-    assert end_frame["payload"]["reason"] == "cell_error"
-    assert end_frame["payload"]["failed_cell_id"] == "c2"
-
-
-def test_batch_word_boundary_avoids_spurious_taint(batch_pipes):
-    """``fit`` inside another identifier (``unfit_data``) or a string literal must not trigger
-    the tainted-input branch; this fails if the matcher regresses to ``var in source``.
-    """
-    frame_r, frame_w, resp_r, resp_w, output_dir = batch_pipes
-
-    rds_path = output_dir / "fit.rds"
-    rds_path.write_bytes(b"rds")
-
-    upstream_inputs = {"fit": {"content_type": "application/x-r-rds", "file": "fit.rds"}}
-
-    cells = [
-        {
-            "cell_id": "c1",
-            # ``unfit_data`` and ``fitness`` contain ``fit`` as a substring but neither
-            # is the bare identifier, so neither may trip taint.
-            "source": "unfit_data = 1\nfitness = unfit_data + 1",
-            "consumed_vars": ["unfit_data", "fitness"],
-            "env": {},
-        },
-    ]
-
-    thread, errors = _run_in_thread(cells, upstream_inputs, output_dir, frame_w, resp_r)
-
-    frames: list[dict] = []
-    while True:
-        frame = _read_frame(frame_r)
-        if frame is None:
-            break
-        frames.append(frame)
-        if frame["type"] == "cache_check":
-            _send_response(resp_w, {"cache_hit": False, "provenance_hash": "p"})
-        elif frame["type"] == "persist":
-            _send_response(resp_w, {"ok": True, "uri": "strata://test"})
-        elif frame["type"] == "batch_end":
-            break
-
-    thread.join(timeout=5)
-    assert not errors
-
-    cell_errors = [f for f in frames if f["type"] == "cell_error"]
-    assert not cell_errors, f"taint matcher mis-fired on substring: {cell_errors}"
-    end_frame = frames[-1]
-    assert end_frame["payload"]["reason"] == "complete"
+    assert frames[-1]["payload"] == {"reason": "cell_error", "failed_cell_id": "c2"}
 
 
 def test_batch_injects_ambient_client(batch_pipes):
@@ -661,7 +618,7 @@ def test_batch_injects_ambient_client(batch_pipes):
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -720,7 +677,7 @@ def test_batch_warns_on_inplace_mutation_of_input(batch_pipes):
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
@@ -754,60 +711,58 @@ def test_batch_warns_on_inplace_mutation_of_input(batch_pipes):
     assert warnings[0]["var_name"] == "df"
 
 
-def test_batch_seeds_upstream_inputs_under_the_shared_env(batch_pipes, monkeypatch):
-    """A batch is one process, so a library configured at import is configured once.
-
-    Upstream inputs are seeded under the shared ``[env]``; otherwise a library like jax
-    (JAX_ENABLE_X64) takes the server's environment and downcasts float64 inputs. Only entries
-    every cell agrees on apply, such as the notebook-level ``[env]``.
-    """
+def test_a_cells_inputs_load_under_its_env(batch_pipes, monkeypatch):
+    """As in a single run: a library configured at import (jax and JAX_ENABLE_X64) reads
+    the env of the cell that loads it, not the server's."""
     import os
 
     from strata.notebook import harness
 
     frame_r, frame_w, resp_r, resp_w, output_dir = batch_pipes
-
+    inputs_dir = output_dir.parent / "inputs"
+    (inputs_dir / "u1").mkdir(parents=True)
+    (inputs_dir / "u1" / "x.json").write_bytes(b"1")
     seen: dict[str, str | None] = {}
-    real_seed = harness._seed_upstream_namespace
+    real_load = harness._deserialize_one
 
-    def _record(upstream_inputs, out_dir, namespace, tainted, stored_globals):
-        seen["shared"] = os.environ.get("STRATA_BATCH_PROBE")
-        seen["private"] = os.environ.get("STRATA_CELL_PRIVATE")
-        return real_seed(upstream_inputs, out_dir, namespace, tainted, stored_globals)
+    def _record(var_name, spec, base_dir):
+        seen[var_name] = os.environ.get("STRATA_BATCH_PROBE")
+        return real_load(var_name, spec, base_dir)
 
-    monkeypatch.setattr(harness, "_seed_upstream_namespace", _record)
+    monkeypatch.setattr(harness, "_deserialize_one", _record)
     monkeypatch.delenv("STRATA_BATCH_PROBE", raising=False)
-    monkeypatch.delenv("STRATA_CELL_PRIVATE", raising=False)
-
     cells = [
         {
             "cell_id": "c1",
-            "source": "x = 1",
-            "consumed_vars": ["x"],
-            "env": {"STRATA_BATCH_PROBE": "1", "STRATA_CELL_PRIVATE": "only-c1"},
-        },
-        {
-            "cell_id": "c2",
-            "source": "y = 2",
+            "source": "y = x + 1",
             "consumed_vars": ["y"],
+            "inputs": ["x"],
             "env": {"STRATA_BATCH_PROBE": "1"},
         },
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
     while True:
         frame = _read_frame(frame_r)
         if frame is None:
             break
         if frame["type"] == "cache_check":
-            _send_response(resp_w, {"cache_hit": False, "provenance_hash": "abc"})
+            staged = {"x": {"content_type": "json/object", "file": "u1/x.json"}}
+            _send_response(
+                resp_w,
+                {
+                    "cache_hit": False,
+                    "provenance_hash": "abc",
+                    "inputs": staged,
+                    "inputs_dir": str(inputs_dir),
+                },
+            )
         elif frame["type"] == "persist":
             _send_response(resp_w, {"ok": True})
     thread.join(timeout=10)
 
     assert not errors, f"execute_batch raised: {errors}"
-    assert seen["shared"] == "1", "inputs were seeded before the batch's shared [env] applied"
-    assert seen["private"] is None, "a value only one cell sets must not configure the batch"
+    assert seen == {"x": "1"}
     assert os.environ.get("STRATA_BATCH_PROBE") is None, "the override must not leak"
 
 
@@ -828,7 +783,7 @@ def test_a_cells_sys_exit_ends_the_batch_as_its_error(batch_pipes):
             "env": {},
         },
     ]
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
     frames: list[dict] = []
     while True:
         frame = _read_frame(frame_r)
@@ -868,7 +823,7 @@ def _closing_cells(closing: str) -> list[dict]:
 
 def _drive(batch_pipes, cells: list[dict]) -> tuple[list[dict], list[BaseException]]:
     frame_r, frame_w, resp_r, resp_w, output_dir = batch_pipes
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
     frames: list[dict] = []
     while True:
         frame = _read_frame(frame_r)
@@ -955,7 +910,7 @@ def test_a_style_one_cell_uses_does_not_restyle_the_next(batch_pipes):
         cell("plain", "import matplotlib\nprint(matplotlib.rcParams['savefig.transparent'])\n"),
     ]
 
-    thread, errors = _run_in_thread(cells, {}, output_dir, frame_w, resp_r)
+    thread, errors = _run_in_thread(cells, output_dir, frame_w, resp_r)
 
     frames: list[dict] = []
     while True:
