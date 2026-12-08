@@ -90,6 +90,7 @@ async def run_prompt_cell(
         stderr=result_dict.get("stderr", ""),
         error=result_dict.get("error"),
         cache_hit=result_dict.get("cache_hit", False),
+        replaces_console=result_dict.get("replaces_console", False),
         duration_ms=result_dict.get("duration_ms", 0),
         execution_method=result_dict.get("execution_method", "llm"),
         artifact_uri=result_dict.get("artifact_uri"),

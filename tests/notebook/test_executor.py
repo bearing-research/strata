@@ -2942,6 +2942,47 @@ class TestPromptCellExecution:
         assert mock_chat.await_count == 1
 
     @pytest.mark.asyncio
+    async def test_a_prompt_hit_shows_the_usage_of_the_answer_it_serves(self, tmp_path):
+        """Undoing an edit serves the first answer, so its console says the first run's usage."""
+        from unittest.mock import AsyncMock, patch
+
+        from strata.notebook.llm import LlmCompletionResult
+        from strata.notebook.writer import (
+            add_cell_to_notebook,
+            create_notebook,
+            load_cell_console_output,
+        )
+
+        notebook_dir = create_notebook(tmp_path, "prompt_hit_usage")
+        add_cell_to_notebook(notebook_dir, "p1", language="prompt")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.notebook_state.env["STRATA_AI_API_KEY"] = "sk-test"
+        executor = CellExecutor(session)
+        answers = [
+            LlmCompletionResult(content="a", model="llama8", input_tokens=303, output_tokens=245),
+            LlmCompletionResult(content="b", model="llama8", input_tokens=312, output_tokens=245),
+        ]
+
+        with patch(
+            "strata.notebook.prompt_executor.chat_completion",
+            new_callable=AsyncMock,
+            side_effect=answers,
+        ):
+            runs = []
+            for source in ("Say a.", "Say a, please.", "Say a."):
+                runs.append(await executor.execute_cell("p1", source))
+                # As the route does with each result.
+                session.apply_execution_result_metadata("p1", runs[-1])
+        first, edited, back = runs
+
+        assert first.stderr == "Model: llama8 | Tokens: 303→245"
+        assert edited.stderr == "Model: llama8 | Tokens: 312→245"
+        assert back.cache_hit is True
+        assert back.stderr == first.stderr
+        assert session.notebook_state.get_cell("p1").console_stderr == first.stderr
+        assert load_cell_console_output(notebook_dir, "p1") == ("", first.stderr)
+
+    @pytest.mark.asyncio
     async def test_prompt_cell_passes_temperature_to_llm(self, tmp_path):
         """Prompt-cell @temperature should be sent to the provider call."""
         import unittest.mock as mock

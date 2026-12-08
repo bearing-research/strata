@@ -1068,6 +1068,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   probably for running out of memory") above the last of what it printed. A cell
   `@after` one below it runs alone, which runs that one first; a batch ran it before.
   (#1842)
+- **A prompt cell's cache hit shows the usage of the answer it serves.** A hit kept the
+  console of the last run, so undoing an edit showed the edited prompt's model and
+  token counts beside the first answer. A hit now writes the line from the served
+  version, whose model the provider reported is stored with it (#1839).
+
 - **A pixi project's scratchpad runs in its pixi environment.** A project that moved to
   pixi and kept a `uv.lock` or `.venv` from before ran in that stale environment. A
   project with a `pixi.toml` or `[tool.pixi]` table now runs in the environment
