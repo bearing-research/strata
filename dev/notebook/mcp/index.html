@@ -4535,7 +4535,11 @@ sit behind Claude Code's tool search.</p>
 <p>A failure that is not the cell's own exception (no session or several, an
 unknown or non-Python cell, an environment that is not ready, an annotation that
 cannot be read, a busy notebook, which leaves the cells as they were)
-returns <code>status: error</code> with a <code>fix</code> line naming the next step. The other tools
+returns <code>status: error</code> with a <code>fix</code> line naming the next step. So does a cell whose own
+top-level import fails (<code>ModuleNotFoundError</code>): the line names the environment it ran in
+and how to add the package there (<code>uv add</code> in a uv project, <code>uv add --project &lt;scratchpad
+dir&gt;</code> in the scratchpad's own), or says the module is the project's own code, to install
+into its environment rather than add. The other tools
 stay registered and callable by name; <code>STRATA_MCP_TOOLS=all</code> lists them too.</p>
 <h3 id="a-projects-own-daemon">A project's own daemon<a class="headerlink" href="#a-projects-own-daemon" title="Permanent link">&para;</a></h3>
 <p>A scratchpad belongs to a project, found from where a command runs: the nearest

@@ -6029,6 +6029,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>An import the environment lacks says which environment and how to add it.</strong> A
+  scratchpad cell that failed with <code>ModuleNotFoundError</code> returned only its traceback. Now
+  <code>run</code>'s <code>fix</code> line names the environment the cell ran in and the command that adds the
+  package there: <code>uv add</code> in a uv project, that tool in another's, and
+  <code>uv add --project &lt;scratchpad&gt;</code> in the scratchpad's own. (#1827)</li>
 <li><strong>A repository whose Python project is one folder runs in its environment.</strong> At the
   root of a repository whose project is <code>backend/</code>, the scratchpad found no project and
   made an environment of its own, so the project's package and its dependencies did not
