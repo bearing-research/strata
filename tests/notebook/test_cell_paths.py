@@ -295,7 +295,7 @@ class TestPrompt:
     @pytest.fixture
     def path(self, monkeypatch):
         def build(*, failure=None, config="llm", answer=None):
-            host, context, calls = _fakes(SimpleNamespace(), failure)
+            host, context, calls = _fakes(SimpleNamespace(last_provenance_hash=None), failure)
             calls.asked = []
 
             async def stub(session, cell_id, source, llm_config, *, use_cache, on_delta):

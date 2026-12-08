@@ -2997,7 +2997,6 @@ class TestPromptCellExecution:
     ):
         """A version an older writer stored has no usage, so the hit has no line to show."""
         import dataclasses
-        import json
         from unittest.mock import AsyncMock, patch
 
         from strata.notebook.llm import LlmCompletionResult
