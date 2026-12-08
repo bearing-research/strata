@@ -94,11 +94,18 @@ class TestRegistryHooks:
         registry.pop("s1")
         assert released == ["s1"]
 
-    async def test_a_live_stream_stays_claimed_past_its_first_ttl(self, owners):
+    async def test_a_live_stream_stays_claimed_past_its_first_ttl(self, owners, monkeypatch):
         # A GET that serves the stream, or is refused 429, re-arms its cleanup for another
         # TTL; the claim written at register time lapses first.
+        from types import SimpleNamespace
+
+        from strata.streaming import ownership
+
+        # The store's clock, moved by hand: a slow runner outlived a short real TTL.
+        now = [time.time()]
+        monkeypatch.setattr(ownership, "time", SimpleNamespace(time=lambda: now[0]))
         registry = StreamRegistry(
-            ttl_seconds=0.2,
+            ttl_seconds=30.0,
             on_claim=lambda sid, ttl: owners.claim(sid, "http://node-a", ttl),
             on_release=owners.release,
         )
@@ -107,7 +114,7 @@ class TestRegistryHooks:
         registry.register(self._state("gone"))
         registry.pop("gone")
 
-        time.sleep(0.25)
+        now[0] += 31.0
         assert owners.resolve("s1", exclude_node_url="http://node-b") is None
         await registry.renew_claims()
 
