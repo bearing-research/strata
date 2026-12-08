@@ -22067,6 +22067,20 @@ not synced), and the artifact store is never read by the cell. The server, in tu
 unpickles what a cell stored: prompt and SQL cells do not load a pickled value,
 and cell tests load their inputs in the test process.
 
+A cell's upstream values are links into the notebook's `.strata/shared_inputs/`,
+which holds one copy of each stored version the session's runs read, written once
+by the server and readable only by the harness user's group (see the table below):
+every cell that reads a value maps the same file, and none can change it after its
+digest was recorded, or remove it, only replace its own link. A run's other inputs
+are still its own copies: `@dataset` files, the files of an upstream's output
+folder, a loop's carry and an `@each` item. The session's copies go when it closes,
+or, after a crash, in the next sweep of dead run directories. A cell's outputs are
+copied out of its run directory by the server, without following a link and hashed
+as they are copied, and the copies are renamed into the store, so nothing the cell
+does afterwards reaches what was hashed. A value the cell hands back unchanged
+(`x = x`) is copied from the stored version it was given, never from the run
+directory.
+
 A cell run this way still shares the host's kernel and sees what any local user
 can. A process a cell leaves running is stopped before the next run is handed a
 directory, so it cannot read or change what later runs are given. On Linux,
@@ -22124,6 +22138,7 @@ release left wider when it next opens them:
 | `STRATA_CACHE_DIR` | `0700` |
 | each notebook's `.strata/` | `0711`: the harness user passes through to its per-run directories and inputs, but cannot list it |
 | in it, `artifacts/`, `console/`, `runtime.json` and `environment_jobs.json` | `0700` / `0600` |
+| in it, `shared_inputs/` and each session's directory there | `0710`, group the harness user's; the files in them `0440`, the server's |
 | each tenant's notebook directory under the storage root | `0711` |
 
 Strata only removes permission bits, so a stricter umask stands. Publication

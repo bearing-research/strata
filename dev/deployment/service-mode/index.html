@@ -5123,6 +5123,19 @@ following any link the cell left in it, so a link to a server file is skipped,
 not synced), and the artifact store is never read by the cell. The server, in turn, never
 unpickles what a cell stored: prompt and SQL cells do not load a pickled value,
 and cell tests load their inputs in the test process.</p>
+<p>A cell's upstream values are links into the notebook's <code>.strata/shared_inputs/</code>,
+which holds one copy of each stored version the session's runs read, written once
+by the server and readable only by the harness user's group (see the table below):
+every cell that reads a value maps the same file, and none can change it after its
+digest was recorded, or remove it, only replace its own link. A run's other inputs
+are still its own copies: <code>@dataset</code> files, the files of an upstream's output
+folder, a loop's carry and an <code>@each</code> item. The session's copies go when it closes,
+or, after a crash, in the next sweep of dead run directories. A cell's outputs are
+copied out of its run directory by the server, without following a link and hashed
+as they are copied, and the copies are renamed into the store, so nothing the cell
+does afterwards reaches what was hashed. A value the cell hands back unchanged
+(<code>x = x</code>) is copied from the stored version it was given, never from the run
+directory.</p>
 <p>A cell run this way still shares the host's kernel and sees what any local user
 can. A process a cell leaves running is stopped before the next run is handed a
 directory, so it cannot read or change what later runs are given. On Linux,
@@ -5193,6 +5206,10 @@ release left wider when it next opens them:</p>
 <tr>
 <td>in it, <code>artifacts/</code>, <code>console/</code>, <code>runtime.json</code> and <code>environment_jobs.json</code></td>
 <td><code>0700</code> / <code>0600</code></td>
+</tr>
+<tr>
+<td>in it, <code>shared_inputs/</code> and each session's directory there</td>
+<td><code>0710</code>, group the harness user's; the files in them <code>0440</code>, the server's</td>
 </tr>
 <tr>
 <td>each tenant's notebook directory under the storage root</td>
