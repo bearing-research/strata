@@ -13,6 +13,7 @@ on:
     paths:
       - 'src/**'
       - 'examples/**'
+      - 'benchmarks/w1_taxi.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/examples.yml'
@@ -21,6 +22,7 @@ on:
     paths:
       - 'src/**'
       - 'examples/**'
+      - 'benchmarks/w1_taxi.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/examples.yml'
@@ -118,3 +120,8 @@ jobs:
             echo "Failed examples: ${failed[*]}"
             exit 1
           fi
+
+      # The W1 benchmark's notebook, small: checks the steps' cache hits, never times.
+      - name: W1 benchmark (synthetic)
+        if: ${{ !cancelled() }}
+        run: uv run python benchmarks/w1_taxi.py --data synthetic --rows 200000 --repeat 1
