@@ -12,18 +12,22 @@ The ``@iter={k}`` suffix lets downstream cells, the inspector and
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import os
 import shutil
-from collections.abc import Callable, Collection, Mapping
+import threading
+import uuid
+from collections.abc import Callable, Collection, Generator, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from vestigo.build_store import BuildStore
+from vestigo.file_modes import private_dir
 from vestigo.provenance import TransformSpec
 from vestigo.releases import ReleaseStore
 from vestigo.sql_backend import SqlDialect
@@ -36,7 +40,7 @@ from strata.auth.principal import get_principal
 from strata.notebook.file_clone import clone_reader
 from strata.notebook.models import ArtifactInfo
 from strata.notebook.quiesce import assert_writable
-from strata.notebook.run_dirs import dead_run, run_names
+from strata.notebook.run_dirs import HeldRun, dead_run, run_names
 
 if TYPE_CHECKING:
     from vestigo.store import ArtifactVersion
@@ -114,8 +118,7 @@ class RunFile:
 
     path: Path
     byte_size: int
-    # ``None``: hashed once in the store (``hash_blob``), and made durable by the
-    # finalize, off the run's path.
+    # ``None``: hashed once in the store (``hash_blob``), off the run's path.
     content_sha256: str | None
     # (inode, size, mtime_ns, ctime_ns) when hashed: Linux reuses a freed inode
     identity: tuple[int, int, int, int]
@@ -159,7 +162,10 @@ def copied_run_file(directory: Path, name: str, target: Path) -> RunFile:
 
 
 def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFile) -> None:
-    """Rename *run_file* into the store, if it is still the file that was hashed."""
+    """Rename *run_file* into the store, if it is still the file that was hashed.
+
+    Not flushed here: every finalize flushes what it makes ready (``sync_blobs``).
+    """
     from strata.notebook.harness_user import UnsafeRunFile
 
     info = os.lstat(run_file.path)
@@ -169,9 +175,7 @@ def _adopt(store: ArtifactStore, artifact_id: str, version: int, run_file: RunFi
         or not os.path.isfile(run_file.path)
     ):
         raise UnsafeRunFile(f"{run_file.path.name} changed after the run ended")
-    store.adopt_blob_file(
-        artifact_id, version, run_file.path, durable=run_file.content_sha256 is not None
-    )
+    store.adopt_blob_file(artifact_id, version, run_file.path, durable=False)
 
 
 def hash_blob(store: ArtifactStore, artifact_id: str, version: int) -> str:
@@ -180,6 +184,84 @@ def hash_blob(store: ArtifactStore, artifact_id: str, version: int) -> str:
     if digest is None:
         raise ValueError(f"No bytes stored for {artifact_id}@v={version}")
     return digest
+
+
+def stored_copy(manager: Any, ref: tuple[str, int], path: Path, digest: str | None) -> RunFile:
+    """A copy of stored version *ref* at *path*, for the store to take by rename. Its
+    digest is *digest*, the version's, when known."""
+    manager.copy_ready_blob(*ref, path)
+    if digest is None:
+        return run_file(path.parent, path.name)
+    info = os.lstat(path)
+    return RunFile(path, info.st_size, digest, file_identity(info))
+
+
+# Beside the store, in a notebook's ``.strata/``: the session's shared inputs.
+SHARED_INPUTS_DIR = "shared_inputs"
+
+
+class SharedInputs:
+    """A session's one read-only copy of each input version a harness user reads.
+
+    A held run directory under *parent* (``HeldRun``), so a sweep of dead runs
+    (``remove_dead_runs``) takes what a crashed process left. It and *parent* are let
+    through to the harness user's group alone (``let_through``), and each file is the
+    server's, readable by that group, never writable.
+    """
+
+    def __init__(self, parent: Path):
+        self.parent = parent
+        self._held: HeldRun | None = None
+        self._writers = 0
+        self._closed = False
+        self._lock = threading.Lock()
+
+    @contextlib.contextmanager
+    def writing(self) -> Generator[tuple[Path, int | None]]:
+        """The directory and the group its files are given; it is removed only once
+        every writer is done.
+
+        Raises:
+            SharedInputsClosed: the session closed, and nothing would remove a new one.
+        """
+        from strata.notebook.harness_user import let_through, resolve_harness_user
+
+        with self._lock:
+            if self._closed:
+                raise SharedInputsClosed("The session is closed; its inputs are not shared")
+            user = resolve_harness_user()
+            if self._held is None:
+                private_dir(self.parent)
+                let_through(self.parent, user)
+                self._held = HeldRun(self.parent)
+                let_through(self._held.path, user)
+            self._writers += 1
+            path = self._held.path
+        # As let_through: only another user needs the group.
+        group = user.gid if user is not None and user.uid != os.geteuid() else None
+        try:
+            yield path, group
+        finally:
+            with self._lock:
+                self._writers -= 1
+                if self._closed and not self._writers:
+                    self._remove()
+
+    def close(self) -> None:
+        """Remove the directory, or leave that to the last writer. Idempotent."""
+        with self._lock:
+            self._closed = True
+            if not self._writers:
+                self._remove()
+
+    def _remove(self) -> None:
+        if self._held is not None:
+            self._held.remove()
+            self._held = None
+
+
+class SharedInputsClosed(RuntimeError):
+    """An input was to be shared after its session closed."""
 
 
 @dataclass(frozen=True)
@@ -205,8 +287,12 @@ class NotebookArtifactManager:
         artifact_dir: Path | None = None,
         *,
         dialect: SqlDialect | None = None,
+        shared_inputs_parent: Path | None = None,
     ):
         """Open the notebook's artifact store.
+
+        A session's manager has *shared_inputs_parent*, for the inputs a harness user
+        reads (:meth:`shared_blob`); :meth:`close` removes them.
 
         *artifact_dir* defaults to ``~/.strata/notebook_artifacts``; its metadata is
         SQLite there unless *dialect* says otherwise (blobs stay under the directory).
@@ -223,6 +309,9 @@ class NotebookArtifactManager:
         artifact_dir.mkdir(parents=True, exist_ok=True)
         self.artifact_dir = artifact_dir
 
+        self.shared_inputs = (
+            SharedInputs(shared_inputs_parent) if shared_inputs_parent is not None else None
+        )
         # A dialect passed in is its owner's to close.
         self._owns_dialect = dialect is None
         self.artifact_store = ArtifactStore(artifact_dir, dialect=dialect)
@@ -257,20 +346,26 @@ class NotebookArtifactManager:
         """
         from strata.notebook.quiesce import execution_block
 
-        runs = self.artifact_dir / RUNS_DIR
         # A store held still for a copy is left as it is.
         if execution_block(self.artifact_dir) is not None:
             return
-        for name in run_names(runs):
-            with dead_run(runs, name) as path:
-                if path is not None:
-                    shutil.rmtree(path, ignore_errors=True)
+        parents = [self.artifact_dir / RUNS_DIR]
+        if self.shared_inputs is not None:
+            parents.append(self.shared_inputs.parent)
+        for runs in parents:
+            for name in run_names(runs):
+                with dead_run(runs, name) as path:
+                    if path is not None:
+                        shutil.rmtree(path, ignore_errors=True)
 
     def close(self) -> None:
         """Close the store's connections if this manager opened them. Idempotent.
 
-        The store still answers afterwards, one connection per call.
+        The store still answers afterwards, one connection per call; the shared inputs
+        are removed, and no more are made.
         """
+        if self.shared_inputs is not None:
+            self.shared_inputs.close()
         if self._owns_dialect:
             self.artifact_store.close()
 
@@ -723,6 +818,40 @@ class NotebookArtifactManager:
             path.unlink(missing_ok=True)
             raise
         return True
+
+    def shared_blob(self, artifact_id: str, version: int) -> Path | None:
+        """A version's blob as one read-only file in the session's :class:`SharedInputs`,
+        written by the first run that asks and read by every other; ``None`` if it has none.
+
+        For a harness user, which reads it through a link but can neither change it (the
+        server's, ``0440``) nor remove it (the directory is the server's). Named by a hash
+        of the version and its digest, or for a row from before digests when it was made,
+        so a name there only ever holds those bytes, and is short whatever the variable's.
+        """
+        assert self.shared_inputs is not None  # a session's manager
+        artifact = self.artifact_store.get_artifact(artifact_id, version)
+        if artifact is None:
+            return None
+        # Hashed, never the row's text: an imported digest could name a path anywhere.
+        key = artifact.content_sha256 or repr(artifact.created_at)
+        name = hashlib.sha256(f"{artifact_id}@v={version}@{key}".encode()).hexdigest()
+        with self.shared_inputs.writing() as (directory, group):
+            path = directory / name
+            if path.exists():
+                return path
+            partial = directory / f".{uuid.uuid4().hex}.partial"
+            if not self.copy_blob(artifact_id, version, partial):
+                return None
+            try:
+                if group is not None:
+                    os.chown(partial, -1, group)
+                partial.chmod(0o440)
+                # Linked, not renamed: a file another run put there first stays the one read.
+                with contextlib.suppress(FileExistsError):
+                    os.link(partial, path)
+            finally:
+                partial.unlink()
+            return path
 
     def copy_ready_blob(self, artifact_id: str, version: int, path: Path) -> None:
         """:meth:`copy_blob` of a version that must be there.

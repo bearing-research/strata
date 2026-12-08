@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -61,7 +62,10 @@ async def test_inspect_repl_uses_session_python(monkeypatch, tmp_path):
     async def fake_materialize_upstreams(self, cell_id):
         return None
 
-    def fake_load_input_blobs(self, cell_id, output_dir, *, fanout_variant=None):
+    loaded_in: list[threading.Thread] = []
+
+    def fake_load_input_blobs(self, cell_id, output_dir, *, fanout_variant=None, share=False):
+        loaded_in.append(threading.current_thread())
         return {}
 
     spawned: list[str] = []
@@ -93,6 +97,8 @@ async def test_inspect_repl_uses_session_python(monkeypatch, tmp_path):
     # -P keeps the package directory, with its datasets.py, off the REPL's sys.path.
     assert spawned[1] == "-P"
     assert spawned[2].endswith("inspect_harness.py")
+    # Off the loop: an input can be gigabytes.
+    assert loaded_in and threading.current_thread() not in loaded_in
 
     await inspect.close()
 

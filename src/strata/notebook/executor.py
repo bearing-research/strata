@@ -34,7 +34,7 @@ from collections.abc import (
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import anyio.to_thread
 import httpx
@@ -52,8 +52,10 @@ from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_a
 from strata.notebook.artifact_integration import (
     PendingFinal,
     RunFile,
+    copied_run_file,
     hash_blob,
     run_file,
+    stored_copy,
 )
 from strata.notebook.cell_paths.batch import (
     BatchCellResult,
@@ -208,6 +210,7 @@ from strata.notebook.read_confirm import (
     input_fingerprint,
 )
 from strata.notebook.read_confirm import asks as read_confirm_asks
+from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import in_thread
 from strata.notebook.table_writes import (
     StagedOutput,
@@ -2359,8 +2362,11 @@ class CellExecutor:
             artifact_id, _, version = dataset.local_ref.partition("@v=")
             ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(dataset.content_type, "")
             file_name = f"__dataset_{name}{ext}"
-            if not self._write_input_file(
-                output_dir / file_name, artifact_id, int(version), dataset.content_type
+            if (
+                self._write_input_file(
+                    output_dir / file_name, artifact_id, int(version), dataset.content_type
+                )
+                is None
             ):
                 continue
             input_specs[name] = {
@@ -3113,11 +3119,13 @@ class CellExecutor:
         *,
         fanout_variant: str | None = None,
         link: bool = False,
+        share: bool = False,
     ) -> dict[str, Any]:
         """Write upstream variable blobs from the artifact store into *output_dir*.
 
         With *link*, each is a hard link to the store's file where it can be made: for a
-        run whose files nothing but this process writes, and which writes no input.
+        run whose files nothing but this process writes, and which writes no input. With
+        *share*, a symlink to the session's one read-only copy (``_write_input_file``).
         Upstreams must already be materialized. A sweep read binds what cellgraph's
         ``variant_read`` says, the rule the key reads by: with ``fanout_variant`` set,
         the cell's own group as that variant's scalar; every other sweep read as a
@@ -3132,6 +3140,8 @@ class CellExecutor:
         # A value is a single-artifact spec (``{content_type, file, uri}``) or a sweep bundle
         # (``{kind: "sweep_dict", variants: {name: spec}}``).
         input_specs: dict[str, Any] = {}
+        # Where the server reads each input file from: never through a link in the run.
+        sources: dict[str, Path] = {}
 
         def _load_artifact_spec(artifact_id: str, file_stem: str) -> dict[str, str] | None:
             """Write one artifact's blob to *file_stem*; return its spec, or None if absent."""
@@ -3141,8 +3151,13 @@ class CellExecutor:
             content_type = artifact.params.get("content_type") or "pickle/object"
             ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".pickle")
             file_name = _input_name(file_stem, ext, content_type)
-            self._write_ready_input_file(
-                output_dir / file_name, artifact_id, artifact.version, content_type, link=link
+            sources[file_name] = self._write_ready_input_file(
+                output_dir / file_name,
+                artifact_id,
+                artifact.version,
+                content_type,
+                link=link,
+                share=share,
             )
             return {
                 "content_type": content_type,
@@ -3166,8 +3181,8 @@ class CellExecutor:
             content_type = artifact.params.get("content_type") or "pickle/object"
             ext = _ARTIFACT_EXT_BY_CONTENT_TYPE.get(content_type, ".pickle")
             file_name = _input_name(file_stem, ext, content_type)
-            self._write_ready_input_file(
-                output_dir / file_name, art_id, version, content_type, link=link
+            sources[file_name] = self._write_ready_input_file(
+                output_dir / file_name, art_id, version, content_type, link=link, share=share
             )
             return {"content_type": content_type, "file": file_name}
 
@@ -3176,7 +3191,7 @@ class CellExecutor:
             if spec.get("content_type") != "module/cell":
                 return
             try:
-                descriptor = json.loads((output_dir / spec["file"]).read_text(encoding="utf-8"))
+                descriptor = json.loads(sources[spec["file"]].read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 return
             injected = descriptor.get("injected") or {}
@@ -3340,23 +3355,125 @@ class CellExecutor:
             return not records
         return True
 
+    def _vars_to_store(
+        self,
+        cell_id: str,
+        output_dir: Path,
+        *,
+        source: str,
+        variant: str | None,
+        stochastic: bool,
+    ) -> _ToStore | None:
+        """What a run of *cell_id* stores (:meth:`_stage_outputs`); ``None`` without the
+        cell or a DAG. Reads session state, so on the loop."""
+        cell = self.session.notebook_state.get_cell(cell_id)
+        if cell is None or self.session.dag is None:
+            return None
+        # Nothing reads them yet, so a value that did not serialize is skipped rather than
+        # failing the cell; one stored is what a later reader loads. A def or class goes only
+        # as its module export: pickled, a reader would get a copy of the class.
+        leaf_vars = self._unread_kept(cell_id, variant=variant, stochastic=stochastic)
+        if leaf_vars:
+            leaf_vars -= {
+                name
+                for name in unshared_code(source or cell.source)
+                if not (output_dir / f"{safe_filename_stem(name)}.cell_module.json").exists()
+            }
+        return _ToStore(
+            consumed=self.session.dag.consumed_variables.get(cell_id, set()),
+            leaf=leaf_vars,
+            folders=set(parse_annotations(source or cell.source, cell.language).output_dirs),
+        )
+
+    def _copied_outputs(
+        self,
+        output_dir: Path,
+        names: Collection[str],
+        keep: Path,
+        inputs: Mapping[str, Any],
+    ) -> dict[str, tuple[RunFile | Exception, str]]:
+        """The server's copy of each file a run directory another user writes holds for
+        *names*, hashed as it is copied into *keep*, with its extension; what failed is
+        that variable's exception. Blocking: in a worker thread.
+
+        The run's inputs (*inputs*, its specs) are not read: a variable rebound to one
+        unchanged is a copy of the stored version it was handed.
+        """
+        manager = self.session.get_artifact_manager()
+        copied: dict[str, tuple[RunFile | Exception, str]] = {}
+        for var_name in names:
+            ext = ""
+            try:
+                found = _output_file(output_dir, var_name)
+                if found is None:
+                    continue
+                output_file, ext, reused_input = found
+                target = keep / output_file.name
+                if reused_input:
+                    ref = self.session.parse_artifact_uri(inputs[var_name]["uri"])
+                    stored = manager.artifact_store.get_artifact(*ref)
+                    digest = stored.content_sha256 if stored is not None else None
+                    copied[var_name] = (stored_copy(manager, ref, target, digest), ext)
+                else:
+                    copied[var_name] = (copied_run_file(output_dir, output_file.name, target), ext)
+            except Exception as exc:
+                copied[var_name] = (exc, ext)
+        return copied
+
     async def _store_outputs(
         self,
         cell_id: str,
+        output_dir: Path,
         *args: Any,
         finalize_later: Callable[[PendingFinal], None] | None = None,
+        consume_files: bool = False,
+        source: str = "",
+        variant: str | None = None,
+        stochastic: bool = False,
+        inputs: Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> bool:
         """:meth:`_stage_outputs`; True iff all were stored. Unless *finalize_later* takes
         it, the finalize (hashing the renamed files, syncing them, making them current)
         runs in a worker thread, awaited: every session's frames would wait on it.
 
+        Without *consume_files* (a harness user's run directory), the files it stores are
+        first copied out in a worker thread, hashed as they are copied, into a directory
+        beside the store, which staging renames them in from (#1826). *inputs*, the run's
+        input specs, name the version a variable rebound to its input was handed.
+
         The cell is pointed at them here, on the loop, where its uris are read.
         """
-        finals: list[PendingFinal] = []
-        uris = self._stage_outputs(
-            cell_id, *args, finalize_later=finalize_later or finals.append, **kwargs
+        # On the loop: it reads session state. Staged as listed here, whatever changes
+        # while the files are copied.
+        to_store = self._vars_to_store(
+            cell_id, output_dir, source=source, variant=variant, stochastic=stochastic
         )
+        finals: list[PendingFinal] = []
+        with contextlib.ExitStack() as copies:
+            copied: dict[str, tuple[RunFile | Exception, str]] | None = None
+            if not consume_files and to_store is not None:
+                copied = {}
+                if to_store.files:
+                    keep = copies.enter_context(
+                        run_directory(self.session.get_artifact_manager().run_dir_parent())
+                    )
+                    copied = await in_thread(
+                        self._copied_outputs, output_dir, to_store.files, keep, inputs or {}
+                    )
+            # A copy the store did not take goes with its directory.
+            uris = self._stage_outputs(
+                cell_id,
+                output_dir,
+                *args,
+                to_store=to_store,
+                copied=copied,
+                finalize_later=finalize_later or finals.append,
+                source=source,
+                variant=variant,
+                stochastic=stochastic,
+                **kwargs,
+            )
         if uris is None:
             return False
         stored: list[bool] = []
@@ -3391,17 +3508,19 @@ class CellExecutor:
         stochastic: bool = False,
         run_outputs: dict[str, Any] | None = None,
         stage_records: Callable[[], list[StagedVersion]] | None = None,
-        consume_files: bool = False,
         displayed: Collection[str] = (),
         finalize_later: Callable[[PendingFinal], None],
         keep_run_files: bool = False,
         hash_now: bool = False,
+        to_store: _ToStore | None,
+        copied: dict[str, tuple[RunFile | Exception, str]] | None = None,
     ) -> dict[str, str] | None:
-        """Stage consumed output variables as artifacts; the uris the cell's consumed
-        variables will have, or None unless all were staged.
+        """Stage *to_store* (:meth:`_vars_to_store`) as artifacts; the uris the cell's
+        consumed variables will have, or None unless all were staged.
 
-        With *consume_files*, each output file is renamed into the store, not read and
-        written again: for a run directory only this process's user wrote. A file a
+        Each is renamed in from *copied*, the server's copies by variable
+        (:meth:`_copied_outputs`), or without it, from the run directory itself, not read
+        and written again: for a run directory only this process's user wrote. A file a
         display reuses (*displayed*, staged after) stays.
 
         With ``store_leaf_outputs``, a leaf cell's variables are stored too, best-effort, as
@@ -3431,12 +3550,12 @@ class CellExecutor:
         the next cell's key.
         """
         cell = self.session.notebook_state.get_cell(cell_id)
-        if cell is None or self.session.dag is None:
+        if cell is None or to_store is None:
             return {} if self._release_nothing(cell_id, local_run, stage_records) else None
 
         artifact_mgr = self.session.get_artifact_manager()
         input_versions = self._input_refs(cell_id, variant)
-        consumed_vars = self.session.dag.consumed_variables.get(cell_id, set())
+        consumed_vars, leaf_vars = to_store.consumed, to_store.leaf
 
         try:
             output_files = list(output_dir.iterdir())
@@ -3450,16 +3569,6 @@ class CellExecutor:
             [f.name for f in output_files],
         )
 
-        # Nothing reads them yet, so a value that did not serialize is skipped rather than
-        # failing the cell; one stored is what a later reader loads. A def or class goes only
-        # as its module export: pickled, a reader would get a copy of the class.
-        leaf_vars = self._unread_kept(cell_id, variant=variant, stochastic=stochastic)
-        if leaf_vars:
-            leaf_vars -= {
-                name
-                for name in unshared_code(source or cell.source)
-                if not (output_dir / f"{safe_filename_stem(name)}.cell_module.json").exists()
-            }
         if not consumed_vars and not leaf_vars:
             return {} if self._release_nothing(cell_id, local_run, stage_records) else None
 
@@ -3486,17 +3595,6 @@ class CellExecutor:
             ".cell_instance.pickle": "module/cell-instance",
             ".rds": "application/x-r-rds",
         }
-        # Order matters: module/cell/import values write a specific descriptor AND a generic
-        # ``.pickle`` sidecar, so the descriptor must match first.
-        output_exts = [
-            ".arrow",
-            ".cell_module.json",
-            ".cell_instance.pickle",
-            ".module.json",
-            ".json",
-            ".pickle",
-            ".rds",
-        ]
 
         run_id = local_run.build_id if local_run is not None else uuid.uuid4().hex
 
@@ -3505,9 +3603,8 @@ class CellExecutor:
                 return run_output_key(provenance_hash, run_id, var_name)
             return derive_subkey(provenance_hash, var_name)
 
-        output_dir_names = set(parse_annotations(source or cell.source, cell.language).output_dirs)
         for var_name in consumed_vars | leaf_vars:
-            if var_name in output_dir_names:
+            if var_name in to_store.folders:
                 try:
                     staged.append(
                         self._stage_output_dir(
@@ -3534,66 +3631,52 @@ class CellExecutor:
                     break
                 staged_names.append((var_name, output_dirs.CONTENT_TYPE))
                 continue
-            # Python writes a case-safe stem (``Data-<hash>.json``), R the plain name. Try every
-            # safe-stem candidate, then the plain name only if no safe-stem file exists at all
-            # (never per-ext), so a case-differing sibling like ``data.arrow`` is never taken
-            # for ``Data``.
-            safe = safe_filename_stem(var_name)
-            stems = [safe] if safe == var_name else [safe, var_name]
-            output_file: Path | None = None
-            ext = ""
-            for stem in stems:
-                for candidate_ext in output_exts:
-                    candidate = output_dir / f"{stem}{candidate_ext}"
-                    if candidate.exists():
-                        output_file, ext = candidate, candidate_ext
-                        break
-                if output_file is not None:
-                    break
-            reused_input = False
-            if output_file is None:
-                # Rebound to the same object (``model = model.eval()``): the harness wrote
-                # nothing, and the value is its input's bytes.
-                for candidate_ext in output_exts:
-                    candidate = output_dir / input_file_name(var_name, candidate_ext)
-                    if candidate.exists():
-                        output_file, ext, reused_input = candidate, candidate_ext, True
-                        break
-
-            if output_file is None and var_name in leaf_vars:
-                continue
-            if output_file is None:
+            # The server's copy of the run's file, or the file itself.
+            copy = copied.get(var_name) if copied is not None else None
+            found = _output_file(output_dir, var_name) if copied is None else None
+            if copy is None and found is None:
+                if var_name in leaf_vars:
+                    continue
                 logger.warning(
                     "_store_outputs %s: no output file for consumed var %s "
                     "(looked for %s{.arrow,.json,.pickle,.cell_module.json,"
                     ".cell_instance.pickle,.rds} in %s)",
                     cell_id,
                     var_name,
-                    safe,
+                    safe_filename_stem(var_name),
                     output_dir,
                 )
                 artifact_mgr.discard_cell_outputs(staged)
                 raise output_not_saved(var_name, run_outputs)
 
             try:
-                # A table write reads the value whole anyway.
-                blob_data: bytes | RunFile = (
-                    run_file(
-                        output_dir,
-                        output_file.name,
-                        hashed=hash_now,
+                blob_data: bytes | RunFile
+                if copy is not None:
+                    taken, ext = copy
+                    if isinstance(taken, Exception):
+                        raise taken
+                    # A table write reads the value whole anyway: from the server's copy.
+                    blob_data = taken.path.read_bytes() if var_name in written else taken
+                else:
+                    assert found is not None  # one of the two, checked above
+                    output_file, ext, reused_input = found
+                    # A table write reads the value whole anyway.
+                    blob_data = (
+                        run_file(
+                            output_dir,
+                            output_file.name,
+                            hashed=hash_now,
+                        )
+                        if var_name not in written
+                        and output_file.name not in displayed
+                        # A warm worker may still map it.
+                        and not reused_input
+                        # A link to the store's file (``load_input_blobs``), in a directory
+                        # only this process's user writes.
+                        else output_file.read_bytes()
+                        if reused_input
+                        else read_run_file(output_dir, output_file.name)
                     )
-                    if consume_files
-                    and var_name not in written
-                    and output_file.name not in displayed
-                    # A warm worker may still map it.
-                    and not reused_input
-                    # A link to the store's file (``load_input_blobs``), in a directory
-                    # only this process's user writes.
-                    else output_file.read_bytes()
-                    if consume_files and reused_input
-                    else read_run_file(output_dir, output_file.name)
-                )
 
                 content_type = content_type_map.get(ext, "pickle/object")
                 var_provenance = output_key(var_name)
@@ -3736,31 +3819,59 @@ class CellExecutor:
         }
 
     def _write_input_file(
-        self, path: Path, artifact_id: str, version: int, content_type: str, *, link: bool = False
-    ) -> bool:
-        """Copy an input's bytes for the harness (*link*: ``copy_blob``'s); ``False`` if its
-        blob is gone.
+        self,
+        path: Path,
+        artifact_id: str,
+        version: int,
+        content_type: str,
+        *,
+        link: bool = False,
+        share: bool = False,
+    ) -> Path | None:
+        """Copy an input's bytes for the harness (*link*: ``copy_blob``'s); the file the
+        server reads them from, or ``None`` if its blob is gone.
 
+        With *share*, for a harness user, *path* is a link to the session's one copy of
+        the version (``shared_blob``), which the server reads instead.
         An output folder is rebuilt beside them, from its manifest, which is parsed whole.
         """
         artifact_mgr = self.session.get_artifact_manager()
-        if not artifact_mgr.copy_blob(artifact_id, version, path, link=link):
-            return False
+        source = path
+        if share:
+            shared = artifact_mgr.shared_blob(artifact_id, version)
+            if shared is None:
+                return None
+            path.unlink(missing_ok=True)
+            path.symlink_to(shared)
+            source = shared
+        elif not artifact_mgr.copy_blob(artifact_id, version, path, link=link):
+            return None
         if content_type == output_dirs.CONTENT_TYPE:
             folder = path.with_name(path.name.removesuffix(output_dirs.EXTENSION) + ".dir")
             # The notebook's store is untenanted.
             output_dirs.materialize(
-                artifact_mgr.artifact_store, artifact_id, path.read_bytes(), folder, tenant=None
+                artifact_mgr.artifact_store, artifact_id, source.read_bytes(), folder, tenant=None
             )
-        return True
+        return source
 
     def _write_ready_input_file(
-        self, path: Path, artifact_id: str, version: int, content_type: str, *, link: bool = False
-    ) -> None:
+        self,
+        path: Path,
+        artifact_id: str,
+        version: int,
+        content_type: str,
+        *,
+        link: bool = False,
+        share: bool = False,
+    ) -> Path:
         """As ``_write_input_file``; raises ``ValueError`` if the version is not ready or gone."""
         self.session.get_artifact_manager().ensure_readable(artifact_id, version)
-        if not self._write_input_file(path, artifact_id, version, content_type, link=link):
+        source = self._write_input_file(
+            path, artifact_id, version, content_type, link=link, share=share
+        )
+        if source is None:
             raise ValueError(f"Blob data not found for {artifact_id}@v={version}")
+        return source
 
     def _collect_output_dir(self, cell_id: str, name: str, output_dir: Path | None) -> bytes:
         """Store a ``# @output_dir`` folder's files and return its manifest.
@@ -4786,6 +4897,55 @@ def _stored_displays(
         }
         for entry, version in zip(entries, stored, strict=True)
     ]
+
+
+# Order matters: module/cell/import values write a specific descriptor AND a generic
+# ``.pickle`` sidecar, so the descriptor must match first.
+_OUTPUT_EXTS = (
+    ".arrow",
+    ".cell_module.json",
+    ".cell_instance.pickle",
+    ".module.json",
+    ".json",
+    ".pickle",
+    ".rds",
+)
+
+
+class _ToStore(NamedTuple):
+    """What a run of a cell stores (``CellExecutor._vars_to_store``)."""
+
+    consumed: set[str]
+    # Kept though no cell reads them, best-effort.
+    leaf: set[str]
+    # ``# @output_dir`` names, stored as folders.
+    folders: set[str]
+
+    @property
+    def files(self) -> set[str]:
+        """The variables stored from a file each."""
+        return (self.consumed | self.leaf) - self.folders
+
+
+def _output_file(output_dir: Path, var_name: str) -> tuple[Path, str, bool] | None:
+    """The file a run left for *var_name*, its extension, and whether it is the run's
+    input of that name; ``None`` if there is none."""
+    # Python writes a case-safe stem (``Data-<hash>.json``), R the plain name. Try every
+    # safe-stem candidate, then the plain name only if no safe-stem file exists at all
+    # (never per-ext), so a case-differing sibling like ``data.arrow`` is never taken
+    # for ``Data``.
+    safe = safe_filename_stem(var_name)
+    for stem in [safe] if safe == var_name else [safe, var_name]:
+        for ext in _OUTPUT_EXTS:
+            if (output_dir / f"{stem}{ext}").exists():
+                return output_dir / f"{stem}{ext}", ext, False
+    # Rebound to the same object (``model = model.eval()``): the harness wrote nothing,
+    # and the value is its input's bytes. A link is not followed: it may be the run's.
+    for ext in _OUTPUT_EXTS:
+        candidate = output_dir / input_file_name(var_name, ext)
+        if os.path.lexists(candidate):
+            return candidate, ext, True
+    return None
 
 
 def _input_name(stem: str, ext: str, content_type: str) -> str:

@@ -330,7 +330,7 @@ class NotebookSession:
         # stores one, so without this every run would ask.
         self.team_leaf_misses: set[tuple[str, str]] = set()
 
-        from strata.notebook.artifact_integration import NotebookArtifactManager
+        from strata.notebook.artifact_integration import SHARED_INPUTS_DIR, NotebookArtifactManager
 
         # The harness user passes through to its per-run directories and the
         # fetched and mounted inputs here; what else is here is the server's.
@@ -342,6 +342,7 @@ class NotebookSession:
             notebook_id=notebook_state.id,
             artifact_dir=path / ".strata" / "artifacts",
             dialect=ledger_dialect,
+            shared_inputs_parent=path / ".strata" / SHARED_INPUTS_DIR,
         )
 
         # One staleness computation at a time: it mutates the cells it walks (status,

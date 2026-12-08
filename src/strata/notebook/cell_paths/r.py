@@ -7,7 +7,6 @@ import functools
 import json
 import logging
 import shutil
-import tempfile
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -43,6 +42,7 @@ from strata.notebook.lifeline import lifeline_command, lifeline_handoff
 from strata.notebook.models import MountMode, MountSpec, WorkerBackendType
 from strata.notebook.mounts import moved_key, moved_line, moved_parts
 from strata.notebook.process_tree import is_a_deadline
+from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import in_thread
 from strata.notebook.table_writes import TableWriteError
 from strata.notebook.team_store import TeamPull
@@ -70,7 +70,7 @@ class RContext:
     moved: Callable[[str], tuple[dict[str, int | None], dict[str, int]]]
     table_write_refusal: Callable[[str], str | None]
     restore_gone_tables: Callable[[str, str], Awaitable[str | None]]
-    load_input_blobs: Callable[[str, Path], Any]
+    load_input_blobs: Callable[..., Any]
     dispatch_http_executor: Callable[..., Awaitable[tuple[Any, Path, str, Any]]]
     prepare_mounts: Callable[..., Awaitable[dict[str, ResolvedMount]]]
     write_manifest: Callable[..., Path]
@@ -362,11 +362,22 @@ async def run_r_cell(
                     cell_id=cell_id, success=False, error=refusal, execution_method="error"
                 ),
             )
-        with tempfile.TemporaryDirectory() as tmpdir:
+        # As a Python run's: outputs are renamed in from a run directory beside the store
+        # unless a harness user owns it, whose inputs link to the session's one read-only
+        # copy of each.
+        try:
+            harness_user = resolve_harness_user()
+        except LocalExecutionRefused:
+            consume_files = share_inputs = False
+        else:
+            consume_files = harness_user is None
+            share_inputs = not consume_files
+        run_parent = artifact_mgr.run_dir_parent() if consume_files else None
+        with run_directory(run_parent) as tmpdir:
             output_dir = Path(tmpdir)
             # Off the loop: an input folder can hold gigabytes.
             input_specs = await anyio.to_thread.run_sync(
-                context.load_input_blobs, cell_id, output_dir
+                functools.partial(context.load_input_blobs, cell_id, output_dir, share=share_inputs)
             )
             result_output_dir = output_dir
             if remote is not None:
@@ -502,6 +513,8 @@ async def run_r_cell(
                         collected=collected,
                         stochastic=prov.annotations.stochastic or moved is not None,
                         run_outputs=exec_result.outputs,
+                        consume_files=consume_files,
+                        inputs=input_specs,
                     )
                 except (UnsafeRunFile, TableWriteError, OutputNotSaved) as exc:
                     stored_ok, store_error = False, str(exc)

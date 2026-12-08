@@ -751,3 +751,484 @@ def test_a_stat_that_does_not_parse_fails_the_sweep(tmp_path):
 
     with pytest.raises(IndexError):
         _process_table(str(tmp_path))
+
+
+def _cells(tmp_path, *cells: tuple[str, str]):
+    from strata.notebook.parser import parse_notebook
+    from strata.notebook.session import NotebookSession
+    from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+    notebook_dir = create_notebook(tmp_path, "Shared")
+    after = None
+    for cell_id, source in cells:
+        add_cell_to_notebook(notebook_dir, cell_id, after)
+        write_cell(notebook_dir, cell_id, source)
+        after = cell_id
+    session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+    session.refresh_environment_runtime()
+    return session
+
+
+def _run_cells(session, *cell_ids: str) -> None:
+    from strata.notebook.executor import CellExecutor
+
+    async def run() -> None:
+        executor = CellExecutor(session)
+        for cell_id in cell_ids:
+            cell = session.notebook_state.get_cell(cell_id)
+            result = await executor.execute_cell(cell_id, cell.source)
+            assert result.success, result.error
+
+    asyncio.run(run())
+
+
+@posix_only
+class TestAHarnessUsersOutputs:
+    """Copied out of the run directory in a worker thread, hashed in the same pass, and
+    renamed into the store from there (#1826)."""
+
+    def test_an_output_is_renamed_in_never_read_whole_or_written(self, tmp_path, monkeypatch):
+        import hashlib
+
+        from vestigo.blob_store import LocalBlobStore
+
+        from strata.notebook import executor as executor_module
+
+        session = _cells(tmp_path, ("a", "x = list(range(10))\n"), ("b", "y = len(x)\n"))
+        _server(monkeypatch, mode="service", user=_me())
+        read: list[str] = []
+        written: list[str] = []
+        adopted: list[tuple[str, Path]] = []
+        real_read, real_write = executor_module.read_run_file, LocalBlobStore.write_blob
+        real_adopt = LocalBlobStore.adopt_blob_file
+
+        def reading(directory, name):
+            read.append(name)
+            return real_read(directory, name)
+
+        def writing(self, artifact_id, version, data):
+            written.append(artifact_id)
+            return real_write(self, artifact_id, version, data)
+
+        def adopting(self, artifact_id, version, source_path, *, durable=True):
+            adopted.append((artifact_id, Path(source_path)))
+            return real_adopt(self, artifact_id, version, source_path, durable=durable)
+
+        monkeypatch.setattr(executor_module, "read_run_file", reading)
+        monkeypatch.setattr(LocalBlobStore, "write_blob", writing)
+        monkeypatch.setattr(LocalBlobStore, "adopt_blob_file", adopting)
+
+        _run_cells(session, "a")
+
+        manager = session.get_artifact_manager()
+        x_id = manager.cell_artifact_id("a", "x")
+        latest = manager.artifact_store.get_latest_version(x_id)
+        assert read == []
+        assert x_id not in written
+        # From the server's copy beside the store, not the run directory.
+        ((_, source),) = [entry for entry in adopted if entry[0] == x_id]
+        assert source.parent.parent == manager.artifact_dir / "runs"
+        stored = manager.artifact_store.read_blob(x_id, latest.version)
+        assert latest.content_sha256 == hashlib.sha256(stored).hexdigest()
+        # And the copies are gone with the staging.
+        assert list((manager.artifact_dir / "runs").iterdir()) == []
+
+    def test_the_copy_is_made_off_the_event_loop(self, tmp_path, monkeypatch):
+        import threading
+
+        from strata.notebook import executor as executor_module
+
+        session = _cells(tmp_path, ("a", "x = list(range(10))\n"), ("b", "y = len(x)\n"))
+        _server(monkeypatch, mode="service", user=_me())
+        copied_on: list[threading.Thread] = []
+        real_copy = executor_module.copied_run_file
+
+        def copying(directory, name, target):
+            copied_on.append(threading.current_thread())
+            return real_copy(directory, name, target)
+
+        monkeypatch.setattr(executor_module, "copied_run_file", copying)
+
+        _run_cells(session, "a")
+
+        assert copied_on
+        # asyncio.run runs the loop on this thread.
+        assert threading.current_thread() not in copied_on
+
+    def test_an_input_rebound_to_itself_is_staged_from_its_stored_version(
+        self, tmp_path, monkeypatch
+    ):
+        """``x = x``: the run wrote nothing, so the value is the version it was handed,
+        copied from the store; neither the run's link nor the shared copy is read."""
+        from strata.notebook import executor as executor_module
+
+        session = _cells(
+            tmp_path,
+            ("a", "x = list(range(5))\n"),
+            ("b", "x = x\n"),
+            ("c", "n = len(x)\n"),
+        )
+        _server(monkeypatch, mode="service", user=_me())
+        _run_cells(session, "a")
+        stored: list[tuple[str, int]] = []
+        run_files: list[str] = []
+        real_stored, real_copy = executor_module.stored_copy, executor_module.copied_run_file
+
+        def from_store(manager, ref, path, digest):
+            stored.append(ref)
+            return real_stored(manager, ref, path, digest)
+
+        def from_run(directory, name, target):
+            run_files.append(name)
+            return real_copy(directory, name, target)
+
+        monkeypatch.setattr(executor_module, "stored_copy", from_store)
+        monkeypatch.setattr(executor_module, "copied_run_file", from_run)
+
+        _run_cells(session, "b")
+
+        manager = session.get_artifact_manager()
+        a_x, b_x = manager.cell_artifact_id("a", "x"), manager.cell_artifact_id("b", "x")
+        assert stored == [(a_x, 1)]
+        assert run_files == []
+        store = manager.artifact_store
+        assert store.read_blob(b_x, 1) == store.read_blob(a_x, 1)
+
+    def test_a_shared_copy_the_cell_linked_elsewhere_is_still_reused(self, tmp_path, monkeypatch):
+        """Where a user may hard-link a file it does not own, a cell can keep a link to
+        its shared input: the rebound value never comes from that file."""
+        from strata.notebook.executor import CellExecutor
+
+        session = _cells(
+            tmp_path,
+            ("a", "x = list(range(5))\n"),
+            ("b", "x = x\n"),
+            ("c", "n = len(x)\n"),
+        )
+        _server(monkeypatch, mode="service", user=_me())
+        _run_cells(session, "a")
+        load = CellExecutor._load_input_blobs
+
+        def loading(self, cell_id, output_dir, **kwargs):
+            specs = load(self, cell_id, output_dir, **kwargs)
+            os.link((output_dir / specs["x"]["file"]).resolve(), tmp_path / "kept")
+            return specs
+
+        monkeypatch.setattr(CellExecutor, "_load_input_blobs", loading)
+
+        _run_cells(session, "b")
+
+        manager = session.get_artifact_manager()
+        a_x, b_x = manager.cell_artifact_id("a", "x"), manager.cell_artifact_id("b", "x")
+        assert manager.artifact_store.read_blob(b_x, 1) == manager.artifact_store.read_blob(a_x, 1)
+
+    def test_a_link_the_run_repointed_is_never_read(self, tmp_path, monkeypatch):
+        from strata.notebook.executor import CellExecutor
+
+        session = _cells(tmp_path, ("a", "x = list(range(5))\n"), ("b", "x = x\n"))
+        _server(monkeypatch, mode="service", user=_me())
+        _run_cells(session, "a")
+        manager = session.get_artifact_manager()
+        a_x = manager.cell_artifact_id("a", "x")
+        secret = tmp_path / "secret"
+        secret.write_bytes(b"SECRET")
+        out, keep = tmp_path / "out", tmp_path / "keep"
+        out.mkdir()
+        keep.mkdir()
+        (out / "x.in.json").symlink_to(secret)
+        secret.chmod(0)
+
+        copied = CellExecutor(session)._copied_outputs(
+            out, {"x"}, keep, {"x": {"file": "x.in.json", "uri": f"strata://artifact/{a_x}@v=1"}}
+        )
+
+        run_file, ext = copied["x"]
+        assert ext == ".json"
+        assert run_file.path.read_bytes() == manager.artifact_store.read_blob(a_x, 1)
+
+    def test_a_variables_failure_is_its_own(self, tmp_path, monkeypatch):
+        """A file that cannot be copied fails its variable, never the other variables or
+        the step that stores them."""
+        from strata.notebook import executor as executor_module
+        from strata.notebook.executor import CellExecutor
+
+        session = _cells(tmp_path, ("a", "x = 1\ny = 2\n"))
+        out, keep = tmp_path / "out", tmp_path / "keep"
+        out.mkdir()
+        keep.mkdir()
+        (out / "x.json").write_text("1")
+        (out / "y.json").write_text("2")
+        real_copy = executor_module.copied_run_file
+
+        def copying(directory, name, target):
+            if name == "x.json":
+                raise OSError("swapped while it ran")
+            return real_copy(directory, name, target)
+
+        monkeypatch.setattr(executor_module, "copied_run_file", copying)
+
+        copied = CellExecutor(session)._copied_outputs(out, {"x", "y"}, keep, {})
+
+        assert isinstance(copied["x"][0], OSError)
+        assert copied["y"][0].path.read_text() == "2"
+
+    def test_adopting_flushes_nothing_and_the_finalize_does(self, tmp_path, monkeypatch):
+        from vestigo.blob_store import LocalBlobStore
+
+        session = _cells(tmp_path, ("a", "x = list(range(10))\n"), ("b", "y = len(x)\n"))
+        _server(monkeypatch, mode="service", user=_me())
+        flushed: list[bool] = []
+        synced: list[str] = []
+        real_adopt, real_sync = LocalBlobStore.adopt_blob_file, LocalBlobStore.sync_blobs
+
+        def adopting(self, artifact_id, version, source_path, *, durable=True):
+            flushed.append(durable)
+            return real_adopt(self, artifact_id, version, source_path, durable=durable)
+
+        def syncing(self, keys):
+            synced.extend(artifact_id for artifact_id, _ in keys)
+            return real_sync(self, keys)
+
+        monkeypatch.setattr(LocalBlobStore, "adopt_blob_file", adopting)
+        monkeypatch.setattr(LocalBlobStore, "sync_blobs", syncing)
+
+        _run_cells(session, "a")
+
+        assert flushed and not any(flushed)
+        assert session.get_artifact_manager().cell_artifact_id("a", "x") in synced
+
+
+@posix_only
+class TestAHarnessUsersInputs:
+    """One read-only copy of each input version for the session, linked into every run."""
+
+    @staticmethod
+    def _consumers(tmp_path, monkeypatch):
+        from strata.notebook.executor import CellExecutor
+
+        session = _cells(
+            tmp_path,
+            ("a", "x = list(range(10))\n"),
+            ("b", "y = len(x)\n"),
+            ("c", "z = sum(x)\n"),
+        )
+        _server(monkeypatch, mode="service", user=_me())
+        entries: list[tuple[bool, Path, int]] = []
+        load = CellExecutor._load_input_blobs
+
+        def loading(self, cell_id, output_dir, **kwargs):
+            specs = load(self, cell_id, output_dir, **kwargs)
+            if "x" in specs:
+                entry = output_dir / specs["x"]["file"]
+                entries.append((entry.is_symlink(), entry.resolve(), entry.stat().st_ino))
+            return specs
+
+        monkeypatch.setattr(CellExecutor, "_load_input_blobs", loading)
+        _run_cells(session, "a", "b", "c")
+        return session, entries
+
+    @staticmethod
+    def _shared(session) -> Path:
+        """The session's held directory of shared copies."""
+        shared = session.get_artifact_manager().shared_inputs
+        (held,) = [path for path in shared.parent.iterdir() if path.is_dir()]
+        return held
+
+    def test_two_consumers_read_one_copy(self, tmp_path, monkeypatch):
+        import stat
+
+        session, entries = self._consumers(tmp_path, monkeypatch)
+
+        held = self._shared(session)
+        (copy,) = list(held.iterdir())
+        info = copy.stat()
+        assert [inode for _, _, inode in entries] == [info.st_ino, info.st_ino]
+        assert stat.S_IMODE(info.st_mode) == 0o440
+        assert info.st_uid == os.geteuid()
+        # Nobody but the harness user's group passes through.
+        assert stat.S_IMODE(held.stat().st_mode) & 0o007 == 0
+        assert stat.S_IMODE(held.parent.stat().st_mode) & 0o007 == 0
+
+    def test_each_runs_entry_is_a_link_to_it(self, tmp_path, monkeypatch):
+        session, entries = self._consumers(tmp_path, monkeypatch)
+
+        (copy,) = list(self._shared(session).iterdir())
+        assert [(link, target) for link, target, _ in entries] == [
+            (True, copy.resolve()),
+            (True, copy.resolve()),
+        ]
+
+    def test_a_crashed_sessions_copies_are_swept_with_dead_runs(self, tmp_path, monkeypatch):
+        from strata.notebook.run_dirs import HeldRun
+
+        session, _ = self._consumers(tmp_path, monkeypatch)
+        manager = session.get_artifact_manager()
+        live = self._shared(session)
+        # What a killed process leaves: its directory, and its lock free.
+        crashed = HeldRun(manager.shared_inputs.parent)
+        (crashed.path / "copy").write_bytes(b"an input")
+        crashed.leave()
+
+        manager.remove_dead_runs()
+
+        assert not crashed.path.exists()
+        assert list(live.iterdir())
+
+    def test_the_shared_copies_go_when_the_session_closes(self, tmp_path, monkeypatch):
+        from strata.notebook.executor import CellExecutor
+        from strata.notebook.session import SessionManager
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+        notebook_dir = create_notebook(tmp_path, "Closed")
+        add_cell_to_notebook(notebook_dir, "a", None)
+        write_cell(notebook_dir, "a", "x = 1\n")
+        add_cell_to_notebook(notebook_dir, "b", "a")
+        write_cell(notebook_dir, "b", "y = x\n")
+        _server(monkeypatch, mode="service", user=_me())
+        manager = SessionManager()
+        session = manager.open_notebook(notebook_dir)
+        session.refresh_environment_runtime()
+
+        async def run() -> Path:
+            executor = CellExecutor(session)
+            for cell_id, source in (("a", "x = 1\n"), ("b", "y = x\n")):
+                assert (await executor.execute_cell(cell_id, source)).success
+            held = self._shared(session)
+            await asyncio.gather(*manager.close_session(session.id))
+            return held
+
+        held = asyncio.run(run())
+
+        assert held.parent == notebook_dir / ".strata" / "shared_inputs"
+        assert not held.exists()
+
+    def test_a_copy_being_written_outlives_the_close_until_it_is_done(self, tmp_path):
+        from strata.notebook.artifact_integration import SharedInputs
+
+        shared = SharedInputs(tmp_path / "shared")
+        with shared.writing() as (directory, _group):
+            shared.close()
+            assert directory.is_dir()
+            (directory / "copy").write_bytes(b"an input")
+
+        assert not directory.exists()
+
+    def test_nothing_is_shared_after_the_close(self, tmp_path):
+        from strata.notebook.artifact_integration import SharedInputs, SharedInputsClosed
+
+        shared = SharedInputs(tmp_path / "shared")
+        shared.close()
+
+        with pytest.raises(SharedInputsClosed):
+            with shared.writing():
+                pass
+
+        assert not (tmp_path / "shared").exists()
+
+    def test_a_row_with_no_digest_is_not_read_to_name_its_copy(self, tmp_path, monkeypatch):
+        """Rows from before digests: named by when the row was made, so a reader that finds
+        the copy reads nothing of the store."""
+        from dataclasses import replace
+
+        session, _ = self._consumers(tmp_path, monkeypatch)
+        manager = session.get_artifact_manager()
+        store = manager.artifact_store
+        a_x = manager.cell_artifact_id("a", "x")
+        expected = store.read_blob(a_x, 1)
+        get_artifact = store.get_artifact
+        monkeypatch.setattr(
+            store,
+            "get_artifact",
+            lambda artifact_id, version: replace(
+                get_artifact(artifact_id, version), content_sha256=None
+            ),
+        )
+        opened: list[str] = []
+        open_reader = store.blob_store.open_blob_reader
+
+        def opening(artifact_id, version):
+            opened.append(artifact_id)
+            return open_reader(artifact_id, version)
+
+        monkeypatch.setattr(store.blob_store, "open_blob_reader", opening)
+
+        first = manager.shared_blob(a_x, 1)
+        again = manager.shared_blob(a_x, 1)
+
+        assert first == again and first is not None
+        assert first.read_bytes() == expected
+        # Once, for the copy.
+        assert len(opened) == 1
+
+    def test_a_long_variable_name_is_shared_under_a_short_one(self, tmp_path, monkeypatch):
+        session = _cells(tmp_path, ("a", f"{'v' * 180} = [1]\n"))
+        _server(monkeypatch, mode="service", user=_me())
+        manager = session.get_artifact_manager()
+        stored = manager.store_cell_output(
+            cell_id="a",
+            variable_name="v" * 180,
+            blob_data=b"[1]",
+            content_type="json/object",
+            provenance_hash="p" * 64,
+        )
+
+        shared = manager.shared_blob(stored.id, stored.version)
+
+        assert shared is not None and shared.read_bytes() == b"[1]"
+
+    @pytest.mark.parametrize("digest", ["../x", "/{root}/abs", "not hex"])
+    def test_a_rows_digest_never_names_a_path(self, tmp_path, monkeypatch, digest):
+        """An imported row's digest is its bundle's text: never part of a path."""
+        from dataclasses import replace
+
+        session, _ = self._consumers(tmp_path, monkeypatch)
+        manager = session.get_artifact_manager()
+        store = manager.artifact_store
+        a_x = manager.cell_artifact_id("a", "x")
+        digest = digest.format(root=str(tmp_path).lstrip("/"))
+        get_artifact = store.get_artifact
+        monkeypatch.setattr(
+            store,
+            "get_artifact",
+            lambda artifact_id, version: replace(
+                get_artifact(artifact_id, version), content_sha256=digest
+            ),
+        )
+
+        shared = manager.shared_blob(a_x, 1)
+
+        assert shared is not None and shared.parent == self._shared(session)
+        assert not (tmp_path / "abs").exists()
+        assert not (self._shared(session) / digest).exists()
+
+    def test_another_users_copies_are_its_groups_alone(self, tmp_path, monkeypatch):
+        """Let through to the harness user's group: the directories ``0710``, the file
+        ``0440``, the server's, in that group."""
+        import stat
+
+        from strata.notebook import harness_user
+
+        session = _cells(tmp_path, ("a", "x = [1]\n"))
+        manager = session.get_artifact_manager()
+        stored = manager.store_cell_output(
+            cell_id="a",
+            variable_name="x",
+            blob_data=b"[1]",
+            content_type="json/object",
+            provenance_hash="p" * 64,
+        )
+        user = harness_user.HarnessUser("cells", os.geteuid() + 1, 4242, "/home/cells")
+        monkeypatch.setattr(harness_user, "resolve_harness_user", lambda: user)
+        groups: dict[Path, int] = {}
+        monkeypatch.setattr(os, "chown", lambda path, uid, gid: groups.update({Path(path): gid}))
+
+        shared = manager.shared_blob(stored.id, stored.version)
+
+        assert shared is not None
+        held, parent = shared.parent, shared.parent.parent
+        assert [stat.S_IMODE(path.stat().st_mode) for path in (parent, held)] == [0o710, 0o710]
+        assert stat.S_IMODE(shared.stat().st_mode) == 0o440
+        assert shared.stat().st_uid == os.geteuid()
+        assert groups[parent] == groups[held] == 4242
+        # Given to the copy before it took its name.
+        assert [gid for path, gid in groups.items() if path.parent == held] == [4242]

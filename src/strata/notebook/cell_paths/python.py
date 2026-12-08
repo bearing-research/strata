@@ -637,12 +637,16 @@ async def run_python_cell(
                     cell_id=cell_id, success=False, error=refusal, execution_method="error"
                 ),
             )
-        # Outputs are renamed into the store only when cells run as this server's user
-        # (a harness user owns its run directory and could still change a file in it).
+        # Outputs are renamed into the store from the run directory only when cells run as
+        # this server's user; a harness user's are copied out first (it owns its run
+        # directory and could still change a file in it).
         try:
-            consume_files = resolve_harness_user() is None
+            harness_user = resolve_harness_user()
         except LocalExecutionRefused:
-            consume_files = False
+            consume_files = share_inputs = False
+        else:
+            consume_files = harness_user is None
+            share_inputs = not consume_files
         # Then the run's files sit beside the store's blobs, so the rename moves no bytes.
         run_parent = artifact_mgr.run_dir_parent() if consume_files else None
         with (
@@ -676,6 +680,8 @@ async def run_python_cell(
                     # Inputs are links to the store's files, beside it, as no one else writes
                     # here. Not on Windows: an open link keeps the store from deleting its file.
                     link=consume_files and os.name != "nt",
+                    # A harness user's: links to the session's one read-only copy of each.
+                    share=share_inputs,
                 )
             )
             if fetches_as_inputs:
@@ -960,6 +966,7 @@ async def run_python_cell(
                         run_outputs=exec_result.outputs,
                         stage_records=stage_records,
                         consume_files=consume_files,
+                        inputs=input_specs,
                         # Staged after the outputs, from the same files a display can reuse.
                         displayed={
                             str(output.get("file") or "") for output in exec_result.display_outputs

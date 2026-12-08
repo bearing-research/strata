@@ -174,6 +174,35 @@ class TestExecuteSimpleRCell:
         assert "hello from R" in result.stdout
 
     @pytest.mark.asyncio
+    async def test_an_output_is_renamed_in_from_beside_the_store(self, tmp_path, monkeypatch):
+        """As a Python run's (#1717): no harness user, so its run directory is the server's,
+        on the blobs' filesystem, and its files are taken by rename."""
+        from vestigo.blob_store import LocalBlobStore
+
+        from strata.notebook import executor as executor_module
+
+        _, session = _make_r_notebook(
+            tmp_path, cells=[("c1", None, "x <- 1:10"), ("c2", "c1", "y <- length(x)")]
+        )
+        monkeypatch.setattr(
+            executor_module, "copied_run_file", lambda *_args: pytest.fail("copied")
+        )
+        adopted: list[Path] = []
+        real_adopt = LocalBlobStore.adopt_blob_file
+
+        def spy(self, artifact_id, version, source_path, *, durable=True):
+            adopted.append(Path(source_path))
+            return real_adopt(self, artifact_id, version, source_path, durable=durable)
+
+        monkeypatch.setattr(LocalBlobStore, "adopt_blob_file", spy)
+
+        result = await CellExecutor(session).execute_cell("c1", "x <- 1:10")
+
+        assert result.success is True, result.error
+        runs = session.get_artifact_manager().artifact_dir / "runs"
+        assert [path.parent.parent for path in adopted] == [runs]
+
+    @pytest.mark.asyncio
     async def test_runtime_error_surfaces_as_failure(self, tmp_path):
         source = 'stop("kaboom")'
         _, session = _make_r_notebook(tmp_path, cells=[("c1", None, source)])

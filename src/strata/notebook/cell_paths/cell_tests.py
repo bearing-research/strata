@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import tempfile
 import time
@@ -190,8 +191,17 @@ async def run_cell_tests(
         for index, variant in enumerate(context.fanout_variants(cell_id) or (None,)):
             blob_dir = Path(tmp) / f"inputs-{index}"
             blob_dir.mkdir()
-            input_specs = context.load_input_blobs(cell_id, blob_dir, fanout_variant=variant)
-            context.add_dataset_inputs(input_specs, prov.datasets, blob_dir)
+            # Off the loop: an input can be gigabytes.
+            input_specs = await in_thread(
+                functools.partial(
+                    context.load_input_blobs,
+                    cell_id,
+                    blob_dir,
+                    fanout_variant=variant,
+                    share=harness_user is not None,
+                )
+            )
+            await in_thread(context.add_dataset_inputs, input_specs, prov.datasets, blob_dir)
             runs.append((variant, blob_dir, input_specs))
 
         # The harness user gets the inputs and, once staged, the run directory, never tmp

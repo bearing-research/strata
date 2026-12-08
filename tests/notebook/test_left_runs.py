@@ -121,6 +121,20 @@ class TestRunDirectories:
 
         assert ([r["id"] for r in found], live) == ([run.name], set())
 
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+    def test_a_runs_locks_are_the_servers_alone(self, tmp_path):
+        """A harness user that reaches the parent (``SharedInputs``) learns a run's name from
+        its links: a lock it could open, it could hold, and its run would never be swept."""
+        run = HeldRun(tmp_path)
+        run.leave()
+        with dead_run(tmp_path, run.name) as dead:
+            assert dead == run.path
+            modes = {
+                path.name: stat.S_IMODE(path.stat().st_mode) for path in tmp_path.glob("*.lock")
+            }
+
+        assert modes == {f"{run.name}.lock": 0o600, f"{run.name}.use.lock": 0o600}
+
     def test_a_removed_run_leaves_nothing(self, tmp_path):
         run = HeldRun(tmp_path)
         (run.path / "f.bin").write_bytes(b"x")

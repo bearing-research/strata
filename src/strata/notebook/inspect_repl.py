@@ -8,6 +8,7 @@ live in :mod:`strata.notebook.inspect_harness`.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import shutil
@@ -70,7 +71,15 @@ class InspectSession:
 
         executor = CellExecutor(session, session.warm_pool)
         await executor._materialize_upstreams(self.cell_id)
-        input_specs = executor._load_input_blobs(self.cell_id, self._manifest_dir)
+        # Off the loop: an input can be gigabytes.
+        input_specs = await in_thread(
+            functools.partial(
+                executor._load_input_blobs,
+                self.cell_id,
+                self._manifest_dir,
+                share=harness_user is not None,
+            )
+        )
 
         manifest = {
             "inputs": input_specs,

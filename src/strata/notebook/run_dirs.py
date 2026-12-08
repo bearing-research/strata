@@ -16,6 +16,10 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
+# The server's alone: another user able to open a lock (a harness user reaching the shared
+# inputs) could hold it, and a crashed run's directory would never be swept.
+_LOCK_MODE = 0o600
+
 
 class HeldRun:
     """A new run directory under *parent* and the lock that says its run is live.
@@ -27,7 +31,7 @@ class HeldRun:
     def __init__(self, parent: Path):
         self.name = uuid.uuid4().hex
         self._lock_path = parent / f"{self.name}.lock"
-        self._lock = FileLock(self._lock_path, thread_local=False)
+        self._lock = FileLock(self._lock_path, mode=_LOCK_MODE, thread_local=False)
         # Taken before the directory exists, so a sweep never sees it unlocked.
         self._lock.acquire()
         self.path = parent / self.name
@@ -94,8 +98,8 @@ def dead_run(parent: Path, name: str) -> Generator[Path | None]:
     """
     use_path = parent / f"{name}.use.lock"
     lock_path = parent / f"{name}.lock"
-    use = FileLock(use_path, timeout=_USE_WAIT_SECONDS)
-    lock = FileLock(lock_path, timeout=0)
+    use = FileLock(use_path, timeout=_USE_WAIT_SECONDS, mode=_LOCK_MODE)
+    lock = FileLock(lock_path, timeout=0, mode=_LOCK_MODE)
     try:
         use.acquire()
     except Timeout:

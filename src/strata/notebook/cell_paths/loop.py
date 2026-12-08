@@ -23,8 +23,8 @@ from strata.notebook.annotations import LoopAnnotation, parse_annotations
 from strata.notebook.artifact_integration import (
     RunFile,
     copied_run_file,
-    file_identity,
     run_file,
+    stored_copy,
 )
 from strata.notebook.cell_paths.context import artifact_content_type, effective_worker_name
 from strata.notebook.env import moved_input
@@ -508,11 +508,14 @@ async def _run_loop(
         )
 
     # As a single cell's outputs: renamed into the store when cells run as this server's
-    # user, else copied out of the run directory as they are hashed (#1717).
+    # user, else copied out of the run directory as they are hashed (#1717). A harness
+    # user's inputs link to the session's one read-only copy of each.
     try:
         owned = resolve_harness_user() is None
     except LocalExecutionRefused:
-        owned = False
+        owned = share_inputs = False
+    else:
+        share_inputs = not owned
     run_parent = artifact_mgr.run_dir_parent() if owned else None
     # Beside the store, so a file in it is renamed in; the harness never sees it.
     keep = run.held.enter_context(run_directory(artifact_mgr.run_dir_parent()))
@@ -524,7 +527,10 @@ async def _run_loop(
         with run_directory(run_parent) as output_dir:
             # This writes the upstream seed for the carry too; it is overwritten below so iter k
             # sees iter k-1's output.
-            input_specs = context.load_input_blobs(cell_id, output_dir)
+            # Off the loop: the first run to share an input copies it.
+            input_specs = await in_thread(
+                functools.partial(context.load_input_blobs, cell_id, output_dir, share=share_inputs)
+            )
 
             ext = _LOOP_CONTENT_TYPE_EXT.get(carry_content_type, ".pickle")
             carry_file = input_file_name(loop.carry, ext)
@@ -820,7 +826,7 @@ async def _run_loop(
     # Staged, then finalized with the extra outputs below so all become current together:
     # a copy of the last iteration's blob (a clone where the filesystem allows it).
     final_carry = await in_thread(
-        _stored_copy, artifact_mgr, carry, keep / f"{loop.carry}.final", carry_digest
+        stored_copy, artifact_mgr, carry, keep / f"{loop.carry}.final", carry_digest
     )
     staged = [
         artifact_mgr.stage_cell_output(
@@ -1070,16 +1076,6 @@ def _taken(directory: Path, name: str, keep: Path, owned: bool) -> RunFile:
     run_file(directory, name, hashed=False)
     os.rename(directory / name, keep / name)
     return run_file(keep, name)
-
-
-def _stored_copy(manager: Any, ref: tuple[str, int], path: Path, digest: str | None) -> RunFile:
-    """A copy of stored version *ref* at *path*, for the store to take by rename. Its
-    digest is *digest*, the version's, when known."""
-    manager.copy_ready_blob(*ref, path)
-    if digest is None:
-        return run_file(path.parent, path.name)
-    info = os.lstat(path)
-    return RunFile(path, info.st_size, digest, file_identity(info))
 
 
 def _write_carry(manager: Any, carry: tuple[str, int], path: Path, digest: str | None) -> str:
