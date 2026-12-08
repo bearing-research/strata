@@ -469,6 +469,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **The scratchpad never syncs a project's environment.** A scratchpad attached to a
+  uv project ran `uv sync --inexact` there whenever uv said the environment was behind,
+  which in a pandas checkout reinstalled the editable pandas in a build environment uv
+  then deleted, breaking every later import. Now an environment that is behind runs as
+  it is, and `run`'s result says to run `uv sync` in the project (`environment_note`);
+  one that does not exist yet is refused with that command, and nothing is created.
+  (#1824)
 - **A single cell run hashes, syncs and finalizes its outputs off the event loop.** A
   run's outputs were hashed, synced to disk and made current on the server's event loop,
   so every session's frames and requests waited on one cell's output: about 2.5 s of
@@ -1033,6 +1040,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   `run`'s `fix` line names the environment the cell ran in and the command that adds the
   package there: `uv add` in a uv project, that tool in another's, and
   `uv add --project <scratchpad>` in the scratchpad's own. (#1827)
+- **A repository whose Python project is one folder runs in its environment.** At the
+  root of a repository whose project is `backend/`, the scratchpad found no project and
+  made an environment of its own, so the project's package and its dependencies did not
+  import. When the root has no `pyproject.toml` and exactly one folder directly below it
+  does (not a notebook), the scratchpad runs in that folder's environment. (#1825)
 - **A reopened DuckDB lake cell comes back ready.** A SQL cell over a DuckDB connection
   with `mounts` or a `catalog` was left out of the reopen probe, so after a restart it
   read idle even when nothing it reads had moved, and Run All ran it again. The reopen

@@ -3239,10 +3239,12 @@ class NotebookSession:
             self.environment_sync_error = None
             if ok:
                 # Record what was installed, not what is declared: when a sync fails the venv
-                # keeps its old contents while the lockfile moves on.
-                persist_environment_synced_lockfile_hash(
-                    self.path, compute_lockfile_hash(self.path)
-                )
+                # keeps its old contents while the lockfile moves on. A project environment
+                # uv says is behind was installed by nobody, so it is not recorded.
+                if not (isinstance(self.backend, ProjectEnvBackend) and self.backend.behind()):
+                    persist_environment_synced_lockfile_hash(
+                        self.path, compute_lockfile_hash(self.path)
+                    )
                 self.environment_sync_notice = None
             else:
                 self.environment_sync_notice = (

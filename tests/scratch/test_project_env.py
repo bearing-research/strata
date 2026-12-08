@@ -201,7 +201,7 @@ def test_uv_reports_a_members_workspace_and_environment_and_creates_nothing(tmp_
 
     found = detect(api, {})
 
-    assert found.mode == "attached" and found.how == "uv" and found.sync
+    assert found.mode == "attached" and found.how == "uv" and found.behind
     assert found.python == venv_python(root / ".venv")
     assert root / "pyproject.toml" in found.watched
     assert sorted(p.relative_to(root) for p in root.rglob("*")) == before
@@ -233,18 +233,32 @@ def test_a_lock_at_the_workspace_root_makes_it_uv_managed_and_watches_each_membe
     assert root / "uv.lock" in found.watched
 
 
-def test_a_uv_project_uv_cannot_plan_is_still_its_own_and_its_sync_says_why(tmp_path):
+def test_a_uv_project_uv_cannot_plan_is_still_its_own_and_uvs_error_says_why(tmp_path):
     _pyproject(tmp_path, extra="\n[tool.uv]\n")
     (tmp_path / "uv.lock").write_text("not a lock")
     found = detect(tmp_path, {})
-    assert (found.mode, found.how, found.sync) == ("attached", "uv", True)
+    assert (found.mode, found.how, found.behind) == ("attached", "uv", True)
     assert found.python == venv_python(tmp_path / ".venv")
+    assert "uv.lock" in (found.unplanned or "")
+
+
+def test_a_uv_project_uv_cannot_plan_runs_no_cell_even_with_an_environment(project):
+    _pyproject(project, extra="\n[tool.uv]\n")
+    (project / "uv.lock").write_text("not a lock")
+    backend = ProjectEnvBackend(_scratchpad(project), detect(project, {}))
+
+    result = backend.sync(python_version=None, timeout=60)
+
+    assert not result.success
+    assert (result.error or "").startswith("uv cannot plan the project's environment: ")
+    # uv's own words, not a `uv sync` that would fail the same way.
+    assert "uv.lock" in (result.error or "")
 
 
 def test_a_tool_uv_table_alone_makes_it_uv_managed(tmp_path):
     _pyproject(tmp_path, extra="\n[tool.uv]\npackage = false\n")
     found = detect(tmp_path, {})
-    assert (found.mode, found.how, found.sync) == ("attached", "uv", True)
+    assert (found.mode, found.how, found.behind) == ("attached", "uv", True)
 
 
 def test_a_project_uv_does_not_manage_and_has_no_environment_gets_its_own(tmp_path):
@@ -259,7 +273,7 @@ def test_a_poetry_projects_environment_is_attached_as_it_is(tmp_path):
     _pyproject(tmp_path, extra='\n[tool.poetry]\nname = "proj"\n')
     _venv(tmp_path / ".venv")
     found = detect(tmp_path, {})
-    assert (found.mode, found.how, found.sync) == ("attached", ".venv", False)
+    assert (found.mode, found.how, found.behind) == ("attached", ".venv", False)
     assert found.python == venv_python(tmp_path / ".venv")
 
 
@@ -272,10 +286,81 @@ def test_an_active_environment_is_attached_unless_it_is_stratas_own(tmp_path):
     assert detect(tmp_path, {"VIRTUAL_ENV": sys.prefix}).mode == "owned"
 
 
+def _repo(root: Path, *projects: str) -> Path:
+    """A repository with no Python project at its root, and *projects* as folders."""
+    (root / ".git").mkdir(parents=True)
+    for name in projects:
+        _pyproject(root / name, name, extra="\n[tool.poetry]\n")
+    return root
+
+
+def test_a_repository_whose_python_project_is_one_folder_runs_in_its_environment(tmp_path):
+    root = _repo(tmp_path / "repo", "backend")
+    (root / "frontend").mkdir()
+    (root / "frontend" / "package.json").write_text("{}")
+    _venv(root / "backend" / ".venv")
+
+    found = detect(root, {})
+
+    assert (found.mode, found.how) == ("attached", ".venv")
+    assert found.python == venv_python(root / "backend" / ".venv")
+    # A project made at the root later, or a second folder project, is detected again.
+    assert root / "pyproject.toml" in found.watched
+    assert root in found.watched
+    assert root / "backend" / "pyproject.toml" in found.watched
+
+
+def test_a_uv_folder_project_is_planned_and_named_from_its_folder(tmp_path):
+    root = _repo(tmp_path / "repo")
+    backend = root / "backend"
+    _pyproject(backend, "backend", extra="\n[tool.uv]\npackage = false\n")
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    subprocess.run(["uv", "sync", "-q", "--offline"], cwd=backend, check=True, env=env)
+
+    found = detect(root, {})
+
+    assert (found.mode, found.how, found.anchor) == ("attached", "uv", backend)
+    assert found.python == venv_python(backend / ".venv")
+    assert backend / "uv.lock" in found.watched
+    # A refused install names the folder, where `uv add` works.
+    refused = ProjectEnvBackend(_scratchpad(root), found).add("numpy", timeout=1)
+    assert f"`uv add numpy` in {backend}" in (refused.error or "")
+
+
+@pytest.mark.parametrize(
+    ("projects", "notebook", "at_root"),
+    [
+        (("backend", "worker"), None, None),
+        (("analysis",), "analysis", None),
+        (("benchmarks",), None, "setup.py"),
+        (("benchmarks",), None, "requirements.txt"),
+    ],
+    ids=["two projects", "a notebook", "setup.py at the root", "requirements at the root"],
+)
+def test_no_single_python_folder_leaves_the_scratchpad_its_own(
+    tmp_path, projects, notebook, at_root
+):
+    root = _repo(tmp_path / "repo", *projects)
+    for name in projects:
+        _venv(root / name / ".venv")
+    if notebook is not None:
+        (root / notebook / "notebook.toml").write_text("")
+    if at_root is not None:
+        (root / at_root).write_text("")
+
+    assert detect(root, {}).mode == "owned"
+
+
+def test_a_folder_project_without_an_environment_leaves_the_scratchpad_its_own(tmp_path):
+    root = _repo(tmp_path / "repo", "backend")
+    found = detect(root, {})
+    assert (found.mode, found.anchor) == ("owned", root)
+
+
 def test_the_override_wins_and_is_never_synced(tmp_path):
     _pyproject(tmp_path, extra="\n[tool.uv]\n")
     found = detect(tmp_path, {PYTHON_OVERRIDE: "/opt/py/bin/python"})
-    assert (found.mode, found.how, found.sync) == ("attached", PYTHON_OVERRIDE, False)
+    assert (found.mode, found.how, found.behind) == ("attached", PYTHON_OVERRIDE, False)
     assert found.python == Path("/opt/py/bin/python")
 
 
@@ -468,6 +553,47 @@ async def test_a_module_another_tools_environment_lacks_is_left_to_that_tool(pro
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_server")
+async def test_a_scratchpad_at_a_repositorys_root_imports_its_folder_project(
+    tmp_path, monkeypatch, manager
+):
+    """logicbuild's shape: the agent starts at the root, the package is in ``backend/``."""
+    monkeypatch.delenv(PYTHON_OVERRIDE, raising=False)
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+    root = _repo(tmp_path / "repo", "backend")
+    site = _venv(root / "backend" / ".venv")
+    (site / "projmod.py").write_text("VALUE = 7\n")
+    (site / "test_packages.pth").write_text(sysconfig.get_path("purelib") + "\n")
+    manager.open_notebook(_scratchpad(root))
+
+    out = await mcp_server._scratch_run(manager, "import projmod\nprint(projmod.VALUE)")
+
+    assert out["status"] == "ok", str(out)
+    assert out["stdout"].split() == ["7"]
+    assert mcp_server._scratchpad(manager)["environment"]["project_python"] == str(
+        venv_python(root / "backend" / ".venv")
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
+async def test_a_folder_project_that_will_not_sync_is_named_in_the_fix(
+    tmp_path, monkeypatch, manager
+):
+    monkeypatch.delenv(PYTHON_OVERRIDE, raising=False)
+    root = _repo(tmp_path / "repo")
+    backend = root / "backend"
+    _pyproject(backend, "backend", extra="\n[tool.uv]\n")
+    (backend / "uv.lock").write_text("not a lock")
+    manager.open_notebook(_scratchpad(root))
+
+    out = await mcp_server._scratch_run(manager, "x = 1")
+
+    assert out["status"] == "error"
+    assert out["fix"].startswith(f"fix the project's environment in {backend} ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
 async def test_a_scratchpad_runs_its_cells_in_its_projects_environment(project, manager):
     sm = manager
     session = sm.open_notebook(_scratchpad(project))
@@ -479,6 +605,7 @@ async def test_a_scratchpad_runs_its_cells_in_its_projects_environment(project, 
         "mode": "attached",
         "attach": str(venv_python(project / ".venv")),
         "found_by": ".venv",
+        "project": str(project),
     }
     assert "scratchpad_environment" not in (session.path / "notebook.toml").read_text()
 
@@ -496,21 +623,57 @@ async def test_a_scratchpad_runs_its_cells_in_its_projects_environment(project, 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("_server")
-async def test_a_project_that_will_not_sync_runs_no_cell(tmp_path, monkeypatch, manager):
+async def test_a_uv_project_with_no_environment_runs_no_cell_and_gets_none_made(
+    tmp_path, monkeypatch, manager
+):
     monkeypatch.delenv(PYTHON_OVERRIDE, raising=False)
     monkeypatch.setenv("UV_OFFLINE", "1")
-    _pyproject(tmp_path, deps='["strata-no-such-package-anywhere"]', extra="\n[tool.uv]\n")
+    _pyproject(tmp_path, extra="\n[tool.uv]\npackage = false\n")
     sm = manager
     session = sm.open_notebook(_scratchpad(tmp_path))
 
     assert session.environment_sync_state == "failed"
     assert session.venv_python is None
-    assert "strata-no-such-package-anywhere" in (session.environment_sync_error or "")
+    assert f"run `uv sync` in {tmp_path}" in (session.environment_sync_error or "")
     out = await mcp_server._scratch_run(sm, "x = 1")
     assert out["status"] == "error"
     assert out["error"].startswith("Notebook environment is not ready. The project's environment")
     assert out["fix"].startswith(f"fix the project's environment in {tmp_path}")
     assert session.notebook_state.cells == []
+    # The project's to make: no environment, and no lock.
+    assert sorted(p.name for p in tmp_path.iterdir()) == [SCRATCH_DIR, "pyproject.toml"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_server")
+async def test_a_uv_project_that_is_behind_runs_as_it_is_and_is_never_synced(project, manager):
+    """A sync there once rebuilt an editable package in a build environment uv deleted."""
+    # No lock yet: uv's dry run says a sync would write one.
+    _pyproject(project, extra="\n[tool.uv]\npackage = false\n")
+    assert detect(project, {}).behind
+
+    def contents() -> list[Path]:
+        # Bytecode an import writes is not a change to the project.
+        skip = {SCRATCH_DIR, "__pycache__"}
+        return sorted(p.relative_to(project) for p in project.rglob("*") if not skip & set(p.parts))
+
+    before = contents()
+    notebook = _scratchpad(project)
+    session = manager.open_notebook(notebook)
+    out = await mcp_server._scratch_run(manager, "import projmod\nprint(projmod.VALUE)")
+
+    assert out["status"] == "ok", str(out)
+    assert out["stdout"].split() == ["7"]
+    assert contents() == before
+    assert out["environment_note"].endswith(f"run `uv sync` in {project}")
+    # Nobody installed what the project declares, so nothing attests it.
+    assert session.environment_attestation_error() is not None
+    # The import's bytecode is a change in the environment: this run probes it again.
+    assert (await mcp_server._scratch_run(manager, "y = 2"))["status"] == "ok"
+    # What a reopen of the cached session runs clears the session's notices; not this.
+    session.refresh_environment_runtime()
+    again = await mcp_server._scratch_run(manager, "z = 3")
+    assert again["environment_note"] == out["environment_note"]
 
 
 @pytest.mark.asyncio
@@ -794,7 +957,7 @@ def test_a_member_whose_workspace_uv_cannot_plan_is_its_workspaces(tmp_path):
     (root / "uv.lock").write_text("not a lock")
     _pyproject(root / "api", "api")
     found = detect(root / "api", {})
-    assert (found.mode, found.how, found.sync) == ("attached", "uv", True)
+    assert (found.mode, found.how, found.behind) == ("attached", "uv", True)
     assert found.python == venv_python(root / ".venv")
     elsewhere = detect(root / "api", {"UV_PROJECT_ENVIRONMENT": "envs/main"})
     assert elsewhere.python == venv_python(root / "envs" / "main")
@@ -805,10 +968,10 @@ def test_a_package_the_lock_does_not_name_leaves_a_synced_project_current(tmp_pa
     _pyproject(tmp_path, extra="\n[tool.uv]\npackage = false\n")
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
     subprocess.run(["uv", "sync", "-q", "--offline"], cwd=tmp_path, check=True, env=env)
-    assert not detect(tmp_path, {}).sync
+    assert not detect(tmp_path, {}).behind
     site = _site(tmp_path / ".venv")
     _fake_dist(site, "extra-tool", "1.0", record="", direct_url=None)
-    assert not detect(tmp_path, {}).sync
+    assert not detect(tmp_path, {}).behind
 
 
 def test_the_environment_is_reported_from_the_record_without_detecting(

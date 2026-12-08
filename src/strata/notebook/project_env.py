@@ -20,7 +20,7 @@ import sys
 import threading
 import tomllib
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -86,8 +86,10 @@ class ProjectEnv:
     python: Path | None
     # uv, VIRTUAL_ENV, .venv, STRATA_SCRATCH_PYTHON, or why the scratchpad owns one.
     how: str
-    # uv manages it, and its dry run reported changes: `uv sync --inexact` first.
-    sync: bool = False
+    # uv manages it, and its dry run reported changes: it is run as it is, and said so.
+    behind: bool = False
+    # uv manages it, and its dry run failed with this error: no cell runs.
+    unplanned: str | None = None
     # The files whose change means detecting again.
     watched: tuple[Path, ...] = field(default=())
 
@@ -95,7 +97,13 @@ class ProjectEnv:
         """What :func:`write_record` keeps of it."""
         if self.python is None:
             return {"mode": self.mode, "found_by": self.how}
-        return {"mode": self.mode, "attach": str(self.python), "found_by": self.how}
+        return {
+            "mode": self.mode,
+            "attach": str(self.python),
+            "found_by": self.how,
+            # Where the project's own commands run: a folder below the root, at times.
+            "project": str(self.anchor),
+        }
 
 
 # Runtime state: it follows the machine and the launch, so not ``notebook.toml``.
@@ -130,9 +138,12 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
         return ProjectEnv(anchor, "attached", Path(override), PYTHON_OVERRIDE)
 
     found = _dry_run(anchor, environ)
-    if found is None:
-        # uv's, but uv cannot plan it (a broken lock, an unresolvable dependency): the
-        # sync reports why, and no cell runs, rather than a fresh environment of its own.
+    unplanned = None
+    if not isinstance(found, tuple):
+        # uv's, but uv cannot plan it (a broken lock, an unresolvable dependency): its
+        # error is reported and no cell runs, rather than a fresh environment of its own.
+        unplanned = found or "uv could not plan the project's environment"
+        found = None
         workspace = _locked_root(anchor)
         if _uv_managed(anchor, workspace):
             found = workspace, workspace / environ.get("UV_PROJECT_ENVIRONMENT", ".venv"), True
@@ -144,7 +155,8 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
                 "attached",
                 venv_python(environment),
                 "uv",
-                sync=pending,
+                behind=pending,
+                unplanned=unplanned,
                 watched=tuple(dict.fromkeys((*watched, *_workspace_files(workspace)))),
             )
 
@@ -158,7 +170,38 @@ def detect(anchor: Path, environ: dict[str, str] | None = None) -> ProjectEnv:
         return ProjectEnv(
             anchor, "attached", venv_python(anchor / ".venv"), ".venv", watched=watched
         )
+    child = _only_child_project(anchor)
+    if child is not None:
+        # A repository whose Python project is one folder (``backend/``): its environment.
+        found = detect(child, environ)
+        if found.mode == "attached":
+            # The root's listing too: a second project there is detected again.
+            both = (*watched, anchor, *found.watched)
+            return replace(found, watched=tuple(dict.fromkeys(both)))
     return ProjectEnv(anchor, "owned", None, "no project environment", watched=watched)
+
+
+# A Python project at the root, by the files that describe one.
+_ROOT_PROJECT = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")
+
+
+def _only_child_project(anchor: Path) -> Path | None:
+    """The one folder directly below *anchor* holding a ``pyproject.toml``, when *anchor*
+    is no Python project; never a hidden one or a notebook, whose ``pyproject.toml`` is
+    its own."""
+    if any((anchor / name).is_file() for name in _ROOT_PROJECT):
+        return None
+    try:
+        children = [
+            d
+            for d in anchor.iterdir()
+            if not d.name.startswith(".")
+            and (d / "pyproject.toml").is_file()
+            and not (d / "notebook.toml").is_file()
+        ]
+    except OSError:
+        return None
+    return children[0] if len(children) == 1 else None
 
 
 def _locked_root(anchor: Path) -> Path:
@@ -179,9 +222,10 @@ def _project_uv_vars(environ: dict[str, str]) -> dict[str, str]:
     return {k: environ[k] for k in ("UV_PROJECT_ENVIRONMENT", "UV_PYTHON") if k in environ}
 
 
-def _dry_run(anchor: Path, environ: dict[str, str]) -> tuple[Path, Path, bool] | None:
+def _dry_run(anchor: Path, environ: dict[str, str]) -> tuple[Path, Path, bool] | str | None:
     """The workspace root, the environment and whether a sync would change anything, as
-    ``uv sync --dry-run`` from *anchor* reports them; ``None`` when uv finds no project."""
+    ``uv sync --dry-run`` from *anchor* reports them; uv's error when it fails, ``None``
+    when it cannot run or says nothing readable."""
     from strata._uv_runtime import resolve_uv
     from strata.notebook.dependencies import uv_env
 
@@ -201,7 +245,7 @@ def _dry_run(anchor: Path, environ: dict[str, str]) -> tuple[Path, Path, bool] |
     except (OSError, subprocess.TimeoutExpired):
         return None
     if done.returncode != 0:
-        return None
+        return done.stderr.strip() or None
     return parse_dry_run(done.stdout, done.stderr, anchor)
 
 
@@ -734,8 +778,9 @@ def _refused(command: str, error: str) -> _UvCommandResult:
 class ProjectEnvBackend:
     """A scratchpad that runs in its project's environment, through the overlay.
 
-    The environment is the project's to change, so this changes nothing in it but what
-    ``uv run`` would: a uv-managed project is synced inexactly when uv says it is behind.
+    The environment is the project's to change, so this changes nothing in it: one uv says
+    is behind runs as it is, with a note (a sync there rebuilt an editable package in a
+    build environment uv then deleted), and one that does not exist yet is left to the user.
     """
 
     name = "project"
@@ -773,7 +818,7 @@ class ProjectEnvBackend:
         return fingerprint(self.env.watched), fingerprint(self._site)
 
     def sync(self, *, python_version: str | None, timeout: int) -> _UvCommandResult:
-        """Sync a uv project that is behind, then reconcile the overlay with it.
+        """Reconcile the overlay with the project's environment, which it never syncs.
 
         *python_version* is the scratchpad's own pin, which the project's interpreter
         replaces.
@@ -783,34 +828,40 @@ class ProjectEnvBackend:
 
         env = self.env
         assert env.python is not None  # attached
-        synced = None
-        if env.sync:
-            from strata.notebook.dependencies import _run_uv_command
-
-            synced = _run_uv_command(
-                env.anchor,
-                ["sync", "--inexact"],
-                timeout=timeout,
-                display_name="uv sync",
-                env=_project_uv_vars(dict(os.environ)),
-                users_project=True,
+        if env.unplanned is not None:
+            return _refused("uv sync", f"uv cannot plan the project's environment: {env.unplanned}")
+        if env.behind and not env.python.exists():
+            return _refused(
+                "uv sync",
+                f"the project's environment ({env.python.parent.parent}) does not exist yet, "
+                f"and the scratchpad never creates it: run `uv sync` in {env.anchor}",
             )
-            if not synced.success:
-                return synced
         overlay = reconcile(self.notebook_dir, env.python, _notebook_runtime_specifiers())
         if isinstance(overlay, str):
             return _refused("uv sync", overlay)
         self._site = overlay.site
         self._seen = self._observe()
-        return synced or _UvCommandResult(
+        return _UvCommandResult(
             success=True, error=None, operation_log=EnvironmentOperationLog(command="uv sync")
+        )
+
+    def behind(self) -> str | None:
+        """Why cells run in an environment uv says is behind the project, as last
+        detected; ``None`` when it is not, or before detection. Never detects."""
+        if self._env is None or not self._env.behind:
+            return None
+        return (
+            "uv says the project's environment is behind its pyproject.toml or uv.lock; "
+            "cells run in it as it is, never synced by the scratchpad. If they need what "
+            f"changed, run `uv sync` in {self._env.anchor}"
         )
 
     def _mutation(self, verb: str, packages: Sequence[str]) -> _UvCommandResult:
         package = " ".join(packages)
         described = self.described()
         if described.get("found_by") == "uv":
-            fix = f"`uv {verb} {package}` in {self.notebook_dir.parent}"
+            where = described.get("project") or self.notebook_dir.parent
+            fix = f"`uv {verb} {package}` in {where}"
         elif described.get("attach"):
             fix = f"{verb} it there ({described['attach']})"
         else:
