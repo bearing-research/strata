@@ -2250,6 +2250,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **The shortcuts list names the editor's real undo and redo keys.** It said
   Ctrl+Z and Ctrl+Shift+Z everywhere, but redo is Mod+Y off a Mac, and on a
   Mac both use Cmd. (#1256)
+- **A function from another cell fails in a frame that names that cell again.**
+  cloudpickle 3.1.3 names every function it pickles `<dynamic-code>`, so a function
+  made in one cell and called in another failed in a frame that did not say which
+  cell. The object codec keeps the cell's own name. (#1808)
 - **A scan with `columns: []` is a row count, not a full scan.** An
   empty projection, the row-count idiom of pyarrow's `to_table(columns=[])`,
   shared its artifact with the full scan of the same snapshot, so whichever

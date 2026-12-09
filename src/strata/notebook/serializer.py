@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import contextvars
+import functools
 import hashlib
 import heapq
 import io
@@ -30,6 +31,7 @@ import struct
 import sys
 import tarfile
 import threading
+import types
 from collections.abc import Callable, Iterable
 from enum import StrEnum
 from pathlib import Path
@@ -287,6 +289,26 @@ class _PickleObjectCodec:
         return _unpickle(data)
 
 
+def _cell_named_pickler(cloudpickle: Any) -> type:
+    """cloudpickle's pickler, with a cell's code keeping the cell's name.
+
+    cloudpickle 3.1.3 names all code ``<dynamic-code>``, so a function from another
+    cell would fail in a frame that does not say which cell.
+    """
+
+    class Pickler(cloudpickle.Pickler):
+        def reducer_override(self, obj: Any) -> Any:
+            # The prefix of ``cell_traceback.cell_filename``: one name per cell, so the
+            # payload stays the same wherever the cell runs.
+            if type(obj) is types.CodeType and obj.co_filename.startswith("<cell"):
+                named = functools.partial(types.CodeType.replace, co_filename=obj.co_filename)
+                # Renamed, or this override would take the copy too.
+                return named, (obj.replace(co_filename="<dynamic-code>"),)
+            return super().reducer_override(obj)
+
+    return Pickler
+
+
 class _CloudPickleObjectCodec:
     name = "cloudpickle"
 
@@ -297,10 +319,12 @@ class _CloudPickleObjectCodec:
             raise ValueError(
                 "Object codec 'cloudpickle' requires the 'cloudpickle' package to be installed"
             ) from exc
-        self._cloudpickle = cloudpickle
+        self._pickler = _cell_named_pickler(cloudpickle)
 
     def dumps(self, value: Any) -> bytes:
-        return self._cloudpickle.dumps(value, protocol=5)
+        buffer = io.BytesIO()
+        self._pickler(buffer, protocol=5).dump(value)
+        return buffer.getvalue()
 
     def loads(self, data: bytes) -> Any:
         return _unpickle(data)
