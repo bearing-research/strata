@@ -190,7 +190,8 @@ from strata_client import StrataClient
 
 client = StrataClient(base_url="http://localhost:8765")
 client.garbage_collect(max_idle_days=7)
-# {"deleted_count": 14, "deleted_bytes": 8429283, "store_bytes": 51239012, "dry_run": false}
+# {"deleted_count": 14, "deleted_bytes": 8429283, "store_bytes": 51239012,
+#  "current_bytes": 30112840, "recent_bytes": 4096011, "dry_run": false}
 ```
 
 Each limit you leave out takes the configured one. On the command line and the
@@ -254,7 +255,10 @@ cell's results. Set `STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS`
 to keep more, or to `0` to keep every earlier value. The same sweep holds the
 store to `STRATA_ARTIFACT_GC_MAX_BYTES` (20 GiB in personal mode, each notebook's
 store on its own), least recently used first; each output's current value stays
-whatever the cap, and a run whose current values alone fill it says so. `strata gc
+whatever the cap, and a run that leaves the store over it says what holds it there:
+the values it must keep, earlier ones used within the idle floor, or values no sweep
+takes yet. Equal bytes are stored once, so a forced rerun that writes the same value,
+or two variables holding one object, costs no more disk. `strata gc
 <notebook_dir>` runs the sweep now, with `--keep N` and `--max-bytes SIZE` to
 override the two limits. Deleting the notebook deletes its store.
 

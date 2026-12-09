@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/favicon.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -4769,8 +4769,10 @@ does at its end and a server does when it opens the notebook:</p>
 over <code>--max-bytes</code> (default <code>STRATA_ARTIFACT_GC_MAX_BYTES</code>, 20G in personal
 mode; <code>0</code> for no cap) the least recently used earlier values go. Anything
 named, pinned, published or used within <code>--min-idle-seconds</code> (default an hour)
-stays. It prints <code>deleted_count</code>, <code>deleted_bytes</code> and <code>store_bytes</code> (the size
-before the sweep) as JSON. It refuses a notebook a daemon holds open (one its
+stays. It prints <code>deleted_count</code>, <code>deleted_bytes</code>, <code>store_bytes</code> (the size
+before the sweep), <code>current_bytes</code> (what no sweep may take) and <code>recent_bytes</code>
+(earlier values only the idle floor kept) as JSON, and a note when the store stays
+over the cap saying which of them holds it there. It refuses a notebook a daemon holds open (one its
 <code>.strata/server.json</code> names, as a scratchpad's does), whose session is its writer.</p>
 <h2 id="strata-new"><code>strata new</code><a class="headerlink" href="#strata-new" title="Permanent link">&para;</a></h2>
 <p>Scaffold a notebook directory without the server:</p>
@@ -5029,7 +5031,7 @@ over SSH to a running server. See
       <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.tabs", "navigation.top", "content.code.copy", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
-      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../../javascripts/copy-markdown.js"></script>
       

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/favicon.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -4565,7 +4565,8 @@ needed) or over HTTP:</p>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">client</span> <span class="o">=</span> <span class="n">StrataClient</span><span class="p">(</span><span class="n">base_url</span><span class="o">=</span><span class="s2">"http://localhost:8765"</span><span class="p">)</span>
 <a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">client</span><span class="o">.</span><span class="n">garbage_collect</span><span class="p">(</span><span class="n">max_idle_days</span><span class="o">=</span><span class="mi">7</span><span class="p">)</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1"># {"deleted_count": 14, "deleted_bytes": 8429283, "store_bytes": 51239012, "dry_run": false}</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1"># {"deleted_count": 14, "deleted_bytes": 8429283, "store_bytes": 51239012,</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="c1">#  "current_bytes": 30112840, "recent_bytes": 4096011, "dry_run": false}</span>
 </code></pre></div>
 <p>Each limit you leave out takes the configured one. On the command line and the
 route a limit of <code>0</code> means "everything past the recent-use floor", unlike the
@@ -4619,7 +4620,10 @@ cell's results. Set <code>STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS</code>
 to keep more, or to <code>0</code> to keep every earlier value. The same sweep holds the
 store to <code>STRATA_ARTIFACT_GC_MAX_BYTES</code> (20 GiB in personal mode, each notebook's
 store on its own), least recently used first; each output's current value stays
-whatever the cap, and a run whose current values alone fill it says so. <code>strata gc
+whatever the cap, and a run that leaves the store over it says what holds it there:
+the values it must keep, earlier ones used within the idle floor, or values no sweep
+takes yet. Equal bytes are stored once, so a forced rerun that writes the same value,
+or two variables holding one object, costs no more disk. <code>strata gc
 &lt;notebook_dir&gt;</code> runs the sweep now, with <code>--keep N</code> and <code>--max-bytes SIZE</code> to
 override the two limits. Deleting the notebook deletes its store.</p>
 <p>A failed run's <code># @output_dir</code> folder version is not pruned until a later run
@@ -4774,7 +4778,7 @@ for that pattern).</p>
       <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.tabs", "navigation.top", "content.code.copy", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
     
     
-      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../../javascripts/copy-markdown.js"></script>
       
