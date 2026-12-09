@@ -13,7 +13,7 @@ repos:
         # from the frontend's own `prettier --check` in CI, so no file state
         # would satisfy both. Keep the two in lockstep.
         name: prettier
-        entry: npx prettier@3.9.5 --write --ignore-unknown
+        entry: npx prettier@3.10.2 --write --ignore-unknown
         language: system
         types_or: [javascript, jsx, ts, tsx, vue, css, json]
         # Serialize: parallel `npx prettier` runs race on the npm cache and
