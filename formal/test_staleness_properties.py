@@ -80,8 +80,8 @@ def stored_value(session, cell_id: str):
     if not uri:
         return None
     artifact_id, _, version = uri.removeprefix("strata://artifact/").partition("@v=")
-    blob = session.get_artifact_manager().artifact_store.blob_store.read_blob(
-        artifact_id, int(version)
+    blob = session.get_artifact_manager().artifact_store.read_blob(
+        artifact_id, int(version), note_use=False
     )
     return json.loads(blob)
 

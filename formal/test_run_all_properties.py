@@ -211,7 +211,7 @@ def outcome(session, sources: dict[str, str]) -> dict[str, tuple[str, object]]:
                 artifact_id, _, version = uri.removeprefix("strata://artifact/").partition("@v=")
                 # A function's record names its module, and the upstream values it uses
                 # by artifact id, after the notebook; the two copies' ids differ.
-                blob = store.blob_store.read_blob(artifact_id, int(version))
+                blob = store.read_blob(artifact_id, int(version), note_use=False)
                 blob = blob.replace(notebook_id, b"<notebook>")
                 try:
                     value = json.loads(blob)
