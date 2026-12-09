@@ -203,8 +203,10 @@ Each cell output keeps its current value and its newest `--keep` earlier ones
 over `--max-bytes` (default `STRATA_ARTIFACT_GC_MAX_BYTES`, 20G in personal
 mode; `0` for no cap) the least recently used earlier values go. Anything
 named, pinned, published or used within `--min-idle-seconds` (default an hour)
-stays. It prints `deleted_count`, `deleted_bytes` and `store_bytes` (the size
-before the sweep) as JSON. It refuses a notebook a daemon holds open (one its
+stays. It prints `deleted_count`, `deleted_bytes`, `store_bytes` (the size
+before the sweep), `current_bytes` (what no sweep may take) and `recent_bytes`
+(earlier values only the idle floor kept) as JSON, and a note when the store stays
+over the cap saying which of them holds it there. It refuses a notebook a daemon holds open (one its
 `.strata/server.json` names, as a scratchpad's does), whose session is its writer.
 
 ## `strata new`

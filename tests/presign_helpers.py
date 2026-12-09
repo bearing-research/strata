@@ -8,6 +8,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -120,7 +121,8 @@ def run_presigned_job(store, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
                 },
                 input_artifacts=[("zones", 1)],
                 max_output_bytes=10 * 1024 * 1024,
-                blob_store=store,
+                # A ledger whose versions read their own keys.
+                presign_from=SimpleNamespace(blob_store=store, _blob_key=lambda a, v: (a, v)),
             )
             .to_dict()
         )

@@ -41,7 +41,8 @@ def _values(manager, cell: str, sizes: list[int], used_days_ago: list[float]) ->
     artifact_id = manager.cell_artifact_id(cell, "x")
     for version, (size, ago) in enumerate(zip(sizes, used_days_ago, strict=True), start=1):
         store.create_artifact(artifact_id, f"prov-{cell}-{version}")
-        store.write_blob(artifact_id, version, b"x")
+        # Bytes of its own, of its size: equal bytes would share one blob.
+        store.write_blob(artifact_id, version, f"{cell}{version}".encode().ljust(size, b"."))
         store.finalize_artifact(artifact_id, version, "{}", 1, size)
         conn = sqlite3.connect(store.db_path)
         try:

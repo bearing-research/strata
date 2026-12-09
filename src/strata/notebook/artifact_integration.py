@@ -81,10 +81,20 @@ class PruneResult(GcResult):
     abandoned_runs: int
 
 
-def over_cap(result: GcResult, max_bytes: int | None) -> bool:
-    """Whether a sweep to *max_bytes* left the store over it: what it may not take, a
-    notebook's current values, fill the cap alone."""
-    return bool(max_bytes) and result["store_bytes"] - result["deleted_bytes"] > max_bytes
+def over_cap_reason(result: GcResult, max_bytes: int | None, min_idle_seconds: float) -> str:
+    """Why a sweep to *max_bytes* left the store over it; ``""`` when it did not."""
+    left = result["store_bytes"] - result["deleted_bytes"]
+    if not max_bytes or left <= max_bytes:
+        return ""
+    if result["current_bytes"] > max_bytes:
+        return "the results it must keep (current, named, pinned or published) fill it alone"
+    # Only when their going would bring it under: otherwise something else holds it.
+    if result["recent_bytes"] and left - result["recent_bytes"] <= max_bytes:
+        return (
+            f"{result['recent_bytes']} bytes of earlier results were used in the last "
+            f"{min_idle_seconds:g} s (STRATA_ARTIFACT_GC_MIN_IDLE_SECONDS) and go once idle"
+        )
+    return "what stays over it is values no sweep takes yet, such as a failed run's"
 
 
 # Run directories beside the blobs, under the store's directory.
@@ -419,15 +429,16 @@ class NotebookArtifactManager:
         # A folder file is not a value with versions: a manifest may name any of them.
         # A checkpoint is nobody's current value: it goes unless a head holds it or a
         # resume would start from it.
-        result = self.artifact_store.garbage_collect(
-            keep_superseded=keep_superseded,
-            max_idle_days=max_idle_days,
-            max_bytes=max_bytes,
-            min_idle_seconds=min_idle_seconds,
-            exempt=is_file_id,
-            spare=failed_since_ready(self),
-            collectable=[*self.release_store.collectable_checkpoints(), *removed, *released],
-        )
+        policy: dict[str, Any] = {
+            "keep_superseded": keep_superseded,
+            "max_idle_days": max_idle_days,
+            "max_bytes": max_bytes,
+            "min_idle_seconds": min_idle_seconds,
+            "exempt": is_file_id,
+            "spare": failed_since_ready(self),
+            "collectable": [*self.release_store.collectable_checkpoints(), *removed, *released],
+        }
+        result = self.artifact_store.garbage_collect(**policy)
         # After the values: a folder file goes once no manifest version left names it.
         # An @each instance likewise, once no manifest left requires it.
         files = [*(unreferenced_files(self) or ()), *collectable_instances(self)]
@@ -437,6 +448,16 @@ class NotebookArtifactManager:
             )
             result["deleted_count"] += swept["deleted_count"]
             result["deleted_bytes"] += swept["deleted_bytes"]
+            if (
+                swept["deleted_bytes"]
+                and max_bytes
+                and result["store_bytes"] - result["deleted_bytes"] > max_bytes
+            ):
+                # The first sweep counted what this one took: measure again, for the
+                # over-cap note.
+                measured = self.artifact_store.garbage_collect(**policy, dry_run=True)
+                result["current_bytes"] = measured["current_bytes"]
+                result["recent_bytes"] = measured["recent_bytes"]
         return PruneResult(**result, abandoned_runs=abandoned)
 
     def _idle_removed_cell_values(

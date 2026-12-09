@@ -325,7 +325,7 @@ async def test_a_duplicated_prompt_cell_reads_its_own_answer_on_the_next_run(tmp
     store = session.get_artifact_manager().artifact_store
     own = store.get_latest_version(f"nb_{session.notebook_state.id}_cell_p2_var_result")
     assert own is not None and own.state == "ready"
-    assert json.loads(store.blob_store.read_blob(own.id, own.version)) == "two"
+    assert json.loads(store.read_blob(own.id, own.version, note_use=False)) == "two"
 
 
 @pytest.mark.asyncio
@@ -354,7 +354,7 @@ async def test_undoing_an_edit_is_a_hit_and_does_not_ask_the_model_again(tmp_pat
     assert len(calls) == 2
     store = session.get_artifact_manager().artifact_store
     latest = store.get_latest_version(f"nb_{session.notebook_state.id}_cell_p1_var_result")
-    assert json.loads(store.blob_store.read_blob(latest.id, latest.version)) == "one"
+    assert json.loads(store.read_blob(latest.id, latest.version, note_use=False)) == "one"
     assert latest.provenance_hash == store.get_artifact(latest.id, 1).provenance_hash
     assert first["cache_hit"] is False
 

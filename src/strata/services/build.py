@@ -126,8 +126,7 @@ class BuildService:
             url_expiry_seconds=url_expiry_seconds,
             lease_owner=lease_owner,
             lease_expires_at=lease_expires_at,
-            blob_store=store.blob_store if presign else None,
-            blob_key=store._blob_key if presign else None,
+            presign_from=store if presign else None,
             version_record=store.get_artifact,
         )
         return manifest.to_dict()

@@ -382,17 +382,17 @@ class URLSigner:
         url_expiry_seconds: float = 600.0,
         lease_owner: str | None = None,
         lease_expires_at: float | None = None,
-        blob_store: Any = None,
-        blob_key: Callable[[str, int], tuple[str, int]] | None = None,
+        presign_from: Any = None,
         version_record: Callable[[str, int], ArtifactVersion | None] | None = None,
     ) -> BuildManifest:
         """Assemble the signed-URL manifest for a build: inputs, output, finalize and log.
 
-        ``input_artifacts`` are ``(artifact_id, version)`` pairs. With a ``blob_store`` that can
-        presign, inputs and output go straight to the object store and only finalize and log stay
-        Strata routes; the output key is ``metadata["artifact_id"]`` / ``["version"]``.
-        ``blob_key`` maps an input to the key its bytes are presigned under, which may be an
-        attempt's or another version's. ``version_record`` (the store's ``get_artifact``) gives
+        ``input_artifacts`` are ``(artifact_id, version)`` pairs. With ``presign_from``, an
+        artifact store whose blob store can presign, inputs and output go straight to the
+        object store and only finalize and log stay Strata routes; the output key is
+        ``metadata["artifact_id"]`` / ``["version"]``. An input is presigned under the key the
+        store reads its bytes from, which may be an attempt's or another version's (vestigo's
+        ``blob_of``). ``version_record`` (the store's ``get_artifact``) gives
         each input its recorded ``byte_size`` as ``size_bytes``, so a dispatcher can weigh the
         inputs before placing the build.
         """
@@ -401,12 +401,12 @@ class URLSigner:
         # manifest's upload URL lands where finalize never looks.
         attempt = lease_attempt(lease_token(lease_owner, lease_expires_at))
         input_urls = []
+        blob_store = presign_from.blob_store if presign_from is not None else None
         for artifact_id, version in input_artifacts:
-            stored_as = (
-                blob_key(artifact_id, version) if blob_key is not None else (artifact_id, version)
-            )
             presigned = (
-                blob_store.presign_get(*stored_as, int(url_expiry_seconds))
+                blob_store.presign_get(
+                    *presign_from._blob_key(artifact_id, version), int(url_expiry_seconds)
+                )
                 if blob_store is not None
                 else None
             )

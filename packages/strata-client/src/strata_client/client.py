@@ -1168,7 +1168,9 @@ class StrataClient:
             dry_run: Report what would go, and delete nothing.
 
         Returns:
-            Dict with deleted_count, deleted_bytes, store_bytes, and ``collected`` on a dry run.
+            Dict with deleted_count, deleted_bytes, store_bytes, current_bytes (what no
+            policy may take), recent_bytes (what only the idle floor kept), and
+            ``collected`` on a dry run.
         """
         params: dict[str, float | int | bool] = {
             "collect_latest": collect_latest,

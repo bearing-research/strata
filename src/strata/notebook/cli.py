@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from vestigo.store import GcResult
+
     from strata.notebook.ops import CellView, WorkerListView
 
 from strata.notebook.annotations import comment_marker, parse_annotations
@@ -522,7 +524,6 @@ def _prune_store(session: Any) -> None:
     prunes too (``LocalNotebookOps.aclose``). A sweep that fails
     leaves the run's outcome alone, as the server's does."""
     from strata.config import StrataConfig
-    from strata.notebook.artifact_integration import over_cap
     from strata.notebook.session import _cell_ids_on_disk
 
     try:
@@ -541,10 +542,16 @@ def _prune_store(session: Any) -> None:
     except Exception as exc:  # noqa: BLE001 - any failure is a note, never a failed run
         print(f"note: the notebook's earlier results were not pruned: {exc}", file=sys.stderr)
         return
-    if over_cap(result, max_bytes):
+    _note_over_cap(result, max_bytes, config.artifact_gc_min_idle_seconds)
+
+
+def _note_over_cap(result: GcResult, max_bytes: int | None, min_idle_seconds: float) -> None:
+    from strata.notebook.artifact_integration import over_cap_reason
+
+    if reason := over_cap_reason(result, max_bytes, min_idle_seconds):
         print(
-            f"note: the notebook's current results alone are over its {max_bytes}-byte store "
-            "cap (STRATA_ARTIFACT_GC_MAX_BYTES), so it keeps no earlier ones",
+            f"note: the notebook's store stays over its {max_bytes}-byte cap "
+            f"(STRATA_ARTIFACT_GC_MAX_BYTES): {reason}",
             file=sys.stderr,
         )
 
@@ -628,6 +635,7 @@ def gc_main(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
     _emit_json(dict(result))
+    _note_over_cap(result, max_bytes or None, min_idle)
     return 0
 
 

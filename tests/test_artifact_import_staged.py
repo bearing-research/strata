@@ -290,9 +290,14 @@ class TestInACentralStore:
         other = ArtifactStore(artifact_dir)
         import_artifact = ArtifactStore.import_artifact
 
+        theirs = b"team-a's bytes"
+
         def team_a_lands_first(self, record, blob, requires=()):
             if record.id == "fig" and record.tenant == "team-b":
-                import_artifact(other, replace(record, tenant="team-a"), b"team-a's bytes")
+                digest = hashlib.sha256(theirs).hexdigest()
+                import_artifact(
+                    other, replace(record, tenant="team-a", content_sha256=digest), theirs
+                )
             return import_artifact(self, record, blob, requires=requires)
 
         monkeypatch.setattr(ArtifactStore, "import_artifact", team_a_lands_first)
@@ -302,7 +307,7 @@ class TestInACentralStore:
 
         assert response.status_code == 409, response.text
         assert other.get_artifact("fig", 1).tenant == "team-a"
-        assert other.read_blob("fig", 1) == b"team-a's bytes"
+        assert other.read_blob("fig", 1) == theirs
 
     @pytest.mark.parametrize("step", ["stage", "import"])
     def test_without_the_write_scope_nothing_is_taken(self, central, step):

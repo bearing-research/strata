@@ -92,7 +92,7 @@ def _stored(session: NotebookSession, cell_id: str, var: str):
     uri = session.notebook_state.get_cell(cell_id).artifact_uris[var]
     artifact_id, _, version = uri.removeprefix("strata://artifact/").partition("@v=")
     store = session.get_artifact_manager().artifact_store
-    return json.loads(store.blob_store.read_blob(artifact_id, int(version)))
+    return json.loads(store.read_blob(artifact_id, int(version), note_use=False))
 
 
 async def test_a_batched_cell_after_an_input_mutation_reads_the_stored_value(tmp_path):

@@ -3796,7 +3796,7 @@ def _store_prune(session: NotebookSession) -> Callable[[], None] | None:
     min_idle_seconds = getattr(config, "artifact_gc_min_idle_seconds", 0.0)
 
     def prune() -> None:
-        from strata.notebook.artifact_integration import over_cap
+        from strata.notebook.artifact_integration import over_cap_reason
         from strata.notebook.quiesce import NotebookQuiesced
 
         try:
@@ -3819,11 +3819,9 @@ def _store_prune(session: NotebookSession) -> Callable[[], None] | None:
                 result["deleted_bytes"],
                 session.path,
             )
-        if over_cap(result, max_bytes):
+        if reason := over_cap_reason(result, max_bytes, min_idle_seconds):
             logger.info(
-                "%s's current cell values alone are over the %d-byte store cap",
-                session.path,
-                max_bytes,
+                "%s's store stays over its %d-byte cap: %s", session.path, max_bytes, reason
             )
         if result["abandoned_runs"]:
             logger.info(

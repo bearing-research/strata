@@ -414,7 +414,8 @@ def _values(
         if version in fail:
             store.fail_artifact(artifact_id, version)
             continue
-        store.write_blob(artifact_id, version, b"x")
+        # A byte of its own: equal bytes would share one blob, which no version frees.
+        store.write_blob(artifact_id, version, bytes([version]))
         store.finalize_artifact(artifact_id, version, "{}", 1, 1)
 
 
@@ -517,6 +518,80 @@ class TestNotebookStores:
         assert code == 0
         assert [_exists(store, (self.OUTPUT, v)) for v in range(1, 6)] == kept
         assert json.loads(capsys.readouterr().out)["deleted_count"] == kept.count(False)
+
+    @pytest.mark.parametrize(
+        ("store", "current", "recent", "says"),
+        [
+            (100, 90, 5, ""),
+            (115, 120, 0, "fill it alone"),
+            (115, 90, 20, "20 bytes of earlier results"),
+            # Their going would leave it over: something else holds it.
+            (115, 90, 5, "values no sweep takes yet"),
+        ],
+    )
+    def test_the_note_names_what_holds_the_store_over(self, store, current, recent, says):
+        from strata.notebook.artifact_integration import over_cap_reason
+
+        result = {
+            "deleted_count": 0,
+            "deleted_bytes": 0,
+            "store_bytes": store,
+            "current_bytes": current,
+            "recent_bytes": recent,
+            "dry_run": False,
+        }
+
+        reason = over_cap_reason(result, 100, 3600)
+
+        assert (says in reason) if says else reason == ""
+
+    def test_an_instance_sweep_is_measured_again_for_the_note(self, tmp_path, monkeypatch):
+        """An instance the first sweep counted as current, which the second takes, holds
+        nothing: earlier values just used are what keep the store over (#1831)."""
+        from strata.notebook.artifact_integration import NotebookArtifactManager, over_cap_reason
+
+        manager = NotebookArtifactManager("nb", artifact_dir=tmp_path / "artifacts")
+        store = manager.artifact_store
+        for version, blob in ((1, b"earlier"), (2, b"now")):
+            store.create_artifact(self.OUTPUT, f"prov-{version}")
+            store.write_blob(self.OUTPUT, version, blob)
+            store.finalize_artifact(self.OUTPUT, version, "{}", 1, len(blob))
+        store.create_artifact("instance", "prov-instance")
+        store.write_blob("instance", 1, b"0123456789")
+        store.finalize_artifact("instance", 1, "{}", 1, 10)
+        conn = sqlite3.connect(store.db_path)
+        try:
+            conn.execute(
+                "UPDATE artifact_versions SET last_used_at = ? WHERE id = 'instance'",
+                (time.time() - DAY,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        monkeypatch.setattr(
+            "strata.notebook.each.collectable_instances", lambda manager: [("instance", 1)]
+        )
+
+        result = manager.prune(None, 3600, max_bytes=5)
+
+        assert store.get_artifact("instance", 1) is None
+        assert (result["current_bytes"], result["recent_bytes"]) == (3, 7)
+        assert over_cap_reason(result, 5, 3600).startswith("7 bytes of earlier results")
+
+    def test_strata_gc_says_what_holds_a_store_over_its_cap(self, tmp_path, capsys):
+        """Earlier values just used, not the current one, keep it over (#1831)."""
+        from strata import cli
+
+        notebook, store = self._notebook_with_history(tmp_path)
+
+        options = ["--keep", "10", "--max-bytes", "2", "--min-idle-seconds", "3600"]
+        assert cli.main(["gc", str(notebook), *options]) == 0
+
+        assert all(_exists(store, (self.OUTPUT, v)) for v in range(1, 6))
+        out, err = capsys.readouterr()
+        assert json.loads(out)["recent_bytes"] == 4
+        assert "stays over its 2-byte cap" in err
+        assert "4 bytes of earlier results were used in the last 3600 s" in err
 
     @pytest.mark.parametrize(
         ("options", "error"),

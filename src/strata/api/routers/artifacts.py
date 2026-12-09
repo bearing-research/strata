@@ -1321,8 +1321,9 @@ def garbage_collect_artifacts(
         include_tenantless: A tenant's sweep also takes tenantless rows (``admin:*`` only).
 
     Returns:
-        ``deleted_count``, ``deleted_bytes``, ``store_bytes`` (over the swept rows) and,
-        with ``dry_run``, ``collected``.
+        ``deleted_count``, ``deleted_bytes``, ``store_bytes`` (over the swept rows),
+        ``current_bytes`` (what no policy may take), ``recent_bytes`` (what only the
+        idle floor kept) and, with ``dry_run``, ``collected``.
     """
     from strata.auth.principal import get_principal
     from strata.server import get_state

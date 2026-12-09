@@ -1747,7 +1747,7 @@ class TestSigned:
         assert manifest["build_id"] == "b1"
         assert manifest["input_artifacts"] == [("staged", 1)]
         assert manifest["max_output_bytes"] == 99
-        assert manifest["blob_store"] is None
+        assert manifest["presign_from"] is None
         assert manifest["version_record"] == "get artifact"
         assert manifest["url_expiry_seconds"] == 407.0
         assert metadata["principal"] == "p1"
@@ -1774,7 +1774,7 @@ class TestSigned:
 
         await self._run(tmp_path)
 
-        assert signed.manifest["blob_store"] == "blobs"
+        assert signed.manifest["presign_from"] is signed.artifact_store
 
     async def test_an_expiry_setting_is_a_floor(self, signed, http, tmp_path):
         signed.config.signed_url_expiry_seconds = 10000.0

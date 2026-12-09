@@ -184,7 +184,44 @@ class TestExecutionFlow:
 
         assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
 
-        assert "current results alone are over its 1-byte store cap" in capsys.readouterr().err
+        assert "the results it must keep (current, named, pinned or published) fill it alone" in (
+            capsys.readouterr().err
+        )
+
+    def test_a_store_over_its_cap_with_recent_values_blames_them(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """Earlier values the idle floor keeps hold it over, not the current ones (#1831)."""
+        monkeypatch.setenv("STRATA_ARTIFACT_GC_MIN_IDLE_SECONDS", "3600")
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 'a' * 100_000", None)])
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+        (notebook_dir / "cells" / "c1.py").write_text("x = 0\n")
+        monkeypatch.setenv("STRATA_ARTIFACT_GC_MAX_BYTES", "50000")
+        capsys.readouterr()
+
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+
+        err = capsys.readouterr().err
+        assert "store stays over its 50000-byte cap" in err
+        assert "100002 bytes of earlier results were used in the last 3600 s" in err
+        assert "fill it alone" not in err
+
+    def test_a_forced_rerun_stores_equal_bytes_once(self, tmp_path):
+        """A rerun that writes the same value reads the bytes the last run stored (#1831)."""
+        from vestigo.store import ArtifactStore
+
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 'a' * 100_000", None)])
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet", "--force"]) == 0
+
+        artifacts = notebook_dir / ".strata" / "artifacts"
+        versions = [
+            a for a in ArtifactStore(artifacts).list_artifacts(limit=100) if a.id.endswith("_var_x")
+        ]
+        assert sorted(a.version for a in versions) == [1, 2]
+        assert len(list(artifacts.rglob("*_var_x@v=*"))) == 1
 
     def test_a_failed_sweep_is_a_note_not_a_failed_run(self, notebook_with_chain, capsys):
         async def fake_execute_cell(self, cell_id, source, timeout_seconds=30):
