@@ -1378,8 +1378,8 @@ function outputKey(output: CellOutput, index: number): string {
               <code>{{ detail.inputName || detail.cellName || detail.cellId }}</code> can't be read
             </span>
             <span v-else-if="detail.type === 'checking'">
-              Checking {{ detail.inputKind }} <code>{{ detail.inputName }}</code
-              >: its files aren't hashed yet
+              Checking {{ detail.inputKind }} <code>{{ detail.inputName }}</code>: its files aren't
+              hashed yet
             </span>
             <span v-else>
               Environment changed
@@ -1570,9 +1570,9 @@ function outputKey(output: CellOutput, index: number): string {
             class="suggest-install suggest-install-readonly"
           >
             <span
-              >Missing R package <code>{{ cell.suggestInstall }}</code
-              >. Open the Environment panel and click <strong>Initialize renv</strong> to set up
-              package management, then re-run.</span
+              >Missing R package <code>{{ cell.suggestInstall }}</code>. Open the Environment panel
+              and click <strong>Initialize renv</strong> to set up package management, then
+              re-run.</span
             >
           </div>
         </div>
@@ -1668,8 +1668,7 @@ function outputKey(output: CellOutput, index: number): string {
       <CellArtifactStrip :cell-id="cell.id" />
 
       <div v-if="cell.installedPackage" class="install-complete-hint">
-        Installed <code>{{ cell.installedPackage }}</code
-        >. Re-run the cell to continue.
+        Installed <code>{{ cell.installedPackage }}</code>. Re-run the cell to continue.
       </div>
 
       <!-- Inspect REPL panel -->

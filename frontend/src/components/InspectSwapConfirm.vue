@@ -20,9 +20,9 @@ const newLabel = computed(() => labelFor(pendingInspectRequest.value?.newCellId)
     <div class="swap-card">
       <div class="swap-title">Close inspect panel?</div>
       <div class="swap-body">
-        Open inspect for <code>{{ newLabel }}</code
-        >? The inspect panel for <code>{{ evictLabel }}</code> will be closed. Raise the panel limit
-        in settings if you need more open at once.
+        Open inspect for <code>{{ newLabel }}</code>? The inspect panel for
+        <code>{{ evictLabel }}</code> will be closed. Raise the panel limit in settings if you need
+        more open at once.
       </div>
       <div class="swap-actions">
         <button class="swap-cancel" @click="cancelInspectSwap">Keep current</button>

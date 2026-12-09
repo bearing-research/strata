@@ -31,8 +31,8 @@ const messageIsLink = computed(() => /^https?:\/\/\S+$/.test(message.value ?? ''
       <ul class="read-cells">
         <li v-for="cell in cells" :key="cell.cell_id">
           <div class="read-cell">
-            <code>{{ cell.label }}</code> moves {{ cell.moves }} onto <code>{{ cell.machine }}</code
-            ><template v-if="cell.cost">, {{ cell.cost }}</template>
+            <code>{{ cell.label }}</code> moves {{ cell.moves }} onto
+            <code>{{ cell.machine }}</code><template v-if="cell.cost">, {{ cell.cost }}</template>
           </div>
           <ul class="read-inputs">
             <li v-for="line in cell.inputs" :key="line">{{ line }}</li>
