@@ -688,10 +688,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   bytes another value of the notebook already stores, a forced rerun's or a second
   variable holding the same object's, reads those bytes instead of keeping a copy,
   checked by hashing both. Each keeps its own lineage and retention, and the bytes go
-  with the last value reading them. A lapsed lease stays lapsed when a host's clock
-  steps back. Its migration 23 records which values share bytes, and its locks moved
-  to new keys, so stop every process running an earlier Strata on a store before the
-  first process on this release opens it. (#1852)
+  with the last value reading them. A remote cell handed object-store URLs
+  (`artifact_presigned_urls`) reads such an input, and a duplicate build's, under the key
+  its bytes are stored at; it was signed its own, which holds none. A lapsed lease
+  stays lapsed when a host's clock steps back. Its migration 23 records which values
+  share bytes, and its locks moved to new keys, so stop every process running an
+  earlier Strata on a store before the first process on this release opens it. (#1852)
 - **A scratchpad's daemon starts as the session opens.** In a project that already has a
   scratchpad, `strata mcp` starts its daemon in the background when the agent's session
   lists its tools, so the first `run` no longer waits about 4 s for it; a call made
