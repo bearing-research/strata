@@ -686,6 +686,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   the table that remembers each id's highest deleted version: the first process on
   this release upgrades the store, and an earlier Strata then refuses it. Stop every
   writer for the upgrade. (#1737)
+- **The ledger is vestigo 0.10.0, which stores equal bytes once.** A cell value whose
+  bytes another value of the notebook already stores, a forced rerun's or a second
+  variable holding the same object's, reads those bytes instead of keeping a copy,
+  checked by hashing both. Each keeps its own lineage and retention, and the bytes go
+  with the last value reading them. A lapsed lease stays lapsed when a host's clock
+  steps back. Its migration 23 records which values share bytes, and its locks moved
+  to new keys, so stop every process running an earlier Strata on a store before the
+  first process on this release opens it. (#1852)
 - **A scratchpad's daemon starts as the session opens.** In a project that already has a
   scratchpad, `strata mcp` starts its daemon in the background when the agent's session
   lists its tools, so the first `run` no longer waits about 4 s for it; a call made
@@ -2254,6 +2262,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   cloudpickle 3.1.3 names every function it pickles `<dynamic-code>`, so a function
   made in one cell and called in another failed in a frame that did not say which
   cell. The object codec keeps the cell's own name. (#1808)
+- **A store left over its cap says what holds it there.** `strata run`'s note blamed the
+  current results whenever the store stayed over `STRATA_ARTIFACT_GC_MAX_BYTES`, even
+  when earlier results used within `STRATA_ARTIFACT_GC_MIN_IDLE_SECONDS` held it. It
+  now says which: the results it must keep, recently used earlier ones and their size,
+  or values no sweep takes yet. The server's log says the same. (#1852)
 - **A scan with `columns: []` is a row count, not a full scan.** An
   empty projection, the row-count idiom of pyarrow's `to_table(columns=[])`,
   shared its artifact with the full scan of the same snapshot, so whichever

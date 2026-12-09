@@ -74,7 +74,8 @@ class NotebookWorkerStore:
         """
         conn = self._get_connection()
         try:
-            self._dialect.begin_write(conn, "__notebook_workers__")
+            # A "/" no artifact id holds, so no artifact shares this lock.
+            self._dialect.begin_write(conn, "strata/notebook-workers")
             stored = {
                 row["name"]: (row["ordinal"], row["spec"])
                 for row in conn.execute("SELECT name, ordinal, spec FROM notebook_workers")

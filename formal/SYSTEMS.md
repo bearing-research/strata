@@ -143,6 +143,11 @@ The `vestigo` package specifies and model-checks the artifact lifecycle
   provenance held by another id (findings 1, 2, 5, 7).
 - Only the attempt holding a build's lease can complete, fail or release it,
   and a lapsed lease is never renewed (findings 5, 6).
+- A version whose bytes another version of its tenant already stores reads
+  that one's blob, checked by hashing both, and keeps its own lineage and
+  retention; the bytes go with the last version reading them. Test
+  `tests/notebook/test_cli.py::TestExecutionFlow::test_a_forced_rerun_stores_equal_bytes_once`
+  (#1831).
 
 Strata-side properties of how it drives the ledger are section 10.
 

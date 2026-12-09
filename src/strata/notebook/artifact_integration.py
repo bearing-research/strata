@@ -81,10 +81,21 @@ class PruneResult(GcResult):
     abandoned_runs: int
 
 
-def over_cap(result: GcResult, max_bytes: int | None) -> bool:
-    """Whether a sweep to *max_bytes* left the store over it: what it may not take, a
-    notebook's current values, fill the cap alone."""
-    return bool(max_bytes) and result["store_bytes"] - result["deleted_bytes"] > max_bytes
+def over_cap_reason(result: GcResult, max_bytes: int | None, min_idle_seconds: float) -> str:
+    """Why a sweep to *max_bytes* left the store over it; ``""`` when it did not."""
+    if not max_bytes or result["store_bytes"] - result["deleted_bytes"] <= max_bytes:
+        return ""
+    if result["current_bytes"] > max_bytes:
+        return (
+            "the results it must keep (current, named, pinned or published) fill it alone, "
+            "so it keeps no earlier ones"
+        )
+    if result["recent_bytes"]:
+        return (
+            f"{result['recent_bytes']} bytes of earlier results were used in the last "
+            f"{min_idle_seconds:g} s (STRATA_ARTIFACT_GC_MIN_IDLE_SECONDS) and go once idle"
+        )
+    return "what stays over it is values no sweep takes yet, such as a failed run's"
 
 
 # Run directories beside the blobs, under the store's directory.
