@@ -1090,6 +1090,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A scratchpad warns of two values sharing an object where a cell reads both.** A
+  scratchpad keeps every variable, so outputs sharing an object (`r` from `for r in
+  recs`) warned `mutated_input` on nearly every run of the cell that made them. That
+  cell now records the pair, and a cell reading both gets a `shared_input` diagnostic:
+  it holds two copies. A batch reader, which gets the values themselves, is not warned;
+  a notebook warns as before. (#1854)
 - **Initialize renv shows why an install failed, without escape codes, and installs
   binaries on Linux.** The panel kept the first 12,000 characters of a command's output,
   so a failed install ended mid-way with the reason cut off; it now keeps the start and
