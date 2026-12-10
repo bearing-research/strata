@@ -797,6 +797,8 @@ class NotebookSession:
             cell.last_source_hash = previous.last_source_hash
             cell.last_env_hash = previous.last_env_hash
             cell.last_key_parts = previous.last_key_parts
+            cell.unsaved_key = previous.unsaved_key
+            cell.unsaved_outputs = dict(previous.unsaved_outputs)
             cell.run_diagnostics = list(previous.run_diagnostics)
             cell.widget_values = dict(previous.widget_values)
 
@@ -2581,15 +2583,26 @@ class NotebookSession:
         """Serialize the worker catalog visible to this notebook."""
         return build_worker_catalog(self.notebook_state)
 
+    def stored_variables(self, cell_id: str, provenance_hash: str) -> set[str]:
+        """What a run of *cell_id* under *provenance_hash* stores for its readers: the
+        variables they read, less what a scratchpad's run kept but could not serialize."""
+        consumed = self.dag.consumed_variables.get(cell_id, set()) if self.dag else set()
+        cell = self.notebook_state.get_cell(cell_id)
+        if cell is not None and cell.unsaved_key == provenance_hash:
+            # Its reader is told instead (``_load_input_blobs``).
+            return consumed - cell.unsaved_outputs.keys()
+        return set(consumed)
+
     def _resolve_cached_outputs(
         self, cell_id: str, provenance_hash: str
     ) -> dict[str, tuple[str, int]] | None:
         """Return canonical output artifacts matching current provenance.
 
-        A hit requires every consumed variable to have a canonical artifact in this
-        notebook whose provenance matches the executor's per-variable hash.
+        A hit requires every stored variable (:meth:`stored_variables`) to have a
+        canonical artifact in this notebook whose provenance matches the executor's
+        per-variable hash.
         """
-        consumed_vars = self.dag.consumed_variables.get(cell_id, set()) if self.dag else set()
+        consumed_vars = self.stored_variables(cell_id, provenance_hash)
         if not consumed_vars:
             # A leaf's only product is its console, stored under its own subkey; that is
             # what the executor replays as a hit, so it is what makes the cell ready. A later

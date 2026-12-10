@@ -903,6 +903,15 @@ class CellState(BaseModel):
         exclude=True,
         description="Runtime-only provenance hash from the last successful execution",
     )
+    unsaved_outputs: dict[str, str] = Field(
+        default_factory=dict,
+        exclude=True,
+        description=(
+            "Runtime-only, a scratchpad's: what its run under unsaved_key kept but could "
+            "not serialize, with why"
+        ),
+    )
+    unsaved_key: str | None = Field(default=None, exclude=True)
     last_reopen_identity: str | None = Field(
         default=None,
         exclude=True,

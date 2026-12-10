@@ -244,6 +244,8 @@ Other shapes that block on the same principle:
 
 The fix is usually one of: move the runtime line into its own cell, add the missing import to the same cell as the def, or take the dependency as a function argument.
 
+A scratchpad does not block: code it cannot export is pickled by value with `cloudpickle`, a copy of the function or class and of what it uses as of that run, as every scratchpad value is.
+
 ### Single-cell scope
 
 The synthetic module is built from one cell's source only, with no transitive composition across cells. A def can't reach a name imported or defined in a different cell; each cell that hosts library code carries its own imports.

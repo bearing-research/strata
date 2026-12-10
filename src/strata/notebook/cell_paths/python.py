@@ -453,7 +453,7 @@ async def run_python_cell(
             )
             provenance_hash = resolved.key
         artifact_mgr = host.get_artifact_manager()
-        consumed_vars = host.dag.consumed_variables.get(cell_id, set()) if host.dag else set()
+        consumed_vars = host.stored_variables(cell_id, provenance_hash)
 
         cached_artifact = None
         if cell is not None:
@@ -943,6 +943,11 @@ async def run_python_cell(
                     (prov.annotations.table_writes and not each_item)
                     or any(spec.mode == MountMode.READ_WRITE for spec in mount_specs)
                 )
+                # A scratchpad's own run keeps a value it could not serialize, recorded on
+                # the cell; a variant's or an item's would have nowhere to be recorded.
+                unsaved_ok = (
+                    host.notebook_state.scratchpad and fanout_variant is None and each_item is None
+                )
                 try:
                     stored_ok = await context.store_outputs(
                         cell_id,
@@ -964,6 +969,7 @@ async def run_python_cell(
                         local_run=local_run,
                         stochastic=prov.annotations.stochastic or moved is not None,
                         run_outputs=exec_result.outputs,
+                        unsaved_ok=unsaved_ok,
                         stage_records=stage_records,
                         consume_files=consume_files,
                         inputs=input_specs,
@@ -977,6 +983,19 @@ async def run_python_cell(
                 await context.close_open_run(cell_id)
                 if stored_ok:
                     context.show_run_records(exec_result, records)
+                    if cell is not None and unsaved_ok:
+                        # The key record_good_run records, which _unsaved_input compares.
+                        cell.unsaved_key = (
+                            provenance_hash if moved is None else moved_key(provenance_hash)
+                        )
+                        cell.unsaved_outputs = {
+                            name: output["error"]
+                            for name, output in exec_result.outputs.items()
+                            if isinstance(output, dict) and output.get("error")
+                        }
+                        for name in cell.unsaved_outputs:
+                            # Nothing keys on, or loads, an older run's version.
+                            cell.artifact_uris.pop(name, None)
                     if recorded_code:
                         await anyio.to_thread.run_sync(
                             host.record_code_reads, lookup_hash, code_reads, code_stat

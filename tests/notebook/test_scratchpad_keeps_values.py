@@ -88,17 +88,16 @@ async def test_a_kept_def_is_its_module_export(tmp_path):
     assert kinds == {"module/cell"}
 
 
-async def test_a_kept_def_that_cannot_be_shared_is_left_for_its_reader_to_find_out(tmp_path):
-    # A lambda pickles, but no module export ships it. Kept as a pickle, its reader would
-    # get it from the cache; it reruns the cell and is told, as in a plain notebook.
+async def test_a_kept_lambda_is_read_by_value(tmp_path):
+    # No module export ships a lambda; a scratchpad's reader gets it pickled instead.
     path = create_notebook(tmp_path, "nb", scratchpad=True)
     with LocalNotebookOps(path) as ops:
         ops._session.refresh_environment_runtime()
         await _add_and_run(ops, "square = lambda x: x * x")
         cell = ops.add_cell("print(square(3))")
-        refused = await ops.run_cell(cell.id)
-    assert refused.status == "error"
-    assert "cannot be shared across cells" in (refused.error or "")
+        result = await ops.run_cell(cell.id)
+    assert result.status == "ok", result.error
+    assert "9" in result.stdout
 
 
 async def test_run_all_runs_a_scratchpads_cells_one_at_a_time(tmp_path):
