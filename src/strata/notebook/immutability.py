@@ -171,9 +171,9 @@ def _general_fingerprint(value: Any) -> str | None:
     """
     if isinstance(value, _IMMUTABLE_SCALARS):
         return None
-    if isinstance(value, _SHARED_BY_NATURE) and not isinstance(value, type):
-        # Functions and modules: by reference their pickle never changes, and by value (a
-        # scratchpad's lambda) it changes on a call. A class's still shows its attributes.
+    if isinstance(value, (types.FunctionType, types.ModuleType)):
+        # By reference their pickle never changes, and by value (a scratchpad's lambda) it
+        # changes on a call. A class's or a bound method's still shows what it holds.
         return None
     try:
         import cloudpickle

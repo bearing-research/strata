@@ -144,6 +144,9 @@ class _FakeHost:
     def wired_variables(self, cell_id: str, upstream_id: str) -> set[str]:
         return set()
 
+    def stored_variables(self, cell_id: str, provenance_hash: str) -> set[str]:
+        return set(self.dag.consumed_variables.get(cell_id, set()))
+
     def collect_input_refs(self, cell_id: str, *, variant: str | None = None) -> dict[str, str]:
         return {}
 

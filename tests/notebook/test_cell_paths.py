@@ -4044,6 +4044,7 @@ class TestPython:
                 cache_hit=False,
                 last_provenance_hash=None,
                 mutation_defines=["defined"],
+                drop_unsaved_uris=lambda _key: None,
             ),
             export_error=None,
         )
@@ -4061,6 +4062,7 @@ class TestPython:
                 id="nb", get_cell=lambda _id: calls.cell, scratchpad=False
             ),
             dag=SimpleNamespace(each_cells=set(), consumed_variables={"c": set(consumed)}),
+            stored_variables=lambda _cell_id, _key: set(consumed),
             keys_on_reads=lambda _cell, _worker: False,
             venv_python=Path("venv/python"),
             get_artifact_manager=lambda: SimpleNamespace(

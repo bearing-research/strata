@@ -49,6 +49,9 @@ class CellRuntime:
     run_diagnostics: list[dict[str, Any]] = field(default_factory=list)
     # And the stat of each undeclared path that run read, as it left it.
     read_fingerprints: dict[str, list[int]] = field(default_factory=dict)
+    # A scratchpad's: what its run under ``unsaved_key`` kept but could not serialize.
+    unsaved_outputs: dict[str, str] = field(default_factory=dict)
+    unsaved_key: str | None = None
     display_outputs: list[dict[str, Any]] = field(default_factory=list)
     display: dict[str, Any] | None = None
     test_result: dict[str, Any] | None = None
@@ -90,6 +93,7 @@ class CellRuntime:
             or self.last_error
             or self.run_diagnostics
             or self.read_fingerprints
+            or self.unsaved_outputs
             or self.display_outputs
             or self.display
             or self.test_result
@@ -251,6 +255,17 @@ def persist_cell_error(
     entry.last_error = error or None
     entry.last_error_full = error_full if error else None
     entry.last_error_source_hash = source_hash if error else None
+    save_runtime_state(notebook_dir, state)
+
+
+def persist_cell_unsaved(
+    notebook_dir: Path, cell_id: str, key: str | None, outputs: dict[str, str]
+) -> None:
+    """Record (or clear) what a scratchpad cell's run under *key* could not serialize."""
+    state = load_runtime_state(notebook_dir)
+    entry = state.get_or_create_cell(cell_id)
+    entry.unsaved_outputs = outputs
+    entry.unsaved_key = key if outputs else None
     save_runtime_state(notebook_dir, state)
 
 

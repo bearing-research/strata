@@ -106,17 +106,22 @@ async def test_a_value_that_cannot_be_saved_fails_the_cell_that_reads_it(tmp_pat
 @pytest.mark.asyncio
 async def test_a_reader_never_gets_a_saved_value_from_an_older_run(tmp_path):
     sm, _ = _open(tmp_path, scratchpad=True)
-    made = await _scratch_run(sm, "con = 'an older value'\nn = 1")
+    made = await _scratch_run(sm, "con = 'an older value'")
     reader = await _scratch_run(sm, "con")
     assert reader["value"] == "an older value"
 
     session = sm.get_session(sm.list_sessions()[0])
-    await _edit_cell(sm, session.id, made["cell"], CONNECTION)
+    # It defines nothing else, so nothing else is its last stored version.
+    await _edit_cell(
+        sm, session.id, made["cell"], "con = __import__('sqlite3').connect(':memory:')"
+    )
     out = await _scratch_run(sm, "con", cell=reader["cell"])
     assert out["status"] == "error"
     assert "could not be saved" in out["error"]
     # Nor does its key, or lineage, name that version.
-    assert "con" not in session.notebook_state.get_cell(made["cell"]).artifact_uris
+    cell = session.notebook_state.get_cell(made["cell"])
+    assert "con" not in cell.artifact_uris
+    assert "_var_con@" not in (cell.artifact_uri or "")
 
 
 @pytest.mark.asyncio
@@ -140,19 +145,29 @@ async def test_a_hit_on_a_run_that_saved_the_value_reads_it_again(tmp_path):
     assert out["value"] == "saved"
     assert session.notebook_state.get_cell(made["cell"]).cache_hit is True
 
+    # And back again, a hit too: the version that run saved is not this run's value, so
+    # the reader's last run is no longer current.
+    await _edit_cell(sm, session.id, mode["cell"], "mode = 'conn'")
+    await _scratch_run(sm, "n")
+    assert session.notebook_state.get_cell(made["cell"]).cache_hit is True
+    assert session.notebook_state.get_cell(reader["cell"]).status != "ready"
+    out = await _scratch_run(sm, "con", cell=reader["cell"])
+    assert "could not be saved" in out["error"]
+
 
 @pytest.mark.asyncio
-async def test_after_a_restart_the_cell_runs_again_and_its_reader_is_told(tmp_path):
+async def test_after_a_restart_the_cell_still_hits_and_its_reader_is_told(tmp_path):
     sm, session = _open(tmp_path, scratchpad=True)
-    made = await _scratch_run(sm, CONNECTION)
+    await _scratch_run(sm, CONNECTION)
     await _scratch_run(sm, "n + 1")
 
     _reset_ws_globals()
     sm = SessionManager()
     sm.open_notebook(session.path)
     out = await _scratch_run(sm, "con")
-    assert out["reran"] == [{"cell": made["cell"], "reason": "it had not run"}]
+    assert "reran" not in out
     assert "could not be saved (cannot pickle" in out["error"]
+    assert (await _scratch_run(sm, "n + 2"))["value"] == 3
 
 
 @pytest.mark.asyncio

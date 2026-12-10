@@ -1008,6 +1008,16 @@ class CellState(BaseModel):
                 ]
         return data
 
+    def drop_unsaved_uris(self, key: str | None) -> None:
+        """Point at no stored version of what this cell's run under *key* kept unsaved:
+        an older run's is not its value, to load or to key a reader on."""
+        if key is None or self.unsaved_key != key:
+            return
+        for name in self.unsaved_outputs:
+            self.artifact_uris.pop(name, None)
+        if self.artifact_uri is not None and self.artifact_uri not in self.artifact_uris.values():
+            self.artifact_uri = next(iter(reversed(self.artifact_uris.values())), None)
+
 
 class AiSettings(BaseModel):
     """The ``[ai]`` keys the Notebook settings' AI section edits.

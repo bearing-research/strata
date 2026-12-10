@@ -71,10 +71,12 @@ from strata.notebook.mounts import (
 )
 from strata.notebook.process_tree import ended_early_message, is_a_deadline
 from strata.notebook.provenance import safe_filename_stem
+from strata.notebook.quiesce import NotebookQuiesced
 from strata.notebook.read_audit import UNDECLARED_IMPORT, UNDECLARED_LISTING, UNDECLARED_READ
 from strata.notebook.run_channel import CHECKPOINTS_DIR, EVENTS_FD_ENV
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import RunScope, in_thread
+from strata.notebook.runtime_state import persist_cell_unsaved
 from strata.notebook.serializer import ContentType
 from strata.notebook.table_writes import TableWriteError
 from strata.notebook.team_store import TeamPull
@@ -550,6 +552,8 @@ async def run_python_cell(
         if cached_artifact is not None or (
             not consumed_vars and (cached_display_outputs or cached_console)
         ):
+            if cell is not None:
+                cell.drop_unsaved_uris(provenance_hash)
             # A fan-out writes back for its instances, once they all have run.
             if cached_artifact is not None and fanout_variant is None:
                 refusal = await context.restore_gone_tables(cell_id, source)
@@ -983,19 +987,6 @@ async def run_python_cell(
                 await context.close_open_run(cell_id)
                 if stored_ok:
                     context.show_run_records(exec_result, records)
-                    if cell is not None and unsaved_ok:
-                        # The key record_good_run records, which _unsaved_input compares.
-                        cell.unsaved_key = (
-                            provenance_hash if moved is None else moved_key(provenance_hash)
-                        )
-                        cell.unsaved_outputs = {
-                            name: output["error"]
-                            for name, output in exec_result.outputs.items()
-                            if isinstance(output, dict) and output.get("error")
-                        }
-                        for name in cell.unsaved_outputs:
-                            # Nothing keys on, or loads, an older run's version.
-                            cell.artifact_uris.pop(name, None)
                     if recorded_code:
                         await anyio.to_thread.run_sync(
                             host.record_code_reads, lookup_hash, code_reads, code_stat
@@ -1053,10 +1044,11 @@ async def run_python_cell(
                         # Recorded by the fan-out, once every variant has succeeded.
                         context.variant_writes.setdefault(cell_id, []).extend(mount_writes)
                     else:
+                        good_key = provenance_hash if moved is None else moved_key(provenance_hash)
                         context.record_good_run(
                             cell_id,
                             # Under a key no check makes: the cell stays stale.
-                            provenance_hash if moved is None else moved_key(provenance_hash),
+                            good_key,
                             source_hash,
                             env_hash,
                             prov
@@ -1066,6 +1058,8 @@ async def run_python_cell(
                             ),
                             mount_writes,
                         )
+                        if cell is not None and unsaved_ok:
+                            _record_unsaved(host.path, cell, good_key, exec_result.outputs)
 
             host.persist_display_outputs(
                 cell_id,
@@ -1369,3 +1363,22 @@ async def run_harness(
             "variables": {},
         }
     return json.loads(read_run_file(result_path.parent, result_path.name))
+
+
+def _record_unsaved(path: Path, cell: Any, key: str, outputs: dict[str, Any]) -> None:
+    """Record what a scratchpad run under *key* kept but could not serialize, on the cell
+    and in runtime.json, so a reload or a restart still knows (``stored_variables``)."""
+    unsaved = {
+        name: output["error"]
+        for name, output in outputs.items()
+        if isinstance(output, dict) and output.get("error")
+    }
+    unsaved_key = key if unsaved else None
+    if (unsaved_key, unsaved) != (cell.unsaved_key, cell.unsaved_outputs):
+        cell.unsaved_key, cell.unsaved_outputs = unsaved_key, unsaved
+        try:
+            persist_cell_unsaved(path, cell.id, unsaved_key, unsaved)
+        except (OSError, NotebookQuiesced):
+            # Its outputs are stored; a lost record costs a run after a restart.
+            logger.exception("Failed to record what cell %s could not save", cell.id)
+    cell.drop_unsaved_uris(key)

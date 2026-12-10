@@ -224,8 +224,8 @@ time) is pickled by value once a cell reads it; until then it is not kept, so it
 reader runs the cell that made it again. A value that cannot be serialized at all (a
 database connection) does not fail the cell that made it: a cell that reads it fails
 instead, saying why and to create the value in the cell that uses it. The cell that
-made it runs again, rather than hitting the cache, after a server restart or when it
-returns to an earlier version of itself.
+made it runs again, rather than hitting the cache, when it returns to an earlier
+version of itself.
 
 A scratchpad's cells run as under `python -c` in the project: its folder is first on
 `sys.path`, so a module beside them imports, and shadows an installed one of its

@@ -830,6 +830,7 @@ class NotebookSession:
                     uri = f"strata://artifact/{artifact.id}@v={artifact.version}"
                     cell.artifact_uris[name] = uri
                     cell.artifact_uri = uri
+        cell.drop_unsaved_uris(cell.last_provenance_hash)
 
     def _keep_last_outputs(self, cell: Any) -> None:
         """Point a cell its current key finds nothing for at what its last run left.
