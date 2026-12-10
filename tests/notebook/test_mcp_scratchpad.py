@@ -99,6 +99,119 @@ async def test_an_unchanged_cell_hits_and_fresh_runs_it_again(scratch):
     assert fresh["stdout"] == "ran\n"
 
 
+def _sources(sm, session_id):
+    return [c.source for c in sm.get_session(session_id).notebook_state.cells]
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_snippet_runs_its_cell_again_and_hits(scratch):
+    sm, session_id = scratch
+    await _scratch_run(sm, "x = 1")
+    first = await _scratch_run(sm, "y = x + 1\nprint('ran')\ny")
+
+    again = await _scratch_run(sm, "y = x + 1\nprint('ran')\ny")
+    assert again["cell"] == first["cell"]
+    assert again["cache_hit"] is True
+    assert again["value"] == 2
+    assert _sources(sm, session_id) == ["x = 1", "y = x + 1\nprint('ran')\ny"]
+
+    # A cell that defines nothing is its own copy too.
+    shown = await _scratch_run(sm, "print(y)")
+    assert (await _scratch_run(sm, "print(y)"))["cell"] == shown["cell"]
+
+
+@pytest.mark.asyncio
+async def test_a_snippet_sent_with_windows_line_endings_finds_its_cell(scratch):
+    sm, _ = scratch
+    first = await _scratch_run(sm, "x = 1\r\nx")
+
+    assert (await _scratch_run(sm, "x = 1\r\nx"))["cell"] == first["cell"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "fresh"),
+    [("x = 1", True), ("# @nocache\nx = 1", False)],
+)
+async def test_a_new_value_for_a_cell_others_read_comes_from_a_new_cell(scratch, source, fresh):
+    """Run in place, it would change what the reading cell was computed from."""
+    sm, session_id = scratch
+    first = await _scratch_run(sm, source)
+    await _scratch_run(sm, "y = x + 1")
+
+    out = await _scratch_run(sm, source, fresh=fresh)
+    assert out["cell"] != first["cell"]
+    assert _sources(sm, session_id) == [source, "y = x + 1", source]
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_run_of_a_cell_nothing_reads_reruns_it_in_place(scratch):
+    sm, session_id = scratch
+    first = await _scratch_run(sm, "x = 1\nprint('ran')")
+
+    out = await _scratch_run(sm, "x = 1\nprint('ran')", fresh=True)
+    assert out["cell"] == first["cell"]
+    assert out["cache_hit"] is False
+    assert out["stdout"] == "ran\n"
+    assert _sources(sm, session_id) == ["x = 1\nprint('ran')"]
+
+
+@pytest.mark.asyncio
+async def test_a_cell_edited_while_its_run_waited_is_not_run_for_the_snippet(scratch, monkeypatch):
+    sm, session_id = scratch
+    first = await _scratch_run(sm, "x = 1\nx")
+    reserve = ws._reserve_execution_request
+
+    async def edited_meanwhile(execution_state, requested_cell):
+        await _edit_cell(sm, session_id, first["cell"], "x = 100\nx")
+        return await reserve(execution_state, requested_cell)
+
+    monkeypatch.setattr(ws, "_reserve_execution_request", edited_meanwhile)
+    out = await _scratch_run(sm, "x = 1\nx")
+    assert out["fix"] == "call `run` again"
+    assert "value" not in out
+    assert _sources(sm, session_id) == ["x = 100\nx"]
+
+
+@pytest.mark.asyncio
+async def test_a_snippet_whose_names_were_redefined_since_is_added_again(scratch):
+    """Run in place, the old cell would leave the later definition the one cells read."""
+    sm, session_id = scratch
+    old = await _scratch_run(sm, "x = 1")
+    await _scratch_run(sm, "x = 2")
+
+    out = await _scratch_run(sm, "x = 1")
+    assert out["cell"] != old["cell"]
+    assert (await _scratch_run(sm, "x"))["value"] == 1
+    assert _sources(sm, session_id) == ["x = 1", "x = 2", "x = 1", "x"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("repeated", "redefinition", "value"),
+    [
+        # It read the definition a later cell replaced.
+        ("y = x * 10\ny", "x = 5", 50),
+        # It reads the name it defines, so a copy at the end reads its own last value.
+        ("x = x + 1\nx", "x = 5", 6),
+        # A builtin a later cell shadows.
+        ("len([1, 2])", "def len(items):\n    return 0", 0),
+    ],
+)
+async def test_a_snippet_that_would_read_a_newer_definition_is_added_again(
+    scratch, repeated, redefinition, value
+):
+    sm, session_id = scratch
+    await _scratch_run(sm, "x = 1")
+    old = await _scratch_run(sm, repeated)
+    await _scratch_run(sm, redefinition)
+
+    out = await _scratch_run(sm, repeated)
+    assert out["cell"] != old["cell"]
+    assert out["value"] == value
+    assert _sources(sm, session_id).count(repeated) == 2
+
+
 @pytest.mark.asyncio
 async def test_run_names_the_upstream_cells_it_brought_up_to_date(scratch):
     sm, session_id = scratch
