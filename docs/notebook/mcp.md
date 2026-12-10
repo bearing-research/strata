@@ -265,8 +265,11 @@ with no `# @name`, that has not been run, edited or shown by `scratchpad` for 14
 days (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`) is retired before the sweep: its
 source and tests go to `.strata-scratch/retired.jsonl`, it leaves the notebook, and the
 sweep frees every value it stored unless something else holds one (a name, a
-pin, a live cell reading it). A cell it read may then retire the same way. A
-later `run` that needs a retired cell's variable, a `run` naming its id, or a
+pin, a live cell reading it). A cell it read may then retire the same way. Such a
+cell every variable of which a later cell that ran defines again goes after one day
+unused instead: an earlier attempt. Two unrelated cells that both define `fig, ax`
+count as one too. A variant is never taken for an attempt at another. A later `run`
+that needs a retired cell's variable, a `run` naming its id, or a
 `scratchpad` look for its variable answers with a `fix` naming the cell, when it
 retired, and its source to run again. `strata scratch retire
 <cell>` retires one by hand, unless another cell reads it.
