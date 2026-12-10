@@ -1094,6 +1094,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A scratchpad warns of two values sharing an object where a cell reads both.** A
+  scratchpad keeps every variable, so outputs sharing an object (`r` from `for r in
+  recs`) warned `mutated_input` on nearly every run of the cell that made them. That
+  cell now records the pair, and a cell reading both gets a `shared_input` diagnostic:
+  it holds two copies. A batch reader, which gets the values themselves, is not warned;
+  a notebook warns as before. (#1854)
 - **A repeated scratchpad snippet runs its cell again instead of adding a copy.** `run`
   added a cell per call, and a new cell never hits the cache, so an agent repeating a
   snippet ran it cold and left a duplicate. Now `run` reruns the cell with exactly that

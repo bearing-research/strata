@@ -95,7 +95,9 @@ break here. The run still goes green in both:
    will become independent copies downstream. A notebook stores what other
    cells read (a scratchpad, and `strata run` for a cell no other cell reads,
    keep the rest too), so `fig, ax = plt.subplots()` in a notebook cell that
-   only draws does not warn.
+   only draws does not warn. A scratchpad keeps every variable, so its outputs
+   share objects all the time (`r` from `for r in recs`): there the warning goes
+   to a later cell that reads both, where the copies are what it gets.
 
 Both are the same root: **shared, mutable state doesn't survive a boundary where
 each variable is an independent immutable artifact.** Strata deliberately does

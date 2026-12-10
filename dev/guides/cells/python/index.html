@@ -4696,7 +4696,9 @@ which any writer can use:</p>
 </code></pre></div>
 <p>Warnings show in the cell's header pill, beside its annotation issues, and in the run
 report (<code>strata run</code>, <code>strata cell run</code>, MCP <code>run_cell</code>) as <code>mutated_input</code> rows of
-<code>run_diagnostics</code>. A cache hit shows them again, since the result it serves is the same.</p>
+<code>run_diagnostics</code>. A cache hit shows them again, since the result it serves is the same.
+In a scratchpad, which keeps every variable, two outputs sharing an object warn the cell
+that reads both instead, as a <code>shared_input</code> row: that is where they arrive as copies.</p>
 <h2 id="reads-the-cell-does-not-declare">Reads the cell does not declare<a class="headerlink" href="#reads-the-cell-does-not-declare" title="Permanent link">&para;</a></h2>
 <p>A cell's key holds what it declares: its source, upstream values, the lockfile, its mounts,
 <code>@table</code>, <code>@fetch</code> and <code>@dataset</code>. A file it opens around them is not in the key, so its

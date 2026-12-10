@@ -4410,7 +4410,9 @@ break here. The run still goes green in both:</p>
    will become independent copies downstream. A notebook stores what other
    cells read (a scratchpad, and <code>strata run</code> for a cell no other cell reads,
    keep the rest too), so <code>fig, ax = plt.subplots()</code> in a notebook cell that
-   only draws does not warn.</p>
+   only draws does not warn. A scratchpad keeps every variable, so its outputs
+   share objects all the time (<code>r</code> from <code>for r in recs</code>): there the warning goes
+   to a later cell that reads both, where the copies are what it gets.</p>
 </li>
 </ol>
 <p>Both are the same root: <strong>shared, mutable state doesn't survive a boundary where

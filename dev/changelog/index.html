@@ -6088,6 +6088,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A scratchpad warns of two values sharing an object where a cell reads both.</strong> A
+  scratchpad keeps every variable, so outputs sharing an object (<code>r</code> from <code>for r in
+  recs</code>) warned <code>mutated_input</code> on nearly every run of the cell that made them. That
+  cell now records the pair, and a cell reading both gets a <code>shared_input</code> diagnostic:
+  it holds two copies. A batch reader, which gets the values themselves, is not warned;
+  a notebook warns as before. (#1854)</li>
 <li><strong>A repeated scratchpad snippet runs its cell again instead of adding a copy.</strong> <code>run</code>
   added a cell per call, and a new cell never hits the cache, so an agent repeating a
   snippet ran it cold and left a duplicate. Now <code>run</code> reruns the cell with exactly that
