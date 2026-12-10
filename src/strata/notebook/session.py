@@ -2185,11 +2185,9 @@ class NotebookSession:
         console_id = manager.cell_artifact_id(cell_id, "__console__")
 
         def has_result(key: str) -> bool:
-            # Any version: a revert's result is an older one, which the run promotes. What
-            # the run under *key* could not save is no sign of it (``stored_variables``).
-            stored = sorted(self.stored_variables(cell_id, key))
-            if stored:
-                return manager.find_cached(derive_subkey(key, stored[0])) is not None
+            # Any version: a revert's result is an older one, which the run promotes. Its
+            # console, released with its outputs: a variable it read may be one that run
+            # could not save, and only the newest run's unsaved names are known.
             found = manager.artifact_store.find_version_by_provenance(
                 console_id, derive_subkey(key, "__console__")
             )

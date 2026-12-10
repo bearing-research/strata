@@ -141,6 +141,13 @@ async def test_a_cell_keyed_on_what_it_read_still_hits_without_its_unsaved_value
     assert (await _scratch_run(sm, "n + 1"))["value"] == 2
     assert session.notebook_state.get_cell(made["cell"]).cache_hit is True
 
+    # A changed file runs it again, and a revert reads the reverted file's value (only
+    # the newest run's unsaved names are kept, so the older run is not a hit).
+    data.write_text("2")
+    assert (await _scratch_run(sm, "n + 1"))["value"] == 3
+    data.write_text("1")
+    assert (await _scratch_run(sm, "n + 10"))["value"] == 11
+
 
 @pytest.mark.asyncio
 async def test_a_hit_on_a_run_that_saved_the_value_reads_it_again(tmp_path):
