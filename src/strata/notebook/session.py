@@ -2181,14 +2181,15 @@ class NotebookSession:
     def _code_key_now(self, cell_id: str, lookup: str, *, observe: bool) -> Resolved:
         """``resolve_code_key``'s answer, kept as no observation (observing may still
         refresh the index's stats of files found unchanged)."""
-        consumed = sorted(self.dag.consumed_variables.get(cell_id, set())) if self.dag else []
         manager = self.artifact_manager
         console_id = manager.cell_artifact_id(cell_id, "__console__")
 
         def has_result(key: str) -> bool:
-            # Any version: a revert's result is an older one, which the run promotes.
-            if consumed:
-                return manager.find_cached(derive_subkey(key, consumed[0])) is not None
+            # Any version: a revert's result is an older one, which the run promotes. What
+            # the run under *key* could not save is no sign of it (``stored_variables``).
+            stored = sorted(self.stored_variables(cell_id, key))
+            if stored:
+                return manager.find_cached(derive_subkey(key, stored[0])) is not None
             found = manager.artifact_store.find_version_by_provenance(
                 console_id, derive_subkey(key, "__console__")
             )
