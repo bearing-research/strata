@@ -1088,6 +1088,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
+  the module export refuses (a lambda, a def over a value set at run time) is pickled
+  by value instead of failing its reader. A value that cannot be serialized (a
+  connection) no longer fails the cell that made it: a cell that reads it fails, saying
+  to create it there, and the cell's other values still hit the cache. (#1855)
 - **Initialize renv shows why an install failed, without escape codes, and installs
   binaries on Linux.** The panel kept the first 12,000 characters of a command's output,
   so a failed install ended mid-way with the reason cut off; it now keeps the start and
