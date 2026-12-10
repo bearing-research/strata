@@ -7,7 +7,7 @@ limit. Every live cell's current value is kept whatever the limit, so the limit 
 exceeded; the sweep records by how much, and which cells hold the most, in
 ``.strata/storage.json``, for ``scratchpad`` and ``strata scratch ls`` to show.
 
-``run`` adds a cell per call, so cells have a way out too: a leaf cell with no
+``run`` adds a cell per new snippet, so cells have a way out too: a leaf cell with no
 ``# @name``, unused for *retire_days*, is retired. Its source moves to ``retired.jsonl``,
 it leaves the notebook, and the next sweep releases every value it stored.
 """

@@ -365,6 +365,9 @@ export interface CellView {
   remote_error_code?: string | null
   /** Runtime-only provenance hash from the last successful execution */
   last_provenance_hash?: string | null
+  /** Runtime-only, a scratchpad's: what its run under unsaved_key kept but could not serialize, with why */
+  unsaved_outputs: Record<string, string>
+  unsaved_key?: string | null
   /** Runtime-only: what the cell's own cache scheme rested on at its last successful run, for a language that has one */
   last_reopen_identity?: string | null
   /** Runtime-only source hash from the last successful execution */

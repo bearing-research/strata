@@ -976,6 +976,39 @@ def _shown(cell: dict[str, Any]) -> dict[str, Any] | None:
     return outputs[-1] if outputs else None
 
 
+def _same_cell(session: Any, source: str, fresh: bool) -> str | None:
+    """The cell to run again instead of adding one with *source*: the last Python cell with
+    exactly this source, if a cell added after every other would define and read what it
+    does. A cell whose names a later one redefined, or that reads an older definition,
+    computes something else. One that other cells read is not run again for a new value
+    (``fresh``, ``# @nocache``, ``# @stochastic``): a new cell leaves their input as it was."""
+    from strata.notebook.annotations import parse_annotations
+
+    dag = session.dag
+    if dag is None:
+        return None
+    # As the cell's file reads back.
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    for cell in reversed(session.notebook_state.cells):
+        if cell.language != "python" or cell.source != source or cell.file_missing:
+            continue
+        # An earlier copy is behind this one on every count.
+        current = cell.id not in dag.inactive_cells and all(
+            dag.variable_producer.get(name) == cell.id for name in cell.defines
+        )
+        reads = (*cell.references, *cell.builtin_references)
+        if not current or any(
+            dag.read_producer(cell.id, name) != dag.variable_producer.get(name) for name in reads
+        ):
+            return None
+        if dag.cell_downstream.get(cell.id):
+            annotations = parse_annotations(cell.source, cell.language)
+            if fresh or annotations.nocache or annotations.stochastic:
+                return None
+        return cell.id
+    return None
+
+
 async def _scratch_run(
     session_manager: SessionManager,
     source: str,
@@ -1008,17 +1041,25 @@ async def _scratch_run(
         block = session.environment_execution_block_message()
         if block:
             raise _Refused(block, _environment_fix(session))
-        added = cell is None
+        edited = cell is not None
+        added = False
+        if cell is None:
+            cell = _same_cell(session, source, fresh)
+        reused = not edited and cell is not None
         if cell is None:
             cell = (await _add_cell(session_manager, session_id, source))["id"]
+            added = True
         target: str = cell
         mode: Literal["normal", "rerun"] = "rerun" if fresh else "normal"
         reran: list[dict[str, str]] = []
 
         async def edit_and_run(execution_state: Any) -> Any:
             # Under the reservation, so a busy refusal leaves an edited cell as it was.
-            if not added:
+            if edited:
                 await _edit_cell(session_manager, session_id, target, source, by_its_run=True)
+            elif reused and _same_cell(session, source, fresh) != target:
+                # Edited, moved or removed while the run waited for the notebook.
+                raise _Refused(f"cell {target!r} changed while this run waited", "call `run` again")
             # The plan lists the target too.
             for cell_id in run_cells(session, target, mode):
                 upstream = session.notebook_state.get_cell(cell_id)
@@ -1861,12 +1902,13 @@ def build_mcp_app(
         async def run(source: str, cell: str | None = None, fresh: bool = False) -> dict[str, Any]:
             """Run Python in the scratchpad and return the result; it stays for later calls.
 
-            Without ``cell``, adds a cell with ``source`` and runs it. With ``cell``,
-            replaces that cell's source and runs it: edit a cell rather than adding a
-            copy. A cell whose source and inputs are unchanged returns its stored
-            result (``cache_hit``, ``saved_ms``). ``fresh=True`` runs this cell again
-            whatever its cache says; upstream cells still come from the cache when
-            current.
+            Without ``cell``, adds a cell with ``source`` and runs it, or runs the
+            cell that already has exactly this source when a new one would compute
+            the same thing. With ``cell``, replaces that cell's source and runs it:
+            edit a cell rather than adding a copy. A cell whose source and inputs
+            are unchanged returns its stored result (``cache_hit``, ``saved_ms``).
+            ``fresh=True`` runs this cell again whatever its cache says; upstream
+            cells still come from the cache when current.
 
             Returns ``status`` (ok / error), ``value`` (what a trailing expression
             showed), ``stdout`` / ``stderr``, ``traceback`` when the cell raised,

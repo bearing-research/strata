@@ -1093,6 +1093,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   by value instead of failing its reader. A value that cannot be serialized (a
   connection) no longer fails the cell that made it: a cell that reads it fails, saying
   to create it there, and the cell's other values still hit the cache. (#1855)
+- **A repeated scratchpad snippet runs its cell again instead of adding a copy.** `run`
+  added a cell per call, and a new cell never hits the cache, so an agent repeating a
+  snippet ran it cold and left a duplicate. Now `run` reruns the cell with exactly that
+  source when a new cell would compute the same thing: it still defines its names last
+  and reads the definitions a new cell would. A cell other cells read is not rerun for a
+  new value (`fresh`, `# @nocache`). (#1853)
 - **Initialize renv shows why an install failed, without escape codes, and installs
   binaries on Linux.** The panel kept the first 12,000 characters of a command's output,
   so a failed install ended mid-way with the reason cut off; it now keeps the start and
