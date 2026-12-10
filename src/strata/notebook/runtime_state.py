@@ -52,6 +52,9 @@ class CellRuntime:
     # A scratchpad's: what its run under ``unsaved_key`` kept but could not serialize.
     unsaved_outputs: dict[str, str] = field(default_factory=dict)
     unsaved_key: str | None = None
+    # A scratchpad cell's outputs that shared a mutable object, ``[a, b, type]``: a cell
+    # reading both is told they are copies there.
+    shared_outputs: list[list[str]] = field(default_factory=list)
     display_outputs: list[dict[str, Any]] = field(default_factory=list)
     display: dict[str, Any] | None = None
     test_result: dict[str, Any] | None = None
@@ -94,6 +97,7 @@ class CellRuntime:
             or self.run_diagnostics
             or self.read_fingerprints
             or self.unsaved_outputs
+            or self.shared_outputs
             or self.display_outputs
             or self.display
             or self.test_result
@@ -274,12 +278,15 @@ def persist_cell_run_diagnostics(
     cell_id: str,
     diagnostics: list[dict[str, Any]],
     fingerprints: dict[str, list[int]],
+    shared_outputs: list[list[str]],
 ) -> None:
-    """Record (or clear) what a cell's last run read without declaring it."""
+    """Record (or clear) what a cell's last run read without declaring it, and which of
+    its outputs shared an object."""
     state = load_runtime_state(notebook_dir)
     entry = state.get_or_create_cell(cell_id)
     entry.run_diagnostics = diagnostics
     entry.read_fingerprints = fingerprints
+    entry.shared_outputs = shared_outputs
     save_runtime_state(notebook_dir, state)
 
 

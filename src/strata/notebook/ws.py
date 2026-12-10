@@ -3445,7 +3445,15 @@ def _execution_result_payload(cell_id: str, result: CellExecutionResult) -> dict
                 "duration_ms": int(result.duration_ms),
                 "artifact_uri": result.artifact_uri,
                 "execution_method": result.execution_method,
-                "mutation_warnings": result.mutation_warnings,
+                # The frame's shape: a shared output's pair is the session's.
+                "mutation_warnings": [
+                    {
+                        "var_name": w["var_name"],
+                        "message": w["message"],
+                        "suggestion": w.get("suggestion"),
+                    }
+                    for w in result.mutation_warnings
+                ],
             }
         )
         if result.display_outputs:

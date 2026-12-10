@@ -74,6 +74,9 @@ class CellExecutionResult:
     artifact_uri: str | None = None
     execution_method: str = "cold"  # cold, warm, cached
     mutation_warnings: list[MutationWarning] = field(default_factory=list)
+    # A scratchpad cell's outputs that shared an object, ``[a, b, type]``, moved here
+    # from ``mutation_warnings`` (``NotebookSession._set_run_diagnostics``).
+    shared_outputs: list[list[str]] = field(default_factory=list)
     # What the run read that the cell does not declare (``read_audit.report``).
     read_audit: list[ReadFinding] = field(default_factory=list)
     # Those and the mutation warnings as the cell shows them; the session sets them when

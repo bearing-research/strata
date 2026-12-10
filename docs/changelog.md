@@ -482,6 +482,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **A scratchpad's earlier attempt retires after a day.** An unnamed cell nothing reads,
+  every variable of which a later cell that ran defines again, now retires after one day
+  unused instead of 14 (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`, if fewer). Variants are
+  never taken for attempts. (#1856)
 - **`strata run` no longer loads the server app to word a message.** Each cell's spec
   carries why its ambient `strata` client may find no server, and working that out
   imported `strata.server`, building the whole app, in a process that serves nothing.
@@ -1095,6 +1099,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   by value instead of failing its reader. A value that cannot be serialized (a
   connection) no longer fails the cell that made it: a cell that reads it fails, saying
   to create it there, and the cell's other values still hit the cache. (#1855)
+- **A scratchpad warns of two values sharing an object where a cell reads both.** A
+  scratchpad keeps every variable, so outputs sharing an object (`r` from `for r in
+  recs`) warned `mutated_input` on nearly every run of the cell that made them. That
+  cell now records the pair, and a cell reading both gets a `shared_input` diagnostic:
+  it holds two copies. A batch reader, which gets the values themselves, is not warned;
+  a notebook warns as before. (#1854)
 - **A repeated scratchpad snippet runs its cell again instead of adding a copy.** `run`
   added a cell per call, and a new cell never hits the cache, so an agent repeating a
   snippet ran it cold and left a duplicate. Now `run` reruns the cell with exactly that

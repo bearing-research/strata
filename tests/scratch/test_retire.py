@@ -13,6 +13,7 @@ from strata.cli import main
 from strata.notebook.ops import LocalNotebookOps
 from strata.notebook.runtime_state import persist_cell_execution_sample
 from strata.notebook.scratch_storage import (
+    plan_retirement,
     retire_idle,
     retire_in_session,
     retired_cells,
@@ -87,6 +88,53 @@ def test_idle_leaves_retire_then_what_they_read_and_the_sweep_frees_them(noteboo
     _sweep(notebook)
     # Every version, current values included.
     assert _versions(notebook, x) == _versions(notebook, y) == _versions(notebook, w) == []
+
+
+def _plan(notebook, cells, idle_days: float, *, retire_days: float = 14) -> list[str]:
+    """What retires of *cells* (``(source, status)``), each unused for *idle_days*."""
+    ops = LocalNotebookOps(notebook)
+    ids = [ops.add_cell(source).id for source, _ in cells]
+    status = dict(zip(ids, (status for _, status in cells), strict=True))
+    views = [view.model_copy(update={"status": status[view.id]}) for view in ops.list_cells()]
+    now = time.time()
+    uses = {view.id: now - idle_days * DAY for view in views}
+    plan = plan_retirement(notebook, views, retire_days=retire_days, now=now, uses=uses)
+    return [ids.index(view.id) for view in plan]
+
+
+def test_an_earlier_attempt_goes_after_a_day(notebook):
+    cells = [
+        ("x = 1", "ready"),  # its variable is defined again below
+        ("x, y = 1, 1", "ready"),  # y is not
+        ("z = 1", "ready"),  # read below, so not a leaf
+        ("z + 1", "ready"),  # defines nothing: not an attempt at anything
+        ("x = 2\nz = 2", "ready"),
+        ("x = 3", "ready"),  # the last definer
+    ]
+    assert _plan(notebook, cells, idle_days=2) == [0]
+
+
+def test_within_the_day_an_earlier_attempt_stays(notebook):
+    assert _plan(notebook, [("x = 1", "ready"), ("x = 2", "ready")], idle_days=0.5) == []
+
+
+def test_a_failed_or_unrun_retry_supersedes_nothing(notebook):
+    cells = [("x = 1", "ready"), ("x = 2", "error"), ("x = 3", "idle")]
+    assert _plan(notebook, cells, idle_days=2) == []
+
+
+def test_a_variant_is_no_attempt_at_another(notebook):
+    cells = [
+        ("# @variant model a\nmodel = 1", "ready"),
+        ("# @variant model b\nmodel = 2", "ready"),
+    ]
+    assert _plan(notebook, cells, idle_days=2) == []
+
+
+def test_fewer_retire_days_than_one_hold_for_an_attempt_too(notebook):
+    cells = [("x = 1", "ready"), ("x = 2", "ready")]
+    # Both leaves; the last definer goes at retire_days as well.
+    assert _plan(notebook, cells, idle_days=0.75, retire_days=0.5) == [0, 1]
 
 
 def test_a_cell_in_use_keeps_itself_and_what_it_reads(notebook):

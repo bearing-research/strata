@@ -165,6 +165,10 @@ def last_uses(notebook_dir: Path, cells: list[CellView]) -> dict[str, float]:
     return uses
 
 
+# A cell whose every variable a later cell defines again: an agent's earlier attempt.
+SUPERSEDED_RETIRE_DAYS = 1
+
+
 def plan_retirement(
     notebook_dir: Path,
     cells: list[CellView],
@@ -175,19 +179,37 @@ def plan_retirement(
 ) -> list[CellView]:
     """The leaf cells with no ``# @name`` unused for *retire_days*, in the order they go.
 
+    Such a cell every variable of which a later ready cell defines again goes once unused
+    for :data:`SUPERSEDED_RETIRE_DAYS` (or *retire_days*, if fewer): an earlier attempt.
+    It is still a leaf, so no cell between them reads it. A variant is no attempt at
+    another, nor taken for one.
     Retiring a leaf can leave its upstream a leaf, which goes too if it is idle as well.
     A *retire_days* of 0 retires nothing. *uses* is :func:`last_uses`, read if not given.
+    *cells* are in notebook order.
     """
     if not retire_days:
         return []
-    cutoff = (time.time() if now is None else now) - retire_days * _DAY
+    now = time.time() if now is None else now
+    cutoff = now - retire_days * _DAY
+    superseded_cutoff = now - min(retire_days, SUPERSEDED_RETIRE_DAYS) * _DAY
     if uses is None:
         uses = last_uses(notebook_dir, cells)
+    redefined: set[str] = set()
+    superseded: set[str] = set()
+    for cell in reversed(cells):
+        if parse_annotations(cell.source, cell.language).variant is not None:
+            continue
+        if cell.defines and redefined.issuperset(cell.defines):
+            superseded.add(cell.id)
+        # A failed or unrun attempt holds no value in its place.
+        if cell.status == "ready":
+            redefined.update(cell.defines)
     # Named cells stay, and only idle ones can go.
     candidates = [
         cell
         for cell in cells
-        if uses[cell.id] < cutoff and parse_annotations(cell.source, cell.language).name is None
+        if uses[cell.id] < (superseded_cutoff if cell.id in superseded else cutoff)
+        and parse_annotations(cell.source, cell.language).name is None
     ]
     going: list[CellView] = []
     gone: set[str] = set()

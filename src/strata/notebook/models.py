@@ -822,6 +822,14 @@ class CellState(BaseModel):
             "(``read_audit.fingerprint``); a local run's only"
         ),
     )
+    shared_outputs: list[list[str]] = Field(
+        default_factory=list,
+        exclude=True,
+        description=(
+            "A scratchpad cell's outputs that shared a mutable object in its last run, "
+            "``[a, b, type]``: a cell reading both is warned, not this one"
+        ),
+    )
     is_leaf: bool = Field(
         default=False,
         description="Whether this is a leaf node (no downstream consumers)",

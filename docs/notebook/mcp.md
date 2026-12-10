@@ -110,7 +110,7 @@ sit behind Claude Code's tool search.
 
 | Tool | Description |
 | --- | --- |
-| `run(source, cell=None, fresh=False)` | Without `cell`, add a Python cell and run it, or run the cell that already has exactly this source when a new one would compute the same thing (it still defines its variables last and reads the latest definitions), so a repeated snippet is a cache hit; with `cell`, replace that cell's source and run it. `fresh=True` ignores this cell's cache (the `rerun` mode). Returns `cell`, `status`, `cache_hit`, `duration_ms`, `saved_ms` on a hit, `reran` (the upstream cells brought up to date first, each with why), `value` (what a trailing expression showed), `stdout` / `stderr`, `traceback`, `diagnostics` (files it read without declaring them, or values it mutated, each with its fix), `defines`, `path` (a file holding an image the cell showed) and `url` (the notebook in the web UI). A `cell` that is not Python is refused. |
+| `run(source, cell=None, fresh=False)` | Without `cell`, add a Python cell and run it, or run the cell that already has exactly this source when a new one would compute the same thing (it still defines its variables last and reads the latest definitions), so a repeated snippet is a cache hit; with `cell`, replace that cell's source and run it. `fresh=True` ignores this cell's cache (the `rerun` mode). Returns `cell`, `status`, `cache_hit`, `duration_ms`, `saved_ms` on a hit, `reran` (the upstream cells brought up to date first, each with why), `value` (what a trailing expression showed), `stdout` / `stderr`, `traceback`, `diagnostics` (files it read without declaring them, values it mutated, or two values it reads that shared an object where they were made, each with its fix), `defines`, `path` (a file holding an image the cell showed) and `url` (the notebook in the web UI). A `cell` that is not Python is refused. |
 | `scratchpad(name=None)` | Without `name`: each cell's id, `defines`, `status`, why it is stale and what its last uncached run took, plus the notebook directory, the cells' `cwd` (its `work/`), the `python` they run on, the `environment` that is (`attached` to the project's, with its `project_python` and what found it, or `owned`) and the time the cache has saved. With `name`: the cell that defines it, its source and shown `value`, or the names that exist. |
 
 A failure that is not the cell's own exception (no session or several, an
@@ -272,8 +272,11 @@ with no `# @name`, that has not been run, edited or shown by `scratchpad` for 14
 days (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`) is retired before the sweep: its
 source and tests go to `.strata-scratch/retired.jsonl`, it leaves the notebook, and the
 sweep frees every value it stored unless something else holds one (a name, a
-pin, a live cell reading it). A cell it read may then retire the same way. A
-later `run` that needs a retired cell's variable, a `run` naming its id, or a
+pin, a live cell reading it). A cell it read may then retire the same way. Such a
+cell every variable of which a later cell that ran defines again goes after one day
+unused instead: an earlier attempt. Two unrelated cells that both define `fig, ax`
+count as one too. A variant is never taken for an attempt at another. A later `run`
+that needs a retired cell's variable, a `run` naming its id, or a
 `scratchpad` look for its variable answers with a `fix` naming the cell, when it
 retired, and its source to run again. `strata scratch retire
 <cell>` retires one by hand, unless another cell reads it.

@@ -368,6 +368,7 @@ class StrataConfig(BaseSettings):
     notebook_scratch_gc_max_idle_days: Annotated[float, Field(ge=0)] = 14.0
     # A leaf cell with no `# @name`, unused this long, leaves the scratchpad and its
     # values go in the next sweep; its source is kept in .strata-scratch/retired.jsonl.
+    # One whose every variable a later cell that ran defines again goes after a day, if sooner.
     notebook_scratch_retire_days: Annotated[float, Field(ge=0)] = 14.0
     # Registry aliases that require approval: moves/deletes of these aliases
     # (e.g. "champion") land in a pending queue instead of applying, and an

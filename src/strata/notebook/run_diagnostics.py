@@ -29,6 +29,7 @@ from strata.notebook.read_audit import (
 )
 
 MUTATED_INPUT = "mutated_input"
+SHARED_INPUT = "shared_input"
 # Per diagnostic, the items its message names.
 SHOWN = 5
 
@@ -39,8 +40,10 @@ def run_diagnostics(
     *,
     notebook_dir: Path,
     taken: Iterable[str] = (),
+    shared_reads: Sequence[MutationWarning] = (),
 ) -> list[AnnotationDiagnostic]:
-    """One diagnostic per kind of finding, then one per distinct mutation warning.
+    """One diagnostic per kind of finding, then one per distinct mutation warning, then
+    one per pair of inputs that shared an object where they were made.
 
     A suggested mount is named after its folder, never with a name in *taken* (the
     cell's mounts and variables).
@@ -57,6 +60,14 @@ def run_diagnostics(
     diagnostics.extend(
         AnnotationDiagnostic(severity=DiagnosticSeverity.WARN, code=MUTATED_INPUT, message=m)
         for m in messages
+    )
+    diagnostics.extend(
+        AnnotationDiagnostic(
+            severity=DiagnosticSeverity.WARN,
+            code=SHARED_INPUT,
+            message=f"{w['message']}. {w['suggestion']}",
+        )
+        for w in shared_reads
     )
     return diagnostics
 
