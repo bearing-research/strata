@@ -80,6 +80,7 @@ from strata.notebook.cell_paths.cell_tests import (
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
     DEFAULT_CELL_TIMEOUT_SECONDS,
+    InputNotSaved,
     PathContext,
     cell_timeout_message,
     output_not_saved,
@@ -3116,6 +3117,26 @@ class CellExecutor:
             raise RuntimeError(
                 f"Failed to materialise upstream cell {failed_id}: {failed_result.error}"
             )
+        # Before the cell's own key is looked up: an older version of the value may be
+        # stored, and a hit on a run that read it is not this value either.
+        for upstream_id in cell.upstream_ids:
+            for var_name in self.session.wired_variables(cell_id, upstream_id):
+                unsaved = self._unsaved_input(upstream_id, var_name)
+                if unsaved is not None:
+                    raise unsaved
+
+    def _unsaved_input(self, upstream_id: str, var_name: str) -> InputNotSaved | None:
+        """The failure for reading *var_name*, if the last run of *upstream_id* kept it
+        unserialized (a scratchpad's, ``_stage_outputs``)."""
+        upstream = self.session.notebook_state.get_cell(upstream_id)
+        why = upstream.unsaved_outputs.get(var_name) if upstream is not None else None
+        if why is None or upstream is None or upstream.unsaved_key != upstream.last_provenance_hash:
+            return None
+        return InputNotSaved(
+            f"`{var_name}` from cell {upstream_id} could not be saved ({why}), so no other "
+            "cell can read it: each cell runs in its own process and gets its inputs as "
+            f"files. Create `{var_name}` in the cell that uses it."
+        )
 
     # ------------------------------------------------------------------
     # ④-a Load input blobs (guaranteed to exist after step ①)
@@ -3246,6 +3267,9 @@ class CellExecutor:
                     continue
                 artifact_id = f"nb_{notebook_id}_cell_{upstream_id}_var_{var_name}"
                 try:
+                    unsaved = self._unsaved_input(upstream_id, var_name)
+                    if unsaved is not None:
+                        raise unsaved
                     read = analysis.variant_read(cell_id, upstream_id, var_name, fanout_variant)
                     if read is not None:
                         # Partial on a missing variant. A failed one never gets here:
@@ -3327,7 +3351,7 @@ class CellExecutor:
                         var_name,
                         artifact_id,
                     )
-                except each.EachError:
+                except (each.EachError, InputNotSaved):
                     raise  # a missing value would otherwise read as a NameError in the cell
                 except Exception:
                     logger.exception(
@@ -3523,6 +3547,7 @@ class CellExecutor:
         hash_now: bool = False,
         to_store: _ToStore | None,
         copied: dict[str, tuple[RunFile | Exception, str]] | None = None,
+        unsaved_ok: bool = False,
     ) -> dict[str, str] | None:
         """Stage *to_store* (:meth:`_vars_to_store`) as artifacts; the uris the cell's
         consumed variables will have, or None unless all were staged.
@@ -3645,6 +3670,9 @@ class CellExecutor:
             found = _output_file(output_dir, var_name) if copied is None else None
             if copy is None and found is None:
                 if var_name in leaf_vars:
+                    continue
+                if unsaved_ok and _unsaveable(run_outputs, var_name):
+                    # The run is kept; a cell that reads it is told (``_unsaved_input``).
                     continue
                 logger.warning(
                     "_store_outputs %s: no output file for consumed var %s "
@@ -4934,6 +4962,11 @@ class _ToStore(NamedTuple):
     def files(self) -> set[str]:
         """The variables stored from a file each."""
         return (self.consumed | self.leaf) - self.folders
+
+
+def _unsaveable(run_outputs: dict[str, Any] | None, var_name: str) -> bool:
+    """The run set *var_name* but could not serialize it (``output_not_saved``)."""
+    return bool(((run_outputs or {}).get(var_name) or {}).get("error"))
 
 
 def _output_file(output_dir: Path, var_name: str) -> tuple[Path, str, bool] | None:

@@ -106,6 +106,10 @@ class OutputNotSaved(RuntimeError):
     """A run left no value for a variable another cell reads; the message says why."""
 
 
+class InputNotSaved(RuntimeError):
+    """A scratchpad cell reads a value its producer kept but could not serialize."""
+
+
 def output_not_saved(var_name: str, run_outputs: dict[str, Any] | None) -> OutputNotSaved:
     """The failure for ``var_name``, from what the harness reported about the run."""
     output = (run_outputs or {}).get(var_name) or {}

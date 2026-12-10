@@ -396,6 +396,15 @@ class TestSharedMutableOutputs:
         assert detect_shared_mutable_outputs(outputs) == []
 
 
+def test_functions_and_modules_are_tracked_by_identity_alone():
+    """A scratchpad's lambda is pickled by value, and its pickle changes once called: a
+    content check would call every call a mutation. A class's attributes are checked."""
+    snapshots = snapshot_inputs(
+        {"f": lambda: 1, "np": pd, "C": type("C", (), {})}, ["f", "np", "C"]
+    )
+    assert [s.content_hash is None for s in snapshots] == [True, True, False]
+
+
 def test_snapshotting_a_plain_value_imports_no_library():
     # A pandas or numpy value implies its library is imported; importing one to check
     # would be the harness's import inside a scratchpad run's record of what it read.

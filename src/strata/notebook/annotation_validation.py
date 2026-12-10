@@ -481,6 +481,9 @@ def _validate_module_export(
     downstream-consumed name. Silent unless another cell references the affected
     names: private single-cell helpers are a common, safe pattern.
     """
+    if notebook_state.scratchpad:
+        # It shares such code by value (``write_module_export_outputs``).
+        return []
     # Upstream defines and this cell's runtime values can be hydrated into the synthetic
     # module, so a def closing over them isn't blocked. Mirrors
     # _write_module_export_outputs.

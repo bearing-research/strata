@@ -77,7 +77,7 @@ def write_module_export_outputs(
     exportable_vars = sorted(set(export_plan.exported_symbols) & set(consumed_vars))
     blocked_vars = sorted(export_plan.blocking_symbols & set(consumed_vars))
     # Unread code is kept as its export where it can be. Where it cannot, it is left for
-    # its first reader to rerun and be told why: nothing reads it yet.
+    # its first reader to rerun: then refused, or in a scratchpad, pickled by value.
     kept_code = sorted(
         name
         for name in kept & set(export_plan.exported_symbols)
@@ -88,6 +88,10 @@ def write_module_export_outputs(
 
     if not export_plan.is_exportable:
         if not exportable_vars and not blocked_vars:
+            return None
+        if host.notebook_state.scratchpad:
+            # Pickled by value instead (the harness wrote it): a copy of the code and of
+            # what it uses as of this run, as every scratchpad value is.
             return None
         joined_vars = ", ".join(sorted(set(exportable_vars) | set(blocked_vars)))
         return (
@@ -121,7 +125,8 @@ def write_module_export_outputs(
                 host, cell_id, name, output_dir, outputs, provenance_hash, source
             )
         if uri is None:
-            if not code_exports:
+            if not code_exports or host.notebook_state.scratchpad:
+                # Nothing exported reads it, or a scratchpad keeps the code by value.
                 return None
             return (
                 "This cell defines reusable code used downstream "
