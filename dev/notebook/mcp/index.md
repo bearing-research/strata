@@ -219,6 +219,13 @@ which keeps it from running): its key does not follow where imports resolve.
 Its `notebook.toml` says `scratchpad = true`, so it keeps every variable a cell defines,
 read or not: the first cell to read one loads it rather than rerunning the cell that
 made it. A plain notebook stores only what a cell downstream reads.
+Code it cannot export as a module (a lambda, a def closing over a value set at run
+time) is pickled by value once a cell reads it; until then it is not kept, so its first
+reader runs the cell that made it again. A value that cannot be serialized at all (a
+database connection) does not fail the cell that made it: a cell that reads it fails
+instead, saying why and to create the value in the cell that uses it. The cell that
+made it runs again, rather than hitting the cache, when it returns to an earlier
+version of itself.
 
 A scratchpad's cells run as under `python -c` in the project: its folder is first on
 `sys.path`, so a module beside them imports, and shadows an installed one of its

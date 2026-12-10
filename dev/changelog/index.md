@@ -1094,6 +1094,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
+  the module export refuses (a lambda, a def over a value set at run time) is pickled
+  by value instead of failing its reader. A value that cannot be serialized (a
+  connection) no longer fails the cell that made it: a cell that reads it fails, saying
+  to create it there, and the cell's other values still hit the cache. (#1855)
 - **A scratchpad warns of two values sharing an object where a cell reads both.** A
   scratchpad keeps every variable, so outputs sharing an object (`r` from `for r in
   recs`) warned `mutated_input` on nearly every run of the cell that made them. That

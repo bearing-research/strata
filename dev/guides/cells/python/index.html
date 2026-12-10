@@ -4683,6 +4683,7 @@ which any writer can use:</p>
 <li><strong>Lambda assignments</strong>: <code>add = lambda x: x + 1</code>. Even though <code>cloudpickle</code> could serialize the value, the synthetic-module path is reserved for source-backed library code.</li>
 </ul>
 <p>The fix is usually one of: move the runtime line into its own cell, add the missing import to the same cell as the def, or take the dependency as a function argument.</p>
+<p>A scratchpad does not block: code it cannot export is pickled by value with <code>cloudpickle</code>, a copy of the function or class and of what it uses as of that run, as every scratchpad value is.</p>
 <h3 id="single-cell-scope">Single-cell scope<a class="headerlink" href="#single-cell-scope" title="Permanent link">&para;</a></h3>
 <p>The synthetic module is built from one cell's source only, with no transitive composition across cells. A def can't reach a name imported or defined in a different cell; each cell that hosts library code carries its own imports.</p>
 <p>One concession: annotations that reference names outside the slice would normally block, but adding <code>from __future__ import annotations</code> relaxes this. PEP 563 stringifies annotations and the free-variable check drops them, so cross-cell type hints "just work" with the future import.</p>
