@@ -57,6 +57,7 @@ from strata.notebook.env import (
 from strata.notebook.environment_jobs import EnvironmentJobs, EnvironmentJobSnapshot
 from strata.notebook.execution_result import CachedConsole
 from strata.notebook.graph import analysis_with, analyze_notebook, mounts_of
+from strata.notebook.immutability import MutationWarning, shared_read_warning
 from strata.notebook.inputs import InputFingerprints
 from strata.notebook.keys import (
     AFTER,
@@ -1658,8 +1659,35 @@ class NotebookSession:
             | set(cell.defines)
             | set(cell.references)
         )
+        shared = cell.shared_outputs
+        shared_reads: list[MutationWarning] = []
+        if self.notebook_state.scratchpad:
+            # A scratchpad keeps every variable, so its outputs share objects all the
+            # time (``r`` from ``recs``); the copies matter only to a cell reading both.
+            pairs = [
+                [w["var_name"], w["shared_with"], w.get("shared_type", "object")]
+                for w in result.mutation_warnings
+                if "shared_with" in w
+            ]
+            if pairs:
+                # Moved onto the result, which may be applied again (a cascade's step,
+                # then its frame); nor does the cell's console say it.
+                result.shared_outputs = pairs
+                result.mutation_warnings = [
+                    w for w in result.mutation_warnings if "shared_with" not in w
+                ]
+            if result.success:
+                # What its stored values share; a failed run left the last good ones.
+                shared = result.shared_outputs
+            if result.execution_method != "batch":
+                # A batch hands its cells the values themselves, shared as they were.
+                shared_reads = self._shared_reads(cell)
         diagnostics = run_diagnostics(
-            result.read_audit, result.mutation_warnings, notebook_dir=self.path, taken=taken
+            result.read_audit,
+            result.mutation_warnings,
+            notebook_dir=self.path,
+            taken=taken,
+            shared_reads=shared_reads,
         )
         by_code = {f["code"]: f.get("fingerprints", {}) for f in result.read_audit}
         fingerprints = dict(
@@ -1672,14 +1700,39 @@ class NotebookSession:
                 CHECKED_READS,
             )
         )
-        if diagnostics == cell.run_diagnostics and fingerprints == cell.read_fingerprints:
+        if (
+            diagnostics == cell.run_diagnostics
+            and fingerprints == cell.read_fingerprints
+            and shared == cell.shared_outputs
+        ):
             return
         cell.run_diagnostics = diagnostics
         cell.read_fingerprints = fingerprints
+        cell.shared_outputs = shared
         # Runtime state, not notebook.toml; written only when they change.
         persist_cell_run_diagnostics(
-            self.path, cell.id, [d.model_dump(mode="json") for d in diagnostics], fingerprints
+            self.path,
+            cell.id,
+            [d.model_dump(mode="json") for d in diagnostics],
+            fingerprints,
+            shared,
         )
+
+    def _shared_reads(self, cell: Any) -> list[MutationWarning]:
+        """A warning per pair of values *cell* reads from one cell that shared an object
+        there: loaded here, they are separate copies."""
+        if self.dag is None:
+            return []
+        warnings: list[MutationWarning] = []
+        for producer_id in self.dag.cell_upstream.get(cell.id, []):
+            producer = self.notebook_state.get_cell(producer_id)
+            if producer is None:
+                continue
+            read = self.dag.wired_variables(cell.id, producer_id)
+            for first, second, kind in producer.shared_outputs:
+                if first in read and second in read:
+                    warnings.append(shared_read_warning(first, second, kind, producer_id))
+        return warnings
 
     def _hint_unnamed_sql_result(self, cell: Any, result: Any) -> None:
         """A ``NameError`` for a name the SQL cell above likely meant says so (#1709)."""

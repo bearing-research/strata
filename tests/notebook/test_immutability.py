@@ -340,6 +340,17 @@ class TestSharedMutableOutputs:
         assert "same cell" not in warnings[0]["suggestion"]
         assert "derive the other" in warnings[0]["suggestion"]
 
+    def test_every_pair_among_three_sharing_outputs_is_named(self):
+        """A reader of the second and third alone is warned too (a scratchpad)."""
+        recs = [{"a": 1}]
+        warnings = detect_shared_mutable_outputs({"recs": recs, "first": recs[0], "head": recs[0]})
+        pairs = {(w["var_name"], w["shared_with"], w["shared_type"]) for w in warnings}
+        assert pairs == {
+            ("recs", "first", "dict"),
+            ("recs", "head", "dict"),
+            ("first", "head", "dict"),
+        }
+
     def test_independent_outputs_not_flagged(self):
         # Equal but not identical: no shared identity, no decoupling risk.
         assert detect_shared_mutable_outputs({"a": {"d": [1, 2]}, "b": {"d": [1, 2]}}) == []

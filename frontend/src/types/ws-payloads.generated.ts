@@ -329,6 +329,8 @@ export interface CellView {
   run_diagnostics: AnnotationDiagnostic[]
   /** Each undeclared path the run behind ``run_diagnostics`` read, as it left it (``read_audit.fingerprint``); a local run's only */
   read_fingerprints: Record<string, number[]>
+  /** A scratchpad cell's outputs that shared a mutable object in its last run, ``[a, b, type]``: a cell reading both is warned, not this one */
+  shared_outputs: string[][]
   /** Whether this is a leaf node (no downstream consumers) */
   is_leaf: boolean
   /** Staleness status */
