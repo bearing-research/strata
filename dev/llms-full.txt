@@ -13537,8 +13537,11 @@ with no `# @name`, that has not been run, edited or shown by `scratchpad` for 14
 days (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`) is retired before the sweep: its
 source and tests go to `.strata-scratch/retired.jsonl`, it leaves the notebook, and the
 sweep frees every value it stored unless something else holds one (a name, a
-pin, a live cell reading it). A cell it read may then retire the same way. A
-later `run` that needs a retired cell's variable, a `run` naming its id, or a
+pin, a live cell reading it). A cell it read may then retire the same way. Such a
+cell every variable of which a later cell that ran defines again goes after one day
+unused instead: an earlier attempt. Two unrelated cells that both define `fig, ax`
+count as one too. A variant is never taken for an attempt at another. A later `run`
+that needs a retired cell's variable, a `run` naming its id, or a
 `scratchpad` look for its variable answers with a `fix` naming the cell, when it
 retired, and its source to run again. `strata scratch retire
 <cell>` retires one by hand, unless another cell reads it.
@@ -18192,7 +18195,7 @@ carries upload and finalize capabilities; under any other auth mode it returns
 | `STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS` | `3` | How many earlier values of each cell output a notebook's own store keeps beside the current one, so reverting a recent edit is still a cache hit. Older ones are pruned each time the server opens the notebook, an already-open one included, and at the end of each `strata run` and local `strata cell run` or `cell add --run`, as are the values of a cell no longer in the notebook once unused for 30 days. `0` keeps every earlier value, under the store cap (`STRATA_ARTIFACT_GC_MAX_BYTES`). |
 | `STRATA_NOTEBOOK_SCRATCH_GC_SOFT_LIMIT_BYTES` | `5368709120` (5 GiB) | A project scratchpad's soft limit. Its daemon sweeps it at start and hourly: values unused for `STRATA_NOTEBOOK_SCRATCH_GC_MAX_IDLE_DAYS` go, then the least recently used while the store is over this size. Live cells' values stay whatever the limit; the overage is shown by `scratchpad` and `strata scratch ls`. `0` sets no limit. |
 | `STRATA_NOTEBOOK_SCRATCH_GC_MAX_IDLE_DAYS` | `14` | How long a scratchpad's superseded value may sit unused before its sweep takes it. `0` keeps it however long it sits. |
-| `STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS` | `14` | How long a scratchpad's leaf cell with no `# @name` may go unused (not run, edited or shown by `scratchpad`) before it is retired: its source and tests are kept in `.strata-scratch/retired.jsonl`, it leaves the notebook, and the next sweep frees every value it stored. `0` retires nothing. |
+| `STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS` | `14` | How long a scratchpad's leaf cell with no `# @name` may go unused (not run, edited or shown by `scratchpad`) before it is retired: its source and tests are kept in `.strata-scratch/retired.jsonl`, it leaves the notebook, and the next sweep frees every value it stored. One whose every variable a later cell that ran defines again goes after a day unused, or this long if less. `0` retires nothing. |
 | `STRATA_SCRATCH_ROOT` | the project the command runs in | The project whose scratchpad `strata scratch` and `strata mcp` use when `--root` is not given. Unset, it is the nearest directory with a `pyproject.toml` at or above the working directory, searched no higher than the git root or the home directory, whichever is nearer; else the repository (never the home directory); else the working directory. A notebook directory, `.strata-scratch/` included, is never the project. Environment only. |
 | `STRATA_SCRATCH_PYTHON` | the project's environment, else the scratchpad's own | The interpreter a scratchpad's cells run in when `--python` is not given, instead of the one detection finds. Never synced; its site-packages are used through `.strata-scratch/.venv-overlay`. Environment only. |
 | `STRATA_SCRATCH_ANCHOR` | unset | Set by `strata scratch` on the daemon it starts, never by hand: the project whose scratchpad this server sweeps and lists. |

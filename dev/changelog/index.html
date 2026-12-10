@@ -5459,6 +5459,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   (#1736)</p>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A scratchpad's earlier attempt retires after a day.</strong> An unnamed cell nothing reads,
+  every variable of which a later cell that ran defines again, now retires after one day
+  unused instead of 14 (<code>STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS</code>, if fewer). Variants are
+  never taken for attempts. (#1856)</li>
 <li><strong><code>strata run</code> no longer loads the server app to word a message.</strong> Each cell's spec
   carries why its ambient <code>strata</code> client may find no server, and working that out
   imported <code>strata.server</code>, building the whole app, in a process that serves nothing.

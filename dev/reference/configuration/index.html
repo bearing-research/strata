@@ -5955,7 +5955,7 @@ carries upload and finalize capabilities; under any other auth mode it returns
 <tr>
 <td><code>STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS</code></td>
 <td><code>14</code></td>
-<td>How long a scratchpad's leaf cell with no <code># @name</code> may go unused (not run, edited or shown by <code>scratchpad</code>) before it is retired: its source and tests are kept in <code>.strata-scratch/retired.jsonl</code>, it leaves the notebook, and the next sweep frees every value it stored. <code>0</code> retires nothing.</td>
+<td>How long a scratchpad's leaf cell with no <code># @name</code> may go unused (not run, edited or shown by <code>scratchpad</code>) before it is retired: its source and tests are kept in <code>.strata-scratch/retired.jsonl</code>, it leaves the notebook, and the next sweep frees every value it stored. One whose every variable a later cell that ran defines again goes after a day unused, or this long if less. <code>0</code> retires nothing.</td>
 </tr>
 <tr>
 <td><code>STRATA_SCRATCH_ROOT</code></td>
