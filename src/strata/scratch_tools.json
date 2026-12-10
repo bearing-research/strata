@@ -26,9 +26,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "source"
-      ],
+      "required": ["source"],
       "title": "runArguments",
       "type": "object"
     },
