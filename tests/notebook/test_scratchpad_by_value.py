@@ -96,10 +96,7 @@ async def test_a_value_that_cannot_be_saved_fails_the_cell_that_reads_it(tmp_pat
     assert out["status"] == "error"
     assert f"`con` from cell {made['cell']} could not be saved (cannot pickle" in out["error"]
     assert "Create `con` in the cell that uses it." in out["error"]
-    c = session.notebook_state.get_cell(made["cell"])
-    # DEBUG: what CI's producer run recorded.
-    seen = (made, out, c.unsaved_key, c.unsaved_outputs, c.last_provenance_hash)
-    assert "reran" not in out, (seen, session.code_reads(made["cell"]))
+    assert "reran" not in out
 
     # Its other values are read from its cached run: it is not run again.
     assert (await _scratch_run(sm, "n + 1"))["value"] == 2
@@ -125,6 +122,31 @@ async def test_a_reader_never_gets_a_saved_value_from_an_older_run(tmp_path):
     cell = session.notebook_state.get_cell(made["cell"])
     assert "con" not in cell.artifact_uris
     assert "_var_con@" not in (cell.artifact_uri or "")
+
+
+@pytest.mark.asyncio
+async def test_a_cell_keyed_on_what_it_read_still_hits_without_its_unsaved_value(tmp_path):
+    # A file it read keys it over its reads (``code_keys``): the run found there is the
+    # one that stored what it could.
+    data = tmp_path / "data.txt"
+    data.write_text("1")
+    sm, session = _open(tmp_path, scratchpad=True)
+    source = f"import sqlite3\nn = int(open({str(data)!r}).read())\n" + CONNECTION.split("\n")[1]
+    made = await _scratch_run(sm, source)
+    assert made["status"] == "ok"
+
+    out = await _scratch_run(sm, "con")
+    assert "could not be saved" in out["error"]
+    assert "reran" not in out
+    assert (await _scratch_run(sm, "n + 1"))["value"] == 2
+    assert session.notebook_state.get_cell(made["cell"]).cache_hit is True
+
+    # A changed file runs it again, and a revert reads the reverted file's value (only
+    # the newest run's unsaved names are kept, so the older run is not a hit).
+    data.write_text("2")
+    assert (await _scratch_run(sm, "n + 1"))["value"] == 3
+    data.write_text("1")
+    assert (await _scratch_run(sm, "n + 10"))["value"] == 11
 
 
 @pytest.mark.asyncio
