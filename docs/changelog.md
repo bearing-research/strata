@@ -482,6 +482,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **A scratchpad's earlier attempt retires after a day.** An unnamed cell nothing reads,
+  every variable of which a later cell that ran defines again, now retires after one day
+  unused instead of 14 (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`, if fewer). Variants are
+  never taken for attempts. (#1856)
 - **`strata run` no longer loads the server app to word a message.** Each cell's spec
   carries why its ambient `strata` client may find no server, and working that out
   imported `strata.server`, building the whole app, in a process that serves nothing.
