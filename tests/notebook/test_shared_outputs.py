@@ -2,8 +2,9 @@
 
 Stored as separate artifacts, two outputs that share an object reach downstream as
 independent copies. A notebook stores what another cell reads, so ``fig, ax =
-plt.subplots()`` in a cell nobody reads from is no reason to warn; a scratchpad, and
-``strata run`` for a leaf, store the rest too, so there it is.
+plt.subplots()`` in a cell nobody reads from is no reason to warn; ``strata run`` for a
+leaf stores the rest too, so there it is. A scratchpad stores everything, so it warns
+the cell that reads both instead.
 """
 
 from __future__ import annotations
@@ -94,13 +95,15 @@ async def test_a_run_on_a_worker(tmp_path, notebook_executor_server, reader):
 
 
 async def test_a_scratchpad_keeps_what_nobody_reads_yet(tmp_path):
-    """Its first reader loads the stored copies, decoupled."""
+    """Its first reader loads the stored copies, decoupled: that cell is warned, not this
+    one, which records the pair for it."""
     session = _session(tmp_path, "none", scratchpad=True)
 
     result = await CellExecutor(session).execute_cell("up", SHARING)
 
     assert result.success, result.error
-    assert len(_shared(result.mutation_warnings)) == 1
+    assert _shared(result.mutation_warnings) == []
+    assert session.notebook_state.get_cell("up").shared_outputs == [["params", "trainer", "list"]]
 
 
 async def test_a_stochastic_scratchpad_cell_keeps_nothing_unread(tmp_path):

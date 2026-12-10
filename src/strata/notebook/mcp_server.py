@@ -1872,8 +1872,9 @@ def build_mcp_app(
             showed), ``stdout`` / ``stderr``, ``traceback`` when the cell raised,
             ``defines``, ``reran`` (upstream cells brought up to date first, and why),
             ``path`` (a file holding an image the cell showed; read it to see the
-            plot), ``diagnostics`` (files it read without declaring them, or values
-            it mutated, each with its fix), ``environment_note`` (the project's
+            plot), ``diagnostics`` (files it read without declaring them, values
+            it mutated, or two it reads that shared an object where they were made,
+            each with its fix), ``environment_note`` (the project's
             environment is behind what it declares, and how to sync it) and ``url``
             (the notebook, for a person).
             A failure that is not the cell's own exception carries a ``fix`` line

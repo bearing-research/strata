@@ -43,6 +43,14 @@ class MutationWarning(TypedDict):
     suggestion: str | None
 
 
+class SharedOutputWarning(MutationWarning, total=False):
+    """Two outputs sharing a mutable object: *var_name* and ``shared_with`` share a
+    ``shared_type``. A scratchpad warns the cell that reads both, not this one."""
+
+    shared_with: str
+    shared_type: str
+
+
 def snapshot_inputs(namespace: dict[str, Any], input_names: list[str]) -> list[InputSnapshot]:
     """Snapshot identity and content fingerprint of each input present in *namespace*.
 
@@ -435,22 +443,23 @@ def detect_shared_mutable_outputs(outputs: dict[str, Any]) -> list[MutationWarni
     Such outputs become independent copies once stored as separate artifacts.
     Reports the first shared object per output pair.
     """
-    owners: dict[int, str] = {}
+    # Every pair among an object's owners: a reader of the second and third is warned too.
+    owners: dict[int, list[str]] = {}
     reported: set[frozenset[str]] = set()
     warnings: list[MutationWarning] = []
     for var_name, value in outputs.items():
         for oid, typ in _reachable_mutable_ids(value).items():
-            prev = owners.get(oid)
-            if prev is None:
-                owners[oid] = var_name
-            elif prev != var_name:
+            names = owners.setdefault(oid, [])
+            for prev in names:
                 pair = frozenset((prev, var_name))
-                if pair in reported:
+                if prev == var_name or pair in reported:
                     continue
                 reported.add(pair)
                 warnings.append(
-                    MutationWarning(
+                    SharedOutputWarning(
                         var_name=prev,
+                        shared_with=var_name,
+                        shared_type=typ.__name__,
                         message=(
                             f"outputs '{prev}' and '{var_name}' share a mutable "
                             f"{typ.__name__} object; stored as separate artifacts "
@@ -463,4 +472,23 @@ def detect_shared_mutable_outputs(outputs: dict[str, Any]) -> list[MutationWarni
                         ),
                     )
                 )
+            if var_name not in names:
+                names.append(var_name)
     return warnings
+
+
+def shared_read_warning(first: str, second: str, kind: str, producer_id: str) -> MutationWarning:
+    """The warning for a scratchpad cell reading *first* and *second*, which shared a
+    mutable *kind* object in cell *producer_id*."""
+    return MutationWarning(
+        var_name=first,
+        message=(
+            f"'{first}' and '{second}' shared a mutable {kind} object in cell "
+            f"{producer_id}; this cell reads each as its own copy, so changing one "
+            "here does not change the other"
+        ),
+        suggestion=(
+            "If they must stay linked (e.g. an optimizer over a model's parameters), "
+            "read only one and derive the other from it here."
+        ),
+    )

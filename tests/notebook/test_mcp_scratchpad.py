@@ -530,3 +530,124 @@ async def test_a_failure_on_something_else_keeps_its_own_fix(scratch):
     failed = await _scratch_run(sm, "1 / 0\nx")
     assert failed["status"] == "error"
     assert "x = 41" not in failed.get("fix", "")
+
+
+@pytest.fixture
+def scratchpad(tmp_path):
+    """A SessionManager over one scratchpad (it keeps every variable), and its path."""
+    sm = SessionManager()
+    path = create_notebook(tmp_path, "scratch", scratchpad=True)
+    sm.open_notebook(path)
+    return sm, path
+
+
+@pytest.mark.asyncio
+async def test_a_scratchpad_warns_of_shared_outputs_only_where_a_cell_reads_both(
+    scratchpad, monkeypatch
+):
+    sm, path = scratchpad
+    frames = []
+
+    async def record(notebook_id, message, **kwargs):
+        frames.append(message)
+
+    monkeypatch.setattr(ws, "_broadcast_message", record)
+    made = await _scratch_run(sm, "recs = [{'a': 1}]\nr = recs[0]")
+    assert made["status"] == "ok" and "diagnostics" not in made
+    # Nor does its console in the browser.
+    (output,) = [f["payload"] for f in frames if f["type"] == "cell_output"]
+    assert output["mutation_warnings"] == []
+    # Recorded for its readers, through every time its result is applied.
+    session = sm.get_session(sm.list_sessions()[0])
+    assert session.notebook_state.get_cell(made["cell"]).shared_outputs == [["recs", "r", "dict"]]
+    assert "diagnostics" not in await _scratch_run(sm, "len(recs)")
+
+    # Kept across a restart: the reader may come long after.
+    sm2 = SessionManager()
+    sm2.open_notebook(path)
+    both = await _scratch_run(sm2, "recs[0] is r")
+    assert both["value"] is False
+    (diagnostic,) = both["diagnostics"]
+    assert diagnostic["code"] == "shared_input"
+    assert diagnostic["message"].startswith(
+        f"'recs' and 'r' shared a mutable dict object in cell {made['cell']}; "
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_notebook_still_warns_the_cell_whose_outputs_share(scratch):
+    sm, session_id = scratch
+    session = sm.get_session(session_id)
+    made = await _scratch_run(sm, "recs = [{'a': 1}]\nr = recs[0]")
+    read = await _scratch_run(sm, "recs[0] is r")
+    assert "diagnostics" not in read
+
+    # Stored once a cell reads them, it says so itself.
+    (diagnostic,) = session.notebook_state.get_cell(made["cell"]).run_diagnostics
+    assert diagnostic.message.startswith("outputs 'recs' and 'r' share a mutable dict")
+
+
+def test_the_output_frame_keeps_its_shape_for_a_shared_output_warning():
+    from strata.notebook.execution_result import CellExecutionResult
+    from strata.notebook.immutability import SharedOutputWarning
+    from strata.notebook.ws_payloads import cell_result_payload
+
+    warning = SharedOutputWarning(
+        var_name="recs", message="m", suggestion="s", shared_with="r", shared_type="dict"
+    )
+    result = CellExecutionResult(cell_id="c", success=True, mutation_warnings=[warning])
+
+    payload = cell_result_payload(True, ws._execution_result_payload("c", result))
+    assert payload["mutation_warnings"] == [{"var_name": "recs", "message": "m", "suggestion": "s"}]
+
+
+@pytest.mark.asyncio
+async def test_a_reader_whose_run_reran_the_cell_that_made_its_values_is_warned(scratchpad):
+    """The producer runs as the reader's upstream step, and its result is applied twice."""
+    sm, _ = scratchpad
+    made = await _scratch_run(sm, "recs = [{'a': 1}]\nr = recs[0]")
+    session = sm.get_session(sm.list_sessions()[0])
+    await _edit_cell(sm, session.id, made["cell"], "recs = [{'a': 2}]\nr = recs[0]")
+
+    out = await _scratch_run(sm, "recs[0] is r")
+    assert out["reran"] == [{"cell": made["cell"], "reason": "its source changed"}]
+    assert [d["code"] for d in out["diagnostics"]] == ["shared_input"]
+    assert session.notebook_state.get_cell(made["cell"]).shared_outputs == [["recs", "r", "dict"]]
+
+
+def _apply(session, cell_id, **fields):
+    from strata.notebook.execution_result import CellExecutionResult
+
+    cell = session.notebook_state.get_cell(cell_id)
+    session._set_run_diagnostics(cell, CellExecutionResult(cell_id=cell_id, **fields))
+    return cell
+
+
+@pytest.mark.asyncio
+async def test_a_batch_reader_gets_the_shared_value_itself_and_no_warning(scratchpad):
+    sm, _ = scratchpad
+    await _scratch_run(sm, "recs = [{'a': 1}]\nr = recs[0]")
+    reader = await _scratch_run(sm, "recs[0] is r")
+    session = sm.get_session(sm.list_sessions()[0])
+
+    assert (
+        _apply(session, reader["cell"], success=True, execution_method="batch").run_diagnostics
+        == []
+    )
+    (diagnostic,) = _apply(
+        session, reader["cell"], success=True, execution_method="cold"
+    ).run_diagnostics
+    assert diagnostic.code == "shared_input"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_leaves_the_pairs_of_the_values_still_stored(scratchpad):
+    from strata.notebook.immutability import MutationWarning
+
+    sm, _ = scratchpad
+    made = await _scratch_run(sm, "recs = [{'a': 1}]\nr = recs[0]")
+    session = sm.get_session(sm.list_sessions()[0])
+    warning = MutationWarning(var_name="recs", message="m", suggestion=None)
+
+    cell = _apply(session, made["cell"], success=False, mutation_warnings=[warning])
+    assert cell.shared_outputs == [["recs", "r", "dict"]]
