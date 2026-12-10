@@ -97,7 +97,9 @@ async def test_a_value_that_cannot_be_saved_fails_the_cell_that_reads_it(tmp_pat
     assert f"`con` from cell {made['cell']} could not be saved (cannot pickle" in out["error"]
     assert "Create `con` in the cell that uses it." in out["error"]
     c = session.notebook_state.get_cell(made["cell"])
-    assert "reran" not in out, (made, out, c.unsaved_key, c.unsaved_outputs, c.last_provenance_hash, session.code_reads(made["cell"]))  # DEBUG
+    # DEBUG: what CI's producer run recorded.
+    seen = (made, out, c.unsaved_key, c.unsaved_outputs, c.last_provenance_hash)
+    assert "reran" not in out, (seen, session.code_reads(made["cell"]))
 
     # Its other values are read from its cached run: it is not run again.
     assert (await _scratch_run(sm, "n + 1"))["value"] == 2
