@@ -4524,7 +4524,7 @@ sit behind Claude Code's tool search.</p>
 <tbody>
 <tr>
 <td><code>run(source, cell=None, fresh=False)</code></td>
-<td>Without <code>cell</code>, add a Python cell and run it; with <code>cell</code>, replace that cell's source and run it. <code>fresh=True</code> ignores this cell's cache (the <code>rerun</code> mode). Returns <code>cell</code>, <code>status</code>, <code>cache_hit</code>, <code>duration_ms</code>, <code>saved_ms</code> on a hit, <code>reran</code> (the upstream cells brought up to date first, each with why), <code>value</code> (what a trailing expression showed), <code>stdout</code> / <code>stderr</code>, <code>traceback</code>, <code>diagnostics</code> (files it read without declaring them, or values it mutated, each with its fix), <code>defines</code>, <code>path</code> (a file holding an image the cell showed) and <code>url</code> (the notebook in the web UI). A <code>cell</code> that is not Python is refused.</td>
+<td>Without <code>cell</code>, add a Python cell and run it, or run the cell that already has exactly this source when a new one would compute the same thing (it still defines its variables last and reads the latest definitions), so a repeated snippet is a cache hit; with <code>cell</code>, replace that cell's source and run it. <code>fresh=True</code> ignores this cell's cache (the <code>rerun</code> mode). Returns <code>cell</code>, <code>status</code>, <code>cache_hit</code>, <code>duration_ms</code>, <code>saved_ms</code> on a hit, <code>reran</code> (the upstream cells brought up to date first, each with why), <code>value</code> (what a trailing expression showed), <code>stdout</code> / <code>stderr</code>, <code>traceback</code>, <code>diagnostics</code> (files it read without declaring them, or values it mutated, each with its fix), <code>defines</code>, <code>path</code> (a file holding an image the cell showed) and <code>url</code> (the notebook in the web UI). A <code>cell</code> that is not Python is refused.</td>
 </tr>
 <tr>
 <td><code>scratchpad(name=None)</code></td>
@@ -4671,7 +4671,7 @@ ls</code> lists every scratchpad with its size, last use, overage and whether it
 daemon is up; <code>strata scratch gc</code> sweeps one now (<code>--all</code> for every one) and
 <code>strata scratch rm</code> stops its daemon and deletes it. With its daemon running, <code>gc</code>
 leaves retiring cells to the daemon, which does it only when nothing runs.</p>
-<p><code>run</code> adds a cell per call, so cells have a way out too. A cell nothing reads,
+<p><code>run</code> adds a cell for each new snippet, so cells have a way out too. A cell nothing reads,
 with no <code># @name</code>, that has not been run, edited or shown by <code>scratchpad</code> for 14
 days (<code>STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS</code>) is retired before the sweep: its
 source and tests go to <code>.strata-scratch/retired.jsonl</code>, it leaves the notebook, and the
