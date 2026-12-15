@@ -2186,13 +2186,16 @@ class NotebookSession:
         console_id = manager.cell_artifact_id(cell_id, "__console__")
 
         def has_result(key: str) -> bool:
-            # Any version: a revert's result is an older one, which the run promotes.
-            if consumed:
-                return manager.find_cached(derive_subkey(key, consumed[0])) is not None
+            # Any version: a revert's result is an older one, which the run promotes. Its
+            # console, released with its outputs: a variable it read may be one that run
+            # could not save, and only the newest run's unsaved names are known.
             found = manager.artifact_store.find_version_by_provenance(
                 console_id, derive_subkey(key, "__console__")
             )
-            return found is not None
+            # A run kept by no console (``@nocache``, a read-write mount) by any value.
+            return found is not None or any(
+                manager.find_cached(derive_subkey(key, name)) is not None for name in consumed
+            )
 
         return self.code_index.resolve(lookup, has_result, observe=observe)
 
