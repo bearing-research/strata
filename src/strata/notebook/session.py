@@ -1662,29 +1662,28 @@ class NotebookSession:
             | set(cell.defines)
             | set(cell.references)
         )
-        shared = cell.shared_outputs
-        shared_reads: list[MutationWarning] = []
-        if self.notebook_state.scratchpad:
-            # A scratchpad keeps every variable, so its outputs share objects all the
-            # time (``r`` from ``recs``); the copies matter only to a cell reading both.
-            pairs = [
-                [w["var_name"], w["shared_with"], w.get("shared_type", "object")]
+        # The copies of two outputs sharing an object matter only to a cell reading both,
+        # so that cell is warned, not this one: ``fig, ax`` of a cell that only draws, or
+        # a scratchpad's ``r`` from ``recs``, is no reason (#1871).
+        # Once each: a fan-out's instances or a loop's iterations each find the pair.
+        pairs = [
+            list(pair)
+            for pair in dict.fromkeys(
+                (w["var_name"], w["shared_with"], w.get("shared_type", "object"))
                 for w in result.mutation_warnings
                 if "shared_with" in w
+            )
+        ]
+        if pairs:
+            # Moved onto the result, which may be applied again (a cascade's step,
+            # then its frame); nor does the cell's console say it.
+            result.shared_outputs = pairs
+            result.mutation_warnings = [
+                w for w in result.mutation_warnings if "shared_with" not in w
             ]
-            if pairs:
-                # Moved onto the result, which may be applied again (a cascade's step,
-                # then its frame); nor does the cell's console say it.
-                result.shared_outputs = pairs
-                result.mutation_warnings = [
-                    w for w in result.mutation_warnings if "shared_with" not in w
-                ]
-            if result.success:
-                # What its stored values share; a failed run left the last good ones.
-                shared = result.shared_outputs
-            if result.execution_method != "batch":
-                # A batch hands its cells the values themselves, shared as they were.
-                shared_reads = self._shared_reads(cell)
+        # What its stored values share; a failed run left the last good ones.
+        shared = result.shared_outputs if result.success else cell.shared_outputs
+        shared_reads = self._shared_reads(cell, batch=result.batch)
         diagnostics = run_diagnostics(
             result.read_audit,
             result.mutation_warnings,
@@ -1721,7 +1720,7 @@ class NotebookSession:
             shared,
         )
 
-    def _shared_reads(self, cell: Any) -> list[MutationWarning]:
+    def _shared_reads(self, cell: Any, *, batch: str | None) -> list[MutationWarning]:
         """A warning per pair of values *cell* reads from one cell that shared an object
         there: loaded here, they are separate copies."""
         if self.dag is None:
@@ -1731,6 +1730,8 @@ class NotebookSession:
             producer = self.notebook_state.get_cell(producer_id)
             if producer is None:
                 continue
+            if batch is not None and producer.batch == batch:
+                continue  # ran in the reader's harness, which handed on the values, shared
             read = self.dag.wired_variables(cell.id, producer_id)
             for first, second, kind in producer.shared_outputs:
                 if first in read and second in read:
@@ -1787,6 +1788,7 @@ class NotebookSession:
             return
 
         cell.execution_method = result.execution_method
+        cell.batch = result.batch
         # Keep the error against its source, so an agent returning to a failed cell
         # doesn't have to re-run it (side effects and all) to see what went wrong.
         had_error = cell.error is not None
