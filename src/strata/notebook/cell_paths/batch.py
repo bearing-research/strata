@@ -21,6 +21,7 @@ import anyio
 
 from strata.auth.run_tokens import extend_run_token
 from strata.notebook import runs
+from strata.notebook.artifact_integration import held_digests
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
     STORE_FAILED,
@@ -157,6 +158,8 @@ class BatchContext:
     pull_from_team_store: Callable[..., Awaitable[Any]]
     push_to_team_store: Callable[..., Awaitable[None]]
     store_outputs: Callable[..., Awaitable[bool]]
+    # What a run stores, as known before it runs (``CellExecutor._stored_vars``).
+    stored_vars: Callable[..., list[str]]
     # Where a run whose files the store takes keeps them (``run_dir_parent``).
     run_dir_parent: Callable[[], Path]
     store_console_outputs: Callable[..., Any]
@@ -783,6 +786,18 @@ async def batch_service_loop(
                 response["input_uris"] = upstream_artifact_uris(
                     host, context, payload.get("cell_id", "")
                 )
+                miss = not response.get("cache_hit") and "error" not in response
+                if consume_files and miss and cell_id_check in provenance:
+                    # An output equal to what the cell holds is not written twice (#1876).
+                    # Only where staging renames the files in: it puts the bytes back
+                    # (``keep_run_files``), for a later cell's change to be undone from.
+                    stored = context.stored_vars(
+                        cell_id_check,
+                        executed_sources.get(cell_id_check, ""),
+                        variant=None,
+                        stochastic=provenance[cell_id_check].annotations.stochastic,
+                    )
+                    response["stored_bytes"] = held_digests(host, cell_id_check, stored)
                 send_response(response)
             elif ftype == "persist":
                 finals: list[PendingFinal] = []

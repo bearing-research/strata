@@ -1176,6 +1176,8 @@ async def dispatch_local(
                 run_token=run_token,
                 restore=restore,
                 events=on_event is not None,
+                # Read back by this path's staging alone (``_stage_outputs``).
+                stored_bytes=True,
             )
         )
 

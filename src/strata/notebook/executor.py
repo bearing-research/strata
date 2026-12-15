@@ -53,8 +53,11 @@ from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_a
 from strata.notebook.artifact_integration import (
     PendingFinal,
     RunFile,
+    StoredBytes,
     copied_run_file,
     hash_blob,
+    held_bytes,
+    held_digests,
     run_file,
     stored_copy,
 )
@@ -2868,6 +2871,7 @@ class CellExecutor:
         run_token: str | None = None,
         restore: dict[str, Any] | None = None,
         events: bool = False,
+        stored_bytes: bool = False,
     ) -> Path:
         """Write the harness manifest for one local execution.
 
@@ -2877,6 +2881,8 @@ class CellExecutor:
         the part files ``strata.restore()`` returns (``_restore_manifest``). *events*
         says the host reads the run's checkpoint channel: without it a warm worker has
         none, as a cold harness has no pipe, and ``strata.checkpoint`` refuses on both.
+        With *stored_bytes*, each stored variable's current bytes are named
+        (``held_digests``): an output equal to them is not kept twice (#1876).
         """
         manifest_mounts = {
             name: {
@@ -2920,6 +2926,8 @@ class CellExecutor:
             manifest["restore"] = restore
         if events:
             manifest["events"] = True
+        if stored_bytes and cell_id is not None and stored_vars:
+            manifest["stored_bytes"] = held_digests(self.session, cell_id, stored_vars)
         manifest_path = output_dir / "manifest.json"
         with open(manifest_path, "w", encoding="utf-8") as f:
             json.dump(manifest, f)
@@ -3668,7 +3676,13 @@ class CellExecutor:
             # The server's copy of the run's file, or the file itself.
             copy = copied.get(var_name) if copied is not None else None
             found = _output_file(output_dir, var_name) if copied is None else None
-            if copy is None and found is None:
+            # Equal to the bytes it held, the run left no file (``drop_if_stored``).
+            unchanged = (
+                held_bytes(self.session, cell_id, var_name, (run_outputs or {}).get(var_name))
+                if copy is None and found is None
+                else None
+            )
+            if copy is None and found is None and unchanged is None:
                 if var_name in leaf_vars:
                     continue
                 if unsaved_ok and _unsaveable(run_outputs, var_name):
@@ -3687,8 +3701,18 @@ class CellExecutor:
                 raise output_not_saved(var_name, run_outputs)
 
             try:
-                blob_data: bytes | RunFile
-                if copy is not None:
+                blob_data: bytes | RunFile | StoredBytes
+                if unchanged is not None:
+                    assert run_outputs is not None  # it reported the output unchanged
+                    # Only an ``.arrow``, ``.json`` or ``.pickle`` file is dropped.
+                    ext = Path(str(run_outputs[var_name]["file"])).suffix
+                    # A table write reads the value whole anyway.
+                    blob_data = (
+                        artifact_mgr.load_artifact_data(unchanged.artifact_id, unchanged.version)
+                        if var_name in written
+                        else unchanged
+                    )
+                elif copy is not None:
                     taken, ext = copy
                     if isinstance(taken, Exception):
                         raise taken
@@ -3738,13 +3762,16 @@ class CellExecutor:
                     )
                 )
                 staged_names.append((var_name, content_type))
-                if keep_run_files and isinstance(blob_data, RunFile):
+                if keep_run_files and isinstance(blob_data, RunFile | StoredBytes):
                     # An input a later cell changes in place is put back from it. Copied on
                     # Windows, as a single run's: an open link keeps the store's file.
                     artifact_mgr.copy_blob(
                         staged[-1].artifact_id,
                         staged[-1].version,
-                        blob_data.path,
+                        blob_data.path
+                        if isinstance(blob_data, RunFile)
+                        # The file the run dropped, equal to these bytes (``unchanged``).
+                        else output_dir / str((run_outputs or {})[var_name]["file"]),
                         link=os.name != "nt",
                     )
                 if isinstance(blob_data, bytes):
@@ -4883,6 +4910,7 @@ class CellExecutor:
             pull_from_team_store=self._pull_from_team_store,
             push_to_team_store=self._push_to_team_store,
             store_outputs=self._store_outputs,
+            stored_vars=self._stored_vars,
             run_dir_parent=lambda: self.session.get_artifact_manager().run_dir_parent(),
             store_console_outputs=self._store_console_outputs,
             store_display_outputs=self._store_display_outputs,

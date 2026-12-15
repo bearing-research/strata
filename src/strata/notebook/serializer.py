@@ -188,6 +188,9 @@ class SerializedPayload(TypedDict):
     # pickle/object & module/cell-instance
     codec: NotRequired[str]
     type: NotRequired[str]
+    # The sha256 of the stored version this output equals; its file is removed
+    # (``drop_if_stored``).
+    unchanged: NotRequired[str]
 
 
 OBJECT_CODEC_ENV_VAR = "STRATA_NOTEBOOK_OBJECT_CODEC"
@@ -538,6 +541,34 @@ def serialize_display_value(
             # id, so sharing the variable's file is safe.
             return cast(SerializedPayload, dict(payload))
     return serialize_value(value, output_dir, variable_name)
+
+
+# What a variable's file can be dropped for: the module kinds are read again by the server.
+_DROPPABLE = (ContentType.ARROW_IPC, ContentType.JSON_OBJECT, ContentType.PICKLE_OBJECT)
+
+
+def drop_if_stored(
+    payload: SerializedPayload, output_dir: Path | str, stored: dict[str, Any] | None
+) -> SerializedPayload:
+    """*payload*, with its file removed and ``unchanged`` set, when its bytes are the
+    *stored* version's (``{"sha256", "bytes"}`` from the manifest): the server then keeps
+    those bytes for the new version too, so an unchanged output never takes disk twice
+    (#1876). Dropped as it is written, so a run holds one extra output at most.
+    """
+    if not stored or payload.get("content_type") not in _DROPPABLE:
+        return payload
+    path = Path(output_dir) / payload["file"]
+    # The size first: an output that changed rarely keeps its size, and is then not read.
+    if path.stat().st_size != stored["bytes"]:
+        return payload
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            digest.update(chunk)
+    if digest.hexdigest() != stored["sha256"]:
+        return payload
+    path.unlink()
+    return {**payload, "unchanged": stored["sha256"]}
 
 
 def _serialize_arrow_with_fallback(
