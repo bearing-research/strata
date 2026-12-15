@@ -1092,6 +1092,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A cell whose process fails at startup shows its error once.** When the harness
+  exits before writing its result (R's `library(jsonlite)` without the package, a
+  Python import error), what it printed is the cell's error and no longer its console
+  too. (#1877)
+- **A prompt cell's cache hit says what the answer it serves saved.** A hit carried no
+  run time of its own, so the badge showed the latest run's (an edit since undone). A
+  prompt's stored answer now keeps its `run_ms`. (#1874)
+- **An `@each` item is labelled an item.** Its console prefixes `[item=<key>]` and its
+  displays sit under `item <key>`, not `variant`, which is `@per_variant`'s. (#1875)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a

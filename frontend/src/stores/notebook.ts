@@ -885,6 +885,7 @@ function parseDisplayOutputPayload(
         : fallbackArtifactUri || undefined,
     computedAt: typeof raw.computed_at === 'number' ? raw.computed_at : undefined,
     variant: typeof raw.variant === 'string' && raw.variant ? raw.variant : undefined,
+    item: typeof raw.item === 'string' && raw.item ? raw.item : undefined,
   }
 
   if (contentType === 'arrow/ipc') {

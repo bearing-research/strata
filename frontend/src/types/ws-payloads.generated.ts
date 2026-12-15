@@ -445,6 +445,7 @@ export interface DisplayOutput {
   error?: string | null
   computed_at?: number | null
   variant?: string | null
+  item?: string | null
 }
 
 export interface DownstreamImpactModel {

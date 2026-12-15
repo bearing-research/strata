@@ -2663,10 +2663,12 @@ class TestRHarness:
         assert kwargs["start_new_session"] is True
 
     async def test_no_result_file_reports_what_it_printed(self, spawned, tmp_path):
+        """Once: as the error, not again as the console (#1877)."""
         result = await self._run(tmp_path)
 
         assert result["success"] is False
         assert result["error"] == "err"
+        assert result["stderr"] == ""
         assert result["stdout"] == "out"
 
     async def test_a_result_file_is_the_result(self, spawned, tmp_path):
@@ -5218,11 +5220,12 @@ class TestPythonHarness:
         assert spawned.timeouts == [7.0, 0.01]
 
     async def test_no_result_file_reports_what_it_printed(self, spawned, tmp_path):
+        """Once: as the error, not again as the console (#1877)."""
         result = await self._run(tmp_path)
 
         assert result["success"] is False
         assert result["error"] == "err"
-        assert result["stderr"] == "err"
+        assert result["stderr"] == ""
         assert result["stdout"] == "out"
 
     async def test_a_killed_harness_says_how_it_ended(self, spawned, tmp_path):

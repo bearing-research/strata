@@ -463,7 +463,7 @@ runs every item. Going back to earlier inputs finds the values already stored. R
 
 **What the cell shows.** Each item's displays (a figure, `display(...)`, a trailing
 expression) are shown one after another in the order the items ran, each under its
-item's key, as its console prefixes each item's lines with `[variant=<key>]`. An item
+item's key, as its console prefixes each item's lines with `[item=<key>]`. An item
 that ran shows what it displayed now, and a cached one what it displayed when it ran,
 on a hit that lists nothing too. If any item fails, the cell shows no displays.
 

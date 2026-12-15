@@ -203,6 +203,18 @@ class TestEverySurfaceNamesTheVariant:
 
         assert _render_outputs(cell) == "[variant=one]\n\na1\n\na2\n\n[variant=two]\n\nb"
 
+    def test_the_tui_names_an_each_cells_items(self):
+        """An ``@each`` item is an item, not a variant (#1875)."""
+        cell = CellView(
+            id="c",
+            display_outputs=[
+                {"content_type": "json/object", "preview": "a", "item": "east.csv"},
+                {"content_type": "json/object", "preview": "b", "item": "west.csv"},
+            ],
+        )
+
+        assert _render_outputs(cell) == "[item=east.csv]\n\na\n\n[item=west.csv]\n\nb"
+
     def test_the_tui_names_nothing_for_a_plain_cell(self):
         cell = CellView(id="c", display_outputs=[{"content_type": "json/object", "preview": "x"}])
 

@@ -27,6 +27,7 @@ from strata.notebook import each, output_dirs
 from strata.notebook.datasets import DatasetError, content_type_of
 from strata.notebook.executor import CellExecutor, is_cell_batchable
 from strata.notebook.models import CellStatus, WorkerBackendType, WorkerSpec
+from strata.notebook.ops import _cell_view_from_wire
 from strata.notebook.parser import parse_notebook
 from strata.notebook.session import NotebookSession
 from strata.notebook.snapshot import build_artifact_index, write_committed_files, write_snapshot
@@ -598,8 +599,7 @@ SHOWS = "out = path.read_text().upper()\nf'shows {out}'\n"
 
 def _shown(outputs) -> list[tuple[str | None, object]]:
     return [
-        (o["variant"], o["preview"]) if isinstance(o, dict) else (o.variant, o.preview)
-        for o in outputs
+        (o["item"], o["preview"]) if isinstance(o, dict) else (o.item, o.preview) for o in outputs
     ]
 
 
@@ -620,6 +620,8 @@ class TestDisplays:
         expected = [("one.txt", "shows A"), ("two.txt", "shows B")]
         assert _shown(result.display_outputs) == expected
         assert _shown(nb.session.notebook_state.get_cell("a").display_outputs) == expected
+        view = _cell_view_from_wire(nb.session.notebook_state.get_cell("a").serialize())
+        assert [(o.item, o.preview) for o in view.outputs] == expected
 
     async def test_a_hit_that_lists_nothing_shows_them_again(self, tmp_path, monkeypatch):
         _, nb = await self._two(tmp_path, READER)
@@ -638,6 +640,17 @@ class TestDisplays:
             ("one.txt", "shows A"),
             ("two.txt", "shows B"),
         ]
+
+    async def test_its_console_names_each_item(self, tmp_path):
+        """As its displays do: an item, not a variant (#1875)."""
+        raw, source = _over_files(tmp_path, body="out = 1\nprint(path.read_text())\n")
+        _touch(raw / "one.txt", "a")
+        _touch(raw / "two.txt", "b")
+        nb = Notebook(tmp_path, source, READER)
+
+        result = await nb.good("a")
+
+        assert result.stdout == "[item=one.txt]\na\n\n[item=two.txt]\nb\n"
 
     async def test_a_changed_item_shows_beside_the_cached_ones(self, tmp_path):
         raw, nb = await self._two(tmp_path, READER)
