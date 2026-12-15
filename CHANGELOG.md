@@ -1092,6 +1092,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **`breakpoint()` fails at once instead of hanging the cell.** A cell has no
+  terminal: in the UI they waited on the warm worker's stdin until Stop or the timeout,
+  and `strata run` failed with a bare `BdbQuit`. Now `breakpoint()` fails the cell with a
+  sentence pointing at Inspect inputs, and a cell's stdin is `/dev/null`, so `input()`
+  or `pdb.set_trace()` fails at once too. (#1872)
+- **Jupyter debugging habits get a pointer.** A `%magic` or `!shell` line is an error
+  before the run (`jupyter_magic`), and `%debug`/`%pdb` point at Inspect inputs, which a
+  failed cell now offers under its traceback. A function loaded from a cached module
+  cell names its frames `<cell 6a9f0777>` again, not an internal module id. (#1873)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a

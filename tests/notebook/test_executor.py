@@ -4087,3 +4087,22 @@ class TestConfigOutsideTheServer:
         assert executor._lake_config() is first
         assert len(loads) == 1
         assert CellExecutor(SimpleNamespace(path=Path("nb")))._lake_config() is not first
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+@pytest.mark.warm_pool
+async def test_breakpoint_in_a_warm_run_fails_at_once(sample_notebook, warm_pool):
+    """The pool keeps its worker's stdin open; pdb waited on it until Stop (#1872)."""
+    cell = next(c for c in sample_notebook.notebook_state.cells if c.id == "cell1")
+    cell.source = "x = 41\nbreakpoint()\n"
+    sample_notebook.re_analyze_cell("cell1")
+    pool = await warm_pool(sample_notebook)
+
+    result = await asyncio.wait_for(
+        CellExecutor(sample_notebook, pool).execute_cell("cell1", cell.source), timeout=60
+    )
+
+    assert result.execution_method == "warm"
+    assert result.success is False
+    assert "breakpoint() needs a terminal" in (result.error or "")

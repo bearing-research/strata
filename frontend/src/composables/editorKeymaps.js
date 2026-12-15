@@ -1,0 +1,71 @@
+import { Prec } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+import { defaultKeymap, historyKeymap, simplifySelection } from '@codemirror/commands';
+/** True when the cursor is on the line an arrow would leave the editor from. */
+function atEdge(view, step) {
+    const { main, ranges } = view.state.selection;
+    if (ranges.length > 1 || !main.empty)
+        return false;
+    const line = view.state.doc.lineAt(main.head).number;
+    return step < 0 ? line === 1 : line === view.state.doc.lines;
+}
+/**
+ * The cell editor's key bindings: run and move between cells, then CodeMirror's defaults.
+ *
+ * These need high precedence: the default keymap binds Shift+Enter to insert a newline,
+ * the arrows to move the cursor and Esc to simplify the selection, and at equal
+ * precedence the earlier keymap wins.
+ */
+export function editorKeymaps(handlers) {
+    const edge = (step) => (view) => {
+        if (!handlers.onEdge || !atEdge(view, step))
+            return false;
+        return handlers.onEdge(step);
+    };
+    return [
+        Prec.high(keymap.of([
+            {
+                key: 'Shift-Enter',
+                run: () => {
+                    handlers.onRun?.();
+                    return true;
+                },
+            },
+            {
+                key: 'Mod-Shift-Enter',
+                run: () => {
+                    handlers.onRerun?.();
+                    return true;
+                },
+            },
+            {
+                key: 'Alt-Enter',
+                run: () => {
+                    handlers.onRunInsert?.();
+                    return true;
+                },
+            },
+            { key: 'ArrowUp', run: edge(-1) },
+            { key: 'ArrowDown', run: edge(1) },
+            {
+                key: 'Escape',
+                run: (view) => {
+                    if (simplifySelection(view))
+                        return true;
+                    if (!handlers.onLeave)
+                        return false;
+                    handlers.onLeave();
+                    return true;
+                },
+            },
+        ])),
+        keymap.of([...defaultKeymap, ...historyKeymap]),
+    ];
+}
+/**
+ * Undo and redo as the shortcuts modal names them. CodeMirror's history keymap
+ * binds redo to Mod+Shift+Z on a Mac and Mod+Y elsewhere.
+ */
+export function historyShortcuts(mac) {
+    return { undo: 'Mod + Z', redo: mac ? 'Mod + Shift + Z' : 'Mod + Y' };
+}

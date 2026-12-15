@@ -350,6 +350,12 @@ A cell on a [worker](../../notebook/workers.md) runs in a `work/` of its own, ma
 
 While a Python cell runs, `STRATA_CELL_ID` holds its id, in the cell and in any process it starts. Code that runs both in cells and from plain scripts can read it to tell the two apart, for example to log which cell did a slow load.
 
+## Debugging a cell
+
+A cell runs in a process of its own with no terminal. `breakpoint()` fails the cell at once with an error saying so, and anything else that reads stdin (`pdb.set_trace()`, `input()`) finds it empty and fails at once (`BdbQuit`, `EOFError`) rather than waiting for a reply that cannot come. A line of IPython syntax (`%debug`, `%timeit`, `!pip install`) is an error before the cell runs, with a hint at what to use instead.
+
+To look at what a cell was given, open **Inspect inputs** (the cell's menu, or the button under a failed cell's traceback): it evaluates expressions against this cell's inputs. A traceback names the cell each frame ran in (`File "<cell a1b2c3d4>", line 5`), including a function another cell defined and this one called, with the line it failed on.
+
 ## Python-cell annotations
 
 | Annotation         | What it does                                     |

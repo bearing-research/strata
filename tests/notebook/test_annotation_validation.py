@@ -851,3 +851,36 @@ class TestUnknownAnnotation:
 
     def test_app_hide_is_not_flagged(self):
         assert "annotation_unknown" not in _codes(_cell("# @app hide\nx = 1\n"), _nb())
+
+
+class TestJupyterLines:
+    """A magic or shell escape is named, not left a bare ``SyntaxError`` (#1873)."""
+
+    @pytest.mark.parametrize(
+        ("source", "line", "says"),
+        [
+            ("x = 1\n%debug\n", 2, "Inspect inputs"),
+            ("%pdb on\n", 1, "Inspect inputs"),
+            ("%timeit sum(range(9))\n", 1, "`%timeit` is an IPython magic"),
+            ("%%time\nx = 1\n", 1, "`%%time` is an IPython magic"),
+            ("!pip install pandas\n", 1, "shell escape"),
+        ],
+    )
+    def test_the_line_is_named(self, source, line, says):
+        nb = _nb()
+        cell = _cell(source)
+        nb.cells = [cell]
+
+        (found,) = [d for d in validate_cell_annotations(cell, nb) if d.code == "jupyter_magic"]
+
+        assert found.severity == "error"
+        assert found.line == line
+        assert says in found.message
+
+    @pytest.mark.parametrize("source", ["x = 10 % 3\n", "s = '!x'\n", "def f(:\n    pass\n"])
+    def test_python_or_another_syntax_error_is_not_one(self, source):
+        nb = _nb()
+        cell = _cell(source)
+        nb.cells = [cell]
+
+        assert "jupyter_magic" not in _codes(cell, nb)

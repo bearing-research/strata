@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import linecache
 import os
+import sys
 import traceback
 import types
 from collections.abc import Callable, Generator
@@ -15,6 +16,34 @@ from contextlib import contextmanager
 from typing import Any, cast
 
 CELL_ID_VAR = "STRATA_CELL_ID"
+
+NO_DEBUGGER = (
+    "breakpoint() needs a terminal, and a Strata cell runs in a process of its own. "
+    "Use Inspect inputs to evaluate expressions against this cell's inputs, or print()."
+)
+
+
+def _no_debugger(*_args: Any, **_kwargs: Any) -> None:
+    raise RuntimeError(NO_DEBUGGER)
+
+
+def without_a_terminal() -> None:
+    """Make this process's cell code fail at once where it would wait on a terminal.
+
+    ``breakpoint()`` raises with a sentence instead of starting pdb, whose prompt goes to
+    the captured stdout and which reads stdin: the warm pool's pipe, kept open, or an
+    inherited terminal. Stdin becomes the null device, so ``input()`` or a library that
+    reads it ends at EOF rather than waiting. Call once the process has read what the
+    server sends it there.
+    """
+    # ``setattr``: typeshed types the attribute as the stdlib function itself.
+    setattr(sys, "breakpointhook", _no_debugger)  # noqa: B010
+    try:
+        null = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(null, 0)
+        os.close(null)
+    except OSError:
+        return
 
 
 @contextmanager

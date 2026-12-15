@@ -801,6 +801,7 @@ def batch_main() -> None:
     manifest_path = sys.argv[2]
     manifest = load_manifest(manifest_path)
     read_run_token(manifest)
+    _traceback.without_a_terminal()
     _work_dir.enter(manifest)
 
     frame_fd = int(os.environ["STRATA_BATCH_FRAME_FD"])
@@ -889,6 +890,7 @@ def main():
     try:
         manifest = load_manifest(manifest_path)
         read_run_token(manifest)
+        _traceback.without_a_terminal()
         if manifest.get("stream_console"):
             stdout_buffer = _Tee(sys.stdout)
             stderr_buffer = _Tee(sys.stderr)
