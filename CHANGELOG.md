@@ -1092,6 +1092,16 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A slow first connect no longer blanks the notebook.** When the live connection took
+  over 5 s (a slow proxy, a paused tab, a laptop waking), "Server not reachable" replaced
+  every cell until a reload. The cells now stay, read-only, under a banner that says the
+  page is retrying, offers Retry now, and goes away once it connects. (#1878)
+- **New Notebook waits for the server's default folder.** A Create clicked before the
+  server's config arrived asked for `/tmp/strata-notebooks`, outside the notebook
+  storage, and was refused. The Parent directory field stays empty and Create disabled
+  until the default arrives, and the refusal now names the rejected path and the
+  storage root. (#1879)
+
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a

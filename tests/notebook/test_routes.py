@@ -417,7 +417,8 @@ def test_open_notebook_rejects_path_outside_configured_storage_root(client, monk
 
     assert response.status_code == 400
     assert response.json()["detail"] == (
-        "Invalid notebook path: must be inside configured notebook storage"
+        f"Invalid notebook path: {notebook_dir} is not inside the notebook storage"
+        f" ({storage_root.resolve()})"
     )
 
 
@@ -612,8 +613,10 @@ def test_create_notebook_endpoint_rejects_parent_path_outside_configured_storage
     )
 
     assert response.status_code == 400
+    # It names both, so a form that sent a stale default shows what went wrong (#1879).
     assert response.json()["detail"] == (
-        "Invalid parent path: must be inside configured notebook storage"
+        f"Invalid parent path: {outside_root} is not inside the notebook storage"
+        f" ({storage_root.resolve()})"
     )
 
 
