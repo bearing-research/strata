@@ -847,6 +847,15 @@ async def dispatch_signed(
         )
         build_store.start_build(build_id)
 
+    live: console_relay._Run | None = None
+
+    def _with_console(error: RemoteExecutionError) -> RemoteExecutionError:
+        """*error* with what the run showed before it failed, its only console (#1778)."""
+        if live is not None:
+            kept = live.received()
+            error.stdout, error.stderr = kept.get("stdout", ""), kept.get("stderr", "")
+        return error
+
     try:
         await anyio.to_thread.run_sync(_start_build)
 
@@ -921,7 +930,7 @@ async def dispatch_signed(
             else nullcontext()
         )
         context.received_output_files.pop(cell_id or "", None)
-        async with relay:
+        async with relay as live:
             with receiving:
                 try:
                     submitted = True
@@ -948,6 +957,7 @@ async def dispatch_signed(
                     if cell_id:
                         context.received_output_files[cell_id] = receiver.received()
     except RemoteExecutionError as exc:
+        _with_console(exc)
         await _fail(str(exc), exc.remote_error_code or "EXECUTOR_ERROR")
         raise
     except asyncio.CancelledError:
@@ -959,10 +969,12 @@ async def dispatch_signed(
     except httpx.TimeoutException as exc:
         await _fail("Notebook manifest execution timed out", "TIMEOUT")
         await _stop_worker()
-        raise RemoteExecutionError(
-            context.timeout_message(cell_id, timeout_seconds),
-            remote_build_state="failed",
-            remote_error_code="TIMEOUT",
+        raise _with_console(
+            RemoteExecutionError(
+                context.timeout_message(cell_id, timeout_seconds),
+                remote_build_state="failed",
+                remote_error_code="TIMEOUT",
+            )
         ) from exc
     except httpx.HTTPError as exc:
         await _fail(
@@ -970,18 +982,22 @@ async def dispatch_signed(
             "REQUEST_FAILED",
         )
         await _stop_worker()
-        raise RemoteExecutionError(
-            f"Remote executor request failed for worker '{worker_spec.name}': {exc}",
-            remote_build_state="failed",
-            remote_error_code="REQUEST_FAILED",
+        raise _with_console(
+            RemoteExecutionError(
+                f"Remote executor request failed for worker '{worker_spec.name}': {exc}",
+                remote_build_state="failed",
+                remote_error_code="REQUEST_FAILED",
+            )
         ) from exc
     except Exception as exc:
         await _fail(str(exc), "SETUP_FAILED")
         await _stop_worker()
-        raise RemoteExecutionError(
-            f"Remote executor setup failed for worker '{worker_spec.name}': {exc}",
-            remote_build_state="failed",
-            remote_error_code="SETUP_FAILED",
+        raise _with_console(
+            RemoteExecutionError(
+                f"Remote executor setup failed for worker '{worker_spec.name}': {exc}",
+                remote_build_state="failed",
+                remote_error_code="SETUP_FAILED",
+            )
         ) from exc
 
     def _executor_error(status_code: int, detail: str) -> RemoteExecutionError:
@@ -1078,14 +1094,16 @@ async def dispatch_signed(
     except asyncio.CancelledError:
         await asyncio.shield(_fail("Notebook manifest execution cancelled", "CANCELLED"))
         raise
-    except RemoteExecutionError:
-        raise
+    except RemoteExecutionError as exc:
+        raise _with_console(exc)
     except Exception as exc:
         await _fail(str(exc), "EXECUTOR_ERROR")
-        raise RemoteExecutionError(
-            str(exc),
-            remote_build_state="failed",
-            remote_error_code="EXECUTOR_ERROR",
+        raise _with_console(
+            RemoteExecutionError(
+                str(exc),
+                remote_build_state="failed",
+                remote_error_code="EXECUTOR_ERROR",
+            )
         ) from exc
 
 

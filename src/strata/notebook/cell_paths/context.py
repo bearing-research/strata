@@ -96,6 +96,9 @@ class RemoteExecutionError(RuntimeError):
         super().__init__(message)
         self.remote_build_state = remote_build_state
         self.remote_error_code = remote_error_code
+        # What the run streamed before it was lost: no bundle brings it back (#1778).
+        self.stdout = ""
+        self.stderr = ""
 
 
 # For what only the server's log can explain: why a run's value did not save is told instead.

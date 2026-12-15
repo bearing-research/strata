@@ -1092,6 +1092,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A remote run that is lost keeps the console it streamed.** When the worker died or
+  the connection dropped before the result came back, the lines the cell had shown
+  vanished once the failure arrived, and nothing was saved. The failed result now
+  carries the last 64 KiB of each stream it received, saved as the cell's console. (#1778)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a

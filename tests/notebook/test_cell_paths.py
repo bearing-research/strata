@@ -2444,9 +2444,11 @@ class TestR:
         async def lost(*_args, **_kwargs):
             if uploaded:
                 received["c"] = ["part"]
-            raise RemoteExecutionError(
+            error = RemoteExecutionError(
                 "gone", remote_build_state="failed", remote_error_code="worker_lost"
             )
+            error.stdout = "step 7\n"
+            raise error
 
         host, context, calls = self._fakes(
             monkeypatch,
@@ -2461,6 +2463,7 @@ class TestR:
         assert result.error == "gone"
         assert result.remote_build_state == "failed"
         assert result.remote_error_code == "worker_lost"
+        assert (result.stdout, result.stderr) == ("step 7\n", "")
         assert calls.kept == ([("c", "src", None, "prov", "env")] if uploaded else [])
         assert calls.persisted == [("c", None)]
         assert calls.applied == [("c", result)]
@@ -4756,6 +4759,16 @@ class TestPython:
     @staticmethod
     def _lost():
         return RemoteExecutionError("lost it", remote_build_state="failed", remote_error_code="E1")
+
+    async def test_a_lost_worker_keeps_the_console_it_streamed(self, monkeypatch):
+        """No bundle brings it back, so the lost run's result is its only record (#1778)."""
+        lost = self._lost()
+        lost.stdout, lost.stderr = "step 7\n", "warn\n"
+        host, context, _calls = self._fakes(monkeypatch, worker=self.HTTP, result=lost)
+
+        result = await self._run(host, context)
+
+        assert (result.stdout, result.stderr) == ("step 7\n", "warn\n")
 
     async def test_a_lost_worker_keeps_what_it_uploaded_and_says_so(self, monkeypatch):
         host, context, calls = self._fakes(monkeypatch, worker=self.HTTP)
