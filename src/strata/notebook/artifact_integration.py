@@ -209,10 +209,9 @@ def held_bytes(host: ExecutorHost, cell_id: str, var_name: str, output: Any) -> 
     uri, plain = _held_ids(host, cell_id, var_name)
     owned = {plain}
     if uri is not None:
-        try:
+        # Not an artifact uri: the plain id alone is the cell's own output.
+        with contextlib.suppress(ValueError):
             owned.add(host.parse_artifact_uri(uri)[0])
-        except ValueError:
-            pass
     if artifact_id not in owned:
         return None
     held = host.get_artifact_manager().artifact_store.get_artifact(artifact_id, version)

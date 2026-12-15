@@ -1217,7 +1217,5 @@ class TestTheBytesARunHeld:
             manager.stage_cell_output(
                 cell_id="c1", variable_name="x", blob_data=wrong, content_type="json/object"
             )
-        failed = [
-            a for a in manager.artifact_store.list_artifacts(limit=10) if a.state == "failed"
-        ]
+        failed = [a for a in manager.artifact_store.list_artifacts(limit=10) if a.state == "failed"]
         assert len(failed) == 1
