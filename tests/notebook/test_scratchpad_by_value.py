@@ -150,6 +150,21 @@ async def test_a_cell_keyed_on_what_it_read_still_hits_without_its_unsaved_value
 
 
 @pytest.mark.asyncio
+async def test_a_nocache_cell_keyed_on_what_it_read_is_found_by_its_values(tmp_path):
+    """A ``# @nocache`` run keeps no console under its key, only its values: a reader
+    reads them, not a rerun of it."""
+    data = tmp_path / "data.txt"
+    data.write_text("1")
+    sm, session = _open(tmp_path, scratchpad=True)
+    made = await _scratch_run(sm, f"# @nocache\nn = int(open({str(data)!r}).read())\n")
+    assert made["status"] == "ok"
+
+    assert (await _scratch_run(sm, "n + 1"))["value"] == 2
+    out = await _scratch_run(sm, "n + 10")
+    assert (out["value"], "reran" in out) == (11, False)
+
+
+@pytest.mark.asyncio
 async def test_a_hit_on_a_run_that_saved_the_value_reads_it_again(tmp_path):
     """Its key moves back through an upstream edit, so its last run's record is not this
     run's."""

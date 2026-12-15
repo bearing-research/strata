@@ -2181,6 +2181,7 @@ class NotebookSession:
     def _code_key_now(self, cell_id: str, lookup: str, *, observe: bool) -> Resolved:
         """``resolve_code_key``'s answer, kept as no observation (observing may still
         refresh the index's stats of files found unchanged)."""
+        consumed = sorted(self.dag.consumed_variables.get(cell_id, set())) if self.dag else []
         manager = self.artifact_manager
         console_id = manager.cell_artifact_id(cell_id, "__console__")
 
@@ -2191,7 +2192,10 @@ class NotebookSession:
             found = manager.artifact_store.find_version_by_provenance(
                 console_id, derive_subkey(key, "__console__")
             )
-            return found is not None
+            # A run kept by no console (``@nocache``, a read-write mount) by any value.
+            return found is not None or any(
+                manager.find_cached(derive_subkey(key, name)) is not None for name in consumed
+            )
 
         return self.code_index.resolve(lookup, has_result, observe=observe)
 
