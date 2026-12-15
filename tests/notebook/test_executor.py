@@ -2983,7 +2983,6 @@ class TestPromptCellExecution:
     @pytest.mark.asyncio
     async def test_a_prompt_hit_saves_the_time_of_the_answer_it_serves(self, tmp_path):
         """Undoing an edit serves the first answer, so the hit saved the first run's time."""
-        import asyncio
         from unittest.mock import patch
 
         from strata.notebook.llm import LlmCompletionResult
