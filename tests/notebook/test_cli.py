@@ -252,6 +252,26 @@ class TestExecutionFlow:
         assert len(list(artifacts.rglob("*_var_x@v=*"))) == 1
         assert store.read_blob(x[0].id, 2) == store.read_blob(x[0].id, 1)
 
+    def test_an_unchanged_value_rebinding_its_input_keeps_its_own_bytes(self, tmp_path):
+        """With its file dropped, the run's input of that name is not taken for it."""
+        from vestigo.store import ArtifactStore
+
+        notebook_dir = _build_notebook(
+            tmp_path,
+            cells=[("c1", "x = 1", None), ("c2", "x = x + 1", "c1"), ("c3", "y = x", "c2")],
+        )
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet", "--force"]) == 0
+
+        store = ArtifactStore(notebook_dir / ".strata" / "artifacts")
+        x = max(
+            (a for a in store.list_artifacts(limit=100) if a.id.endswith("_cell_c2_var_x")),
+            key=lambda a: a.version,
+        )
+        assert x.version == 2
+        assert json.loads(store.read_blob(x.id, x.version)) == 2
+
     def test_an_unchanged_value_a_later_cell_changes_is_put_back(self, tmp_path, monkeypatch):
         """The batch undoes a later cell's change to an input from the stored bytes, which
         go back where the run dropped its file (#1876), and goes on."""

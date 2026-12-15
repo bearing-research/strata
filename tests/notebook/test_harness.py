@@ -1178,7 +1178,7 @@ class TestHarnessStoredBytes:
 
         result = self._run(harness_script, tmp_path / "run", source, stored)
 
-        assert result["variables"]["x"]["unchanged"] == stored["x"]["sha256"]
+        assert result["variables"]["x"]["unchanged"] == stored["x"]
         assert not (tmp_path / "run" / result["variables"]["x"]["file"]).exists()
 
     def test_an_output_also_displayed_keeps_its_file(self, harness_script, tmp_path):

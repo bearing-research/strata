@@ -3495,12 +3495,16 @@ class CellExecutor:
             copied: dict[str, tuple[RunFile | Exception, str]] | None = None
             if not consume_files and to_store is not None:
                 copied = {}
-                if to_store.files:
+                # A file the run dropped is not looked for (``_dropped``).
+                files = {
+                    name for name in to_store.files if not _dropped(kwargs.get("run_outputs"), name)
+                }
+                if files:
                     keep = copies.enter_context(
                         run_directory(self.session.get_artifact_manager().run_dir_parent())
                     )
                     copied = await in_thread(
-                        self._copied_outputs, output_dir, to_store.files, keep, inputs or {}
+                        self._copied_outputs, output_dir, files, keep, inputs or {}
                     )
             # A copy the store did not take goes with its directory.
             uris = self._stage_outputs(
@@ -3673,15 +3677,17 @@ class CellExecutor:
                     break
                 staged_names.append((var_name, output_dirs.CONTENT_TYPE))
                 continue
-            # The server's copy of the run's file, or the file itself.
-            copy = copied.get(var_name) if copied is not None else None
-            found = _output_file(output_dir, var_name) if copied is None else None
-            # Equal to the bytes it held, the run left no file (``drop_if_stored``).
+            # Equal to the bytes it held, the run left no file (``drop_if_stored``): never
+            # look for one, which would find its input of that name.
+            dropped = _dropped(run_outputs, var_name)
             unchanged = (
-                held_bytes(self.session, cell_id, var_name, (run_outputs or {}).get(var_name))
-                if copy is None and found is None
+                held_bytes(self.session, cell_id, var_name, run_outputs[var_name])
+                if dropped and run_outputs is not None
                 else None
             )
+            # The server's copy of the run's file, or the file itself.
+            copy = copied.get(var_name) if copied is not None and not dropped else None
+            found = _output_file(output_dir, var_name) if copied is None and not dropped else None
             if copy is None and found is None and unchanged is None:
                 if var_name in leaf_vars:
                     continue
@@ -3762,7 +3768,7 @@ class CellExecutor:
                     )
                 )
                 staged_names.append((var_name, content_type))
-                if keep_run_files and isinstance(blob_data, RunFile | StoredBytes):
+                if keep_run_files and (isinstance(blob_data, RunFile) or unchanged is not None):
                     # An input a later cell changes in place is put back from it. Copied on
                     # Windows, as a single run's: an open link keeps the store's file.
                     artifact_mgr.copy_blob(
@@ -3770,7 +3776,7 @@ class CellExecutor:
                         staged[-1].version,
                         blob_data.path
                         if isinstance(blob_data, RunFile)
-                        # The file the run dropped, equal to these bytes (``unchanged``).
+                        # The file the run dropped, equal to these bytes.
                         else output_dir / str((run_outputs or {})[var_name]["file"]),
                         link=os.name != "nt",
                     )
@@ -4990,6 +4996,11 @@ class _ToStore(NamedTuple):
     def files(self) -> set[str]:
         """The variables stored from a file each."""
         return (self.consumed | self.leaf) - self.folders
+
+
+def _dropped(run_outputs: dict[str, Any] | None, var_name: str) -> bool:
+    """The run left no file for *var_name*, equal to bytes the cell held (``unchanged``)."""
+    return "unchanged" in ((run_outputs or {}).get(var_name) or {})
 
 
 def _unsaveable(run_outputs: dict[str, Any] | None, var_name: str) -> bool:

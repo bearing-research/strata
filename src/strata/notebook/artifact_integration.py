@@ -147,46 +147,75 @@ class StoredBytes:
     content_sha256: str
 
 
+def _held_ids(host: ExecutorHost, cell_id: str, var_name: str) -> tuple[str | None, str]:
+    """The uri *cell_id* points *var_name* at, if any, and its plain artifact id."""
+    cell = host.notebook_state.get_cell(cell_id)
+    uri = cell.artifact_uris.get(var_name) if cell is not None else None
+    return uri, host.get_artifact_manager().cell_artifact_id(cell_id, var_name)
+
+
 def held_version(host: ExecutorHost, cell_id: str, var_name: str) -> ArtifactVersion | None:
     """The version *cell_id* holds for *var_name* now, if it has one: the one it points
     at, or before anything set that (a session that has run nothing yet), its newest."""
-    manager = host.get_artifact_manager()
-    cell = host.notebook_state.get_cell(cell_id)
-    uri = cell.artifact_uris.get(var_name) if cell is not None else None
+    store = host.get_artifact_manager().artifact_store
+    uri, plain = _held_ids(host, cell_id, var_name)
     if uri is None:
-        return manager.artifact_store.get_latest_version(
-            manager.cell_artifact_id(cell_id, var_name)
-        )
+        return store.get_latest_version(plain)
     try:
         ref = host.parse_artifact_uri(uri)
     except ValueError:
         return None
-    return manager.artifact_store.get_artifact(*ref)
+    return store.get_artifact(*ref)
 
 
 def held_digests(
     host: ExecutorHost, cell_id: str, names: Collection[str]
 ) -> dict[str, dict[str, Any]]:
-    """The digest and size of the bytes *cell_id* holds for each of *names*, for its run to
-    drop an output equal to them (``serializer.drop_if_stored``) and staging to keep them
-    for the new version (``held_bytes``). A version with no recorded digest is left out:
-    hashing it here would cost what is saved."""
+    """The version *cell_id* holds for each of *names*, with its digest and size, for its
+    run to drop an output equal to it (``serializer.drop_if_stored``) and staging to keep
+    those bytes for the new version (``held_bytes``). A version with no recorded digest
+    is left out: hashing it here would cost what is saved."""
     known: dict[str, dict[str, Any]] = {}
     for name in names:
         held = held_version(host, cell_id, name)
-        if held is not None and held.content_sha256 and held.byte_size is not None:
-            known[name] = {"sha256": held.content_sha256, "bytes": held.byte_size}
+        if (
+            held is not None
+            and held.state in ("ready", "superseded")
+            and held.content_sha256
+            and held.byte_size is not None
+        ):
+            known[name] = {
+                "artifact": held.id,
+                "version": held.version,
+                "sha256": held.content_sha256,
+                "bytes": held.byte_size,
+            }
     return known
 
 
 def held_bytes(host: ExecutorHost, cell_id: str, var_name: str, output: Any) -> StoredBytes | None:
-    """The bytes *cell_id* holds for *var_name*, when its run reported *output* equal to
-    them and left no file (``serializer.drop_if_stored``). The store checks the digest the
-    run reported against the version's before keeping them again (``copy_blob``)."""
-    digest = output.get("unchanged") if isinstance(output, dict) else None
-    if not isinstance(digest, str):
+    """The bytes the run of *cell_id* reported *var_name*'s output equal to and left no
+    file for (``serializer.drop_if_stored``): the version it was named, whatever the cell
+    points at since. Only a version of the cell's own output, so a run cannot take
+    another's bytes; the store checks the digest against the version's before keeping
+    them again (``copy_blob``). ``None`` when the run reported none, or one it may not."""
+    unchanged = output.get("unchanged") if isinstance(output, dict) else None
+    if not isinstance(unchanged, dict):
         return None
-    held = held_version(host, cell_id, var_name)
+    artifact_id, version = unchanged.get("artifact"), unchanged.get("version")
+    digest = unchanged.get("sha256")
+    if not (isinstance(version, int) and isinstance(digest, str)):
+        return None
+    uri, plain = _held_ids(host, cell_id, var_name)
+    owned = {plain}
+    if uri is not None:
+        try:
+            owned.add(host.parse_artifact_uri(uri)[0])
+        except ValueError:
+            pass
+    if artifact_id not in owned:
+        return None
+    held = host.get_artifact_manager().artifact_store.get_artifact(artifact_id, version)
     if held is None or held.byte_size is None:
         return None
     return StoredBytes(held.id, held.version, held.byte_size, digest)

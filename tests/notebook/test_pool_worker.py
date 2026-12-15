@@ -242,7 +242,7 @@ class TestExecuteHarnessStoredBytes:
             {"source": source, "inputs": {}, "output_dir": str(run), "stored_bytes": stored}
         )
 
-        assert result["variables"]["x"]["unchanged"] == stored["x"]["sha256"]
+        assert result["variables"]["x"]["unchanged"] == stored["x"]
         assert not (run / result["variables"]["x"]["file"]).exists()
 
     def test_a_changed_output_is_written(self, tmp_path: Path) -> None:

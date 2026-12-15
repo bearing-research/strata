@@ -188,9 +188,9 @@ class SerializedPayload(TypedDict):
     # pickle/object & module/cell-instance
     codec: NotRequired[str]
     type: NotRequired[str]
-    # The sha256 of the stored version this output equals; its file is removed
-    # (``drop_if_stored``).
-    unchanged: NotRequired[str]
+    # The stored version this output equals, as the manifest named it; its file is
+    # removed (``drop_if_stored``).
+    unchanged: NotRequired[dict[str, Any]]
 
 
 OBJECT_CODEC_ENV_VAR = "STRATA_NOTEBOOK_OBJECT_CODEC"
@@ -550,10 +550,11 @@ _DROPPABLE = (ContentType.ARROW_IPC, ContentType.JSON_OBJECT, ContentType.PICKLE
 def drop_if_stored(
     payload: SerializedPayload, output_dir: Path | str, stored: dict[str, Any] | None
 ) -> SerializedPayload:
-    """*payload*, with its file removed and ``unchanged`` set, when its bytes are the
-    *stored* version's (``{"sha256", "bytes"}`` from the manifest): the server then keeps
-    those bytes for the new version too, so an unchanged output never takes disk twice
-    (#1876). Dropped as it is written, so a run holds one extra output at most.
+    """*payload*, with its file removed and ``unchanged`` set to *stored*, when its bytes
+    are the *stored* version's (``{"artifact", "version", "sha256", "bytes"}`` from the
+    manifest): the server then keeps that version's bytes for the new one too, so an
+    unchanged output never takes disk twice (#1876). Dropped as it is written, so a run
+    holds one extra output at most.
     """
     if not stored or payload.get("content_type") not in _DROPPABLE:
         return payload
@@ -568,7 +569,7 @@ def drop_if_stored(
     if digest.hexdigest() != stored["sha256"]:
         return payload
     path.unlink()
-    return {**payload, "unchanged": stored["sha256"]}
+    return {**payload, "unchanged": stored}
 
 
 def _serialize_arrow_with_fallback(
