@@ -1094,6 +1094,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A forced rerun needs no disk for a second copy of an unchanged output.** A run
+  checks each value against the bytes its cell holds as it writes it, drops the file
+  when they match, and the new version keeps the stored bytes (a link on local disk).
+  So while it runs, a rerun of unchanged cells holds one extra value at most, not a
+  copy of every output. Needs vestigo's `ArtifactStore.copy_blob`. (#1876, #1885)
+
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
