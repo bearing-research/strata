@@ -4953,6 +4953,8 @@ class TestPythonDispatchLocal:
             "restore": {"release_id": "r"},
             # The host reads the run's events: a warm worker gives it a channel.
             "events": True,
+            # Its staging reads back what the run found unchanged.
+            "stored_bytes": True,
         }
 
     async def test_the_cold_harness_gets_its_own_token_and_the_runs_events(self, monkeypatch):
