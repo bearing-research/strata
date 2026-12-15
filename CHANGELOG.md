@@ -1098,12 +1098,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   nothing, in the cell or in `strata export --to html`. In Run All's batch, `plt.show()`
   also showed every figure earlier cells had left open; now each cell's figures close
   once its outputs are stored, and a later cell that reads one gets it back open, as it
-  would run alone. (#1870)
+  would run alone. (#1881)
 - **`fig, ax = plt.subplots()` no longer warns that they share a Figure.** As in a
   scratchpad (#1854), two outputs sharing an object now warn the cell that reads both,
   with a `shared_input` diagnostic, the one place their copies differ, and not the cell
   that made them. Under `strata run` and Run All, which store a leaf's outputs, nearly
-  every plotting cell warned `mutated_input`; a single rerun did not. (#1871)
+  every plotting cell warned `mutated_input`; a single rerun did not. (#1881)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
