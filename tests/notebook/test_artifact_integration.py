@@ -1151,3 +1151,71 @@ class TestRunDirectories:
                 [live.name, f"{live.name}.lock", f"{live.name}.use.lock"]
             )
         assert list(runs.iterdir()) == []  # its locks go with it
+
+
+class TestTheBytesARunHeld:
+    """An output the run left no file for, equal to bytes the cell held (#1876)."""
+
+    @staticmethod
+    def _host(manager, uris: dict[str, str]):
+        from types import SimpleNamespace
+
+        cell = SimpleNamespace(artifact_uris=uris)
+
+        def parse(uri: str) -> tuple[str, int]:
+            artifact_id, _, version = uri.removeprefix("strata://artifact/").partition("@v=")
+            return artifact_id, int(version)
+
+        return SimpleNamespace(
+            notebook_state=SimpleNamespace(get_cell=lambda _id: cell),
+            get_artifact_manager=lambda: manager,
+            parse_artifact_uri=parse,
+        )
+
+    @staticmethod
+    def _store(manager, cell_id: str, data: bytes):
+        return manager.store_cell_output(
+            cell_id=cell_id, variable_name="x", blob_data=data, content_type="json/object"
+        )
+
+    def test_the_version_the_run_was_named_is_kept_again(self, manager):
+        """Not the one the cell points at by staging: another run may have moved it."""
+        from strata.notebook.artifact_integration import held_bytes, held_digests
+
+        first = self._store(manager, "c1", b"[1]")
+        host = self._host(manager, {})
+        named = held_digests(host, "c1", ["x"])["x"]
+        later = self._store(manager, "c1", b"[2]")
+        host.notebook_state.get_cell("c1").artifact_uris["x"] = (
+            f"strata://artifact/{later.id}@v={later.version}"
+        )
+
+        held = held_bytes(host, "c1", "x", {"unchanged": named})
+
+        assert held is not None
+        assert (held.artifact_id, held.version) == (first.id, first.version)
+        staged = manager.stage_cell_output(
+            cell_id="c1", variable_name="x", blob_data=held, content_type="json/object"
+        )
+        assert manager.artifact_store.read_blob(staged.artifact_id, staged.version) == b"[1]"
+
+    def test_another_cells_output_is_never_taken(self, manager):
+        from strata.notebook.artifact_integration import held_bytes, held_digests
+
+        self._store(manager, "c2", b"[1]")
+        named = held_digests(self._host(manager, {}), "c2", ["x"])["x"]
+
+        assert held_bytes(self._host(manager, {}), "c1", "x", {"unchanged": named}) is None
+
+    def test_bytes_that_are_not_the_versions_fail_the_output(self, manager):
+        from strata.notebook.artifact_integration import StoredBytes
+
+        first = self._store(manager, "c1", b"[1]")
+        wrong = StoredBytes(first.id, first.version, 3, hashlib.sha256(b"[2]").hexdigest())
+
+        with pytest.raises(ValueError, match="no longer holds"):
+            manager.stage_cell_output(
+                cell_id="c1", variable_name="x", blob_data=wrong, content_type="json/object"
+            )
+        failed = [a for a in manager.artifact_store.list_artifacts(limit=10) if a.state == "failed"]
+        assert len(failed) == 1
