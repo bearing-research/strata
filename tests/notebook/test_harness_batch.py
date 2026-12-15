@@ -934,6 +934,17 @@ def test_a_style_one_cell_uses_does_not_restyle_the_next(batch_pipes):
     assert stdout == {"styled": "True\n", "plain": "False\n"}
 
 
+@pytest.fixture
+def agg_pyplot():
+    """pyplot on Agg, as a harness on a machine without a display has it: the batch runs
+    in a thread here, where a GUI backend (macOS's default) cannot make a figure."""
+    plt = pytest.importorskip("matplotlib.pyplot")
+    backend = plt.get_backend()
+    plt.switch_backend("Agg")
+    yield
+    plt.switch_backend(backend)
+
+
 def _figure_cell(cell_id: str, source: str, inputs: list[str] | None = None) -> dict:
     return {
         "cell_id": cell_id,
@@ -952,7 +963,7 @@ def _displays(frames: list[dict]) -> dict[str, list[str]]:
     }
 
 
-def test_each_cell_in_a_batch_shows_its_own_figures(batch_pipes):
+def test_each_cell_in_a_batch_shows_its_own_figures(batch_pipes, agg_pyplot):
     """As Jupyter's inline backend: a figure left open is shown when its cell ends and
     closed, so a later cell's ``plt.show()`` shows only its own (#1870)."""
     pytest.importorskip("matplotlib.pyplot")
@@ -987,7 +998,7 @@ def test_each_cell_in_a_batch_shows_its_own_figures(batch_pipes):
     ],
     ids=["axes", "mosaic", "nested"],
 )
-def test_a_cell_in_a_batch_shows_a_figure_it_draws_on(batch_pipes, made, drawn):
+def test_a_cell_in_a_batch_shows_a_figure_it_draws_on(batch_pipes, agg_pyplot, made, drawn):
     """As it would run alone, where loading the figure puts it back into pyplot."""
     pytest.importorskip("matplotlib.pyplot")
     read = "axd" if "axd" in made else "ax"
@@ -1001,7 +1012,7 @@ def test_a_cell_in_a_batch_shows_a_figure_it_draws_on(batch_pipes, made, drawn):
     assert _displays(frames) == {"maker": ["image/png"], "reader": ["image/png"]}
 
 
-def test_a_cell_in_a_batch_that_only_reads_a_figure_has_not_changed_it(batch_pipes):
+def test_a_cell_in_a_batch_that_only_reads_a_figure_has_not_changed_it(batch_pipes, agg_pyplot):
     """Closing it after the cell that made it leaves its stored form as it was."""
     pytest.importorskip("matplotlib.pyplot")
     cells = [
@@ -1025,7 +1036,7 @@ def test_a_cell_in_a_batch_that_only_reads_a_figure_has_not_changed_it(batch_pip
     ["import os\nfig.savefig(os.devnull, format='png')\n", "plt.tight_layout()\nplt.show()\n"],
     ids=["renders-it", "through-pyplot"],
 )
-def test_a_cell_in_a_batch_has_a_figure_it_reads_as_it_would_alone(batch_pipes, drawn):
+def test_a_cell_in_a_batch_has_a_figure_it_reads_as_it_would_alone(batch_pipes, agg_pyplot, drawn):
     """Open and current, as loading it puts it back, and not changed by being so."""
     pytest.importorskip("matplotlib.pyplot")
     cells = [
