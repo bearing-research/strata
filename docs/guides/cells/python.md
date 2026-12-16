@@ -270,8 +270,11 @@ df["total"] = df["a"] + df["b"]
 Warnings show in the cell's header pill, beside its annotation issues, and in the run
 report (`strata run`, `strata cell run`, MCP `run_cell`) as `mutated_input` rows of
 `run_diagnostics`. A cache hit shows them again, since the result it serves is the same.
-In a scratchpad, which keeps every variable, two outputs sharing an object warn the cell
-that reads both instead, as a `shared_input` row: that is where they arrive as copies.
+Two outputs sharing an object warn the cell that reads both, as a `shared_input` row:
+that is where they arrive as copies. The cell that made them is not warned, so
+`fig, ax = plt.subplots()` in a cell that only draws warns nowhere. In Run All's batch, a
+reader of a cell that ran there gets the values themselves, still shared, and is not warned;
+one whose producer was a cache hit loads them from the store, as copies, and is.
 
 ## Reads the cell does not declare
 

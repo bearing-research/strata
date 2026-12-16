@@ -1092,6 +1092,18 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **Each cell shows its own figures, and a figure without `plt.show()` shows.** As
+  Jupyter's inline backend does, a figure the cell made and did not show now shows when
+  the cell ends: one never shown (an `@each` item's `monthly.plot(ax=ax)`) showed
+  nothing, in the cell or in `strata export --to html`. In Run All's batch, `plt.show()`
+  also showed every figure earlier cells had left open; now each cell's figures close
+  once its outputs are stored, and a later cell that reads one gets it back open, as it
+  would run alone. (#1881)
+- **`fig, ax = plt.subplots()` no longer warns that they share a Figure.** As in a
+  scratchpad (#1854), two outputs sharing an object now warn the cell that reads both,
+  with a `shared_input` diagnostic, the one place their copies differ, and not the cell
+  that made them. Under `strata run` and Run All, which store a leaf's outputs, nearly
+  every plotting cell warned `mutated_input`; a single rerun did not. (#1881)
 - **`breakpoint()` fails at once instead of hanging the cell.** A cell has no
   terminal: in the UI they waited on the warm worker's stdin until Stop or the timeout,
   and `strata run` failed with a bare `BdbQuit`. Now `breakpoint()` fails the cell with a

@@ -335,6 +335,44 @@ plt.show()
         assert "_" in result["variables"]
         assert result["variables"]["_"]["content_type"] == "image/png"
 
+    @pytest.mark.parametrize(
+        "last_line",
+        ["print('no show')", "fig", "plt.show()"],
+        ids=["left-open", "last-expression", "shown"],
+    )
+    def test_a_figure_the_cell_made_shows_once(self, harness_script, last_line):
+        """As Jupyter's inline backend: a figure left open shows when the cell ends, and a
+        figure also shown or returned shows once (#1870)."""
+        pytest.importorskip("matplotlib.pyplot")
+        manifest = {
+            "source": "import matplotlib.pyplot as plt\n"
+            "fig, ax = plt.subplots()\nax.plot([1, 2, 3])\n" + last_line + "\n",
+            "inputs": {},
+            "env": {"MPLBACKEND": "Agg"},
+        }
+
+        result = run_harness(harness_script, manifest)
+
+        assert result["success"] is True
+        assert [d["content_type"] for d in result["displays"]] == ["image/png"]
+
+    def test_show_lists_figures_by_number(self, harness_script):
+        """In ``plt.get_fignums()`` order, not the order they were last made current."""
+        pytest.importorskip("matplotlib.pyplot")
+        manifest = {
+            "source": "import matplotlib.pyplot as plt\n"
+            "a = plt.figure(figsize=(2, 2))\nb = plt.figure(figsize=(4, 4))\n"
+            "plt.figure(a.number)\nplt.show()\n",
+            "inputs": {},
+            "env": {"MPLBACKEND": "Agg"},
+        }
+
+        result = run_harness(harness_script, manifest)
+
+        assert result["success"] is True
+        sizes = [d["bytes"] for d in result["displays"]]
+        assert len(sizes) == 2 and sizes[0] < sizes[1], result["displays"]
+
     def test_the_strata_style_is_there_by_name_once_pyplot_is_imported(self, harness_script):
         """``plt.style.use("strata")`` works in a cell, and the chart it styles is saved
         with a transparent background, so it reads on either theme."""

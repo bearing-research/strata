@@ -593,6 +593,11 @@ def _run_one_batched_cell(
             old_stdout, old_stderr = sys.stdout, sys.stderr
             sys.stdout = stdout_capture
             sys.stderr = stderr_capture
+            # A figure it reads is open, as loading it alone would have it; first, since
+            # that changes its fingerprint.
+            _display.reopen_figures(
+                value for name, value in view.items() if name not in _AMBIENT_NAMES
+            )
             # An input changed in place is put back from its file after the cell (below).
             # Every value the batch published, not only those the cell names: it can change
             # one through a function's globals or a container that holds it.
@@ -737,6 +742,8 @@ def _run_one_batched_cell(
     finally:
         # The batch process is reused across cells, so close the client: no leaked sockets.
         close_client(ambient_client)
+        # Nor figures: after the outputs are stored, so a stored one comes back open.
+        _display.close_figures()
 
 
 def execute_batch(
