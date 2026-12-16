@@ -20,14 +20,16 @@ from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_
 pytestmark = pytest.mark.asyncio
 
 CASES = [
-    pytest.param("x = 1", "del x\ny = 2", "z = y", ["x"], id="a deleted input"),
+    pytest.param("x = 1", "del x\ny = 2", "z = y", ["x"], [], id="a deleted input"),
     # Exported, so downstream gets the mutated list: nothing to warn.
-    pytest.param("xs = [1, 2]", "xs[0] = 9", "y = xs[0]", [], id="an exported mutated input"),
+    pytest.param("xs = [1, 2]", "xs[0] = 9", "y = xs[0]", [], [], id="an exported mutated input"),
+    # The pair is recorded on the producer; its reader is the one warned.
     pytest.param(
         "x = 1",
         "params = [1.0, 2.0]\ntrainer = {'params': params}",
         "z = (params, trainer)",
-        ["params"],
+        [],
+        [["params", "trainer", "list"]],
         id="two outputs sharing a list",
     ),
 ]
@@ -49,8 +51,8 @@ def _warned(warnings: list) -> list[str]:
     return [w["var_name"] if isinstance(w, dict) else w.var_name for w in warnings]
 
 
-@pytest.mark.parametrize(("up", "mid", "down", "warned"), CASES)
-async def test_run_all_batch_warns_as_a_single_run_does(tmp_path, up, mid, down, warned):
+@pytest.mark.parametrize(("up", "mid", "down", "warned", "shared"), CASES)
+async def test_run_all_batch_warns_as_a_single_run_does(tmp_path, up, mid, down, warned, shared):
     cells = {"up": up, "mid": mid, "down": down}
 
     single = _session(tmp_path / "single", cells)
@@ -59,6 +61,7 @@ async def test_run_all_batch_warns_as_a_single_run_does(tmp_path, up, mid, down,
     alone = await executor.execute_cell("mid", mid)
     assert alone.success, alone.error
     assert _warned(alone.mutation_warnings) == warned
+    assert alone.shared_outputs == shared
 
     batched = _session(tmp_path / "batch", cells)
     results: dict[str, object] = {}
@@ -84,6 +87,7 @@ async def test_run_all_batch_warns_as_a_single_run_does(tmp_path, up, mid, down,
     assert in_batch.success, in_batch.error
     assert in_batch.execution_method == "batch"
     assert _warned(in_batch.mutation_warnings) == warned
+    assert in_batch.shared_outputs == shared
 
 
 def _stored(session: NotebookSession, cell_id: str, var: str):
