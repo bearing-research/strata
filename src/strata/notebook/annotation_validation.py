@@ -120,6 +120,7 @@ def validate_cell_annotations(
     if cell.language == CellLanguage.PROMPT and not analysis.structural_errors and not looped:
         language_checks = _validate_prompt_inputs(analysis, cell.id)
     elif cell.language == CellLanguage.PYTHON:
+        language_checks += _jupyter_line(cell.source)
         language_checks += [
             AnnotationDiagnostic(
                 severity=DiagnosticSeverity.WARN,
@@ -235,6 +236,50 @@ def _star_import(source: str) -> bool:
         isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names)
         for node in ast.walk(tree)
     )
+
+
+def _jupyter_line(source: str) -> list[AnnotationDiagnostic]:
+    """``jupyter_magic``: the line Python cannot read is a Jupyter magic or shell escape,
+    which a bare ``SyntaxError`` would not say (#1873)."""
+    from cellgraph.python import UNPARSEABLE
+
+    try:
+        ast.parse(source)
+        return []
+    except SyntaxError as exc:
+        lineno = exc.lineno
+    except UNPARSEABLE:
+        return []
+    lines = source.splitlines()
+    if lineno is None or not 0 < lineno <= len(lines):
+        return []
+    text = lines[lineno - 1].strip()
+    if text.startswith("%"):
+        magic = text.lstrip("%").split(maxsplit=1)[0] if text.lstrip("%") else ""
+        if magic in ("debug", "pdb"):
+            why = (
+                f"`%{magic}` is an IPython magic, and a Strata cell is plain Python run in a "
+                "process of its own, with no debugger to attach. To look into a failure, "
+                "use Inspect inputs on the failed cell: it evaluates expressions against "
+                "that cell's inputs."
+            )
+        else:
+            why = (
+                f"`{text.split(maxsplit=1)[0]}` is an IPython magic, and a Strata cell is "
+                "plain Python. `strata import` drops magics from a notebook it brings in."
+            )
+    elif text.startswith("!"):
+        why = (
+            "A `!` line is a Jupyter shell escape, and a Strata cell is plain Python: run "
+            "the command with `subprocess.run`, or add a package in the Environment panel."
+        )
+    else:
+        return []
+    return [
+        AnnotationDiagnostic(
+            severity=DiagnosticSeverity.ERROR, code="jupyter_magic", message=why, line=lineno
+        )
+    ]
 
 
 def sql_result_hint(name: str, sql_id: str) -> str:

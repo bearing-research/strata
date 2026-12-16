@@ -251,6 +251,20 @@ class TestAFrameQuotesItsOwnCell:
 
         assert not result.success
         assert "result = f(0)" in result.traceback
+        # Named for its cell, as a run of it names it, not its internal module (#1873).
+        assert 'File "<cell up>", line 5, in f\n    return 1 / x' in result.traceback
+
+    async def test_a_function_exported_from_part_of_a_cell_names_its_cell(self, tmp_path):
+        """A slice has its own text and line numbers, so its frames are named apart."""
+        first = "import time\nstarted = time.time()\n\ndef f(x):\n    return 1 / x\n"
+        second = "a = 1\nresult = f(0)\n"
+        executor = CellExecutor(self._two_cells(tmp_path, first, second))
+
+        assert (await executor.execute_cell("up", first)).success
+        result = await executor.execute_cell("down", second)
+
+        assert not result.success
+        assert 'File "<cell up: its definitions>", line ' in result.traceback
         assert "return 1 / x" in result.traceback
 
     async def test_cells_sharing_a_batch_quote_their_own_lines(self, tmp_path):

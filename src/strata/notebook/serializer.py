@@ -2263,6 +2263,7 @@ def _ensure_cell_module(
     module_source: str,
     file_path: Path,
     injected: dict[str, Any] | None = None,
+    filename: str | None = None,
 ):
     import types
 
@@ -2275,16 +2276,19 @@ def _ensure_cell_module(
         # resolve. module_name folds in the injected identity for a distinct cache key.
         if injected:
             module.__dict__.update(injected)
+        # A traceback names the cell (``<cell 6a9f0777>``), as a run of it does; an older
+        # export, which does not say, its module.
+        filename = filename or module_name
         # So a traceback through this cell's code can quote it: no file holds this source.
-        linecache.cache[module_name] = (  # type: ignore[assignment]
+        linecache.cache[filename] = (  # type: ignore[assignment]
             len(module_source),
             None,
             module_source.splitlines(keepends=True),
-            module_name,
+            filename,
         )
         try:
             with _code_scope.get()():
-                exec(compile(module_source, module_name, "exec"), module.__dict__)  # noqa: S102
+                exec(compile(module_source, filename, "exec"), module.__dict__)  # noqa: S102
         except BaseException:
             # Half-built: a later load (a warm worker's next run) must exec it again.
             sys.modules.pop(module_name, None)
@@ -2312,7 +2316,14 @@ def _deserialize_cell_module(file_path: Path, injected: dict[str, Any] | None = 
     if not isinstance(module_source, str):
         raise ValueError(f"Exported notebook module '{module_name}' has invalid source")
 
-    module = _ensure_cell_module(module_name, module_source, file_path, injected=injected)
+    filename = data.get("filename")
+    module = _ensure_cell_module(
+        module_name,
+        module_source,
+        file_path,
+        injected=injected,
+        filename=filename if isinstance(filename, str) else None,
+    )
 
     try:
         return getattr(module, symbol_name)

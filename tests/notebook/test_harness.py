@@ -1184,3 +1184,37 @@ def test_a_client_whose_close_cannot_even_be_read_is_still_closed_quietly():
             raise SystemExit(3)
 
     close_client(Client())
+
+
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ("x = 41\nbreakpoint()\ny = x + 1\n", "breakpoint() needs a terminal"),
+        ("name = input('name? ')\n", "EOFError"),
+    ],
+    ids=["breakpoint", "input"],
+)
+def test_a_cell_waiting_on_a_terminal_fails_at_once(harness_script, tmp_path, source, error):
+    """Its stdin a pipe the server keeps open, as the warm pool's is: pdb or ``input()``
+    would wait on it until Stop (#1872)."""
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps({"source": source, "output_dir": str(tmp_path)}))
+    proc = subprocess.Popen(
+        [sys.executable, str(harness_script), str(manifest_path)],
+        cwd=str(tmp_path),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        proc.wait(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        assert proc.stdin is not None
+        proc.stdin.close()
+
+    result = json.loads((tmp_path / "harness-result.json").read_text())
+    assert result["success"] is False
+    assert error in result["error"]
