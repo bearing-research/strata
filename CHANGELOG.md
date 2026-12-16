@@ -1092,15 +1092,18 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
-- **A cell whose process fails at startup shows its error once.** When the harness
-  exits before writing its result (R's `library(jsonlite)` without the package, a
-  Python import error), what it printed is the cell's error and no longer its console
-  too. (#1883)
-- **A prompt cell's cache hit says what the answer it serves saved.** A hit carried no
-  run time of its own, so the badge showed the latest run's (an edit since undone). A
-  prompt's stored answer now keeps its `run_ms`. (#1883)
-- **An `@each` item is labelled an item.** Its console prefixes `[item=<key>]` and its
-  displays sit under `item <key>`, not `variant`, which is `@per_variant`'s. (#1883)
+- **Each cell shows its own figures, and a figure without `plt.show()` shows.** As
+  Jupyter's inline backend does, a figure the cell made and did not show now shows when
+  the cell ends: one never shown (an `@each` item's `monthly.plot(ax=ax)`) showed
+  nothing, in the cell or in `strata export --to html`. In Run All's batch, `plt.show()`
+  also showed every figure earlier cells had left open; now each cell's figures close
+  once its outputs are stored, and a later cell that reads one gets it back open, as it
+  would run alone. (#1881)
+- **`fig, ax = plt.subplots()` no longer warns that they share a Figure.** As in a
+  scratchpad (#1854), two outputs sharing an object now warn the cell that reads both,
+  with a `shared_input` diagnostic, the one place their copies differ, and not the cell
+  that made them. Under `strata run` and Run All, which store a leaf's outputs, nearly
+  every plotting cell warned `mutated_input`; a single rerun did not. (#1881)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
@@ -1126,6 +1129,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   renv installs from Posit Package Manager, which serves binaries for the distributions
   renv recognizes, so there `arrow` needs neither a long compile nor `-dev` system
   libraries. The panel no longer says the compile takes "5–10 minutes on macOS". (#1843)
+- **A cell whose process fails at startup shows its error once.** When the harness
+  exits before writing its result (R's `library(jsonlite)` without the package, a
+  Python import error), what it printed is the cell's error and no longer its console
+  too. (#1883)
+- **A prompt cell's cache hit says what the answer it serves saved.** A hit carried no
+  run time of its own, so the badge showed the latest run's (an edit since undone). A
+  prompt's stored answer now keeps its `run_ms`. (#1883)
+- **An `@each` item is labelled an item.** Its console prefixes `[item=<key>]` and its
+  displays sit under `item <key>`, not `variant`, which is `@per_variant`'s. (#1883)
 - **An R cell's data frame output reaches the UI.** The R harness reported a frame's
   `columns` as a count, which the `cell_output` frame refuses, so the cell showed a
   validation error in place of its plots, and a Python cell that read the frame stayed

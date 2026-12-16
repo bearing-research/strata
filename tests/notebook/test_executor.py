@@ -532,8 +532,8 @@ z = [1, 2, 3]
 
     @pytest.mark.asyncio
     async def test_shared_mutable_outputs_warns_through_real_execution(self, tmp_path):
-        """Two stored outputs sharing a mutable object warn through real subprocess
-        execution into ``result.mutation_warnings``, which `strata run` prints.
+        """Two stored outputs sharing a mutable object are found through real subprocess
+        execution and recorded for the cell that reads both, which is warned (#1871).
         """
         from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
@@ -552,8 +552,7 @@ z = [1, 2, 3]
         result = await executor.execute_cell("cell1", source)
 
         assert result.success is True
-        messages = [w["message"] for w in result.mutation_warnings]
-        assert any("share a mutable" in m for m in messages), messages
+        assert result.shared_outputs == [["params", "trainer", "list"]]
 
     @pytest.mark.asyncio
     async def test_execute_dict_output(self, sample_notebook):
@@ -4122,3 +4121,29 @@ class TestConfigOutsideTheServer:
         assert executor._lake_config() is first
         assert len(loads) == 1
         assert CellExecutor(SimpleNamespace(path=Path("nb")))._lake_config() is not first
+
+
+async def test_a_cell_shows_the_figure_it_reads_and_draws_on(tmp_path):
+    """A stored figure comes back into pyplot where a later cell loads it, so that cell's
+    ``plt.show()`` shows what it drew on it (#1870 keeps it open for that)."""
+    pytest.importorskip("matplotlib.pyplot")
+    from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+    notebook_dir = create_notebook(tmp_path, "Figures")
+    up = "import matplotlib.pyplot as plt\nfig, ax = plt.subplots()\nprint('drawn later')\n"
+    down = "ax.set_title('t')\nplt.show()\n"
+    add_cell_to_notebook(notebook_dir, "up", None)
+    write_cell(notebook_dir, "up", up)
+    add_cell_to_notebook(notebook_dir, "down", "up")
+    write_cell(notebook_dir, "down", down)
+    session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+    session.refresh_environment_runtime()
+    executor = CellExecutor(session)
+
+    first = await executor.execute_cell("up", up)
+    result = await executor.execute_cell("down", down)
+
+    assert first.success, first.error
+    assert [d["content_type"] for d in first.display_outputs] == ["image/png"]
+    assert result.success, result.error
+    assert [d["content_type"] for d in result.display_outputs] == ["image/png"]
