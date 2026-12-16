@@ -2155,6 +2155,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#debugging-a-cell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Debugging a cell
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#python-cell-annotations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4458,6 +4469,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#debugging-a-cell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Debugging a cell
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#python-cell-annotations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4799,6 +4821,9 @@ checked: its files are on the worker.</p>
 <p>A file beside the notebook is one directory up: read it as <code>../data.csv</code>. A Python cell that opens <code>data.csv</code> and finds it only beside the notebook fails with a hint saying so. A SQL connection's relative <code>path</code> still resolves against the notebook's directory.</p>
 <p>A cell on a <a href="../../../notebook/workers/">worker</a> runs in a <code>work/</code> of its own, made for the run and removed with it. To keep a file from a worker run, write it to an <a href="../../../reference/annotations/python/#output_dir"><code># @output_dir</code></a> folder.</p>
 <p>While a Python cell runs, <code>STRATA_CELL_ID</code> holds its id, in the cell and in any process it starts. Code that runs both in cells and from plain scripts can read it to tell the two apart, for example to log which cell did a slow load.</p>
+<h2 id="debugging-a-cell">Debugging a cell<a class="headerlink" href="#debugging-a-cell" title="Permanent link">&para;</a></h2>
+<p>A cell runs in a process of its own with no terminal. <code>breakpoint()</code> fails the cell at once with an error saying so, and anything else that reads stdin (<code>pdb.set_trace()</code>, <code>input()</code>) finds it empty and fails at once (<code>BdbQuit</code>, <code>EOFError</code>) rather than waiting for a reply that cannot come. A line of IPython syntax (<code>%debug</code>, <code>%timeit</code>, <code>!pip install</code>) is an error before the cell runs, with a hint at what to use instead.</p>
+<p>To look at what a cell was given, open <strong>Inspect inputs</strong> (the cell's menu, or the button under a failed cell's traceback): it evaluates expressions against this cell's inputs. A traceback names the cell each frame ran in (<code>File "&lt;cell a1b2c3d4&gt;", line 5</code>), including a function another cell defined and this one called, with the line it failed on.</p>
 <h2 id="python-cell-annotations">Python-cell annotations<a class="headerlink" href="#python-cell-annotations" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

@@ -6100,6 +6100,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   with a <code>shared_input</code> diagnostic, the one place their copies differ, and not the cell
   that made them. Under <code>strata run</code> and Run All, which store a leaf's outputs, nearly
   every plotting cell warned <code>mutated_input</code>; a single rerun did not. (#1881)</li>
+<li><strong><code>breakpoint()</code> fails at once instead of hanging the cell.</strong> A cell has no
+  terminal: in the UI they waited on the warm worker's stdin until Stop or the timeout,
+  and <code>strata run</code> failed with a bare <code>BdbQuit</code>. Now <code>breakpoint()</code> fails the cell with a
+  sentence pointing at Inspect inputs, and a cell's stdin is <code>/dev/null</code>, so <code>input()</code>
+  or <code>pdb.set_trace()</code> fails at once too. (#1882)</li>
+<li><strong>Jupyter debugging habits get a pointer.</strong> A <code>%magic</code> or <code>!shell</code> line is an error
+  before the run (<code>jupyter_magic</code>), and <code>%debug</code>/<code>%pdb</code> point at Inspect inputs, which a
+  failed cell now offers under its traceback. A function loaded from a cached module
+  cell names its frames <code>&lt;cell 6a9f0777&gt;</code> again, not an internal module id. (#1882)</li>
 <li><strong>A scratchpad shares a lambda by value, and keeps a value it cannot save.</strong> Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
