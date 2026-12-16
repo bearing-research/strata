@@ -750,7 +750,8 @@ async def run_r_harness(
         return {
             "success": False,
             "error": (stderr_text.strip() or "Rscript exited without producing a result manifest"),
-            "stderr": stderr_text,
+            # Its error, so not its console too: the cell would show it twice (#1877).
+            "stderr": "",
             "stdout": stdout.decode("utf-8", errors="replace") if stdout else "",
             "variables": {},
         }

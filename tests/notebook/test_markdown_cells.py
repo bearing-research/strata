@@ -158,8 +158,8 @@ class TestHarnessCrashDiagnostic:
         assert result["success"] is False
         assert "ModuleNotFoundError" in result["error"]
         assert "orjson" in result["error"]
-        # stderr should also be preserved verbatim for the UI's stderr panel.
-        assert "ModuleNotFoundError" in result["stderr"]
+        # Once, in the error: not again in the stderr panel under it (#1877).
+        assert result["stderr"] == ""
 
 
 class TestMarkdownCellStaleness:

@@ -2979,6 +2979,41 @@ class TestPromptCellExecution:
         assert session.notebook_state.get_cell("p1").console_stderr == first.stderr
         assert load_cell_console_output(notebook_dir, "p1") == ("", first.stderr)
 
+    @pytest.mark.asyncio
+    async def test_a_prompt_hit_saves_the_time_of_the_answer_it_serves(self, tmp_path):
+        """Undoing an edit serves the first answer, so the hit saved the first run's time."""
+        from unittest.mock import patch
+
+        from strata.notebook.llm import LlmCompletionResult
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook
+
+        notebook_dir = create_notebook(tmp_path, "prompt_hit_saved")
+        add_cell_to_notebook(notebook_dir, "p1", language="prompt")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.notebook_state.env["STRATA_AI_API_KEY"] = "sk-test"
+        executor = CellExecutor(session)
+        delays = iter([0.6, 0.0])
+
+        async def answer(*args, **kwargs):
+            await asyncio.sleep(next(delays))
+            return LlmCompletionResult(content="a", model="m", input_tokens=1, output_tokens=1)
+
+        with patch("strata.notebook.prompt_executor.chat_completion", side_effect=answer):
+            runs = []
+            for source in ("Say a.", "Say a, please.", "Say a."):
+                run = await executor.execute_cell("p1", source)
+                # As the route records each result.
+                session.record_execution(
+                    "p1", run.duration_ms, run.cache_hit, hit_run_ms=run.hit_run_ms
+                )
+                runs.append(run)
+        first, edited, back = runs
+
+        assert back.cache_hit is True
+        assert edited.duration_ms < 600 <= first.duration_ms
+        assert 600 <= back.hit_run_ms <= first.duration_ms
+        assert session.last_hit_saved_ms("p1") == back.hit_run_ms
+
     @pytest.mark.parametrize(
         ("sources", "kept"),
         [

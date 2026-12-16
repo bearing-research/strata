@@ -198,6 +198,8 @@ export interface CellOutput {
   computedAt?: number
   /** The `@per_variant` variant whose run showed this. */
   variant?: string
+  /** The `@each` item whose run showed this. */
+  item?: string
   cacheHit?: boolean
   /** Cache load time in ms (for displaying "⚡ cached · 5ms") */
   cacheLoadMs?: number

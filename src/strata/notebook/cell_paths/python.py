@@ -1349,6 +1349,7 @@ async def run_harness(
     result_path = manifest_path.parent / "harness-result.json"
     if not result_path.exists():
         stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
+        console = stderr_text
         if proc.returncode is not None and proc.returncode < 0:
             # Killed (the OOM killer, a crash): the cell says so, then the last of what it
             # printed (a fault handler's trace), all of which stays its console.
@@ -1356,11 +1357,14 @@ async def run_harness(
             if last := stderr_text.strip().splitlines()[-_STDERR_LINES_IN_ERROR:]:
                 error += "\n\n" + "\n".join(last)
         else:
+            # What it printed is the error, so it is not its console too: the cell would
+            # show it twice (#1877).
             error = stderr_text.strip() or "Harness exited without producing a result manifest"
+            console = ""
         return {
             "success": False,
             "error": error,
-            "stderr": stderr_text,
+            "stderr": console,
             "stdout": stdout.decode("utf-8", errors="replace") if stdout else "",
             "variables": {},
         }

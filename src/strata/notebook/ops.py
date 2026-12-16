@@ -40,6 +40,8 @@ class OutputView(BaseModel):
     bytes: int = 0
     # The ``@per_variant`` variant that showed it, when the cell shows one per variant.
     variant: str | None = None
+    # The ``@each`` item that showed it.
+    item: str | None = None
 
 
 class SavedOutput(BaseModel):
@@ -1327,6 +1329,7 @@ def _output_view_from_wire(data: dict[str, Any]) -> OutputView:
         artifact_uri=data.get("artifact_uri"),
         bytes=int(data.get("bytes") or 0),
         variant=data.get("variant"),
+        item=data.get("item"),
     )
 
 

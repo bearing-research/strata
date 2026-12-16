@@ -628,6 +628,7 @@ class CellOutput(BaseModel):
     variant: str | None = Field(
         default=None, description="The ``@per_variant`` variant whose run showed this"
     )
+    item: str | None = Field(default=None, description="The ``@each`` item whose run showed this")
 
 
 class InputWeight(BaseModel):

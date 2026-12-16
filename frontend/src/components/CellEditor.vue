@@ -1582,12 +1582,19 @@ function outputKey(output: CellOutput, index: number): string {
             :key="outputKey(output, index)"
             class="output-block"
           >
-            <!-- A @per_variant cell shows each variant's displays in turn. -->
+            <!-- A @per_variant cell shows each variant's displays in turn, an @each
+                 cell each item's. -->
             <div
               v-if="output.variant && output.variant !== visibleOutputs[index - 1]?.variant"
               class="output-variant"
             >
               variant <code>{{ output.variant }}</code>
+            </div>
+            <div
+              v-else-if="output.item && output.item !== visibleOutputs[index - 1]?.item"
+              class="output-variant"
+            >
+              item <code>{{ output.item }}</code>
             </div>
             <DataTable
               v-if="output.rows?.length && output.columns?.length"

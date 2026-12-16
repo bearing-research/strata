@@ -242,12 +242,14 @@ def _finish_fanout(
     *,
     error: str | None = None,
     instance_noun: str = "Fan-out variant",
+    label: str = "variant",
     shows_displays: bool = False,
 ) -> CellExecutionResult:
     """The cell's result from its instances' (or *error*); record a good run's base key.
 
     With *shows_displays*, a good run shows every instance's displays in turn, each
-    saying which it is.
+    saying which it is. *label* names an instance in the console (``[variant=…]``) and
+    on its displays: an ``@each`` item is an ``item``, not a variant (#1875).
     """
     writes = _merge_variant_writes(context.variant_writes.pop(cell_id, []))
     moved = _moved(results)
@@ -256,8 +258,8 @@ def _finish_fanout(
     # Each instance reads its own files; the cell's result depends on all of them.
     read_audit = merge([r.read_audit for _, r in results])
     mutation_warnings = [w for _, r in results for w in r.mutation_warnings]
-    stdout = "\n".join(f"[variant={name}]\n{r.stdout}" for name, r in results if r.stdout)
-    stderr = "\n".join(f"[variant={name}]\n{r.stderr}" for name, r in results if r.stderr)
+    stdout = "\n".join(f"[{label}={name}]\n{r.stdout}" for name, r in results if r.stdout)
+    stderr = "\n".join(f"[{label}={name}]\n{r.stderr}" for name, r in results if r.stderr)
     failure_traceback = None
     failure_traceback_full = None
     if failures:
@@ -286,7 +288,7 @@ def _finish_fanout(
         cache_hit = bool(results) and all(r.cache_hit for _, r in results)
         cell = host.notebook_state.get_cell(cell_id)
         displays = (
-            [{**output, "variant": name} for name, r in results for output in r.display_outputs]
+            [{**output, label: name} for name, r in results for output in r.display_outputs]
             if shows_displays
             else []
         )
@@ -460,6 +462,7 @@ async def run_each_cell(
         start_time,
         error=error,
         instance_noun="Item",
+        label="item",
         shows_displays=True,
     )
     # The one probe that serves a later hit runs no instance, so it reads their console here.
@@ -586,7 +589,7 @@ def _each_displays(host: ExecutorHost, manifest: ArtifactVersion) -> list[dict[s
         if artifact is None:
             continue
         for output in host.stored_display_outputs([artifact]):
-            shown.append({**output.model_dump(), "variant": key})
+            shown.append({**output.model_dump(), "item": key})
     return shown
 
 
