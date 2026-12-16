@@ -6088,6 +6088,18 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Each cell shows its own figures, and a figure without <code>plt.show()</code> shows.</strong> As
+  Jupyter's inline backend does, a figure the cell made and did not show now shows when
+  the cell ends: one never shown (an <code>@each</code> item's <code>monthly.plot(ax=ax)</code>) showed
+  nothing, in the cell or in <code>strata export --to html</code>. In Run All's batch, <code>plt.show()</code>
+  also showed every figure earlier cells had left open; now each cell's figures close
+  once its outputs are stored, and a later cell that reads one gets it back open, as it
+  would run alone. (#1881)</li>
+<li><strong><code>fig, ax = plt.subplots()</code> no longer warns that they share a Figure.</strong> As in a
+  scratchpad (#1854), two outputs sharing an object now warn the cell that reads both,
+  with a <code>shared_input</code> diagnostic, the one place their copies differ, and not the cell
+  that made them. Under <code>strata run</code> and Run All, which store a leaf's outputs, nearly
+  every plotting cell warned <code>mutated_input</code>; a single rerun did not. (#1881)</li>
 <li><strong>A scratchpad shares a lambda by value, and keeps a value it cannot save.</strong> Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
