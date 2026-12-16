@@ -482,7 +482,7 @@ def detect_shared_mutable_outputs(outputs: dict[str, Any]) -> list[MutationWarni
 
 
 def shared_read_warning(first: str, second: str, kind: str, producer_id: str) -> MutationWarning:
-    """The warning for a scratchpad cell reading *first* and *second*, which shared a
+    """The warning for a cell reading *first* and *second*, which shared a
     mutable *kind* object in cell *producer_id*."""
     return MutationWarning(
         var_name=first,

@@ -10,6 +10,7 @@ own and keep the same policy.
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -189,13 +190,19 @@ async def run_batch(
             refused.append((cell.id, f"{type(exc).__name__}: {exc}"))
 
     if specs:
+        batch = uuid.uuid4().hex
+
+        async def ended(ran: BatchCellResult) -> None:
+            ran.batch = batch
+            await on_cell_event(ran)
+
         result = await executor.execute_batch(
             specs,
             use_cache=use_cache,
             # Each cell has its own watchdog; the batch's bound is theirs together.
             batch_timeout_seconds=cell_timeout_seconds * len(specs),
             cell_timeout_seconds=cell_timeout_seconds,
-            on_cell_event=on_cell_event,
+            on_cell_event=ended,
             on_cell_start=on_cell_start,
         )
     else:
@@ -260,6 +267,8 @@ def as_execution_result(result: BatchCellResult) -> CellExecutionResult:
         traceback=result.traceback,
         traceback_full=result.traceback_full,
         execution_method="batch" if not result.cache_hit else "cached",
+        # A hit's values were loaded from the store: its readers got copies.
+        batch=result.batch if not result.cache_hit else None,
         mutation_warnings=result.mutation_warnings,
         read_audit=result.read_audit,
         replaces_console=result.replaces_console,

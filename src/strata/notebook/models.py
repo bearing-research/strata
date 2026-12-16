@@ -886,6 +886,11 @@ class CellState(BaseModel):
         default=None,
         description="Last execution method: cached, warm, cold, executor",
     )
+    batch: str | None = Field(
+        default=None,
+        exclude=True,
+        description="Runtime-only: the Run All harness the last run ran in, if any",
+    )
     remote_worker: str | None = Field(
         default=None,
         description="Remote worker name used for the last remote execution",

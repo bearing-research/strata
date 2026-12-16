@@ -1092,16 +1092,18 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
-- **A slow first connect no longer blanks the notebook.** When the live connection took
-  over 5 s (a slow proxy, a paused tab, a laptop waking), "Server not reachable" replaced
-  every cell until a reload. The cells now stay, read-only, under a banner that says the
-  page is retrying, offers Retry now, and goes away once it connects. (#1880)
-- **New Notebook waits for the server's default folder.** A Create clicked before the
-  server's config arrived asked for `/tmp/strata-notebooks`, outside the notebook
-  storage, and was refused. The Parent directory field stays empty and Create disabled
-  until the default arrives, and the refusal now names the rejected path and the
-  storage root. (#1880)
-
+- **Each cell shows its own figures, and a figure without `plt.show()` shows.** As
+  Jupyter's inline backend does, a figure the cell made and did not show now shows when
+  the cell ends: one never shown (an `@each` item's `monthly.plot(ax=ax)`) showed
+  nothing, in the cell or in `strata export --to html`. In Run All's batch, `plt.show()`
+  also showed every figure earlier cells had left open; now each cell's figures close
+  once its outputs are stored, and a later cell that reads one gets it back open, as it
+  would run alone. (#1881)
+- **`fig, ax = plt.subplots()` no longer warns that they share a Figure.** As in a
+  scratchpad (#1854), two outputs sharing an object now warn the cell that reads both,
+  with a `shared_input` diagnostic, the one place their copies differ, and not the cell
+  that made them. Under `strata run` and Run All, which store a leaf's outputs, nearly
+  every plotting cell warned `mutated_input`; a single rerun did not. (#1881)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
@@ -1113,6 +1115,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   cell now records the pair, and a cell reading both gets a `shared_input` diagnostic:
   it holds two copies. A batch reader, which gets the values themselves, is not warned;
   a notebook warns as before. (#1854)
+- **A slow first connect no longer blanks the notebook.** When the live connection took
+  over 5 s (a slow proxy, a paused tab, a laptop waking), "Server not reachable" replaced
+  every cell until a reload. The cells now stay, read-only, under a banner that says the
+  page is retrying, offers Retry now, and goes away once it connects. (#1880)
+- **New Notebook waits for the server's default folder.** A Create clicked before the
+  server's config arrived asked for `/tmp/strata-notebooks`, outside the notebook
+  storage, and was refused. The Parent directory field stays empty and Create disabled
+  until the default arrives, and the refusal now names the rejected path and the
+  storage root. (#1880)
 - **A repeated scratchpad snippet runs its cell again instead of adding a copy.** `run`
   added a cell per call, and a new cell never hits the cache, so an agent repeating a
   snippet ran it cold and left a duplicate. Now `run` reruns the cell with exactly that
