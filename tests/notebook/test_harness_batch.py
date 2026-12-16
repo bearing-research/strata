@@ -932,3 +932,180 @@ def test_a_style_one_cell_uses_does_not_restyle_the_next(batch_pipes):
         f["payload"]["cell_id"]: f["payload"]["stdout"] for f in frames if f["type"] == "persist"
     }
     assert stdout == {"styled": "True\n", "plain": "False\n"}
+
+
+@pytest.fixture
+def agg_pyplot():
+    """pyplot on Agg, as a harness on a machine without a display has it: the batch runs
+    in a thread here, where a GUI backend (macOS's default) cannot make a figure."""
+    plt = pytest.importorskip("matplotlib.pyplot")
+    backend = plt.get_backend()
+    plt.switch_backend("Agg")
+    yield
+    plt.switch_backend(backend)
+
+
+def _figure_cell(cell_id: str, source: str, inputs: list[str] | None = None) -> dict:
+    return {
+        "cell_id": cell_id,
+        "source": "import matplotlib.pyplot as plt\n" + source,
+        "consumed_vars": ["ax", "axd"],
+        "inputs": inputs or [],
+        "env": {},
+    }
+
+
+def _displays(frames: list[dict]) -> dict[str, list[str]]:
+    return {
+        f["payload"]["cell_id"]: [d["content_type"] for d in f["payload"]["display_outputs"]]
+        for f in frames
+        if f["type"] == "persist"
+    }
+
+
+def test_each_cell_in_a_batch_shows_its_own_figures(batch_pipes, agg_pyplot):
+    """As Jupyter's inline backend: a figure left open is shown when its cell ends and
+    closed, so a later cell's ``plt.show()`` shows only its own (#1870)."""
+    pytest.importorskip("matplotlib.pyplot")
+    cells = [
+        _figure_cell("unshown", "fig, ax = plt.subplots()\nax.plot([1, 2, 3])\nprint('-')\n"),
+        _figure_cell("shown", "fig2, ax2 = plt.subplots()\nax2.plot([3, 2, 1])\nplt.show()\n"),
+        _figure_cell("pyplot", "plt.plot([1, 2])\nprint('-')\n"),
+        _figure_cell("again", "plt.plot([2, 1])\nplt.show()\nprint(plt.get_fignums())\n"),
+        _figure_cell("none", "plt.show()\n"),
+    ]
+    frames, errors = _drive(batch_pipes, cells)
+
+    assert not errors, errors
+    assert _displays(frames) == {
+        "unshown": ["image/png"],
+        "shown": ["image/png"],
+        "pyplot": ["image/png"],
+        "again": ["image/png"],
+        "none": [],
+    }
+    persists = {f["payload"]["cell_id"]: f["payload"] for f in frames if f["type"] == "persist"}
+    # The figures before it were closed: its plot made a figure of its own.
+    assert persists["again"]["stdout"] == "[1]\n"
+
+
+@pytest.mark.parametrize(
+    ("made", "drawn"),
+    [
+        ("fig, ax = plt.subplots()\n", "ax.set_title('t')\n"),
+        ("fig, axd = plt.subplot_mosaic('AB')\n", "axd['A'].set_title('t')\n"),
+        ("fig, _ = plt.subplots()\nax = {'q1': {'main': fig}}\n", "ax['q1']['main'].clf()\n"),
+    ],
+    ids=["axes", "mosaic", "nested"],
+)
+def test_a_cell_in_a_batch_shows_a_figure_it_draws_on(batch_pipes, agg_pyplot, made, drawn):
+    """As it would run alone, where loading the figure puts it back into pyplot."""
+    pytest.importorskip("matplotlib.pyplot")
+    read = "axd" if "axd" in made else "ax"
+    cells = [
+        _figure_cell("maker", made + "print('-')\n"),
+        _figure_cell("reader", drawn + "plt.show()\n", inputs=[read]),
+    ]
+    frames, errors = _drive(batch_pipes, cells)
+
+    assert not errors, errors
+    assert _displays(frames) == {"maker": ["image/png"], "reader": ["image/png"]}
+
+
+def test_a_cell_in_a_batch_that_only_reads_a_figure_has_not_changed_it(batch_pipes, agg_pyplot):
+    """Closing it after the cell that made it leaves its stored form as it was."""
+    pytest.importorskip("matplotlib.pyplot")
+    cells = [
+        _figure_cell("maker", "fig, ax = plt.subplots()\nax.plot([1, 2])\n"),
+        _figure_cell("reader", "print(len(ax.lines))\n", inputs=["ax"]),
+    ]
+    frames, errors = _drive(batch_pipes, cells)
+
+    assert not errors, errors
+    reader = next(
+        f["payload"]
+        for f in frames
+        if f["type"] == "persist" and f["payload"]["cell_id"] == "reader"
+    )
+    assert reader["stdout"] == "1\n"
+    assert reader["mutation_warnings"] == []
+
+
+@pytest.mark.parametrize(
+    "drawn",
+    ["import os\nfig.savefig(os.devnull, format='png')\n", "plt.tight_layout()\nplt.show()\n"],
+    ids=["renders-it", "through-pyplot"],
+)
+def test_a_cell_in_a_batch_has_a_figure_it_reads_as_it_would_alone(batch_pipes, agg_pyplot, drawn):
+    """Open and current, as loading it puts it back, and not changed by being so."""
+    pytest.importorskip("matplotlib.pyplot")
+    cells = [
+        _figure_cell("maker", "fig, ax = plt.subplots()\nax.plot([1, 2])\n"),
+        _figure_cell("reader", drawn + "print(plt.gcf() is fig)\n", inputs=["fig"]),
+    ]
+    frames, errors = _drive(batch_pipes, cells)
+
+    assert not errors, errors
+    reader = next(
+        f["payload"]
+        for f in frames
+        if f["type"] == "persist" and f["payload"]["cell_id"] == "reader"
+    )
+    assert reader["stdout"] == "True\n"
+    assert reader["mutation_warnings"] == []
+    shown = 1 if "show" in drawn else 0
+    assert [d["content_type"] for d in reader["display_outputs"]] == ["image/png"] * shown
+
+
+class _Lazy:
+    """A proxy whose ``__class__`` cannot be read, as a lazy object's may fail to load."""
+
+    @property
+    def __class__(self):  # type: ignore[override]
+        raise RuntimeError("not loaded")
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        lambda axs: [axs],
+        lambda axs: [{"q": {"main": axs[0, 0]}}],
+        lambda axs: [[str(i) for i in range(150_000)], axs],
+        lambda axs: [{"x": _Lazy()}, axs],
+    ],
+    ids=["object-array", "nested-dict", "after-a-large-input", "beside-a-proxy"],
+)
+def test_a_closed_figure_an_input_reaches_is_put_back(inputs):
+    plt = pytest.importorskip("matplotlib.pyplot")
+    from strata.notebook.display import runtime
+
+    figure, axs = plt.subplots(2, 2)
+    try:
+        runtime.close_figures()
+        assert plt.get_fignums() == []
+
+        runtime.reopen_figures(inputs(axs))
+
+        assert plt.gcf() is figure
+    finally:
+        plt.close("all")
+
+
+def test_a_large_input_is_looked_through_only_so_far(monkeypatch):
+    np = pytest.importorskip("numpy")
+    plt = pytest.importorskip("matplotlib.pyplot")
+    from strata.notebook.display import runtime
+
+    looked = []
+    walked = runtime._walked
+    monkeypatch.setattr(runtime, "_walked", lambda ref: looked.append(1) or walked(ref))
+    column = np.array([str(i) for i in range(3 * runtime._WALK_LIMIT)], dtype=object)
+    plt.figure()
+    try:
+        runtime.close_figures()
+
+        runtime.reopen_figures([column])
+
+        assert len(looked) <= runtime._WALK_LIMIT
+    finally:
+        plt.close("all")

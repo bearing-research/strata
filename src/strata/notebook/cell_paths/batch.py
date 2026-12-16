@@ -97,6 +97,9 @@ class BatchCellResult:
     team_pull: TeamPull | None = None
     replaces_console: bool = False
     hit_run_ms: int = 0
+    # The harness it ran in (``run_all.run_batch``): a reader in the same one got the
+    # values themselves.
+    batch: str | None = None
 
 
 @dataclass(kw_only=True)

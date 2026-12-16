@@ -1094,10 +1094,18 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
-- **A remote run that is lost keeps the console it streamed.** When the worker died or
-  the connection dropped before the result came back, the lines the cell had shown
-  vanished once the failure arrived, and nothing was saved. The failed result now
-  carries the last 64 KiB of each stream it received, saved as the cell's console. (#1884)
+- **Each cell shows its own figures, and a figure without `plt.show()` shows.** As
+  Jupyter's inline backend does, a figure the cell made and did not show now shows when
+  the cell ends: one never shown (an `@each` item's `monthly.plot(ax=ax)`) showed
+  nothing, in the cell or in `strata export --to html`. In Run All's batch, `plt.show()`
+  also showed every figure earlier cells had left open; now each cell's figures close
+  once its outputs are stored, and a later cell that reads one gets it back open, as it
+  would run alone. (#1881)
+- **`fig, ax = plt.subplots()` no longer warns that they share a Figure.** As in a
+  scratchpad (#1854), two outputs sharing an object now warn the cell that reads both,
+  with a `shared_input` diagnostic, the one place their copies differ, and not the cell
+  that made them. Under `strata run` and Run All, which store a leaf's outputs, nearly
+  every plotting cell warned `mutated_input`; a single rerun did not. (#1881)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
@@ -1134,6 +1142,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   R cell on `renv.lock`. A run restores an `renv.lock` that moved (a pull, a hand edit)
   before it starts, as it syncs a moved `uv.lock`. A notebook with an `renv.lock` syncs
   once after the upgrade, since its recorded `uv.lock` hash took `renv.lock` in. (#1841)
+- **A remote run that is lost keeps the console it streamed.** When the worker died or
+  the connection dropped before the result came back, the lines the cell had shown
+  vanished once the failure arrived, and nothing was saved. The failed result now
+  carries the last 64 KiB of each stream it received, saved as the cell's console. (#1884)
 - **Run All loads a cached cell's outputs only for a cell that runs and reads them.** A
   batch read, copied and loaded every hit's outputs into its process, so a fully cached
   notebook could run out of memory doing nothing. A hit now loads nothing; when a cell
