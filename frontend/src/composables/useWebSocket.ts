@@ -33,6 +33,8 @@ export function useWebSocket(
   // Only disconnect() stops reconnecting. Not read from `state`: a failed
   // attempt fires onerror (state 'error') before onclose.
   let closedByUser = false
+  // The next attempt's timer, so retryNow() and disconnect() can take it back.
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   let _connectResolve: (() => void) | null = null
   let _connectReject: ((err: Error) => void) | null = null
@@ -120,7 +122,8 @@ export function useWebSocket(
 
     console.log(`[WebSocket] Reconnecting in ${delay}ms (attempt ${reconnectAttempts.value})`)
 
-    setTimeout(() => {
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
       if (!closedByUser) connect()
     }, delay)
   }
@@ -146,8 +149,32 @@ export function useWebSocket(
     goneHandlers.forEach((handler) => handler())
   }
 
+  /** Drop the attempt under way (a first connect can hang well past its timeout behind a
+   * slow proxy or in a paused tab) and connect again now, without the backoff. */
+  function retryNow(): void {
+    if (closedByUser || state.value === 'connected') return
+    cancelReconnect()
+    const stale = connection.value
+    connection.value = null
+    if (stale) {
+      stale.onopen = null
+      stale.onerror = null
+      stale.onclose = null
+      stale.close()
+    }
+    reconnectAttempts.value = 0
+    state.value = 'disconnected'
+    connect()
+  }
+
+  function cancelReconnect(): void {
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+
   function disconnect(): void {
     closedByUser = true
+    cancelReconnect()
     if (connection.value) {
       connection.value.close()
       connection.value = null
@@ -362,6 +389,7 @@ export function useWebSocket(
 
     // Lifecycle
     connect,
+    retryNow,
     disconnect,
     cleanup,
     waitForConnection,

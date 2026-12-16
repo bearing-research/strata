@@ -1115,6 +1115,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   cell now records the pair, and a cell reading both gets a `shared_input` diagnostic:
   it holds two copies. A batch reader, which gets the values themselves, is not warned;
   a notebook warns as before. (#1854)
+- **A slow first connect no longer blanks the notebook.** When the live connection took
+  over 5 s (a slow proxy, a paused tab, a laptop waking), "Server not reachable" replaced
+  every cell until a reload. The cells now stay, read-only, under a banner that says the
+  page is retrying, offers Retry now, and goes away once it connects. (#1880)
+- **New Notebook waits for the server's default folder.** A Create clicked before the
+  server's config arrived asked for `/tmp/strata-notebooks`, outside the notebook
+  storage, and was refused. The Parent directory field stays empty and Create disabled
+  until the default arrives, and the refusal now names the rejected path and the
+  storage root. (#1880)
 - **A repeated scratchpad snippet runs its cell again instead of adding a copy.** `run`
   added a cell per call, and a new cell never hits the cache, so an agent repeating a
   snippet ran it cold and left a duplicate. Now `run` reruns the cell with exactly that

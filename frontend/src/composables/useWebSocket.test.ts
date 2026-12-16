@@ -218,3 +218,45 @@ test('a framed editor posts the focused cell to its page; an unframed one does n
     delete win.window
   }
 })
+
+test('retry now drops a hung first connect and connects again without waiting', () => {
+  const ws = useWebSocket('nb')
+  ws.connect()
+  const hung = FakeSocket.all[0]!
+  assert.equal(ws.state.value, 'connecting')
+
+  ws.retryNow()
+
+  assert.equal(FakeSocket.all.length, 2, 'a new attempt, not one after a backoff')
+  // The dropped attempt's late events change nothing.
+  hung.onopen?.()
+  hung.onclose?.()
+  assert.equal(ws.state.value, 'connecting')
+  FakeSocket.all[1]!.onopen?.()
+  assert.equal(ws.state.value, 'connected')
+  mock.timers.tick(60000)
+  assert.equal(FakeSocket.all.length, 2, 'no reconnect scheduled by the dropped attempt')
+})
+
+test('retry now takes back the backoff timer, so one chain of attempts runs', () => {
+  const ws = useWebSocket('nb')
+  ws.connect()
+  FakeSocket.all[0]!.fail()
+  // Down a while: the next attempt is 16 s away.
+  for (const delay of [1000, 2000, 4000, 8000]) {
+    mock.timers.tick(delay)
+    FakeSocket.all.at(-1)!.fail()
+  }
+
+  ws.retryNow()
+  FakeSocket.all.at(-1)!.fail()
+  // The new chain's attempts, all failing, through the moment the old timer was due.
+  for (const delay of [1000, 2000, 4000, 8000]) {
+    mock.timers.tick(delay)
+    FakeSocket.all.at(-1)!.fail()
+  }
+  const attempts = FakeSocket.all.length
+  mock.timers.tick(1000)
+
+  assert.equal(FakeSocket.all.length, attempts, 'no attempt from the dropped 16 s timer')
+})

@@ -365,12 +365,15 @@ def _validate_notebook_path(
     boundary = caller_root if caller_root is not None else base_root
     if boundary is not None and resolved != boundary and boundary not in resolved.parents:
         # A notebook at the top of the storage root is inside the storage, so say which folder.
+        # The storage root is the default parent path the runtime config already gives.
         where = (
             "your tenant's own folder in the notebook storage"
             if boundary != base_root
-            else "configured notebook storage"
+            else f"the notebook storage ({boundary})"
         )
-        raise HTTPException(status_code=400, detail=f"Invalid {label}: must be inside {where}")
+        raise HTTPException(
+            status_code=400, detail=f"Invalid {label}: {user_path} is not inside {where}"
+        )
 
     return resolved
 

@@ -65,6 +65,8 @@ const {
   variantDisplayCellId,
   connected,
   connectError,
+  socketError,
+  retryConnection,
   sessionClosed,
   sessionGone,
   notebookPath,
@@ -873,7 +875,18 @@ function goHome() {
       </div>
     </header>
 
-    <!-- Connection error banner -->
+    <!-- The notebook is loaded: its cells stay, read-only until the socket connects. -->
+    <div
+      v-if="socketError && !connectError && !reconnectError && !loading"
+      class="error-banner socket-banner"
+      role="status"
+      data-testid="socket-retry-banner"
+    >
+      <span>Can't reach the server ({{ socketError }}). Retrying…</span>
+      <button class="btn btn-secondary" @click="retryConnection">Retry now</button>
+    </div>
+
+    <!-- Connection error banner: the notebook could not be loaded. -->
     <div v-if="connectError && !loading" class="error-banner">
       Server not reachable: {{ connectError }}
     </div>
@@ -1112,6 +1125,11 @@ function goHome() {
 </template>
 
 <style scoped>
+.socket-banner {
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .cells-empty {
   padding: 32px 24px;
   border: 1px dashed var(--border);
