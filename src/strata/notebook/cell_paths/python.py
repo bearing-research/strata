@@ -1089,6 +1089,8 @@ async def run_python_cell(
             success=False,
             duration_ms=duration_ms,
             error=str(e),
+            stdout=e.stdout,
+            stderr=e.stderr,
         ).apply_remote_metadata(
             **remote_metadata,
             remote_build_state=e.remote_build_state,

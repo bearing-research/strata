@@ -608,6 +608,28 @@ class TestChunkOrder:
         assert "".join(_console_texts(sent)) == "epoch 1\nepoch 2\nepoch 3\n"
 
 
+class TestWhatALostRunKeeps:
+    """No final report fills a gap, so a lost run keeps what came after one too (#1778)."""
+
+    @pytest.mark.asyncio
+    async def test_the_chunks_behind_a_missing_one_follow_a_note(self, monkeypatch):
+        _capture_broadcasts(monkeypatch)
+        run = console_relay.register("b1", "nb1", "cell9")
+        try:
+            await console_relay.deliver("b1", "stdout", 0, "step 4\n")
+            await console_relay.deliver("b1", "stdout", 3, "step 7\n")
+            await console_relay.deliver("b1", "stdout", 2, "step 6\n")
+            await console_relay.deliver("b1", "stderr", 0, "warn\n")
+        finally:
+            console_relay.unregister("b1")
+
+        assert run.shown() == {"stdout": "step 4\n", "stderr": "warn\n"}
+        assert run.received() == {
+            "stdout": "step 4\n\n[some output did not arrive]\nstep 6\nstep 7\n",
+            "stderr": "warn\n",
+        }
+
+
 class _FedProc:
     """Pipes the test feeds by hand, so which chunks queue up is not left to timing."""
 
@@ -873,6 +895,21 @@ class TestSharedStore:
         assert _console_texts(sent) == ["epoch 1\n"]
         assert sent[0]["notebook_id"] == "nb1"
         assert store.take_console_chunks("b1") == [], "what is left is cleared at the end"
+
+    @pytest.mark.asyncio
+    async def test_what_lands_elsewhere_as_the_run_ends_is_kept(self, store, monkeypatch):
+        """A lost run's last lines often land just before it ends (#1778)."""
+        seen = asyncio.Event()
+        _capture_broadcasts(monkeypatch, signal=seen)
+        _running_build(store)
+        store.append_console_chunk("b1", "stdout", 0, "step 6\n")
+
+        async with console_relay.relaying(
+            "b1", "nb1", "cell9", shared_store=store, poll_seconds=60
+        ) as run:
+            store.append_console_chunk("b1", "stdout", 1, "step 7\n")
+
+        assert run.received() == {"stdout": "step 6\nstep 7\n"}
 
     @pytest.mark.asyncio
     async def test_a_single_node_does_not_poll(self, store, monkeypatch):

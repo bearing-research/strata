@@ -15,7 +15,7 @@ import httpx
 import pytest
 from vestigo.provenance import derive_subkey
 
-from strata.notebook import output_dirs
+from strata.notebook import console_relay, output_dirs
 from strata.notebook.cell_paths import dispatch
 from strata.notebook.cell_paths.context import RemoteExecutionError
 from strata.notebook.cell_paths.dispatch import (
@@ -42,6 +42,9 @@ from strata.notebook.remote_executor import NOTEBOOK_EXECUTOR_PROTOCOL_VERSION
 from strata.notebook.session import NotebookSession
 from strata.notebook.writer import add_cell_to_notebook, create_notebook
 from strata.types import EXECUTOR_PROTOCOL_HEADER, EXECUTOR_PROTOCOL_VERSION
+
+# Before a test replaces it on the module.
+_real_relaying = console_relay.relaying
 
 
 def _worker(url="http://worker:9/v1/execute", transport="direct", **config):
@@ -1925,6 +1928,33 @@ class TestSigned:
         assert raised.value.remote_build_state == "failed"
         assert signed.failed == [(recorded, code)]
         assert signed.failed_artifacts == [("nb_remote_nb_b1", 4, "t1")]
+
+    @pytest.mark.parametrize(
+        "answer", [httpx.ConnectError("down"), httpx.Response(500, json={"detail": "boom"})]
+    )
+    async def test_a_lost_run_keeps_what_it_streamed(
+        self, signed, http, tmp_path, monkeypatch, answer
+    ):
+        """Its console came only as chunks, so the failure carries them (#1778)."""
+
+        async def broadcast(*_args, **_kwargs):
+            pass
+
+        @asynccontextmanager
+        async def relaying(build_id, *args, **kwargs):
+            async with _real_relaying(build_id, *args, **kwargs) as run:
+                await console_relay.deliver(build_id, "stdout", 0, "step 6\n")
+                await console_relay.deliver(build_id, "stdout", 1, "step 7\n")
+                yield run
+
+        monkeypatch.setattr("strata.notebook.ws._broadcast_message", broadcast)
+        monkeypatch.setattr(dispatch.console_relay, "relaying", relaying)
+        http.answers.append(answer)
+
+        with pytest.raises(RemoteExecutionError) as raised:
+            await self._run(tmp_path)
+
+        assert (raised.value.stdout, raised.value.stderr) == ("step 6\nstep 7\n", "")
 
     async def test_a_remote_failure_keeps_its_own_code(self, signed, http, tmp_path, monkeypatch):
         async def lost(*_args, **_kwargs):
