@@ -485,7 +485,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   second run of the same computation is refused as "already running" instead of being
   sent to the worker too. A run whose worker is lost after an accepted checkpoint stays
   resumable; a cell on a worker cannot call `strata.checkpoint` yet, which is the next
-  step. (#PRNUM, part of #1779)
+  step. (#1892, part of #1779)
 - **A scratchpad's earlier attempt retires after a day.** An unnamed cell nothing reads,
   every variable of which a later cell that ran defines again, now retires after one day
   unused instead of 14 (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`, if fewer). Variants are
