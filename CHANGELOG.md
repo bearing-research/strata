@@ -1097,7 +1097,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   first result after the tables under it changed. The probe now follows a view, nested or
   redefined, to its tables, and a table to its partitions and inheriting tables. What
   has no counters at all (a foreign table, a sequence, a system catalog, a view over
-  functions alone) runs every time, and the console says so. (#PRNUM)
+  functions alone) runs every time, and the console says so. (#1893)
 - **Each cell shows its own figures, and a figure without `plt.show()` shows.** As
   Jupyter's inline backend does, a figure the cell made and did not show now shows when
   the cell ends: one never shown (an `@each` item's `monthly.plot(ax=ax)`) showed
