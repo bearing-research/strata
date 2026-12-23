@@ -23,7 +23,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   checkpoint is sent to the server while the cell goes on, so after a preemption or a
   dropped box the next run continues from the last one that arrived. Branching from a
   checkpoint works there too. A `direct` worker still has no way to send one, and its
-  error now names the signed transport. (#PRNUM, part of #1779)
+  error now names the signed transport. (#1894, part of #1779)
 - **`benchmarks/w1_taxi.py` times the dogfood taxi notebook.** It builds the ten-cell
   W1 notebook with the CLI and prints, as JSON, the build, edit, all-hits and
   plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.
@@ -1109,7 +1109,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A rerun on a signed worker returns what it computed.** `↻` on a cell whose worker uses
   the `signed` transport, as SSH workers do, ran the cell there and then handed back the
   first run's result, since both runs' bundles were stored under one key. Each run's
-  bundle now has its own. (#PRNUM)
+  bundle now has its own. (#1894)
 - **Each cell shows its own figures, and a figure without `plt.show()` shows.** As
   Jupyter's inline backend does, a figure the cell made and did not show now shows when
   the cell ends: one never shown (an `@each` item's `monthly.plot(ax=ax)`) showed
