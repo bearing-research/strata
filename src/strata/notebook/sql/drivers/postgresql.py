@@ -296,7 +296,7 @@ class PostgresAdapter:
                 uncounted = any(
                     kind not in ("v", "p") and not counted for _, _, _, kind, counted, _ in rows
                 )
-                if uncounted or kinds == {"v"}:
+                if not rows or uncounted or kinds == {"v"}:
                     untracked.append(table.render())
 
         return FreshnessToken(

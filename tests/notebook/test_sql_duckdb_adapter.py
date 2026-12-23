@@ -7,7 +7,6 @@ parent's transaction, hence the ``_ReadOnlyDuckDB`` proxy and the in-memory RO t
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import pytest
 
@@ -17,9 +16,6 @@ from strata.notebook.sql.drivers.duckdb import DuckDBAdapter, _ReadOnlyDuckDB
 
 duckdb = pytest.importorskip("duckdb")
 
-# Read only by an adapter that keys a local file by its contents.
-UNUSED_DIGESTS = Path("unused-hashes.sqlite")
-
 
 # --- capability flags -------------------------------------------------------
 
@@ -28,7 +24,7 @@ def test_capabilities_match_design_doc():
     a = DuckDBAdapter()
     assert a.name == "duckdb"
     assert a.sqlglot_dialect == "duckdb"
-    # PRAGMA database_size is DB-wide, not per-table.
+    # The file's contents are DB-wide, not per-table.
     assert a.capabilities.per_table_freshness is False
     assert a.capabilities.supports_snapshot is False
     # Probes are statement-level, no transaction-frozen views.
@@ -213,7 +209,7 @@ def test_real_write_path_still_allows_dml(tmp_path):
 
 
 def test_real_probe_freshness_changes_after_dml(tmp_path):
-    """``PRAGMA database_size`` moves once a checkpoint persists dirty blocks."""
+    """A write to the file moves the token."""
     db = tmp_path / "f.duckdb"
     a = DuckDBAdapter()
     spec = ConnectionSpec(name="db", driver="duckdb", path=str(db))
@@ -227,7 +223,9 @@ def test_real_probe_freshness_changes_after_dml(tmp_path):
 
     ro = a.open(spec, read_only=True)
     t1 = a.probe_freshness(
-        ro, [QualifiedTable(catalog=None, schema=None, name="t")], digests_path=UNUSED_DIGESTS
+        ro,
+        [QualifiedTable(catalog=None, schema=None, name="t")],
+        digests_path=tmp_path / "hashes.sqlite",
     )
     ro.close()
 
@@ -238,7 +236,9 @@ def test_real_probe_freshness_changes_after_dml(tmp_path):
 
     ro = a.open(spec, read_only=True)
     t2 = a.probe_freshness(
-        ro, [QualifiedTable(catalog=None, schema=None, name="t")], digests_path=UNUSED_DIGESTS
+        ro,
+        [QualifiedTable(catalog=None, schema=None, name="t")],
+        digests_path=tmp_path / "hashes.sqlite",
     )
     ro.close()
 
@@ -264,7 +264,9 @@ def test_real_probe_freshness_ignores_table_list_db_wide(tmp_path):
 
     ro = a.open(spec, read_only=True)
     t_a = a.probe_freshness(
-        ro, [QualifiedTable(catalog=None, schema=None, name="a")], digests_path=UNUSED_DIGESTS
+        ro,
+        [QualifiedTable(catalog=None, schema=None, name="a")],
+        digests_path=tmp_path / "hashes.sqlite",
     )
     t_ab = a.probe_freshness(
         ro,
@@ -272,14 +274,14 @@ def test_real_probe_freshness_ignores_table_list_db_wide(tmp_path):
             QualifiedTable(catalog=None, schema=None, name="a"),
             QualifiedTable(catalog=None, schema=None, name="b"),
         ],
-        digests_path=UNUSED_DIGESTS,
+        digests_path=tmp_path / "hashes.sqlite",
     )
     ro.close()
     assert t_a.value == t_ab.value
 
 
 def test_real_probe_schema_changes_on_add_column(tmp_path):
-    """ADD COLUMN changes the schema token even if block-aligned freshness hasn't moved."""
+    """ADD COLUMN changes the schema token."""
     db = tmp_path / "s.duckdb"
     a = DuckDBAdapter()
     spec = ConnectionSpec(name="db", driver="duckdb", path=str(db))
@@ -417,9 +419,9 @@ def test_another_connection_to_the_file_does_not_move_the_freshness_token(tmp_pa
     tables = [QualifiedTable(catalog=None, schema=None, name="t")]
 
     with a.open(spec, read_only=True) as ro:
-        before = a.probe_freshness(ro, tables, digests_path=UNUSED_DIGESTS)
+        before = a.probe_freshness(ro, tables, digests_path=tmp_path / "hashes.sqlite")
         with a.open(spec, read_only=True) as other:
             other.execute("SELECT sum(x) FROM t").fetchall()
-            after = a.probe_freshness(ro, tables, digests_path=UNUSED_DIGESTS)
+            after = a.probe_freshness(ro, tables, digests_path=tmp_path / "hashes.sqlite")
 
     assert before == after
