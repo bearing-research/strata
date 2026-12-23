@@ -265,6 +265,7 @@ async def execute_sql_cell(
     schema_fp = None
     # What the probes gave, to compare after the query; a pinned snapshot cannot change.
     probes: tuple[Any, Any] | None = None
+    untracked = ""
     # What a reopen compares: a lake's database file alone (``_file_probes``).
     identity_probes: tuple[Any, Any] | None = None
     pin: SnapshotPin | None = None
@@ -302,6 +303,11 @@ async def execute_sql_cell(
         except Exception as exc:  # noqa: BLE001
             return _error_result(f"probe failed: {exc}", start_time)
         probes = (freshness, schema_fp)
+        if policy.kind == "fingerprint" and freshness is not None and freshness.untracked:
+            # As for a table named at run time: a change to it would go unseen.
+            untracked = ", ".join(freshness.untracked)
+            runs_every_time = True
+            use_cache = False
         if policy.snapshot_required and (freshness is None or not freshness.is_snapshot):
             return _error_result(
                 "@cache snapshot requires a durable snapshot ID; "
@@ -424,6 +430,14 @@ async def execute_sql_cell(
         cell_state.artifact_uri = uri
 
     duration_ms = (time.time() - start_time) * 1000
+    notes = ""
+    if moved is not None:
+        notes = f"{moved}; its result is not cached.\n"
+    elif untracked:
+        notes = (
+            f"changes to {untracked} cannot be seen from the database, so this query runs "
+            "every time; `-- @cache session` or `-- @cache ttl=<seconds>` reuses its result.\n"
+        )
     # Query results can be huge: keep the default cap.
     display_output = _table_display(table)
     result = _report_pin(
@@ -439,7 +453,7 @@ async def execute_sql_cell(
             "display_outputs": [display_output],
             "display_output": display_output,
             "stdout": "",
-            "stderr": f"{moved}; its result is not cached.\n" if moved is not None else "",
+            "stderr": notes,
             "error": None,
             "cache_hit": False,
             "duration_ms": int(duration_ms),
