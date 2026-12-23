@@ -317,10 +317,13 @@ def test_an_environment_path_that_moved_makes_every_cell_stale(held):
 
 
 @pytest.mark.parametrize("shadow", ["json.py", "json/__init__.py"])
-def test_a_module_that_would_shadow_the_base_makes_every_cell_stale(held, shadow):
+def test_a_module_that_would_shadow_the_base_makes_every_cell_stale(held, shadow, monkeypatch):
     """As the daemon's E check sees it: a file named like a preloaded module, in the
     project folder, is what an import there would find first."""
     project, _ = held
+    # The new file has every base path looked at, hundreds of stats: a slow runner can
+    # take longer than the hook's own budget, which is not what this pins.
+    monkeypatch.setattr(agent_hook, "MAX_SECONDS", 60)
     digest = json.loads((project / agent_hook.DIGEST).read_text())
     assert any(p.startswith(str(project / "json")) for p in digest["environment"]["base"])
     (project / shadow).parent.mkdir(exist_ok=True)
