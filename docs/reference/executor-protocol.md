@@ -374,9 +374,9 @@ dispatcher can attribute and match a job from the manifest alone rather than
 calling `GET /v1/builds/{build_id}`. `principal` and `tenant` are `null` when no
 authenticated caller dispatched the cell, as on a personal server.
 `cell_provenance_hash` is the cell's own cache key: two submissions of the same
-computation share it. They sit outside `params` deliberately, since `params` is
-hashed into the build's transport provenance and who ran a cell must not change
-what is cached. A worker can ignore them. `stored_vars` is as in the
+computation share it. They sit outside `params` deliberately, since `params` says
+what is computed and who ran a cell must not change what is cached. A worker can
+ignore them. `stored_vars` is as in the
 [push model's metadata](#post-v1execute-push-model-recommended): the outputs a
 worker need check for a shared object. Two runs of one cell can differ in it
 (`strata run` keeps a leaf's outputs, an open notebook does not), so a

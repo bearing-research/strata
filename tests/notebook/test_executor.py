@@ -2052,16 +2052,24 @@ class Person:
 
         assert [m["origin"] for m in seen] == ["notebook", "run"]
         assert "origin" not in seen[0]["params"]
-        store = notebook_build_server["artifact_store"]
-        builds = notebook_build_server["build_store"]
-        hashes = [
-            store.get_artifact(b.artifact_id, b.version).provenance_hash
-            for b in (
-                builds.get_build(first.remote_build_id),
-                builds.get_build(second.remote_build_id),
-            )
-        ]
-        assert hashes[0] == hashes[1]
+        assert first.success and second.success
+        assert seen[0]["params"] == seen[1]["params"]
+        assert seen[0]["cell_provenance_hash"] == seen[1]["cell_provenance_hash"]
+
+    @pytest.mark.asyncio
+    async def test_a_rerun_returns_what_it_computed(
+        self, sample_notebook, notebook_executor_server, notebook_build_server
+    ):
+        """Not the first run's bundle, which the second's would be superseded by."""
+        self._signed_worker(sample_notebook, notebook_executor_server, notebook_build_server)
+        source = "import uuid\nx = str(uuid.uuid4())"
+        executor = CellExecutor(sample_notebook)
+
+        first = await executor.execute_cell("cell1", source)
+        second = await executor.execute_cell_rerun("cell1", source)
+
+        assert first.success and second.success
+        assert first.outputs["x"]["preview"] != second.outputs["x"]["preview"]
 
     @pytest.mark.asyncio
     async def test_identity_does_not_change_what_is_cached(
@@ -2071,9 +2079,8 @@ class Person:
         notebook_build_server,
         monkeypatch,
     ):
-        """The fields ride in the manifest metadata, not in ``params``, which is
-        hashed into the transport provenance: who ran a cell must not make the
-        same computation a different cache entry."""
+        """The fields ride in the manifest metadata, not in ``params``: who ran a cell
+        must not make the same computation a different cache entry."""
         from strata.types import Principal
 
         self._signed_worker(sample_notebook, notebook_executor_server, notebook_build_server)
@@ -2088,16 +2095,9 @@ class Person:
         assert [m["principal"] for m in seen] == ["alice", "bob"]
         for field in ("principal", "tenant", "notebook_id", "cell_id", "cell_provenance_hash"):
             assert field not in seen[0]["params"]
-        store = notebook_build_server["artifact_store"]
-        builds = notebook_build_server["build_store"]
-        hashes = [
-            store.get_artifact(b.artifact_id, b.version).provenance_hash
-            for b in (
-                builds.get_build(first.remote_build_id),
-                builds.get_build(second.remote_build_id),
-            )
-        ]
-        assert hashes[0] == hashes[1]
+        assert first.success and second.success
+        assert seen[0]["params"] == seen[1]["params"]
+        assert seen[0]["cell_provenance_hash"] == seen[1]["cell_provenance_hash"]
 
     @pytest.mark.asyncio
     async def test_execute_supports_signed_http_executor_worker_with_class_instances(

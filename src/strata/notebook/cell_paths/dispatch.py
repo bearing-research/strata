@@ -822,9 +822,10 @@ async def dispatch_signed(
                     for name, spec in sorted(input_specs.items())
                 ],
                 "params": recorded_params,
-                # A branch is not its trunk: under one key it would be handed the trunk's
-                # result back.
-                **({} if restore is None else {"restore": restore["release_id"]}),
+                # Per run: what is cached is the cell's outputs, under the cell's own key. A
+                # bundle finalized under an earlier run's key is superseded by that run's,
+                # so a rerun or a branch would be handed the earlier result back.
+                "build_id": build_id,
             },
             sort_keys=True,
         ).encode("utf-8")
@@ -885,9 +886,8 @@ async def dispatch_signed(
                     "params": build_params,
                     # Who and what this dispatch is for, so a dispatcher can attribute the job
                     # and dedupe submissions without a GET /v1/builds. Kept out of ``params``,
-                    # which feeds transport provenance: identity must not change what is
-                    # cached. ``cell_provenance_hash`` is the cell's own key, not the transport
-                    # hash.
+                    # which says what is computed. ``cell_provenance_hash`` is the cell's own
+                    # key, not the transport hash.
                     "principal": principal_id,
                     "tenant": tenant_id,
                     "notebook_id": host.notebook_state.id,

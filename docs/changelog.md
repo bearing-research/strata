@@ -1106,6 +1106,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A rerun on a signed worker returns what it computed.** `↻` on a cell whose worker uses
+  the `signed` transport, as SSH workers do, ran the cell there and then handed back the
+  first run's result, since both runs' bundles were stored under one key. Each run's
+  bundle now has its own. (#PRNUM)
 - **Each cell shows its own figures, and a figure without `plt.show()` shows.** As
   Jupyter's inline backend does, a figure the cell made and did not show now shows when
   the cell ends: one never shown (an `@each` item's `monthly.plot(ax=ax)`) showed

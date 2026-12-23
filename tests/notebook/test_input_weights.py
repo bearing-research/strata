@@ -498,10 +498,7 @@ async def test_a_remote_run_shows_the_workers_share_and_what_it_moved(
     # Asked of the worker, not read from the server's own (empty) cache.
     assert shares == [0, 5]
     reported = [(e["machine"], e["inputs"][0]["bytes_moved"]) for e in moved]
-    # A signed rerun under the same transport provenance gets the first run's bundle
-    # back, report included, so only the first run's figure is the worker's own.
-    runs = 1 if transport == "signed" else 2
-    assert reported[:runs] == [("remote", 5), ("remote", 0)][:runs]
+    assert reported == [("remote", 5), ("remote", 0)]
     assert not (tmp_path / "srv").exists() or not any((tmp_path / "srv").rglob("*.lock"))
 
 
