@@ -31,9 +31,11 @@ from vestigo.releases import ReleaseRejected
 from strata.notebook import local_runs
 from strata.notebook.executor import CellExecutor
 from strata.notebook.local_runs import LocalRun, LocalRuns, RunFenced, RunRefused, lease_owner
+from strata.notebook.models import WorkerBackendType, WorkerSpec
 from strata.notebook.parser import parse_notebook
 from strata.notebook.session import NotebookSession
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+from tests.conftest import find_free_port
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no event pipe on Windows")
 
@@ -731,6 +733,131 @@ class TestALapsedLeaseWithNoRival:
         assert runs._hold(run) is False
         with pytest.raises(RunFenced):
             runs.handle(run, {"event": "checkpoint", "sequence": 1, "parts": {}}, tmp_path)
+
+
+class TestARunOnAWorker:
+    """A run on an HTTP worker holds a build of the notebook's ledger too (#1779).
+
+    A worker's cell cannot publish a checkpoint yet, so the first dispatch here publishes
+    one through the run it is given, as the server will, and then finds its box gone.
+    """
+
+    @pytest.fixture(params=["direct", "signed"])
+    def notebook(self, request, tmp_path, notebook_executor_server, notebook_personal_server):
+        notebook_dir = create_notebook(tmp_path, "Remote", initialize_environment=False)
+        add_cell_to_notebook(notebook_dir, "train")
+        write_cell(notebook_dir, "train", "# @worker box\nw = 3\n")
+        add_cell_to_notebook(notebook_dir, "reader", "train")
+        write_cell(notebook_dir, "reader", "y = w\n")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.refresh_environment_runtime()
+        config = {"url": notebook_executor_server["execute_url"], "transport": request.param}
+        if request.param == "signed":
+            config["strata_url"] = notebook_personal_server["base_url"]
+        session.notebook_state.workers = [
+            WorkerSpec(
+                name="box", backend=WorkerBackendType.EXECUTOR, runtime_id="r", config=config
+            )
+        ]
+        return session
+
+    @staticmethod
+    def _source(session: NotebookSession) -> str:
+        return session.notebook_state.get_cell("train").source
+
+    def _lose(self, session: NotebookSession, tmp_path: Path, *, checkpoint: bool):
+        """Run the cell on a box that is gone when it is asked, after a checkpoint or none."""
+        executor = CellExecutor(session)
+        dispatch = executor._dispatch_http_executor
+
+        async def to_a_lost_box(worker_spec, *args, **kwargs):
+            if checkpoint:
+                run, _ = executor._open_runs["train"]
+                (tmp_path / "w.json").write_text("1")
+                part = {"content_type": "json/object", "file": "w.json"}
+                event = {"event": "checkpoint", "sequence": 1, "parts": {"w": part}}
+                executor._local_runs().handle(run, event, tmp_path)
+            gone = worker_spec.model_copy(deep=True)
+            gone.config.url = f"http://127.0.0.1:{find_free_port()}/v1/execute"
+            return await dispatch(gone, *args, **kwargs)
+
+        executor._dispatch_http_executor = to_a_lost_box
+        lost = _run(executor, "train", self._source(session))
+        assert lost.success is False
+        assert lost.remote_error_code == "REQUEST_FAILED", lost.error
+
+    def test_a_run_lost_after_a_checkpoint_is_resumed_by_the_next(self, notebook, tmp_path):
+        self._lose(notebook, tmp_path, checkpoint=True)
+        _, builds, releases = _ledger(notebook)
+        (build,) = _only_build(notebook, "train")
+        assert build.state == "building", "a run with a checkpoint stays resumable"
+        (checkpoint,) = releases.releases_of(build.build_id, "checkpoint")
+        assert checkpoint.state == "accepted"
+
+        # At once: its lease was dropped with it.
+        resumed = _run(CellExecutor(notebook), "train", self._source(notebook))
+
+        assert resumed.success is True, resumed.error
+        assert resumed.execution_method == "executor"
+        (same,) = _only_build(notebook, "train")
+        assert (same.build_id, same.state) == (build.build_id, "ready")
+        assert same.attempt != build.attempt
+        attempt = builds.get_attempt(same.build_id, same.attempt)
+        assert attempt.resumed_from == checkpoint.release_id
+
+    def test_a_rerun_after_a_lost_run_starts_a_new_build(self, notebook, tmp_path):
+        self._lose(notebook, tmp_path, checkpoint=True)
+
+        rerun = asyncio.run(
+            CellExecutor(notebook).execute_cell_rerun("train", self._source(notebook))
+        )
+
+        assert rerun.success is True, rerun.error
+        assert [b.state for b in _only_build(notebook, "train")] == ["failed", "ready"]
+
+    def test_a_run_lost_before_a_checkpoint_ends_its_build(self, notebook, tmp_path):
+        self._lose(notebook, tmp_path, checkpoint=False)
+
+        assert [b.state for b in _only_build(notebook, "train")] == ["failed"]
+
+    def test_its_outputs_are_its_final_release(self, notebook):
+        result = _run(CellExecutor(notebook), "train", self._source(notebook))
+
+        assert result.success is True, result.error
+        store, _, releases = _ledger(notebook)
+        (build,) = _only_build(notebook, "train")
+        (final,) = releases.releases_of(build.build_id, "final")
+        value = store.get_latest_version(
+            notebook.get_artifact_manager().cell_artifact_id("train", "w")
+        )
+        assert value.release_id == final.release_id
+
+    def test_a_run_already_on_the_worker_refuses_a_second(self, notebook):
+        executor = CellExecutor(notebook)
+        dispatch = executor._dispatch_http_executor
+        second = []
+
+        async def dispatched(*args, **kwargs):
+            rival = CellExecutor(notebook)
+            second.append(await rival.execute_cell("train", self._source(notebook)))
+            return await dispatch(*args, **kwargs)
+
+        executor._dispatch_http_executor = dispatched
+        first = _run(executor, "train", self._source(notebook))
+
+        assert first.success is True, first.error
+        assert second[0].success is False
+        assert "already running" in second[0].error
+
+    def test_a_result_that_outlasts_the_cells_timeout_is_kept(self, notebook, monkeypatch):
+        """Queueing, booting and transfers count against no cell timeout, so against no
+        write window either: a closed one would refuse the result."""
+        monkeypatch.setattr(local_runs, "WRITE_WINDOW_MARGIN_SECONDS", -3600.0)
+
+        result = _run(CellExecutor(notebook), "train", self._source(notebook))
+
+        assert result.success is True, result.error
+        assert [b.state for b in _only_build(notebook, "train")] == ["ready"]
 
 
 class TestTheLedgersClock:
