@@ -15,6 +15,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A SQL driver can live in its own package.** Installing a package with an entry point in
+  the `strata.sql_drivers` group adds its driver, so a new database needs no change in
+  Strata. The new page "Write a SQL driver" (`docs/reference/sql-drivers.md`) has a
+  complete one, and `strata.notebook.sql.testing.check_change_is_seen` checks that a
+  driver never lets a stale result be served. (#1896)
 - **`benchmarks/w1_taxi.py` times the dogfood taxi notebook.** It builds the ten-cell
   W1 notebook with the CLI and prints, as JSON, the build, edit, all-hits and
   plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.

@@ -172,6 +172,7 @@ nav:
     - Notebook client protocol: reference/notebook-protocol.md
     - Executor protocol: reference/executor-protocol.md
     - Worker relay protocol: reference/worker-connect.md
+    - Write a SQL driver: reference/sql-drivers.md
     - Keyboard shortcuts: notebook/keyboard.md
   - Deploy:
     - Deployment modes: deployment/modes.md
