@@ -17,6 +17,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **`strata.checkpoint` works on a remote worker, and a run survives losing its box.** A
+  Python cell on a worker with the `signed` transport, which SSH workers use, can call
+  `strata.checkpoint`, `restore`, `head`, `checkpoint_files` and `restore_files`. Each
+  checkpoint is sent to the server while the cell goes on, so after a preemption or a
+  dropped box the next run continues from the last one that arrived. Branching from a
+  checkpoint works there too. A `direct` worker still has no way to send one, and its
+  error now names the signed transport. (#PRNUM, part of #1779)
 - **`benchmarks/w1_taxi.py` times the dogfood taxi notebook.** It builds the ten-cell
   W1 notebook with the CLI and prints, as JSON, the build, edit, all-hits and
   plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.
@@ -486,8 +493,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   local run does.** Its outputs are that build's final release, and while it runs, a
   second run of the same computation is refused as "already running" instead of being
   sent to the worker too. A run whose worker is lost after an accepted checkpoint stays
-  resumable; a cell on a worker cannot call `strata.checkpoint` yet, which is the next
-  step. (#1892, part of #1779)
+  resumable. (#1892, part of #1779)
 - **A scratchpad's earlier attempt retires after a day.** An unnamed cell nothing reads,
   every variable of which a later cell that ran defines again, now retires after one day
   unused instead of 14 (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`, if fewer). Variants are

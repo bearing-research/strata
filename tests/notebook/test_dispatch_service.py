@@ -80,6 +80,7 @@ def _context(**overrides):
         "broadcast_remote_phase": phase,
         "lake_config": lambda: SimpleNamespace(worker_provisioning_timeout_seconds=50.0),
         "received_output_files": {},
+        "local_runs": lambda: None,
     }
     context = DispatchContext(**{**fields, **overrides})
     return context, phases
@@ -220,7 +221,7 @@ class TestRoutes:
             "resolved_mounts": {"m": 1},
         }
 
-    async def test_an_http_worker_gets_the_build_and_the_cells_key(self):
+    async def test_an_http_worker_gets_the_build_the_cells_key_and_its_execution(self):
         routes, seen = self._routes()
 
         await self._dispatch(routes, _worker())
@@ -235,6 +236,8 @@ class TestRoutes:
             "tables": {"t": {}},
             "cell_id": "c",
             "cell_provenance_hash": "key",
+            "local_run": "run",
+            "restore": {"r": 1},
         }
 
     async def test_any_other_backend_is_refused(self):
@@ -822,6 +825,8 @@ class TestDirect:
             tables={"t": {}},
             cell_provenance_hash="key",
             language="r",
+            local_run="run",
+            restore={"r": 1},
         )
 
         assert calls == [
@@ -833,6 +838,8 @@ class TestDirect:
                 "cell_id": "c",
                 "cell_provenance_hash": "key",
                 "language": "r",
+                "local_run": "run",
+                "restore": {"r": 1},
             }
         ]
         assert result["stdout"] == "signed"

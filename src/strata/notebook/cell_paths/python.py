@@ -53,7 +53,6 @@ from strata.notebook.harness_user import (
 from strata.notebook.lifeline import lifeline_handoff
 from strata.notebook.local_runs import (
     EVENTS_DRAIN_SECONDS,
-    RESTORE_DIR,
     LocalRun,
     LocalRuns,
     RunFenced,
@@ -73,7 +72,7 @@ from strata.notebook.process_tree import ended_early_message, is_a_deadline
 from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.quiesce import NotebookQuiesced
 from strata.notebook.read_audit import UNDECLARED_IMPORT, UNDECLARED_LISTING, UNDECLARED_READ
-from strata.notebook.run_channel import CHECKPOINTS_DIR, EVENTS_FD_ENV
+from strata.notebook.run_channel import CHECKPOINTS_DIR, EVENTS_FD_ENV, RESTORE_DIR
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import RunScope, in_thread
 from strata.notebook.runtime_state import persist_cell_unsaved
@@ -241,6 +240,8 @@ def restore_manifest(
             target.parent.mkdir(parents=True, exist_ok=True)
             artifact_mgr.copy_ready_blob(version.id, version.version, target)
         restore["folder"] = folder
+        # What a worker fetches (``remote_channel``); a local run finds the folder written.
+        restore["files"] = list(files)
     parts: dict[str, dict[str, str]] = {}
     for version in bundle.outputs:
         if checkpoint_files.FILE in version.params or version.params.get(checkpoint_files.MANIFEST):
@@ -771,11 +772,8 @@ async def run_python_cell(
                     local_run,
                     context.local_runs().start_renewing(local_run),
                 )
-                # A worker's cell has no checkpoint channel to restore through yet (#1779).
-                restore = (
-                    await anyio.to_thread.run_sync(context.restore_manifest, local_run, output_dir)
-                    if on_this_machine
-                    else None
+                restore = await anyio.to_thread.run_sync(
+                    context.restore_manifest, local_run, output_dir
                 )
             else:
                 restore = None

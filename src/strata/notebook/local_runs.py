@@ -9,8 +9,8 @@ build ``building`` with a lapsed lease, and the next normal run of the same comp
 resumes it in a new attempt, starting from the newest accepted checkpoint.
 
 A run on an HTTP worker holds its build here, in the process that dispatches it, so one
-whose worker is lost ends as a local crash does. Its cell has no checkpoint channel yet
-(#1779): nothing but this process publishes to its build.
+whose worker is lost ends as a local crash does. A signed worker sends its cell's events
+back (``remote_channel``); a direct one has no way to.
 """
 
 from __future__ import annotations
@@ -61,8 +61,6 @@ WRITE_WINDOW_MARGIN_SECONDS = 300.0
 # result count against no cell timeout, and an outgrown window refuses the final release.
 # Wide because the lease, not the window, is what fences a run.
 REMOTE_WRITE_WINDOW_SECONDS = 24 * 3600.0
-RESTORE_DIR = "restore"
-"""Under the run directory: the parts ``strata.restore()`` returns."""
 
 
 def _this_boot() -> str | None:

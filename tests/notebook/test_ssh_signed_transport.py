@@ -39,6 +39,7 @@ REMOTE = (
     "print('epoch 0')\n"
     "(ckpt / 'e0.bin').write_bytes(b'0' * 9)\n"
     "total = sum(x)\n"
+    "strata.checkpoint(total=total)\n"
 )
 
 

@@ -81,5 +81,5 @@ async def test_a_checkpoint_in_a_warm_iteration_refuses_as_a_cold_one_does(tmp_p
     assert not result.success
     # Iteration 0 is the warm one: the pool's one worker is ready as the loop starts.
     assert (result.error or "").startswith(
-        "Loop cell iter 0 failed: RuntimeError: strata.checkpoint() needs a local Python cell run"
+        "Loop cell iter 0 failed: RuntimeError: strata.checkpoint() needs a Python cell's own run"
     ), result.error

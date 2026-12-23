@@ -2329,6 +2329,7 @@ class Person:
             in_flight: dict | None = None,
             build_id: str | None = None,
             log_url: str | None = None,
+            checkpoint_url: str | None = None,
             env: dict[str, str] | None = None,
             interpreter: Path | None = None,
         ) -> dict[str, object]:
@@ -2339,6 +2340,7 @@ class Person:
                 in_flight,
                 build_id,
                 log_url,
+                checkpoint_url,
                 env,
                 interpreter,
             )

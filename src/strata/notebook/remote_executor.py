@@ -31,7 +31,7 @@ from starlette.background import BackgroundTask
 from vestigo.blob_store import BLOB_STREAM_CHUNK_BYTES
 
 from strata._uv_runtime import resolve_uv
-from strata.notebook import output_dirs
+from strata.notebook import output_dirs, remote_channel
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.credentials import CredentialError, CredentialResolver
 from strata.notebook.executor_protocol import (
@@ -51,6 +51,7 @@ from strata.notebook.mount_cache import (
 from strata.notebook.mounts import MountResolver, cached_share, parse_mount_uri
 from strata.notebook.provenance import input_file_name
 from strata.notebook.remote_bundle import pack_notebook_output_bundle
+from strata.notebook.run_channel import EVENTS_FD_ENV
 from strata.notebook.run_dirs import HeldRun, dead_run, run_names
 from strata.observability.tracing import trace_span_from
 from strata.types import EXECUTOR_PROTOCOL_HEADER, EXECUTOR_PROTOCOL_VERSION
@@ -423,6 +424,7 @@ async def _run_harness(
     in_flight: dict[str, Any] | None = None,
     build_id: str | None = None,
     log_url: str | None = None,
+    checkpoint_url: str | None = None,
     env: dict[str, str] | None = None,
     interpreter: Path | None = None,
 ) -> dict[str, Any]:
@@ -432,7 +434,8 @@ async def _run_harness(
     Python: the notebook's locked environment (``worker_env``), or ``Rscript`` for
     ``harness.R``. With *build_id* and *in_flight*, the process is registered so the
     cancel route can reach it. With *log_url*, output is also forwarded live to the
-    dispatching server; the bundle is the same either way.
+    dispatching server; the bundle is the same either way. With *checkpoint_url*, the
+    cell gets a checkpoint channel, whose events go there (``remote_channel``).
     """
     from strata.notebook.lifeline import lifeline_command, lifeline_handoff
     from strata.notebook.process_tree import (
@@ -451,38 +454,84 @@ async def _run_harness(
     if harness_path.suffix == ".R":
         argv = lifeline_command(argv)  # Rscript cannot watch the lifeline itself
     lifeline_fds, lifeline_vars = lifeline_handoff()
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env={**(os.environ if env is None else env), **lifeline_vars},
-        pass_fds=lifeline_fds,
-        **subprocess_kwargs_for_new_group(),
-    )
+    events_fds: tuple[int, ...] = ()
+    events_vars: dict[str, str] = {}
+    events_read = -1
+    if checkpoint_url:
+        events_read, events_write = os.pipe()
+        events_fds, events_vars = (events_write,), {EVENTS_FD_ENV: str(events_write)}
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env={**(os.environ if env is None else env), **lifeline_vars, **events_vars},
+            pass_fds=(*lifeline_fds, *events_fds),
+            **subprocess_kwargs_for_new_group(),
+        )
+    except BaseException:
+        if events_read >= 0:
+            os.close(events_read)
+        raise
+    finally:
+        for fd in events_fds:
+            os.close(fd)
     if in_flight is not None and build_id:
         admitted = in_flight.get(build_id)
         in_flight[build_id] = proc
         if isinstance(admitted, _PendingRun) and admitted.cancelled:
             # Cancelled while the process was starting.
             await terminate_subprocess_tree(proc)
+    sender: remote_channel.Sender | None = None
+    channel_tasks: list[asyncio.Task[Any]] = []
+    if checkpoint_url:
+        from strata.notebook.local_runs import EVENTS_DRAIN_SECONDS, relay_events
+
+        sender = remote_channel.Sender(manifest_path.parent, checkpoint_url, _manifest_client)
+        channel_tasks = [
+            asyncio.create_task(relay_events(events_read, sender.on_event, proc)),
+            asyncio.create_task(sender.run(lambda: terminate_subprocess_tree(proc))),
+        ]
     try:
-        _stdout, stderr = await asyncio.wait_for(
-            _drain(proc, log_url),
-            timeout=timeout_seconds,
-        )
-    except TimeoutError:
-        await terminate_subprocess_tree(proc)
-        raise TimeoutError()
+        try:
+            _stdout, stderr = await asyncio.wait_for(
+                _drain(proc, log_url),
+                timeout=timeout_seconds,
+            )
+        except TimeoutError:
+            await terminate_subprocess_tree(proc)
+            raise TimeoutError()
+        if sender is not None:
+            # Every line is in the pipe once the harness exits, and its EOF follows; what
+            # the cell published last is still sent, before the result ends the run.
+            reading, sending = channel_tasks
+            await asyncio.wait({reading}, timeout=EVENTS_DRAIN_SECONDS)
+            sender.end()
+            await sending
     finally:
+        for task in channel_tasks:
+            task.cancel()
+        await asyncio.gather(*channel_tasks, return_exceptions=True)
         if in_flight is not None and build_id:
             in_flight.pop(build_id, None)
 
+    if sender is not None and sender.fenced is not None:
+        return {
+            "success": False,
+            "error": sender.fenced,
+            "stdout": "",
+            "stderr": "",
+            "variables": {},
+        }
     result_path = manifest_path.parent / "harness-result.json"
     if not result_path.exists():
         raise RuntimeError(f"Harness did not produce harness-result.json: {stderr.decode()}")
 
     with open(result_path, encoding="utf-8") as f:
-        return json.load(f)
+        result = json.load(f)
+    if sender is not None and sender.notices:
+        result["stderr"] = (result.get("stderr") or "") + "".join(sender.notices)
+    return result
 
 
 # A cell holds a slot while it runs, so this is a polling interval, not a promise.
@@ -1012,6 +1061,8 @@ def create_notebook_executor_app(
         build_id: str | None = None,
         log_url: str | None = None,
         output_file_url: str | None = None,
+        checkpoint_url: str | None = None,
+        restore: dict[str, Any] | None = None,
         trace_carrier: dict[str, Any] | None = None,
         notebook_id: str | None = None,
         cell_id: str | None = None,
@@ -1078,6 +1129,8 @@ def create_notebook_executor_app(
                     build_id=build_id,
                     log_url=log_url,
                     output_file_url=output_file_url,
+                    checkpoint_url=checkpoint_url,
+                    restore=restore,
                     gpu=gpu,
                     environment=environment,
                     language=language,
@@ -1102,6 +1155,8 @@ def create_notebook_executor_app(
         log_url: str | None,
         gpu: int | None,
         output_file_url: str | None = None,
+        checkpoint_url: str | None = None,
+        restore: dict[str, Any] | None = None,
         environment: Any = None,
         language: str = "python",
         mutation_defines: list[str] | None = None,
@@ -1173,6 +1228,17 @@ def create_notebook_executor_app(
                     if resolved_injected:
                         inputs[var_name]["injected"] = resolved_injected
 
+            if checkpoint_url and restore is not None:
+                try:
+                    await remote_channel.fetch_restore(
+                        restore, output_dir, checkpoint_url, _manifest_client
+                    )
+                except (remote_channel.ChannelRefused, KeyError, TypeError) as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Failed to fetch the checkpoint the run continues from: {exc}",
+                    ) from exc
+
             mount_resolver = MountResolver(
                 cache_dir=output_dir / "mount_cache",
                 # Resolved against the worker's own config; only the name travels.
@@ -1211,6 +1277,7 @@ def create_notebook_executor_app(
                 # Only when a reader forwards it (``_drain`` posts chunks to log_url);
                 # otherwise the bundle carries the console at the end.
                 "stream_console": log_url is not None,
+                **({"events": True, "restore": restore} if checkpoint_url else {}),
             }
             manifest_path = output_dir / "manifest.json"
             with open(manifest_path, "w", encoding="utf-8") as f:
@@ -1297,6 +1364,7 @@ def create_notebook_executor_app(
                         in_flight=in_flight,
                         build_id=build_id,
                         log_url=log_url,
+                        checkpoint_url=checkpoint_url,
                         env=_cell_env(harness_extra or None),
                         interpreter=interpreter,
                     )
@@ -1455,6 +1523,8 @@ def create_notebook_executor_app(
                     "cancel": True,
                     # ``# @output_dir`` folders come back in the bundle, in parts.
                     "output_dirs": True,
+                    # A cell's ``strata.checkpoint`` / ``restore`` on the signed transport.
+                    "checkpoints": sys.platform != "win32",
                     # An upstream ``# @output_dir`` folder arrives as a tar the harness unpacks.
                     "folder_inputs": True,
                     # Building the locked env is ``uv sync --frozen``, so probe for uv: claimed
@@ -1772,6 +1842,16 @@ def create_notebook_executor_app(
         output_file_url = str(manifest.get("output_file_url", "")).strip() or None
         if output_file_url:
             _assert_url_safe(output_file_url, "output_file_url")
+        # Only a run that takes them (``remote_channel``): a loop's or an older server's
+        # does not. No Windows: the harness's pipe is a descriptor passed to it.
+        checkpoint_url = None
+        restore = metadata.get("restore")
+        if metadata.get("checkpoints") is True and sys.platform != "win32":
+            checkpoint_url = str(manifest.get("checkpoint_url", "")).strip() or None
+        if checkpoint_url:
+            _assert_url_safe(checkpoint_url, "checkpoint_url")
+        if restore is not None and not isinstance(restore, dict):
+            raise HTTPException(status_code=400, detail="Manifest restore must be an object")
 
         async def _download_input(
             var_name: str,
@@ -1842,6 +1922,8 @@ def create_notebook_executor_app(
             build_id=str(metadata.get("build_id") or "") or None,
             log_url=log_url,
             output_file_url=output_file_url,
+            checkpoint_url=checkpoint_url,
+            restore=restore,
             # Headers first: a pool in between forwards its own, nearer span. The
             # manifest's copy is the server's, for dispatchers that send only the body.
             trace_carrier=(

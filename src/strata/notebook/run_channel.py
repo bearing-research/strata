@@ -24,6 +24,8 @@ EVENTS_FD_ENV = "STRATA_EVENTS_FD"
 EVENT_KEY = "event"
 CHECKPOINTS_DIR = "checkpoints"
 """Under the run directory: one folder per checkpoint sequence."""
+RESTORE_DIR = "restore"
+"""Under the run directory: the parts ``strata.restore()`` returns."""
 FILES_PART = "__files__"
 """The part name a checkpoint of files is stored under; no ``checkpoint()`` part may take it."""
 
