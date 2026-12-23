@@ -733,10 +733,14 @@ async def run_python_cell(
                 prov = prov.over_mounts(prepared_mounts)
                 provenance_hash = run_key(prov)
 
-            # A local run is an execution of the ledger: a build with an attempt whose
-            # lease this process renews, open until its outputs are stored.
+            # A run here or on an HTTP worker is an execution of the notebook's ledger: a
+            # build with an attempt whose lease this process renews, open until its outputs
+            # are stored. A remote one's transport build is another row, in the server's store.
             local_run: LocalRun | None = None
-            if worker_spec is not None and worker_spec.backend == WorkerBackendType.LOCAL:
+            on_this_machine = (
+                worker_spec is not None and worker_spec.backend == WorkerBackendType.LOCAL
+            )
+            if on_this_machine or remote_build_id is not None:
                 try:
                     local_run = await anyio.to_thread.run_sync(
                         functools.partial(
@@ -746,6 +750,7 @@ async def run_python_cell(
                             variant=fanout_variant,
                             input_versions=context.input_refs(cell_id, fanout_variant),
                             timeout_seconds=timeout_seconds,
+                            remote=not on_this_machine,
                             # A dead run's reads are unknown, so a scratchpad's is not
                             # resumed: its checkpoint may be of other code.
                             resume=use_cache and not host.notebook_state.scratchpad,
@@ -766,8 +771,11 @@ async def run_python_cell(
                     local_run,
                     context.local_runs().start_renewing(local_run),
                 )
-                restore = await anyio.to_thread.run_sync(
-                    context.restore_manifest, local_run, output_dir
+                # A worker's cell has no checkpoint channel to restore through yet (#1779).
+                restore = (
+                    await anyio.to_thread.run_sync(context.restore_manifest, local_run, output_dir)
+                    if on_this_machine
+                    else None
                 )
             else:
                 restore = None

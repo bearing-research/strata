@@ -192,7 +192,8 @@ what a version requires, `graph` for a cell's node and the reconstruction of
 old rows, `upgrades` for the per-store steps run wherever a store is opened),
 `fast_io.register_arrow_validator`, `transforms/`, `migrate.py`,
 `notebook/worker_store.py` (the worker registry's own tables),
-`notebook/local_runs.py` (a local cell run's build, attempt and lease; its
+`notebook/local_runs.py` (a cell run's build, attempt and lease, held by the
+process that runs or dispatches it; its
 checkpoint and head events become releases) with `notebook/run_channel.py`
 (the cell side of `strata.checkpoint` / `restore` / `head`, over a pipe fd for
 the cold harness or the warm worker's protocol stdout). The ledger's
@@ -308,9 +309,10 @@ Python cells:
 6. Store each consumed variable as `nb_{notebook_id}_cell_{cell_id}_var_{var}`
 7. Broadcast `cell_status` / `cell_output` / `cell_console` over WebSocket
 
-Every local Python run is an execution of the notebook's ledger: a build (found
-again by its `computation_key`, the provenance hash) with an attempt whose lease
-the server renews while the cell runs. `strata.checkpoint(**parts)` in the cell
+Every Python run, local or on an HTTP worker, is an execution of the notebook's
+ledger: a build (found again by its `computation_key`, the provenance hash) with an
+attempt whose lease the server renews while the cell runs. A worker's cell cannot
+checkpoint yet (#1779). `strata.checkpoint(**parts)` in the cell
 is an accepted `checkpoint` release, the stored outputs are the `final` release
 (a run that stores nothing releases an empty final), `strata.head(name, seq)`
 advances a reference. A run that dies after a checkpoint resumes from it on the
