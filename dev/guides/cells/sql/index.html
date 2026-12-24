@@ -3941,6 +3941,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../../reference/sql-drivers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a SQL driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../notebook/keyboard/" class="md-nav__link">
         
   
@@ -4464,6 +4492,7 @@
 <li><strong>Auth values use <code>${VAR}</code> indirection.</strong> Literal credentials get blanked when <code>notebook.toml</code> is saved, so committing the file never leaks secrets. The form shows a warning border on a literal value so you know to switch it to a variable reference. A personal server reads the variable from its own environment; a server in <a href="../../../deployment/service-mode/">service mode</a> reads it from the notebook's env.</li>
 <li><strong>Relative <code>path</code> values are notebook-local.</strong> <code>path = "analytics.db"</code> resolves against the notebook directory at execution time. The on-disk value stays relative so a notebook moves cleanly between machines.</li>
 <li><strong>Currently shipped drivers</strong>: DuckDB, SQLite, PostgreSQL, Snowflake, and BigQuery. DuckDB uses the native DuckDB DBAPI; the other four are ADBC-backed (<code>adbc-driver-sqlite</code>, <code>adbc-driver-postgresql</code>, <code>adbc-driver-snowflake</code>, <code>adbc-driver-bigquery</code>). For Snowflake, read cells use <code>role</code>; <code>write=true</code> cells switch to <code>write_role</code> when configured, otherwise they reuse <code>role</code>. For BigQuery, read cells use <code>credentials_path</code>; <code>write=true</code> cells switch to <code>write_credentials_path</code> when configured, otherwise they reuse <code>credentials_path</code>. Snowflake and BigQuery do not have a session-level read-only flag like PostgreSQL's <code>SET default_transaction_read_only = on</code>, so the safety boundary is the grants on the configured role or service account.</li>
+<li><strong>Another database</strong> needs a driver in a package of its own: see <a href="../../../reference/sql-drivers/">Write a SQL driver</a>.</li>
 </ul>
 <h2 id="duckdb-over-the-lake">DuckDB over the lake<a class="headerlink" href="#duckdb-over-the-lake" title="Permanent link">&para;</a></h2>
 <p>A DuckDB connection can read the organization's Iceberg catalog and the notebook's mounts. <code>catalog</code> names a REST, AWS Glue or SQL catalog the server configures (<code>[tool.strata.catalogs.&lt;name&gt;]</code>) or, on a personal server, one the notebook defines in <a href="../../../reference/notebook-toml/#notebook-catalogs"><code>[catalogs.&lt;name&gt;]</code></a>. <code>mounts</code> names mounts declared for the cell, in <code>[[mounts]]</code> or with <code>-- @mount</code>:</p>

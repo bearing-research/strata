@@ -3729,6 +3729,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../reference/sql-drivers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a SQL driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../notebook/keyboard/" class="md-nav__link">
         
   
@@ -4995,6 +5023,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A SQL driver can live in its own package.</strong> Installing a package with an entry point in
+  the <code>strata.sql_drivers</code> group adds its driver, so a new database needs no change in
+  Strata. The new page "Write a SQL driver" (<code>docs/reference/sql-drivers.md</code>) has a
+  complete one, and <code>strata.notebook.sql.testing.check_change_is_seen</code> checks that a
+  driver never lets a stale result be served. (#1896)</li>
 <li><strong><code>benchmarks/w1_taxi.py</code> times the dogfood taxi notebook.</strong> It builds the ten-cell
   W1 notebook with the CLI and prints, as JSON, the build, edit, all-hits and
   plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.

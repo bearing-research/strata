@@ -92,6 +92,7 @@
 - [Notebook client protocol](https://bearingresearch.com/strata/dev/reference/notebook-protocol/index.md): A single reference for writing a non-Vue client (TUI, scripting, third-party integration) against the notebook backend.
 - [Executor protocol](https://bearingresearch.com/strata/dev/reference/executor-protocol/index.md): The executor protocol is the HTTP contract between Strata's notebook orchestrator and remote workers.
 - [Worker relay protocol](https://bearingresearch.com/strata/dev/reference/worker-connect/index.md): `strata-worker --connect <url>` runs a worker that binds no port.
+- [Write a SQL driver](https://bearingresearch.com/strata/dev/reference/sql-drivers/index.md): Strata ships drivers for DuckDB, SQLite, PostgreSQL, Snowflake and BigQuery.
 - [Keyboard shortcuts](https://bearingresearch.com/strata/dev/notebook/keyboard/index.md): Press ? anywhere in the notebook (outside a code editor or text field) to show the shortcuts modal.
 
 ## Deploy
