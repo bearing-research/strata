@@ -116,14 +116,7 @@ async def inspect_cache_v1(
     Requires ``admin:cache``. ``total_matched`` keeps counting past ``limit``;
     unreadable metadata files are listed with ``corrupted: true``.
     """
-    import json as json_module
-
-    from strata.cache.disk import (
-        CACHE_FILE_EXTENSION,
-        CACHE_META_EXTENSION,
-        CACHE_VERSION,
-        DiskCache,
-    )
+    from strata.cache.disk import CACHE_VERSION, DiskCache
     from strata.server import get_state
 
     state = get_state()
@@ -132,102 +125,40 @@ async def inspect_cache_v1(
         raise HTTPException(status_code=501, detail="Operation requires DiskCache")
 
     results: list[dict[str, Any]] = []
-    versioned_dir = cache.cache_dir / f"v{CACHE_VERSION}"
-
-    if not versioned_dir.exists():
-        return {
-            "cache_version": CACHE_VERSION,
-            "cache_dir": str(cache.cache_dir),
-            "entries": [],
-            "total_matched": 0,
-            "truncated": False,
-        }
-
-    if prefix:
-        prefix = prefix.lower()
-        # On-disk layout is versioned_dir/{tenant_prefix}/hash[:2]/hash[2:4] (see
-        # DiskCache._data_path), so glob across the tenant prefixes.
-        if len(prefix) >= 4:
-            search_paths = [
-                d for d in versioned_dir.glob(f"*/{prefix[:2]}/{prefix[2:4]}") if d.is_dir()
-            ]
-            if not search_paths:
-                return {
-                    "cache_version": CACHE_VERSION,
-                    "cache_dir": str(cache.cache_dir),
-                    "prefix_filter": prefix,
-                    "entries": [],
-                    "total_matched": 0,
-                    "truncated": False,
-                }
-        elif len(prefix) >= 2:
-            search_paths = [d for d in versioned_dir.glob(f"*/{prefix[:2]}") if d.is_dir()]
-            if not search_paths:
-                return {
-                    "cache_version": CACHE_VERSION,
-                    "cache_dir": str(cache.cache_dir),
-                    "prefix_filter": prefix,
-                    "entries": [],
-                    "total_matched": 0,
-                    "truncated": False,
-                }
-        else:
-            # Too short to narrow the path; filtered per entry below.
-            search_paths = [versioned_dir]
-    else:
-        search_paths = [versioned_dir]
-
+    prefix = prefix.lower() if prefix else None
     matched_count = 0
-    truncated = False
 
-    for search_path in search_paths:
-        for meta_path in search_path.rglob(f"*{CACHE_META_EXTENSION}"):
-            cache_hash = meta_path.stem.replace(".meta", "")
-
-            if prefix and not cache_hash.startswith(prefix):
+    for entry in cache.entries():
+        cache_hash = entry.path.stem
+        if prefix and not cache_hash.startswith(prefix):
+            continue
+        # An entry with no readable sidecar is listed whatever the filters, for debugging.
+        if entry.attrs:
+            if table_id and entry.attrs.get("table_id") != table_id:
+                continue
+            if snapshot_id is not None and entry.attrs.get("snapshot_id") != snapshot_id:
                 continue
 
-            try:
-                meta_data = json_module.loads(meta_path.read_text())
+        matched_count += 1
+        if len(results) >= limit:
+            continue  # Keep counting but don't add more
 
-                if table_id and meta_data.get("table_id") != table_id:
-                    continue
-
-                if snapshot_id is not None and meta_data.get("snapshot_id") != snapshot_id:
-                    continue
-
-                matched_count += 1
-
-                if len(results) >= limit:
-                    truncated = True
-                    continue  # Keep counting but don't add more
-
-                data_path = meta_path.with_suffix(CACHE_FILE_EXTENSION)
-                file_size = data_path.stat().st_size if data_path.exists() else None
-                file_exists = data_path.exists()
-
-                results.append(
-                    {
-                        "hash": cache_hash,
-                        "hash_prefix": cache_hash[:8],
-                        "file_path": str(data_path.relative_to(cache.cache_dir)),
-                        "file_exists": file_exists,
-                        "file_size_bytes": file_size,
-                        "metadata": meta_data,
-                    }
-                )
-
-            except Exception as e:
-                # Include corrupted entries for debugging
-                results.append(
-                    {
-                        "hash": cache_hash,
-                        "file_path": str(meta_path.relative_to(cache.cache_dir)),
-                        "error": str(e),
-                        "corrupted": True,
-                    }
-                )
-                matched_count += 1
+        found = {
+            "hash": cache_hash,
+            "hash_prefix": cache_hash[:8],
+            "file_path": str(entry.path.relative_to(cache.cache_dir)),
+            "file_exists": entry.path.exists(),
+            "file_size_bytes": entry.size_bytes,
+        }
+        if entry.attrs:
+            found["metadata"] = {
+                **entry.attrs,
+                "size_bytes": entry.size_bytes,
+                "created_at": entry.created_at,
+            }
+        else:
+            found |= {"error": "its metadata file is missing or unreadable", "corrupted": True}
+        results.append(found)
 
     results.sort(key=lambda x: x.get("hash", ""))
 
@@ -236,7 +167,7 @@ async def inspect_cache_v1(
         "cache_dir": str(cache.cache_dir),
         "entries": results,
         "total_matched": matched_count,
-        "truncated": truncated,
+        "truncated": matched_count > len(results),
     }
 
     if prefix:

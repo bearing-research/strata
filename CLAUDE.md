@@ -172,7 +172,8 @@ Data plane: `types.py`, `planner.py`, `fetcher.py`, `fast_io.py`, `iceberg/` (`c
 `schema` evolution, position `deletes`, `equality` deletes, `lake_files`,
 `metadata_files`: the FileIO that keeps immutable Iceberg metadata on disk, so a
 planned snapshot plans again while the object store is down).
-Caches: `cache/` (`disk` row groups, `metadata` + `metadata_store` planning
+Caches: `cache/` (`disk` row groups, on the `recondo` package from PyPI, its own repository
+`bearing-research/recondo`, which owns the files, eviction and crash safety, `metadata` + `metadata_store` planning
 metadata, `warmer`, `metrics` evictions, `stats` hit rates).
 Ledger (the `vestigo` package from PyPI, its own repository
 `bearing-research/vestigo`, pinned exactly in `pyproject.toml`; ADR 002): `store`,
