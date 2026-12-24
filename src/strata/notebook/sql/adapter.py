@@ -64,11 +64,14 @@ class FreshnessToken:
     available (e.g. DuckDB native) and a session-unique salt was used, so reuse
     is session-scoped. ``is_snapshot`` means a durable, queryable snapshot ID
     (e.g. Iceberg ``snapshot_id``), which ``-- @cache snapshot`` requires.
+    ``untracked`` names the tables whose changes the probe cannot see, so an equal
+    token says nothing about them and the query runs every time.
     """
 
     value: bytes
     is_session_only: bool = False
     is_snapshot: bool = False
+    untracked: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
