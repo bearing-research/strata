@@ -7926,7 +7926,7 @@ by that team store, after this server's own gate.</p>
 <p>The <code>admin:*</code>, <code>admin:cache</code>, <code>admin:registry</code> and <code>artifacts:pin</code> gates apply under principal auth; without it
 those routes are open.</p>
 <p>The signed build-transport routes (<code>GET /v1/artifacts/download</code>, <code>POST /v1/artifacts/upload</code>,
-<code>GET /v1/builds/{build_id}</code> and its <code>manifest</code>, <code>finalize</code>, <code>log</code> and <code>output-file</code>) are called by
+<code>GET /v1/builds/{build_id}</code> and its <code>manifest</code>, <code>finalize</code>, <code>log</code>, <code>output-file</code> and <code>checkpoint</code>) are called by
 workers through the URLs a build manifest carries; see the
 <a href="../executor-protocol/#post-v1execute-manifest-pull-model">pull model</a>.</p>
 

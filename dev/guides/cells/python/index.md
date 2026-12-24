@@ -49,7 +49,7 @@ strata.set_alias("taxi/tip-model", "champion", art.artifact_id, art.version)
 
 It's a lightweight client with the same API surface for the common operations (`materialize`, `put`, `set_alias`, `set_tag`, `resolve_alias`, …); explicit `from strata_client import StrataClient` still works if you want the full client. The ambient `strata` is created fresh per cell run and closed automatically - you don't manage its lifecycle. It's an injected runtime tool, not a cell variable: it doesn't flow downstream and isn't part of provenance (using it has no effect on staleness), exactly like a `@mount` path or an `@table` variable.
 
-Cells routed to a **remote executor worker** (not local execution) don't get the ambient `strata`: one that uses it fails with a sentence saying so. Scan or read artifacts in a cell on the server and pass the result on, or import a client explicitly where the worker can reach the server.
+Cells routed to a **remote executor worker** (not local execution) don't get the server through the ambient `strata`: a cell that scans or reads artifacts there fails with a sentence saying so. On a worker with the `signed` transport, as SSH workers have, `strata` still has the [checkpoint calls](#checkpoints-stratacheckpoint-stratarestore-stratahead). Scan or read artifacts in a cell on the server and pass the result on, or import a client explicitly where the worker can reach the server.
 
 `strata run` and a local `strata cell run` or `strata cell test` have no server of their own, so in a notebook where a cell uses the ambient `strata` (a `scan@v1` of a `# @table`, an artifact read), they start a Strata server before its cells run (a run of cache hits pays for the start too): a child process on a loopback port of its own that ends with the run, killed or not (on Windows a run killed outright leaves it until it has been idle ten minutes; a live run keeps it). The notebook then runs headless as it does in `strata-notebook`. A server already answering at the configured address is used instead. Only in personal mode: under a service-mode config, or when that server cannot start or ends mid-run, a cell that calls it fails with a sentence saying why rather than a socket error. Run such a notebook in `strata-notebook`, or the cell against a running server with `strata cell run --server URL --session ID`.
 
@@ -93,7 +93,7 @@ It appears in the [registry dashboard](https://bearingresearch.com/strata/dev/co
 
 ### Checkpoints: `strata.checkpoint`, `strata.restore`, `strata.head`
 
-A long cell can publish its state as it goes. Each local Python run is an
+A long cell can publish its state as it goes. Each Python run is an
 execution of the notebook's ledger, and three calls on the ambient client speak
 to it from inside the cell:
 
@@ -140,9 +140,16 @@ size and heads. Outside the notebook, pass the release to run with: `strata
 cell run <dir> <cell> --init <release_id>` or `?init=` on the execute route;
 [`GET …/cells/{cell_id}/checkpoints`](https://bearingresearch.com/strata/dev/reference/rest-api/#list-a-cells-checkpoints)
 lists the release ids. The branch is its own run under its own provenance key,
-so it never serves or overwrites the plain run's cache. The calls exist only on
-a local Python run; on a remote worker, an R cell or a prompt cell they raise a
-`RuntimeError` saying so.
+so it never serves or overwrites the plain run's cache.
+
+On a remote worker the calls work the same with the `signed` transport, which
+[SSH workers](https://bearingresearch.com/strata/dev/guides/compute/ssh/) use: each checkpoint is sent to the server as
+the cell goes on, so a run whose box is lost continues from the last one that
+arrived, on that box or another of the same worker. One the server could not
+take after a few tries is named in the cell's console, and the cell goes on. A
+worker on the `direct` transport, on Windows, or older than the server has no
+way to send them, and a call there fails with an error. So does one in a
+`# @loop` cell, and R and prompt cells have no such calls.
 
 A PyTorch cell can save through
 [vestigo.torch](https://github.com/bearing-research/vestigo/blob/main/docs/torch.md)

@@ -8047,7 +8047,7 @@ strata.set_alias("taxi/tip-model", "champion", art.artifact_id, art.version)
 
 It's a lightweight client with the same API surface for the common operations (`materialize`, `put`, `set_alias`, `set_tag`, `resolve_alias`, …); explicit `from strata_client import StrataClient` still works if you want the full client. The ambient `strata` is created fresh per cell run and closed automatically - you don't manage its lifecycle. It's an injected runtime tool, not a cell variable: it doesn't flow downstream and isn't part of provenance (using it has no effect on staleness), exactly like a `@mount` path or an `@table` variable.
 
-Cells routed to a **remote executor worker** (not local execution) don't get the ambient `strata`: one that uses it fails with a sentence saying so. Scan or read artifacts in a cell on the server and pass the result on, or import a client explicitly where the worker can reach the server.
+Cells routed to a **remote executor worker** (not local execution) don't get the server through the ambient `strata`: a cell that scans or reads artifacts there fails with a sentence saying so. On a worker with the `signed` transport, as SSH workers have, `strata` still has the [checkpoint calls](#checkpoints-stratacheckpoint-stratarestore-stratahead). Scan or read artifacts in a cell on the server and pass the result on, or import a client explicitly where the worker can reach the server.
 
 `strata run` and a local `strata cell run` or `strata cell test` have no server of their own, so in a notebook where a cell uses the ambient `strata` (a `scan@v1` of a `# @table`, an artifact read), they start a Strata server before its cells run (a run of cache hits pays for the start too): a child process on a loopback port of its own that ends with the run, killed or not (on Windows a run killed outright leaves it until it has been idle ten minutes; a live run keeps it). The notebook then runs headless as it does in `strata-notebook`. A server already answering at the configured address is used instead. Only in personal mode: under a service-mode config, or when that server cannot start or ends mid-run, a cell that calls it fails with a sentence saying why rather than a socket error. Run such a notebook in `strata-notebook`, or the cell against a running server with `strata cell run --server URL --session ID`.
 
@@ -8091,7 +8091,7 @@ It appears in the [registry dashboard](https://bearingresearch.com/strata/dev/co
 
 ### Checkpoints: `strata.checkpoint`, `strata.restore`, `strata.head`
 
-A long cell can publish its state as it goes. Each local Python run is an
+A long cell can publish its state as it goes. Each Python run is an
 execution of the notebook's ledger, and three calls on the ambient client speak
 to it from inside the cell:
 
@@ -8138,9 +8138,16 @@ size and heads. Outside the notebook, pass the release to run with: `strata
 cell run <dir> <cell> --init <release_id>` or `?init=` on the execute route;
 [`GET …/cells/{cell_id}/checkpoints`](https://bearingresearch.com/strata/dev/reference/rest-api/#list-a-cells-checkpoints)
 lists the release ids. The branch is its own run under its own provenance key,
-so it never serves or overwrites the plain run's cache. The calls exist only on
-a local Python run; on a remote worker, an R cell or a prompt cell they raise a
-`RuntimeError` saying so.
+so it never serves or overwrites the plain run's cache.
+
+On a remote worker the calls work the same with the `signed` transport, which
+[SSH workers](https://bearingresearch.com/strata/dev/guides/compute/ssh/) use: each checkpoint is sent to the server as
+the cell goes on, so a run whose box is lost continues from the last one that
+arrived, on that box or another of the same worker. One the server could not
+take after a few tries is named in the cell's console, and the cell goes on. A
+worker on the `direct` transport, on Windows, or older than the server has no
+way to send them, and a call there fails with an error. So does one in a
+`# @loop` cell, and R and prompt cells have no such calls.
 
 A PyTorch cell can save through
 [vestigo.torch](https://github.com/bearing-research/vestigo/blob/main/docs/torch.md)
@@ -11600,7 +11607,7 @@ strata worker rm-ssh gpu-box --server http://localhost:8765 --session <session-i
 - **The installed worker is the server's release.** It is `strata-notebook[notebook]==<the server's version>` from PyPI, as a worker should be ([Remote workers](https://bearingresearch.com/strata/dev/notebook/workers/)). A server PyPI does not have (a dev build) installs the newest release unpinned, and `add-ssh` says so. A `strata-worker` already on the box is used whatever its version; when it is not the pinned one, `add-ssh` warns and names the `uv tool install --force` that matches it. The REST route's `pin` field is the same as `--pin`.
 - **The registration outlives the tunnel.** Connecting writes a `[[workers]]` entry into `notebook.toml`, pointing at the tunnel's local port; `strata worker add-ssh` also makes it the default unless you pass `--no-default`. While the server runs, it checks each tunnel every 30 seconds and reopens one whose `ssh` exited (a laptop that slept, a network blip) on the same ports, and cells and the worker's token are sent only while `/health` through the tunnel answers as the worker it launched (a cell run while that check fails is refused, and says why). If another process answers on the box's port, the tunnel is closed and stays closed; while a tunnel reopens, an answer from this machine's freed port gets it tried again on the next check, up to three times. A worker that stopped, or a tunnel closed that way, shows as unhealthy and is not restarted: run `add-ssh` again, which also takes over a reconnect in progress. `strata worker` listings report the last check, so they answer at once. When the server stops, the tunnel closes but the entry stays, so after a restart that worker points at a dead port. Run `add-ssh` again, remove it with `strata worker rm-ssh`, or pick another default with `strata worker default`.
 - **Security.** The worker binds the box's `127.0.0.1` (never a public port) and is reachable only through the authenticated SSH tunnel. A per-worker bearer token is generated for defense-in-depth; it's held in the notebook server's memory and **never written to `notebook.toml`**. Each launch also hands the worker a one-off `launch_id` (over stdin, like the token), and Strata connects only when `/health` through the tunnel reports it, so another process already listening on the box's port never receives the token. The socket back to the server is the box user's alone (`sshd` makes it `0600`), and behind it is nothing but the signed routes, not the notebook API.
-- **A run's console and files arrive while it runs.** The tunnel's `ssh` also opens `ssh -R` from a socket on the box (`~/.strata/worker-<hash>.sock`) to a second listener on the server's machine, on `127.0.0.1`, which serves only the routes a signed build names (its inputs, its output, console, folder files, finalize), each checking its own signature. The worker reaches the server through it, on the [`signed`](https://bearingresearch.com/strata/dev/reference/executor-protocol/) transport: a cell's console shows as it prints (a run lost mid-way keeps the last 64 KiB it showed), and each [`@output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) file is stored once it settles, so a box lost mid-run (a spot preemption, an OOM kill) keeps every file that arrived, as the run's failed version. A box whose `sshd` refuses the forward (`AllowStreamLocalForwarding no`), a forward that does not reach the server, or a `strata-worker` older than the server, is connected on the `direct` transport instead, and `add-ssh` says why: then console and files come back only with the result. A run whose result never arrives (the tunnel dropped, the worker was killed, the cell timed out) is kept as its failed version from the folders' files it left on the box, collected right after the failure or when `add-ssh` connects the box again, which reports each run it recovered; from what arrived while it ran when the box cannot be reached. A box that starts refusing it later, as the tunnel reopens, sends that worker's runs direct until it is added again. `strata.checkpoint` / `restore` raise an error on any remote worker, so a long job there cannot checkpoint, and after a lost box the next run starts over.
+- **A run's console and files arrive while it runs.** The tunnel's `ssh` also opens `ssh -R` from a socket on the box (`~/.strata/worker-<hash>.sock`) to a second listener on the server's machine, on `127.0.0.1`, which serves only the routes a signed build names (its inputs, its output, console, folder files, checkpoints, finalize), each checking its own signature. The worker reaches the server through it, on the [`signed`](https://bearingresearch.com/strata/dev/reference/executor-protocol/) transport: a cell's console shows as it prints (a run lost mid-way keeps the last 64 KiB it showed), and each [`@output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) file is stored once it settles, so a box lost mid-run (a spot preemption, an OOM kill) keeps every file that arrived, as the run's failed version. A box whose `sshd` refuses the forward (`AllowStreamLocalForwarding no`), a forward that does not reach the server, or a `strata-worker` older than the server, is connected on the `direct` transport instead, and `add-ssh` says why: then console and files come back only with the result. A run whose result never arrives (the tunnel dropped, the worker was killed, the cell timed out) is kept as its failed version from the folders' files it left on the box, collected right after the failure or when `add-ssh` connects the box again, which reports each run it recovered; from what arrived while it ran when the box cannot be reached. A box that starts refusing it later, as the tunnel reopens, sends that worker's runs direct until it is added again. A cell that calls [`strata.checkpoint`](https://bearingresearch.com/strata/dev/guides/cells/python/#checkpoints-stratacheckpoint-stratarestore-stratahead) sends each checkpoint the same way, so after a lost box the next run continues from the last one that arrived; on the `direct` transport the call fails, and a lost run starts over.
 - **A remote cell runs on the box's filesystem.** Absolute paths in the cell resolve there, not on your machine, and a `file://` mount is refused on any remote worker, and cloud mounts use the box's own credentials. A mount's `options` may set only the [non-secret keys a shared server allows](https://bearingresearch.com/strata/dev/reference/notebook-toml/#mount-options-on-a-shared-server), so an endpoint or a profile goes in the box's `STRATA_NOTEBOOK_CREDENTIALS`. The box keeps its read-only mount copies across jobs, in `STRATA_NOTEBOOK_MOUNT_CACHE_DIR` (default `~/.strata/mount_cache`), bounded by the same two settings as the server's. Results are cached under the remote environment's identity, so they don't collide with local runs.
 
 <!-- https://bearingresearch.com/strata/dev/notebook/environment/index.md -->
@@ -19784,7 +19791,7 @@ The `admin:*`, `admin:cache`, `admin:registry` and `artifacts:pin` gates apply u
 those routes are open.
 
 The signed build-transport routes (`GET /v1/artifacts/download`, `POST /v1/artifacts/upload`,
-`GET /v1/builds/{build_id}` and its `manifest`, `finalize`, `log` and `output-file`) are called by
+`GET /v1/builds/{build_id}` and its `manifest`, `finalize`, `log`, `output-file` and `checkpoint`) are called by
 workers through the URLs a build manifest carries; see the
 [pull model](https://bearingresearch.com/strata/dev/reference/executor-protocol/#post-v1execute-manifest-pull-model).
 
@@ -20465,6 +20472,7 @@ Liveness + capabilities probe. No auth.
       "pull_model": true,
       "cancel": true,
       "output_dirs": true,
+      "checkpoints": true,
       "folder_inputs": true,
       "locked_environments": true,
       "locked_r_environments": true,
@@ -20730,6 +20738,7 @@ For workloads where streaming inputs through Strata is a bandwidth bottleneck (l
     "stored_vars": ["result"],
     "cell_provenance_hash": "5f2c…",
     "origin": "notebook",
+    "checkpoints": true,
     "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
   },
   "inputs": [
@@ -20749,7 +20758,8 @@ For workloads where streaming inputs through Strata is a bandwidth bottleneck (l
   },
   "finalize_url": "https://strata.example.com/v1/builds/01HZJV/finalize?...",
   "log_url": "https://strata.example.com/v1/builds/01HZJV/log?...",
-  "output_file_url": "https://strata.example.com/v1/builds/01HZJV/output-file?..."
+  "output_file_url": "https://strata.example.com/v1/builds/01HZJV/output-file?...",
+  "checkpoint_url": "https://strata.example.com/v1/builds/01HZJV/checkpoint?..."
 }
 ```
 
@@ -20767,8 +20777,8 @@ the build is over and the upload URL has expired.
 
 With `STRATA_ARTIFACT_PRESIGNED_URLS` on and a blob store the server can sign
 for, the input URLs and `output.url` point straight at the object store.
-`finalize_url`, `log_url` and `output_file_url` stay Strata routes, and finalize checks the
-output's size against `output.max_bytes` before publishing.
+`finalize_url`, `log_url`, `output_file_url` and `checkpoint_url` stay Strata routes, and
+finalize checks the output's size against `output.max_bytes` before publishing.
 
 | Store | Inputs | Output | Signs with |
 | --- | --- | --- | --- |
@@ -20787,9 +20797,9 @@ dispatcher can attribute and match a job from the manifest alone rather than
 calling `GET /v1/builds/{build_id}`. `principal` and `tenant` are `null` when no
 authenticated caller dispatched the cell, as on a personal server.
 `cell_provenance_hash` is the cell's own cache key: two submissions of the same
-computation share it. They sit outside `params` deliberately, since `params` is
-hashed into the build's transport provenance and who ran a cell must not change
-what is cached. A worker can ignore them. `stored_vars` is as in the
+computation share it. They sit outside `params` deliberately, since `params` says
+what is computed and who ran a cell must not change what is cached. A worker can
+ignore them. `stored_vars` is as in the
 [push model's metadata](#post-v1execute-push-model-recommended): the outputs a
 worker need check for a shared object. Two runs of one cell can differ in it
 (`strata run` keeps a leaf's outputs, an open notebook does not), so a
@@ -20799,6 +20809,14 @@ dispatcher that dedupes on `cell_provenance_hash` should compare it too.
 for a headless `strata run`, so a dispatcher that orders a shared queue can put
 the cells someone is waiting on first. Like the fields above, it sits outside
 `params` and does not change what is cached.
+
+`checkpoints` is `true` when the server takes the cell's checkpoints at
+`checkpoint_url`; it is absent for an R cell and a `# @loop` cell. `restore` is
+present when the run starts from an earlier checkpoint. It names files to fetch
+before the cell runs: `parts` maps each part to its `content_type` and `file`,
+and for a checkpoint of files, `files` lists paths under `folder`. `sequence` is
+the last checkpoint sequence the run has used (0 for a branch), so the cell's
+next checkpoint is `sequence + 1`.
 
 `traceparent` and `tracestate` are the W3C trace context of the server's
 `notebook.dispatch` span, present when the server has tracing on. The same
@@ -20814,6 +20832,7 @@ carries the context in the request headers only.
 1. For each entry in `metadata.params.input_specs`, look up its `uri` in `inputs[]` and stream-download from the signed URL to the input file, so an input is bounded by the worker's disk rather than its memory. Inputs that exceed `STRATA_WORKER_MAX_INPUT_BYTES` (declared via `Content-Length` or measured during stream) are rejected with `413`.
 2. Run the cell in a subprocess (same as `/v1/execute`). While it runs, `POST` each chunk of console output as the raw body to `log_url` with `&stream=stdout` or `&stream=stderr` and `&seq=N` appended, so the notebook shows it live. `seq` numbers each stream's chunks from 0, counting every chunk the cell printed: a worker that skips one (its queue was full, a post failed) leaves a gap, and the notebook then shows nothing after the gap until the cell finishes, so what it showed is always the start of the console. A repeated `seq` is ignored, so a chunk can be retried. The route answers `202`. `log_url` is optional: a worker that ignores it still delivers the console in the bundle.
    While it runs, a worker that advertises `output_dirs` also sends the cell's `# @output_dir` files to `output_file_url` as they settle: `POST` each file as the raw body with `&folder=<name>&path=<path>` appended (`<path>` relative to the folder, `/`-separated). The reference worker checks every `STRATA_WORKER_OUTPUT_DIR_POLL_SECONDS` (default 5) and sends a file once its size and mtime held from one check to the next, again if it changes later, and everything that changed since its last send when the cell ends. The route answers `201` once the file is stored in the notebook's store, so a worker lost afterwards still leaves it. It answers `409` when the server that dispatched the build is not the one receiving (or the run has ended), `413` past `max_upload_bytes`, and `400` for a folder the cell does not declare or a path with `..`, an empty part or a backslash. A refused file is not sent again, and goes in the bundle; one that failed on the network or with a `5xx` is tried at the next check. A file the server did not store goes in the bundle instead. `output_file_url` is optional: a worker that ignores it sends every file in the bundle.
+   A worker that advertises `checkpoints` gives the cell `strata.checkpoint`, `restore` and `head` when `metadata.checkpoints` is set. Before the cell starts it fetches each file `metadata.restore` names with `GET checkpoint_url&path=<path>`, and fails the run if it cannot: the cell would take a run that continues for a fresh one. For each checkpoint the cell publishes, it sends the files with `PUT checkpoint_url&path=checkpoints/<sequence>/<path>` (the raw body), then the event with `POST checkpoint_url`: `{"event": "checkpoint", "sequence": 3, "parts": {"model": {"content_type": "pickle/object", "file": "checkpoints/3/model.pickle"}}}`, or for a checkpoint of files `{"event": "checkpoint", "sequence": 3, "step": 40, "files": ["model/w.bin"]}`. A head is `{"event": "head", "name": "best", "sequence": 3}`. Events are sent in the cell's order, and all of them before the finalize; once the `POST` answers `200` the checkpoint is applied, and a repeat of it is ignored, so both requests can be retried on a network failure or a `5xx`. The route answers `410` when the run no longer holds its build: the worker stops the cell. It answers `409` when the server that dispatched the build is not the one receiving, or the run has ended, and `400` for a path outside `checkpoints/` or an event it cannot read; the worker says in the cell's console which checkpoint was not stored, and the cell goes on.
 3. Upload the resulting output bundle to `output.url`. With `output.fields`, it is a presigned form upload (S3, GCS): `POST` a multipart form containing each field plus the bundle as the `file` part (S3 and GCS answer `204`). With `output.method` `PUT` (Azure), `PUT` the bundle as the raw body with `output.headers` and `Content-Length` (Azure answers `201`). Otherwise `POST` the bundle as the raw body with `Content-Type: application/x-tar` (a Strata route).
 4. `POST {"output_format": "notebook-output-bundle@v1"}` to `finalize_url`.
 5. Return the `finalize` response body to the caller.

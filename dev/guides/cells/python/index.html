@@ -4570,7 +4570,7 @@
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">strata</span><span class="o">.</span><span class="n">set_alias</span><span class="p">(</span><span class="s2">"taxi/tip-model"</span><span class="p">,</span> <span class="s2">"champion"</span><span class="p">,</span> <span class="n">art</span><span class="o">.</span><span class="n">artifact_id</span><span class="p">,</span> <span class="n">art</span><span class="o">.</span><span class="n">version</span><span class="p">)</span>
 </code></pre></div>
 <p>It's a lightweight client with the same API surface for the common operations (<code>materialize</code>, <code>put</code>, <code>set_alias</code>, <code>set_tag</code>, <code>resolve_alias</code>, …); explicit <code>from strata_client import StrataClient</code> still works if you want the full client. The ambient <code>strata</code> is created fresh per cell run and closed automatically - you don't manage its lifecycle. It's an injected runtime tool, not a cell variable: it doesn't flow downstream and isn't part of provenance (using it has no effect on staleness), exactly like a <code>@mount</code> path or an <code>@table</code> variable.</p>
-<p>Cells routed to a <strong>remote executor worker</strong> (not local execution) don't get the ambient <code>strata</code>: one that uses it fails with a sentence saying so. Scan or read artifacts in a cell on the server and pass the result on, or import a client explicitly where the worker can reach the server.</p>
+<p>Cells routed to a <strong>remote executor worker</strong> (not local execution) don't get the server through the ambient <code>strata</code>: a cell that scans or reads artifacts there fails with a sentence saying so. On a worker with the <code>signed</code> transport, as SSH workers have, <code>strata</code> still has the <a href="#checkpoints-stratacheckpoint-stratarestore-stratahead">checkpoint calls</a>. Scan or read artifacts in a cell on the server and pass the result on, or import a client explicitly where the worker can reach the server.</p>
 <p><code>strata run</code> and a local <code>strata cell run</code> or <code>strata cell test</code> have no server of their own, so in a notebook where a cell uses the ambient <code>strata</code> (a <code>scan@v1</code> of a <code># @table</code>, an artifact read), they start a Strata server before its cells run (a run of cache hits pays for the start too): a child process on a loopback port of its own that ends with the run, killed or not (on Windows a run killed outright leaves it until it has been idle ten minutes; a live run keeps it). The notebook then runs headless as it does in <code>strata-notebook</code>. A server already answering at the configured address is used instead. Only in personal mode: under a service-mode config, or when that server cannot start or ends mid-run, a cell that calls it fails with a sentence saying why rather than a socket error. Run such a notebook in <code>strata-notebook</code>, or the cell against a running server with <code>strata cell run --server URL --session ID</code>.</p>
 <p>On a server that authenticates callers (<code>auth_mode</code> <code>trusted_proxy</code> or
 <code>api_key</code>), the client holds no proxy token or API key. Instead, the server
@@ -4606,7 +4606,7 @@ It appears in the <a href="../../../core/registry/#in-the-notebook-the-registry-
 <p>Calls through <code>strata</code> are <strong>side effects</strong>. On a cache hit the cell body doesn't re-run, so a <code>strata.set_alias(...)</code> won't re-fire - fine for idempotent calls (setting an alias to the version it already points at is a no-op). A cell that stores no variable is cached too, keyed on its own provenance, so a cell whose whole point is the side effect needs <code># @nocache</code> to re-fire.</p>
 </blockquote>
 <h3 id="checkpoints-stratacheckpoint-stratarestore-stratahead">Checkpoints: <code>strata.checkpoint</code>, <code>strata.restore</code>, <code>strata.head</code><a class="headerlink" href="#checkpoints-stratacheckpoint-stratarestore-stratahead" title="Permanent link">&para;</a></h3>
-<p>A long cell can publish its state as it goes. Each local Python run is an
+<p>A long cell can publish its state as it goes. Each Python run is an
 execution of the notebook's ledger, and three calls on the ambient client speak
 to it from inside the cell:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">state</span> <span class="o">=</span> <span class="n">strata</span><span class="o">.</span><span class="n">restore</span><span class="p">()</span>  <span class="c1"># None on a fresh run</span>
@@ -4651,9 +4651,15 @@ size and heads. Outside the notebook, pass the release to run with: <code>strata
 cell run &lt;dir&gt; &lt;cell&gt; --init &lt;release_id&gt;</code> or <code>?init=</code> on the execute route;
 <a href="../../../reference/rest-api/#list-a-cells-checkpoints"><code>GET …/cells/{cell_id}/checkpoints</code></a>
 lists the release ids. The branch is its own run under its own provenance key,
-so it never serves or overwrites the plain run's cache. The calls exist only on
-a local Python run; on a remote worker, an R cell or a prompt cell they raise a
-<code>RuntimeError</code> saying so.</p>
+so it never serves or overwrites the plain run's cache.</p>
+<p>On a remote worker the calls work the same with the <code>signed</code> transport, which
+<a href="../../compute/ssh/">SSH workers</a> use: each checkpoint is sent to the server as
+the cell goes on, so a run whose box is lost continues from the last one that
+arrived, on that box or another of the same worker. One the server could not
+take after a few tries is named in the cell's console, and the cell goes on. A
+worker on the <code>direct</code> transport, on Windows, or older than the server has no
+way to send them, and a call there fails with an error. So does one in a
+<code># @loop</code> cell, and R and prompt cells have no such calls.</p>
 <p>A PyTorch cell can save through
 <a href="https://github.com/bearing-research/vestigo/blob/main/docs/torch.md">vestigo.torch</a>
 instead (<code>vestigo[torch]</code> in the notebook's dependencies). Hand it the ambient

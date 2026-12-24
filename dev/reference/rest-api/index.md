@@ -1410,6 +1410,6 @@ The `admin:*`, `admin:cache`, `admin:registry` and `artifacts:pin` gates apply u
 those routes are open.
 
 The signed build-transport routes (`GET /v1/artifacts/download`, `POST /v1/artifacts/upload`,
-`GET /v1/builds/{build_id}` and its `manifest`, `finalize`, `log` and `output-file`) are called by
+`GET /v1/builds/{build_id}` and its `manifest`, `finalize`, `log`, `output-file` and `checkpoint`) are called by
 workers through the URLs a build manifest carries; see the
 [pull model](https://bearingresearch.com/strata/dev/reference/executor-protocol/#post-v1execute-manifest-pull-model).
