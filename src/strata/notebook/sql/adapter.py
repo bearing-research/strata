@@ -114,8 +114,9 @@ class SchemaFingerprint:
 class DriverAdapter(Protocol):
     """Per-driver glue between Strata's SQL pipeline and ADBC.
 
-    Implementations in ``strata.notebook.sql.drivers.*`` call ``register_adapter``
-    at import time; the executor finds them with ``get_adapter(driver)``.
+    Built-in ones live in ``strata.notebook.sql.drivers``, others in packages of their
+    own (``docs/reference/sql-drivers.md``); the executor finds them with
+    ``get_adapter(driver)``.
     """
 
     name: str

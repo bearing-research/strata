@@ -37,3 +37,9 @@ npm run build                        # type check and production build
 
 Open them against `main`. Add a line to `CHANGELOG.md` and `docs/changelog.md` for anything
 a user would notice. Architecture notes are in [`CLAUDE.md`](CLAUDE.md).
+
+## Add a SQL driver
+
+A driver for another database can live in a package of its own, with no change here:
+[`docs/reference/sql-drivers.md`](docs/reference/sql-drivers.md) has a complete one and the
+check it must pass.
