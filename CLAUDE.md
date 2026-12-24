@@ -196,7 +196,9 @@ old rows, `upgrades` for the per-store steps run wherever a store is opened),
 process that runs or dispatches it; its
 checkpoint and head events become releases) with `notebook/run_channel.py`
 (the cell side of `strata.checkpoint` / `restore` / `head`, over a pipe fd for
-the cold harness or the warm worker's protocol stdout). The ledger's
+the cold harness or the warm worker's protocol stdout) and
+`notebook/remote_channel.py` (that channel between a signed worker and the server that
+dispatched it). The ledger's
 tests live in its repository (no `strata` imports there); `tests/`
 keeps the ones that reach into Strata, Gate 1 (ADR 002 §8) among
 them in `tests/notebook/test_local_runs.py` (SQLite) and
@@ -311,8 +313,9 @@ Python cells:
 
 Every Python run, local or on an HTTP worker, is an execution of the notebook's
 ledger: a build (found again by its `computation_key`, the provenance hash) with an
-attempt whose lease the server renews while the cell runs. A worker's cell cannot
-checkpoint yet (#1779). `strata.checkpoint(**parts)` in the cell
+attempt whose lease the server renews while the cell runs. A signed worker's cell
+checkpoints through its build's signed URL; a direct one's cannot, nor a loop cell's.
+`strata.checkpoint(**parts)` in the cell
 is an accepted `checkpoint` release, the stored outputs are the `final` release
 (a run that stores nothing releases an empty final), `strata.head(name, seq)`
 advances a reference. A run that dies after a checkpoint resumes from it on the

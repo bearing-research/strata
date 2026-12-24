@@ -99,12 +99,13 @@ class BuildManifest:
     finalize_url: str
     log_url: str = ""
     output_file_url: str = ""
+    checkpoint_url: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to the JSON wire shape sent to the executor.
 
-        ``{build_id, metadata, inputs, output, finalize_url, log_url, output_file_url}``;
-        ``output`` omits the
+        ``{build_id, metadata, inputs, output, finalize_url, log_url, output_file_url,
+        checkpoint_url}``; ``output`` omits the
         ``build_id`` already carried at the top level.
         """
         output = asdict(self.output_url)
@@ -124,6 +125,7 @@ class BuildManifest:
             "finalize_url": self.finalize_url,
             "log_url": self.log_url,
             "output_file_url": self.output_file_url,
+            "checkpoint_url": self.checkpoint_url,
         }
 
 
@@ -295,6 +297,22 @@ class URLSigner:
         params = {"expires_at": str(expires_at), "signature": self._sign(data)}
         return f"{base_url}/v1/builds/{build_id}/output-file?{urlencode(params)}"
 
+    def generate_checkpoint_url(
+        self,
+        base_url: str,
+        build_id: str,
+        expiry_seconds: float = 600.0,
+    ) -> str:
+        """Sign the URL of a running cell's checkpoint channel (``notebook/remote_channel``).
+
+        Its own ``op``. The executor sends files (``PUT``) and events (``POST``), and reads
+        what the run starts from (``GET``), appending ``path`` for a file.
+        """
+        expires_at = time.time() + expiry_seconds
+        data = {"op": "checkpoint", "build_id": build_id, "expires_at": expires_at}
+        params = {"expires_at": str(expires_at), "signature": self._sign(data)}
+        return f"{base_url}/v1/builds/{build_id}/checkpoint?{urlencode(params)}"
+
     def generate_finalize_url(
         self,
         base_url: str,
@@ -352,6 +370,18 @@ class URLSigner:
         if time.time() > expires_at:
             return False
         data = {"op": "output_file", "build_id": build_id, "expires_at": expires_at}
+        return self._verify(data, signature)
+
+    def verify_checkpoint_signature(
+        self,
+        build_id: str,
+        expires_at: float,
+        signature: str,
+    ) -> bool:
+        """Verify a checkpoint URL's signature and expiry."""
+        if time.time() > expires_at:
+            return False
+        data = {"op": "checkpoint", "build_id": build_id, "expires_at": expires_at}
         return self._verify(data, signature)
 
     def verify_finalize_signature(
@@ -489,6 +519,11 @@ class URLSigner:
                 expiry_seconds=url_expiry_seconds,
             ),
             output_file_url=self.generate_output_file_url(
+                base_url=base_url,
+                build_id=build_id,
+                expiry_seconds=url_expiry_seconds,
+            ),
+            checkpoint_url=self.generate_checkpoint_url(
                 base_url=base_url,
                 build_id=build_id,
                 expiry_seconds=url_expiry_seconds,

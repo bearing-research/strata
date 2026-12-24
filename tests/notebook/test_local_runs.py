@@ -738,8 +738,9 @@ class TestALapsedLeaseWithNoRival:
 class TestARunOnAWorker:
     """A run on an HTTP worker holds a build of the notebook's ledger too (#1779).
 
-    A worker's cell cannot publish a checkpoint yet, so the first dispatch here publishes
-    one through the run it is given, as the server will, and then finds its box gone.
+    On either transport: the first dispatch here publishes a checkpoint through the run
+    it is given, as the server does, and then finds its box gone. What a cell on a signed
+    worker publishes itself is ``test_remote_checkpoints``.
     """
 
     @pytest.fixture(params=["direct", "signed"])

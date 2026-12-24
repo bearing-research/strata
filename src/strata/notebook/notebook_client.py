@@ -164,7 +164,7 @@ class StrataClient:
     ) -> None:
         self.base_url = base_url.rstrip("/")
         # Why no server answers at ``base_url`` (the run started none), raised in place of
-        # a bare socket error.
+        # a bare socket error; of every call when there is no ``base_url`` (on a worker).
         self._unserved = unserved
         self.timeout = timeout
         self._cell_id = cell_id
@@ -181,7 +181,7 @@ class StrataClient:
         # upstream result by the name it reads it under.
         self._inputs = dict(inputs or {})
         # The run's checkpoint channel (``run_channel.RunChannel``); None where the cell
-        # runs without one, such as on a remote worker.
+        # runs without one, such as in a ``# @loop`` cell.
         self._channel = channel
         global _run_client
         _run_client = self
@@ -200,6 +200,8 @@ class StrataClient:
     def _url(self, path: str) -> str:
         if path.startswith("http://") or path.startswith("https://"):
             return path
+        if not self.base_url and self._unserved is not None:
+            raise RuntimeError(self._unserved)
         return f"{self.base_url}/{path.lstrip('/')}"
 
     def _open(self, req: urllib.request.Request) -> Any:
@@ -450,8 +452,8 @@ class StrataClient:
     def _channel_for(self, what: str) -> Any:
         if self._channel is None:
             raise RuntimeError(
-                f"strata.{what}() needs a local Python cell run: this run has no checkpoint "
-                "channel (a remote worker, an R cell or code outside a cell)."
+                f"strata.{what}() needs a Python cell's own run: this one has no checkpoint "
+                "channel (a loop cell, or code outside a cell)."
             )
         return self._channel
 
