@@ -6233,6 +6233,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   the connection dropped before the result came back, the lines the cell had shown
   vanished once the failure arrived, and nothing was saved. The failed result now
   carries the last 64 KiB of each stream it received, saved as the cell's console. (#1884)</li>
+<li><strong>A running remote cell's console has no missing lines after a reconnect.</strong> The page
+  ignored the console in the state it syncs when its connection opens, so lines printed
+  while it was down, or while a page opened mid-run was still connecting, showed up only
+  when the run finished. (#1778)</li>
 <li><strong>Run All loads a cached cell's outputs only for a cell that runs and reads them.</strong> A
   batch read, copied and loaded every hit's outputs into its process, so a fully cached
   notebook could run out of memory doing nothing. A hit now loads nothing; when a cell

@@ -5072,7 +5072,7 @@
 <tr>
 <td><code>cell_console</code></td>
 <td><code>{ "cell_id": "...", "stream": "stdout", "text": "...", "chunk_seq": 0 }</code></td>
-<td>Console output. Append <code>text</code> to the cell's console for <code>stream</code>. A remote cell's output on the <code>signed</code> transport arrives while it runs, numbered per stream by <code>chunk_seq</code> from 0: chunk 0 starts that stream's console for the run, so replace what the last run left. <code>chunk_seq</code> is <code>null</code> on console sent when the cell finishes: for a cell that streamed nothing (every local cell, and a remote one on the <code>direct</code> transport, which every SSH worker uses), that frame is the stream's whole console for the run (see <a href="#console">Console</a>)</td>
+<td>Console output. Append <code>text</code> to the cell's console for <code>stream</code>. A remote cell's output on the <code>signed</code> transport arrives while it runs, numbered per stream by <code>chunk_seq</code> from 0: chunk 0 starts that stream's console for the run, so replace what the last run left. <code>chunk_seq</code> is <code>null</code> on console sent when the cell finishes: for a cell that streamed nothing (every local cell, and a remote one on the <code>direct</code> transport), that frame is the stream's whole console for the run (see <a href="#console">Console</a>)</td>
 </tr>
 <tr>
 <td><code>cell_error</code></td>
