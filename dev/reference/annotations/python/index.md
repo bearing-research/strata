@@ -337,6 +337,12 @@ shows it, and its files are listed and downloaded over
 version's. A link in the folder, or a file with more than one hard link, is
 left out with a warning.
 
+**The next run does not load a failed run's files.** Its folder starts empty,
+so the loop above starts again at epoch 0. For a run that continues where the
+last one stopped, save with
+[`strata.checkpoint`](https://bearingresearch.com/strata/dev/guides/cells/python/#checkpoints-stratacheckpoint-stratarestore-stratahead)
+and start the cell from `strata.restore()`.
+
 **Files go with the last version that names them.** Folder versions are pruned
 like any cell output's earlier values
 ([`STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS`](https://bearingresearch.com/strata/dev/reference/configuration/#notebook)),

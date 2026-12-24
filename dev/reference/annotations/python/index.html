@@ -4839,6 +4839,11 @@ shows it, and its files are listed and downloaded over
 <a href="../../rest-api/#read-a-cells-output-folder">REST</a> like any
 version's. A link in the folder, or a file with more than one hard link, is
 left out with a warning.</p>
+<p><strong>The next run does not load a failed run's files.</strong> Its folder starts empty,
+so the loop above starts again at epoch 0. For a run that continues where the
+last one stopped, save with
+<a href="../../../guides/cells/python/#checkpoints-stratacheckpoint-stratarestore-stratahead"><code>strata.checkpoint</code></a>
+and start the cell from <code>strata.restore()</code>.</p>
 <p><strong>Files go with the last version that names them.</strong> Folder versions are pruned
 like any cell output's earlier values
 (<a href="../../configuration/#notebook"><code>STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS</code></a>),
