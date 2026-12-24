@@ -3700,11 +3700,11 @@ wheels = [
 
 [[package]]
 name = "recondo"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/8a/c6/d997f2f1c090eb4bbd8ca6932bf73cdca077d6a3aa6022de4bb79b57a270/recondo-0.1.0.tar.gz", hash = "sha256:ac4916f5e8ca7a2f5fd88e1e6256e0bdb2757eee78edf322a39f899ee5dcc922", size = 21338, upload-time = "2026-12-24T22:06:50.536Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/27/4e/70989458466b276b536323019f38fcaba0de7977d5d1b26c00134d547e0d/recondo-0.1.1.tar.gz", hash = "sha256:f7bf103af8b537f45e4efecfaf6f0a144d2cd4a922881f9e9f2678c87ec2d34d", size = 22285, upload-time = "2026-12-24T23:35:25.526Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d7/29/b848c9e1f526458f80c28eefe870adb9ebfda5eb36dc1aa271768e67974e/recondo-0.1.0-py3-none-any.whl", hash = "sha256:5f62cea2bd05c1c166adc869e44737ce28376113085d681d6846e20e6c9bdecd", size = 23012, upload-time = "2026-12-24T22:06:49.364Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/de/10d6c9252a9bf54478df33ff22412f77bb37f0bc2965ee2f9a79ee2390e2/recondo-0.1.1-py3-none-any.whl", hash = "sha256:e1e0d177f166d4cb1ac7e358564af5aa6975ccb8737fbb3029ff486ad8caab2b", size = 23962, upload-time = "2026-12-24T23:35:24.625Z" },
 ]
 
 [package.optional-dependencies]
@@ -4221,7 +4221,7 @@ requires-dist = [
     { name = "pyiceberg", extras = ["sql-sqlite", "sql-postgres"], specifier = ">=0.12.0" },
     { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "recondo", extras = ["pyarrow"], specifier = ">=0.1,<0.2" },
+    { name = "recondo", extras = ["pyarrow"], specifier = ">=0.1.1,<0.2" },
     { name = "s3fs", marker = "extra == 's3'", specifier = ">=2026.3.0" },
     { name = "sqlglot", marker = "extra == 'sql'", specifier = ">=30.13.0" },
     { name = "starlette", specifier = ">=1.3.1" },
