@@ -1098,6 +1098,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A DuckDB, Snowflake or BigQuery cell no longer serves a result its source has moved
+  past.** DuckDB was keyed on its block counts, which a small insert, update or delete
+  can leave as they were; it is now keyed on the contents of the database file and its
+  WAL, as SQLite is, so each DuckDB cell runs once more after the upgrade. A view that
+  reads outside the file (`read_csv`, a quoted path, an attached database) runs every
+  time. So does a Snowflake or BigQuery query on a view, an external table or a table
+  the role cannot see, whose modification time does not follow the data. The console
+  says so, and `-- @cache session` or `-- @cache ttl=<seconds>` reuses the result. (#1895)
 - **A Postgres SQL cell sees changes under a view or a partitioned table.** Neither has
   change counters of its own, so under the default cache a query through one kept its
   first result after the tables under it changed. The probe now follows a view, nested or

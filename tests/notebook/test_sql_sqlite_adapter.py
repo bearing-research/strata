@@ -862,9 +862,9 @@ def past_the_bound(monkeypatch):
     """A database too large to read before every run: its digest is never taken."""
     import vestigo.digests
 
-    from strata.notebook.sql.drivers import sqlite
+    from strata.notebook.sql import database_files
 
-    monkeypatch.setattr(sqlite, "STALENESS_READ_BYTES", 1)
+    monkeypatch.setattr(database_files, "STALENESS_READ_BYTES", 1)
     reads = []
     read = vestigo.digests._read_digest
     monkeypatch.setattr(vestigo.digests, "_read_digest", lambda p: reads.append(p) or read(p))

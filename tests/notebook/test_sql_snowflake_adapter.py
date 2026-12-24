@@ -262,7 +262,10 @@ def test_probe_freshness_groups_by_database():
     """INFORMATION_SCHEMA is per database, so one query runs per touched database."""
     cur = _FakeCursor(
         [
-            ("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "events", "2026-05-01 12:00:00")),
+            (
+                "INFORMATION_SCHEMA.TABLES",
+                ("PUBLIC", "events", "2026-05-01 12:00:00", "BASE TABLE"),
+            ),
         ]
     )
     a = SnowflakeAdapter()
@@ -287,7 +290,7 @@ def test_probe_freshness_uses_current_database_for_unqualified_tables():
     cur = _FakeCursor(
         [
             ("CURRENT_DATABASE", ("MAIN_DB",)),
-            ("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "events", "ts")),
+            ("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "events", "ts", "BASE TABLE")),
         ]
     )
     a = SnowflakeAdapter()
@@ -304,10 +307,14 @@ def test_probe_freshness_token_changes_on_last_altered():
     a = SnowflakeAdapter()
     tables = [QualifiedTable(catalog="EVENTS", schema="PUBLIC", name="orders")]
 
-    cur1 = _FakeCursor([("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "orders", "2026-05-01 12:00:00"))])
+    cur1 = _FakeCursor(
+        [("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "orders", "2026-05-01 12:00:00", "BASE TABLE"))]
+    )
     token1 = a.probe_freshness(_FakeConn(cur1), tables, digests_path=UNUSED_DIGESTS)
 
-    cur2 = _FakeCursor([("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "orders", "2026-05-01 12:01:00"))])
+    cur2 = _FakeCursor(
+        [("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "orders", "2026-05-01 12:01:00", "BASE TABLE"))]
+    )
     token2 = a.probe_freshness(_FakeConn(cur2), tables, digests_path=UNUSED_DIGESTS)
     assert token1.value != token2.value
 
@@ -317,11 +324,36 @@ def test_probe_freshness_missing_table_distinct_from_present():
     a = SnowflakeAdapter()
     tables = [QualifiedTable(catalog="EVENTS", schema="PUBLIC", name="orders")]
 
-    cur_present = _FakeCursor([("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "orders", "2026-05-01"))])
+    cur_present = _FakeCursor(
+        [("INFORMATION_SCHEMA.TABLES", ("PUBLIC", "orders", "2026-05-01", "BASE TABLE"))]
+    )
     cur_missing = _FakeCursor([("INFORMATION_SCHEMA.TABLES", None)])
     a_present = a.probe_freshness(_FakeConn(cur_present), tables, digests_path=UNUSED_DIGESTS)
     a_missing = a.probe_freshness(_FakeConn(cur_missing), tables, digests_path=UNUSED_DIGESTS)
     assert a_present.value != a_missing.value
+
+
+@pytest.mark.parametrize(
+    ("kind", "untracked"),
+    [
+        ("BASE TABLE", False),
+        ("TEMPORARY TABLE", False),
+        ("VIEW", True),
+        ("MATERIALIZED VIEW", True),
+        ("EXTERNAL TABLE", True),
+        ("EVENT TABLE", True),
+        (None, True),
+    ],
+)
+def test_only_a_table_whose_writes_move_last_altered_is_tracked(kind, untracked):
+    """A view keeps its ``LAST_ALTERED`` while the tables under it change."""
+    row = kind and ("PUBLIC", "orders", "2026-05-01", kind)
+    token = SnowflakeAdapter().probe_freshness(
+        _FakeConn(_FakeCursor([("INFORMATION_SCHEMA.TABLES", row)])),
+        [QualifiedTable(catalog="EVENTS", schema="PUBLIC", name="orders")],
+        digests_path=UNUSED_DIGESTS,
+    )
+    assert token.untracked == (("EVENTS.PUBLIC.orders",) if untracked else ())
 
 
 def test_probes_ask_for_the_names_snowflake_stores():
@@ -505,7 +537,7 @@ def test_probe_freshness_uses_current_schema_for_unqualified_tables():
     cur = _FakeCursor(
         [
             ("CURRENT_DATABASE()", ("EVENTS", "ANALYTICS")),
-            ("INFORMATION_SCHEMA.TABLES", ("ANALYTICS", "orders", "ts")),
+            ("INFORMATION_SCHEMA.TABLES", ("ANALYTICS", "orders", "ts", "BASE TABLE")),
         ]
     )
     a = SnowflakeAdapter()

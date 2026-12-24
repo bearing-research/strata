@@ -14,9 +14,12 @@ import pytest
 from adbc_driver_postgresql import dbapi
 from testcontainers.community.postgres import PostgresContainer
 
+from strata.notebook.models import ConnectionSpec
 from strata.notebook.parser import parse_notebook
 from strata.notebook.session import NotebookSession
+from strata.notebook.sql import get_adapter
 from strata.notebook.sql.cell_executor import execute_sql_cell
+from strata.notebook.sql.testing import check_change_is_seen
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 from tests.docker_helpers import docker_daemon_reachable
 
@@ -154,3 +157,16 @@ async def test_a_declared_policy_still_reuses_an_untracked_relation(db, query):
     hit, _, _ = await query(sql)
 
     assert hit
+
+
+@pytest.mark.parametrize("relation", ["t", "v"])
+def test_the_check_every_driver_passes(db, postgres_uri, tmp_path, relation):
+    db("CREATE TABLE t (n int)", "INSERT INTO t VALUES (1)", "CREATE VIEW v AS SELECT n FROM t")
+
+    assert check_change_is_seen(
+        get_adapter("postgresql"),
+        ConnectionSpec(name="db", driver="postgresql", uri=postgres_uri),
+        f"SELECT * FROM {relation}",
+        lambda: db("UPDATE t SET n = n + 1"),
+        digests_path=tmp_path / "hashes.sqlite",
+    )
