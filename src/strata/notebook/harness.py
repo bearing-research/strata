@@ -191,6 +191,13 @@ def inject_tables(manifest: dict, namespace: dict) -> None:
         namespace[f"{table_name}_snapshot"] = spec.get("snapshot_id")
 
 
+_WORKER_CLIENT = (
+    "On a worker, the ambient `strata` client has only checkpoint, restore and head (and "
+    "their file forms): it cannot scan or read artifacts through the notebook's server. Do "
+    "that in a cell that runs on the server and use its result here."
+)
+
+
 def no_client_hint(exc: BaseException, manifest: dict) -> str | None:
     """Why ``strata`` is undefined on a worker, in place of a bare ``NameError``."""
     if manifest.get("strata_url"):
@@ -203,7 +210,9 @@ def no_client_hint(exc: BaseException, manifest: dict) -> str | None:
     text = (
         "A cell on a worker has no ambient `strata` client, so it cannot scan or read "
         "artifacts through the notebook's server. Do that in a cell that runs on the "
-        "server and use its result here."
+        "server and use its result here. `strata.checkpoint` and `strata.restore` work on "
+        "a worker with the signed transport, which has a way back to the server; not in a "
+        "`# @loop` cell."
     )
     # So the traceback carries it too; the hint stands without its note.
     _traceback.safely(lambda: exc.add_note(text), None)
@@ -224,12 +233,16 @@ def inject_client(manifest: dict, namespace: dict) -> Any:
     """Inject an ambient ``strata`` client bound to the server URL.
 
     Returns the client so the caller can close it, or ``None`` when no
-    ``strata_url`` is set. Call before the namespace is snapshotted, so
-    ``strata`` counts as an injected input rather than a cell output.
+    ``strata_url`` is set. On a worker that carries the run's checkpoint channel
+    (``events``), the client has that and no server. Call before the namespace is
+    snapshotted, so ``strata`` counts as an injected input rather than a cell output.
     """
     url = manifest.get("strata_url")
+    unserved = manifest.get("strata_unserved") or None
     if not url:
-        return None
+        if not manifest.get("events"):
+            return None
+        url, unserved = "", _WORKER_CLIENT
     # Path-loaded, not ``import strata``: the notebook venv has only pyarrow + stdlib.
     cell_id = manifest.get("strata_cell_id") or manifest.get("cell_id")
     # The run's token (read_run_token).
@@ -247,7 +260,7 @@ def inject_client(manifest: dict, namespace: dict) -> Any:
         headers=headers,
         promote_url=manifest.get("strata_promote_url") or None,
         inputs=input_uris,
-        unserved=manifest.get("strata_unserved") or None,
+        unserved=unserved,
         # The executor's pipe, when it opened one: ``strata.checkpoint`` publishes over it.
         channel=_channel.from_pipe(
             manifest, serialize=_ser.serialize_value, deserialize=_ser.deserialize_value

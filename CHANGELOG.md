@@ -39,6 +39,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   others, so adding or moving a cell writes that cell's files alone, and `updated_at` is
   no longer stored. A notebook with a `[[cells]]` list moves it to entries on open, the
   same files on every machine, keeping `notebook.toml`'s comments. (#1812)
+- **`strata.checkpoint` works on a remote worker, and a run survives losing its box.** A
+  Python cell on a worker with the `signed` transport, which SSH workers use, can call
+  `strata.checkpoint`, `restore`, `head`, `checkpoint_files` and `restore_files`. Each
+  checkpoint is sent to the server while the cell goes on, so after a preemption or a
+  dropped box the next run continues from the last one that arrived. Branching from a
+  checkpoint works there too. A `direct` worker still has no way to send one, and its
+  error now names the signed transport. (#1894, part of #1779)
 - **A lost remote run's folder files are kept.** A run on a worker whose result never
   comes back (a dropped SSH tunnel, a timeout, a killed worker) leaves its
   `# @output_dir` files on the worker, which serves them at `GET /v1/left-runs` until
@@ -489,8 +496,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   local run does.** Its outputs are that build's final release, and while it runs, a
   second run of the same computation is refused as "already running" instead of being
   sent to the worker too. A run whose worker is lost after an accepted checkpoint stays
-  resumable; a cell on a worker cannot call `strata.checkpoint` yet, which is the next
-  step. (#1892, part of #1779)
+  resumable. (#1892, part of #1779)
 - **A scratchpad's earlier attempt retires after a day.** An unnamed cell nothing reads,
   every variable of which a later cell that ran defines again, now retires after one day
   unused instead of 14 (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`, if fewer). Variants are
@@ -1129,6 +1135,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   with a `shared_input` diagnostic, the one place their copies differ, and not the cell
   that made them. Under `strata run` and Run All, which store a leaf's outputs, nearly
   every plotting cell warned `mutated_input`; a single rerun did not. (#1881)
+- **A rerun on a signed worker returns what it computed.** `↻` on a cell whose worker uses
+  the `signed` transport, as SSH workers do, ran the cell there and then handed back the
+  first run's result, since both runs' bundles were stored under one key. Each run's
+  bundle now has its own. (#1894)
 - **`breakpoint()` fails at once instead of hanging the cell.** A cell has no
   terminal: in the UI they waited on the warm worker's stdin until Stop or the timeout,
   and `strata run` failed with a bare `BdbQuit`. Now `breakpoint()` fails the cell with a
