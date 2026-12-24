@@ -71,7 +71,13 @@ import type { CheckpointRunInfo } from '../utils/checkpoints'
 import type { DatasetReader } from '../utils/datasetReaders'
 import { DirtySources, keepUnsentSources, shouldAdoptRemoteSource } from '../utils/cellSourceSync'
 import { OptimisticRuns } from '../utils/optimisticRun'
-import { appendConsole, replaceConsole, startConsoleRun, startsRun } from '../utils/consoleChunk'
+import {
+  appendConsole,
+  replaceConsole,
+  startConsoleRun,
+  startsRun,
+  syncConsole,
+} from '../utils/consoleChunk'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
@@ -2423,6 +2429,11 @@ function initializeWebSocket() {
           notebook.cells.sort((a, b) => a.order - b.order)
         } else {
           syncCellsFromBackend(state.cells)
+          // Here only: a REST response can be older than the chunks already shown.
+          for (const serverCell of state.cells) {
+            const cell = cellMap.value.get(serverCell.id)
+            if (cell) syncConsole(cell, serverCell)
+          }
         }
       }
       if (state.dag) {
