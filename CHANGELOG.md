@@ -495,7 +495,8 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **The Iceberg row-group cache runs on the `recondo` package.** Storing a row group is
   about 3 to 5 times faster, since a put no longer waits for the disk to flush, and a
   cached row group is memory-mapped where it was read whole. After a power loss the
-  cache drops what it stored in the last minute before it instead. The cache directory's
+  cache drops what it stored in the last minute before it instead; Windows gives it no
+  way to notice one, so there it checks only an entry's ends and structure. The cache directory's
   layout is new (`v8`), so the first server start after the upgrade removes the old
   entries and scans read from storage once. `STRATA_MAX_CACHE_SIZE_BYTES` now counts the
   disk blocks that entries and their metadata files take.
