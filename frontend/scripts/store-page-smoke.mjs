@@ -128,6 +128,8 @@ async function main() {
           { timeout: 5000 },
         )
         await settled()
+        // Refresh waits for the list alone; the counts are their own request.
+        await page.waitForSelector('[data-testid="artifact-stats"]', { timeout: TIMEOUT_MS })
       } catch {
         // Reported below from what the page shows.
       }
