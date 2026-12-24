@@ -103,7 +103,7 @@ async def get_rate_limits_debug_v1():
 
 
 @router.get("/v1/debug/cache/inspect", dependencies=[require_scope("admin:cache")])
-async def inspect_cache_v1(
+def inspect_cache_v1(
     prefix: Annotated[
         str | None, Query(description="Hash prefix to filter entries (hex, e.g., 'a1b2')")
     ] = None,
@@ -114,7 +114,8 @@ async def inspect_cache_v1(
     """Inspect disk cache entries: key hash, file path, size and stored metadata.
 
     Requires ``admin:cache``. ``total_matched`` keeps counting past ``limit``;
-    unreadable metadata files are listed with ``corrupted: true``.
+    unreadable metadata files are listed with ``corrupted: true``. A ``def``: it reads every
+    entry's metadata file.
     """
     from strata.cache.disk import CACHE_VERSION, DiskCache
     from strata.server import get_state

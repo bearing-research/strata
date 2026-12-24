@@ -192,11 +192,11 @@ class TestDiskCacheStatsAndCleanup:
         path = cache.get_path(cache_key)
         assert path is not None
 
-        def no_handles(path):
+        def no_handles(self):
             raise OSError(24, "Too many open files")
 
         with monkeypatch.context() as patch:
-            patch.setattr(pa, "memory_map", no_handles)
+            patch.setattr(Path, "read_bytes", no_handles)
             assert cache.get(cache_key) is None
 
         assert path.exists()
@@ -289,6 +289,30 @@ class TestCachedFetcherFetchAsStreamBytes:
         batches = list(reader)
         assert len(batches) == 1
         assert batches[0].num_rows == sample_batch.num_rows
+
+
+class TestARowGroupWithNoRows:
+    def test_it_is_a_hit(self, strata_config, cache_key, sample_batch):
+        """Deletes can take every row; an entry read as a miss would be fetched every time."""
+        cache = DiskCache(strata_config)
+        empty = sample_batch.slice(0, 0)
+        cache.put(cache_key, empty)
+
+        assert cache.get(cache_key) == empty
+
+
+class TestTheCacheDirectoryIsSafeToDelete:
+    def test_a_put_after_it_is_gone_is_stored(self, strata_config, cache_key, sample_batch):
+        import shutil
+
+        cache = DiskCache(strata_config)
+        cache.put(cache_key, sample_batch)
+        shutil.rmtree(strata_config.cache_dir)
+        assert cache.get(cache_key) is None
+
+        cache.put(cache_key, sample_batch)
+
+        assert cache.get(cache_key) == sample_batch
 
 
 class TestAFailedCacheWriteIsAMiss:
@@ -451,6 +475,24 @@ class TestClearPreservesTheMetadataDatabase:
         assert cache.get_as_stream_bytes(cache_key) is not None
 
 
+class TestAnIncompleteClear:
+    def test_it_raises(self, strata_config, cache_key, sample_batch, monkeypatch):
+        """``POST /v1/cache/clear`` must not answer "cleared" with a row group still served."""
+        cache = DiskCache(strata_config)
+        cache.put(cache_key, sample_batch)
+        entry = cache.get_path(cache_key)
+        unlink = Path.unlink
+
+        def refuse(self, missing_ok=False):
+            if self == entry:
+                raise PermissionError(13, "Permission denied")
+            unlink(self, missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", refuse)
+        with pytest.raises(OSError, match="1 cached row groups"):
+            cache.clear()
+
+
 class TestEviction:
     """The limit holds, oldest entries first, and what goes is reported.
 
@@ -492,6 +534,14 @@ class TestEviction:
         # Four entries pass 3.5; eviction goes down to 80% of the limit, 2.8 entries.
         assert [cache.contains(self._key(i)) for i in range(4)] == [False, False, True, True]
         assert cache.get_size_bytes() == 2 * self.ENTRY
+
+    def test_the_limit_holds_in_a_burst(self, tmp_path, sample_batch):
+        """No entry is spared for being new: a cold scan would fill the disk."""
+        cache = self._limited(tmp_path, 3.5)
+
+        for i in range(20):
+            cache.put(self._key(i), sample_batch)
+            assert cache.get_stats().total_entries <= 3
 
     def test_a_cache_already_over_the_limit_is_counted_on_start(self, tmp_path, sample_batch):
         first = self._limited(tmp_path, 100)

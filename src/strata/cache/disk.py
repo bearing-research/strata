@@ -13,7 +13,7 @@ from typing import Protocol
 import pyarrow as pa
 import pyarrow.ipc as ipc
 import recondo
-from recondo.arrow import encode_pyarrow, get_table, put_arrow
+from recondo.arrow import encode_pyarrow, put_arrow
 from vestigo.file_modes import private_dir
 
 from strata.cache.metrics import get_eviction_tracker
@@ -146,6 +146,8 @@ class DiskCache:
             self.cache_dir / f"v{CACHE_VERSION}",
             # A smaller limit than recondo takes holds no row group either way.
             max_bytes=max(self.max_size_bytes, _LEAST_CACHE_BYTES),
+            # The limit holds in a burst too; a row group evicted at once is read again.
+            grace_seconds=0,
             on_evict=self._record_eviction,
         )
         self._recorded_writes = 0
@@ -197,18 +199,19 @@ class DiskCache:
     def get(self, key: CacheKey) -> pa.RecordBatch | None:
         """Return the cached record batch for ``key``, or ``None`` on a miss.
 
-        Memory-mapped, so its pages are read as they are used, and stay good if the entry is
-        evicted. An entry that fails to parse is treated as corrupt and removed.
+        Parses the stream; use :meth:`get_as_stream_bytes` for the zero-parse path. An entry that
+        fails to parse is treated as corrupt and removed; one that fails to read is a miss.
         """
+        # Not memory-mapped: a disk that fails under a map kills the process, not the read.
+        stream_bytes = self.get_as_stream_bytes(key)
+        if stream_bytes is None:
+            return None
         try:
-            table = get_table(self._store, self._key(key))
-        except (pa.ArrowInvalid, OSError):
-            # Damaged inside: pyarrow raises either. A file it could not open is a miss above.
+            batches = list(ipc.open_stream(stream_bytes))
+        except (pa.ArrowException, OSError):
+            # The bytes are in memory, so either error is the entry's: corrupt, remove it.
             self._store.delete(self._key(key))
             return None
-        if table is None:
-            return None
-        batches = table.to_batches()
         return batches[0] if batches else None
 
     def get_as_stream_bytes(self, key: CacheKey) -> bytes | None:
@@ -225,10 +228,13 @@ class DiskCache:
 
     def put(self, key: CacheKey, batch: pa.RecordBatch) -> None:
         """Store ``batch`` under ``key``; one the disk refuses is logged, and a miss later."""
+        if not self._store.root.exists():
+            private_dir(self._store.root)  # the cache directory is safe to delete at any time
         put_arrow(
             self._store,
             self._key(key),
-            pa.Table.from_batches([batch]),
+            # A Table would drop a batch with no rows, which a row group deleted whole is.
+            pa.RecordBatchReader.from_batches(batch.schema, [batch]),
             attrs={
                 "table_id": key.table_id,
                 "file_path": key.file_path,
@@ -248,8 +254,13 @@ class DiskCache:
         return self._store.contains(self._key(key))
 
     def clear(self) -> None:
-        """Remove all cached data (preserving ``metadata.sqlite``)."""
-        self._store.clear()
+        """Remove all cached data (preserving ``metadata.sqlite``).
+
+        Raises:
+            OSError: some of it is still there.
+        """
+        if left := self._store.clear():
+            raise OSError(f"{left} cached row groups could not be removed")
         for item in self.cache_dir.iterdir():
             # Skip the metadata database (MetadataStore's) and its -wal / -shm sidecars. In WAL mode
             # those hold committed, uncheckpointed transactions and the index every live connection
