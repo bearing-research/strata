@@ -4609,21 +4609,21 @@ database's rows.</p>
 </tr>
 <tr>
 <td>DuckDB</td>
-<td><code>PRAGMA database_size</code>, but its memory columns</td>
+<td>The sha256 of the database file and of its <code>.wal</code> sidecar</td>
 <td><strong>DB-wide</strong></td>
-<td>Advances when DuckDB writes blocks; two row states between block-aligned flushes can share a token. Pin <code>-- @cache session</code> on a database that is being written to while you work.</td>
+<td>As for SQLite, the 64 MiB rule included. A view that reads something outside the file (<code>read_csv(...)</code>, a quoted path, a table macro, an attached database) is not fingerprinted: a query on it runs every time, and the console says so.</td>
 </tr>
 <tr>
 <td>Snowflake</td>
 <td><code>INFORMATION_SCHEMA.TABLES.LAST_ALTERED</code></td>
 <td>per-table</td>
-<td>Per-database scoping (one query per touched database). Bills cloud-services credits but each query is small. <code>LAST_ALTERED</code> updates even on 0-row DML, safe direction (over-invalidates, never under).</td>
+<td>Per-database scoping (one query per touched database). Bills cloud-services credits but each query is small. <code>LAST_ALTERED</code> updates even on 0-row DML, safe direction (over-invalidates, never under). Only a table's own writes move it, so a query on a view, a materialized view, an external or an event table, or on a table the role cannot see there, runs every time, and the console says so.</td>
 </tr>
 <tr>
 <td>BigQuery</td>
 <td><code>__TABLES__.last_modified_time</code></td>
 <td>per-table</td>
-<td>Per-dataset scoping. <code>__TABLES__</code> is the legacy-but-stable view; <code>INFORMATION_SCHEMA.TABLES</code> doesn't expose <code>last_modified_time</code>. <strong>Streaming-buffer caveat</strong>: tables receiving streaming inserts have <code>last_modified_time</code> lag by minutes-to-90-min until the buffer flushes; pin <code>-- @cache session</code> on those queries. Permissions: <code>bigquery.tables.get</code>.</td>
+<td>Per-dataset scoping. <code>__TABLES__</code> is the legacy-but-stable view; <code>INFORMATION_SCHEMA.TABLES</code> doesn't expose <code>last_modified_time</code>. <strong>Streaming-buffer caveat</strong>: tables receiving streaming inserts have <code>last_modified_time</code> lag by minutes-to-90-min until the buffer flushes; pin <code>-- @cache session</code> on those queries. A query on a view, an external table, or any other relation that is not an ordinary table runs every time, and the console says so. Permissions: <code>bigquery.tables.get</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -4655,7 +4655,7 @@ database's rows.</p>
 <ul>
 <li>The body is split into individual statements on sqlglot's tokenizer (ADBC's cursor runs only the first statement otherwise). Each statement runs as written in the cell, and a trailing comment is not a statement.</li>
 <li><code>:name</code> bind placeholders work the same as in read cells.</li>
-<li>With no <code>-- @cache</code>, a write cell is cached by its body and reused in the session that ran it. When it is the only write cell on a SQLite file (<code>path</code>), it is also reused in a later session while the file is exactly as its run left it: a probe settles it, so a notebook whose seed ran last session opens ready, and running the seed again changes nothing. A database deleted or changed since runs it again; writes from a Python cell, or through another database (a DuckDB <code>ATTACH</code>), are not seen as writers, but the change they make is. With a second write cell on the file (any SQLite <code>uri</code> counts), which may have moved the file or may undo this one, and on any other database (DuckDB, whose probe can miss a change; one in memory; a server), a new session runs it again. <code>-- @cache session</code>, <code>forever</code> and <code>ttl=&lt;seconds&gt;</code> keep their own meaning.</li>
+<li>With no <code>-- @cache</code>, a write cell is cached by its body and reused in the session that ran it. When it is the only write cell on a SQLite file (<code>path</code>), it is also reused in a later session while the file is exactly as its run left it: a probe settles it, so a notebook whose seed ran last session opens ready, and running the seed again changes nothing. A database deleted or changed since runs it again; writes from a Python cell, or through another database (a DuckDB <code>ATTACH</code>), are not seen as writers, but the change they make is. With a second write cell on the file (any SQLite <code>uri</code> counts), which may have moved the file or may undo this one, and on any other database (DuckDB; one in memory; a server), a new session runs it again. <code>-- @cache session</code>, <code>forever</code> and <code>ttl=&lt;seconds&gt;</code> keep their own meaning.</li>
 <li><code>-- @cache fingerprint</code> and <code>-- @cache snapshot</code> error early on write cells: probe-based invalidation has no anchor when the cell mutates state.</li>
 <li>The cell still produces an Arrow artifact: a per-statement status table with <code>stmt</code>, <code>kind</code> (<code>CREATE TABLE</code>, <code>INSERT</code>, …), and <code>rows_affected</code> (nullable; <code>null</code> for DDL).</li>
 <li>Read cells using the same connection stay on the read path; the override is per-cell.</li>
