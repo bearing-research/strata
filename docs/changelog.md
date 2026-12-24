@@ -17,13 +17,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
-- **`strata.checkpoint` works on a remote worker, and a run survives losing its box.** A
-  Python cell on a worker with the `signed` transport, which SSH workers use, can call
-  `strata.checkpoint`, `restore`, `head`, `checkpoint_files` and `restore_files`. Each
-  checkpoint is sent to the server while the cell goes on, so after a preemption or a
-  dropped box the next run continues from the last one that arrived. Branching from a
-  checkpoint works there too. A `direct` worker still has no way to send one, and its
-  error now names the signed transport. (#1894, part of #1779)
+- **A SQL driver can live in its own package.** Installing a package with an entry point in
+  the `strata.sql_drivers` group adds its driver, so a new database needs no change in
+  Strata. The new page "Write a SQL driver" (`docs/reference/sql-drivers.md`) has a
+  complete one, and `strata.notebook.sql.testing.check_change_is_seen` checks that a
+  driver never lets a stale result be served. (#1896)
 - **`benchmarks/w1_taxi.py` times the dogfood taxi notebook.** It builds the ten-cell
   W1 notebook with the CLI and prints, as JSON, the build, edit, all-hits and
   plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.
@@ -43,6 +41,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   others, so adding or moving a cell writes that cell's files alone, and `updated_at` is
   no longer stored. A notebook with a `[[cells]]` list moves it to entries on open, the
   same files on every machine, keeping `notebook.toml`'s comments. (#1812)
+- **`strata.checkpoint` works on a remote worker, and a run survives losing its box.** A
+  Python cell on a worker with the `signed` transport, which SSH workers use, can call
+  `strata.checkpoint`, `restore`, `head`, `checkpoint_files` and `restore_files`. Each
+  checkpoint is sent to the server while the cell goes on, so after a preemption or a
+  dropped box the next run continues from the last one that arrived. Branching from a
+  checkpoint works there too. A `direct` worker still has no way to send one, and its
+  error now names the signed transport. (#1894, part of #1779)
 - **A lost remote run's folder files are kept.** A run on a worker whose result never
   comes back (a dropped SSH tunnel, a timeout, a killed worker) leaves its
   `# @output_dir` files on the worker, which serves them at `GET /v1/left-runs` until
