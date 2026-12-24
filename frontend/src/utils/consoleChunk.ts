@@ -1,6 +1,7 @@
 // The console contract (docs/reference/websocket.md): `cell_status: running`
 // without `remote_build_state` clears it, `cell_console` appends per stream, and `cell_output` /
-// `cell_error` replace it with their `stdout` / `stderr` strings.
+// `cell_error` replace it with their `stdout` / `stderr` strings. `notebook_state` holds what a
+// running cell has shown so far, or a finished one's whole console.
 
 export interface CellConsole {
   consoleStdout?: string
@@ -49,4 +50,19 @@ export function replaceConsole(
 ): void {
   if (typeof payload.stdout === 'string') cell.consoleStdout = payload.stdout
   if (typeof payload.stderr === 'string') cell.consoleStderr = payload.stderr
+}
+
+// The server keeps only this much of a running stream's end (`_TAIL_CHARS` in console_relay.py).
+const LIVE_TAIL_CHARS = 64 * 1024
+
+// `notebook_state`: brings back what was printed while no socket was listening. A tail cut to
+// the limit does not shorten a longer console that already ends with it.
+export function syncConsole(cell: CellConsole, serverCell: Record<string, unknown>): void {
+  const synced = (local: string | undefined, remote: unknown): string | undefined => {
+    if (typeof remote !== 'string') return local
+    const cut = serverCell.status === 'running' && remote.length >= LIVE_TAIL_CHARS
+    return cut && local?.endsWith(remote) ? local : remote
+  }
+  cell.consoleStdout = synced(cell.consoleStdout, serverCell.console_stdout)
+  cell.consoleStderr = synced(cell.consoleStderr, serverCell.console_stderr)
 }
