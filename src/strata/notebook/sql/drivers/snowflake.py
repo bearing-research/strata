@@ -42,6 +42,9 @@ _CAPABILITIES = AdapterCapabilities(
     needs_separate_probe_conn=False,
 )
 
+# The ``TABLE_TYPE``s whose ``LAST_ALTERED`` every write moves.
+_DML_MOVES_LAST_ALTERED = frozenset({"BASE TABLE", "TEMPORARY TABLE"})
+
 # Validates role / warehouse / database names spliced into ``USE``
 # statements, which don't accept bind parameters.
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
@@ -316,8 +319,9 @@ class SnowflakeAdapter:
 
         One round-trip per database; tables without a catalog use
         ``CURRENT_DATABASE()``. ``LAST_ALTERED`` moves even on 0-row DML, which
-        over-invalidates but never under-. A missing table contributes a
-        sentinel, distinct from any found table.
+        over-invalidates but never under-. DML moves it for tables only, so a view,
+        a materialized view, an external or an event table is ``untracked``, and so is
+        a table the probe cannot find.
         """
         if not tables:
             return FreshnessToken(value=b"")
@@ -326,6 +330,7 @@ class SnowflakeAdapter:
         for t in tables:
             by_catalog.setdefault(t.catalog, []).append(t)
 
+        untracked: list[str] = []
         h = hashlib.sha256()
         with probe_conn.cursor() as cursor:
             current_db, current_schema = _resolve_session_defaults(cursor)
@@ -337,6 +342,7 @@ class SnowflakeAdapter:
                 effective_db = catalog or current_db
                 if not effective_db:
                     for table in sorted(group, key=lambda t: t.render()):
+                        untracked.append(table.render())
                         h.update(b"no-database:")
                         h.update(table.render().encode())
                         h.update(b"\x00")
@@ -348,7 +354,7 @@ class SnowflakeAdapter:
                     )
 
                 query = (
-                    f"SELECT TABLE_SCHEMA, TABLE_NAME, LAST_ALTERED "
+                    f"SELECT TABLE_SCHEMA, TABLE_NAME, LAST_ALTERED, TABLE_TYPE "
                     f'FROM "{effective_db}".INFORMATION_SCHEMA.TABLES '
                     f"WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?"
                 )
@@ -357,6 +363,7 @@ class SnowflakeAdapter:
                     if not schema_arg:
                         # No schema on table or session: fold a sentinel rather than assume
                         # PUBLIC, so the key reflects the unresolved name.
+                        untracked.append(table.render())
                         h.update(b"no-schema:")
                         h.update(effective_db.encode())
                         h.update(b".")
@@ -371,10 +378,12 @@ class SnowflakeAdapter:
                     h.update(b".")
                     h.update(table.name.encode())
                     h.update(b":")
+                    if row is None or row[3] not in _DML_MOVES_LAST_ALTERED:
+                        untracked.append(table.render())
                     if row is None:
                         h.update(b"missing")
                     else:
-                        # row = (schema, name, last_altered)
+                        # row = (schema, name, last_altered, type)
                         h.update(str(row[0]).encode())
                         h.update(b".")
                         h.update(str(row[1]).encode())
@@ -382,7 +391,7 @@ class SnowflakeAdapter:
                         h.update(str(row[2]).encode())
                     h.update(b"\x00")
 
-        return FreshnessToken(value=h.digest())
+        return FreshnessToken(value=h.digest(), untracked=tuple(untracked))
 
     def snapshot_timestamp(self, conn: Any) -> str:
         with conn.cursor() as cursor:
