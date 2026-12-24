@@ -4599,7 +4599,7 @@ database's rows.</p>
 <td>PostgreSQL</td>
 <td><code>pg_stat_user_tables</code> + <code>pg_class.relfilenode</code></td>
 <td>per-table</td>
-<td>Up to ~500 ms stats-collector lag.</td>
+<td>Up to ~500 ms stats-collector lag. A view is followed to the tables under it, and a partitioned table to its partitions. A relation with no counters (a foreign table, a sequence, a system catalog, or a view over functions alone) is not fingerprinted: a query on it runs every time, and the console says so.</td>
 </tr>
 <tr>
 <td>SQLite</td>
