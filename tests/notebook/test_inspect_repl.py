@@ -10,7 +10,7 @@ import pytest
 from strata.notebook.executor import CellExecutor
 from strata.notebook.inspect_repl import InspectSession
 from strata.notebook.parser import parse_notebook
-from strata.notebook.session import NotebookSession
+from strata.notebook.session import EnvironmentJobSnapshot, NotebookSession
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
 
@@ -131,6 +131,32 @@ async def test_inspect_repl_does_not_start_without_an_interpreter(monkeypatch, t
     assert "not ready" in status
     assert not inspect.ready
     assert spawned == []
+
+
+@pytest.mark.asyncio
+async def test_inspect_repl_does_not_start_while_the_environment_changes(monkeypatch, tmp_path):
+    """The venv is there and uv is rewriting it."""
+    nb_dir = create_notebook(tmp_path, "inspect_repl")
+    add_cell_to_notebook(nb_dir, "c1")
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+    session.venv_python = Path("/custom/notebook/python")
+    session.environment_job = EnvironmentJobSnapshot(
+        id="job-123",
+        action="add",
+        command="uv add pandas",
+        status="running",
+        phase="uv_running",
+        started_at=1,
+    )
+
+    async def fail_materialize_upstreams(self, cell_id):
+        raise AssertionError("an upstream ran while the environment was changing")
+
+    monkeypatch.setattr(CellExecutor, "_materialize_upstreams", fail_materialize_upstreams)
+
+    status = await InspectSession("c1").start(session)
+
+    assert "Environment update in progress" in status
 
 
 def test_exit_at_the_inspect_prompt_fails_the_line_not_the_process(tmp_path):

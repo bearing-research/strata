@@ -4022,7 +4022,8 @@ class SessionManager:
                     existing.touch()
                     return existing
                 if existing.has_active_environment_mutation():
-                    existing.mark_environment_pending()
+                    # Not marked pending: the mutation blocks cells itself, and one past
+                    # its last refresh, or that fails, would leave the mark behind.
                     existing.touch()
                     return existing
                 # A reused session may have been open for days; prune as a fresh open does.

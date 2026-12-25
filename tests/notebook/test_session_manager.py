@@ -6,6 +6,8 @@ import asyncio
 from pathlib import Path
 from typing import cast
 
+import pytest
+
 from strata.notebook.models import (
     CellMeta,
     CellStatus,
@@ -485,6 +487,31 @@ def test_open_notebook_reuse_existing_session_keeps_pending_environment(
 
     assert reopened is session
     assert reopened.environment_sync_state == "pending"
+
+
+@pytest.mark.parametrize(("action", "status"), [("sync", "completed"), ("add", "failed")])
+def test_a_notebook_reopened_as_its_environment_job_ends_still_runs(tmp_path: Path, action, status):
+    """Nothing after a job's last phase, or a failed one, makes a pending environment ready."""
+    notebook_dir = create_notebook(tmp_path, "reuse_job_ending")
+    manager = SessionManager()
+    session = manager.open_notebook(notebook_dir)
+    assert session.environment_sync_state == "ready"
+    venv_python = session.venv_python
+    session.environment_job = EnvironmentJobSnapshot(
+        id="job-123",
+        action=action,
+        command=f"uv {action}",
+        status="running",
+        phase="starting_warm_pool",
+        started_at=1,
+    )
+
+    assert manager.open_notebook(notebook_dir, reuse_existing=True) is session
+    assert session.environment_execution_block_message()  # the job still holds it
+    session.environment_job.status = status
+
+    assert session.environment_execution_block_message() is None
+    assert session.venv_python == venv_python
 
 
 def test_open_notebook_reuse_existing_session_does_not_reload_while_execution_active(

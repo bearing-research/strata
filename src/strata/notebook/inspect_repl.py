@@ -61,6 +61,9 @@ class InspectSession:
             harness_user = resolve_harness_user()
         except LocalExecutionRefused as exc:
             return str(exc)
+        # As a cell run: nothing starts in a venv an environment job is changing.
+        if blocked := session.environment_execution_block_message():
+            return blocked
         # The notebook's interpreter only, never whatever ``python`` is on PATH.
         python_executable = session.venv_python
         if python_executable is None:
