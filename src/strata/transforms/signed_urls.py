@@ -49,7 +49,8 @@ def lease_attempt(lease: str) -> str | None:
 class SignedDownloadURL:
     """Signed URL for downloading an input artifact; ``expires_at`` is epoch seconds.
 
-    ``size_bytes`` is the version's stored size, ``None`` when the store has none recorded.
+    ``size_bytes`` and ``sha256`` are the version's stored ones, ``None`` when the store has
+    none recorded.
     """
 
     url: str
@@ -57,6 +58,7 @@ class SignedDownloadURL:
     version: int
     expires_at: float
     size_bytes: int | None = None
+    sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,8 +117,9 @@ class BuildManifest:
                 del output[optional]
         inputs = [asdict(url) for url in self.input_urls]
         for entry in inputs:
-            if entry["size_bytes"] is None:
-                del entry["size_bytes"]
+            for recorded in ("size_bytes", "sha256"):
+                if entry[recorded] is None:
+                    del entry[recorded]
         return {
             "build_id": self.build_id,
             "metadata": self.metadata,
@@ -424,7 +427,7 @@ class URLSigner:
         store reads its bytes from, which may be an attempt's or another version's (vestigo's
         ``blob_of``). ``version_record`` (the store's ``get_artifact``) gives
         each input its recorded ``byte_size`` as ``size_bytes``, so a dispatcher can weigh the
-        inputs before placing the build.
+        inputs before placing the build, and its ``sha256``, by which a worker knows one it has.
         """
         expires_at = time.time() + url_expiry_seconds
         # The executor writes under this claim's own attempt, so an earlier
@@ -458,7 +461,9 @@ class URLSigner:
             )
             record = version_record(artifact_id, version) if version_record is not None else None
             input_urls.append(
-                replace(signed, size_bytes=record.byte_size) if record is not None else signed
+                replace(signed, size_bytes=record.byte_size, sha256=record.content_sha256)
+                if record is not None
+                else signed
             )
         output_artifact = metadata.get("artifact_id"), metadata.get("version")
         presigned_upload = presigned_put = None

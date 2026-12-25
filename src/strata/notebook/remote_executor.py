@@ -6,6 +6,7 @@ import asyncio
 import codecs
 import contextlib
 import ctypes
+import functools
 import getpass
 import hmac
 import json
@@ -14,7 +15,6 @@ import math
 import os
 import re
 import shutil
-import stat
 import sys
 import tempfile
 import time
@@ -52,7 +52,8 @@ from strata.notebook.mounts import MountResolver, cached_share, parse_mount_uri
 from strata.notebook.provenance import input_file_name
 from strata.notebook.remote_bundle import pack_notebook_output_bundle
 from strata.notebook.run_channel import EVENTS_FD_ENV
-from strata.notebook.run_dirs import HeldRun, dead_run, run_names
+from strata.notebook.run_dirs import HeldRun, dead_run, make_own_directory, run_names
+from strata.notebook.worker_inputs import is_sha256, open_input_cache
 from strata.observability.tracing import trace_span_from
 from strata.types import EXECUTOR_PROTOCOL_HEADER, EXECUTOR_PROTOCOL_VERSION
 from strata.url_safety import guarded_async_transport, host_is_allowlisted, url_safety_problem
@@ -806,17 +807,7 @@ def runs_root() -> Path:
     else:
         owner = os.getuid() if hasattr(os, "getuid") else getpass.getuser()
         root = Path(tempfile.gettempdir()) / f"strata-worker-runs-{owner}"
-    with contextlib.suppress(FileExistsError):  # not a directory: refused below
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if not root.is_dir() or root.is_symlink():
-        raise RuntimeError(f"{root} is not a directory of this user's own")
-    if os.name != "nt":
-        # In a shared temp directory another user could have made it first.
-        info = root.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-            raise RuntimeError(f"{root} is not a directory of this user's own")
-        if stat.S_IMODE(info.st_mode) & 0o077:
-            root.chmod(0o700)
+    make_own_directory(root)
     return root
 
 
@@ -968,6 +959,8 @@ def create_notebook_executor_app(
     heartbeat_seconds = _positive_env("STRATA_WORKER_HEARTBEAT_SECONDS", float)
     # Per app, like in_flight: executions whose caller left mid-stream, still running.
     orphaned_executions: set[asyncio.Task] = set()
+    # Opened by the first input that has a digest, and once: opening looks at every entry.
+    input_cache = functools.cache(open_input_cache)
     free_gpus: list[int] = list(range(gpu_slots or 0))
 
     def _admit() -> int | None:
@@ -1810,6 +1803,7 @@ def create_notebook_executor_app(
             raise HTTPException(status_code=400, detail="Manifest inputs must be a list")
 
         input_url_by_uri: dict[str, str] = {}
+        sha256_by_uri: dict[str, str] = {}
         for item in input_urls:
             if not isinstance(item, dict):
                 raise HTTPException(
@@ -1823,6 +1817,9 @@ def create_notebook_executor_app(
                 raise HTTPException(status_code=400, detail="Manifest input entry is incomplete")
             _assert_url_safe(url, f"input[{artifact_id}@v={version}]")
             input_url_by_uri[f"strata://artifact/{artifact_id}@v={version}"] = url
+            # Optional (older servers omit it).
+            if is_sha256(sha256 := item.get("sha256")):
+                sha256_by_uri[f"strata://artifact/{artifact_id}@v={version}"] = sha256
 
         output = manifest.get("output", {})
         if not isinstance(output, dict):
@@ -1874,6 +1871,12 @@ def create_notebook_executor_app(
             # Streamed with the cap checked as bytes land, so inputs are bounded by disk,
             # not memory. Content-Length, when present, rejects up front.
             max_bytes = _max_input_bytes()
+            sha256 = sha256_by_uri.get(input_uri, "")
+            cache = await asyncio.to_thread(input_cache) if sha256 else None
+            if cache is not None and await asyncio.to_thread(
+                cache.fetch, sha256, target, max_bytes
+            ):
+                return
             async with _manifest_client(timeout=max(timeout_seconds, 30.0)) as client:
                 async with client.stream("GET", download_url) as response:
                     if response.status_code != 200:
@@ -1911,6 +1914,8 @@ def create_notebook_executor_app(
                                     ),
                                 )
                             out.write(chunk)
+            if cache is not None:
+                await asyncio.to_thread(cache.add, sha256, target)
 
         bundle_result = await _execute_to_bundle(
             source=source,
