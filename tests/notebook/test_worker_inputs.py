@@ -7,6 +7,7 @@ import http.server
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -291,6 +292,7 @@ def test_a_directory_others_could_read_is_closed_to_them(read, server, monkeypat
 
 
 def test_the_input_unused_longest_goes_first(tmp_path):
+    """Within a minute too, which is as often as recondo itself records a use."""
     kilobytes = [bytes([n]) * 8000 for n in range(4)]
     cache = InputCache(tmp_path / "cache", max_bytes=3 * 12288, keep_free=0)
     source, target = tmp_path / "source", tmp_path / "target"
@@ -298,7 +300,8 @@ def test_the_input_unused_longest_goes_first(tmp_path):
         source.write_bytes(data)
         cache.add(_sha256(data), source)
         for path in (tmp_path / "cache").rglob(f"{_sha256(data)}.bin"):
-            os.utime(path, (1000 + n, 1000 + n))
+            last_use = time.time() - 50 + 10 * n
+            os.utime(path, (last_use, last_use))
     assert cache.fetch(_sha256(kilobytes[0]), target, 10**6)
 
     source.write_bytes(kilobytes[3])

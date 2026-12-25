@@ -535,6 +535,17 @@ class TestEviction:
         assert [cache.contains(self._key(i)) for i in range(4)] == [False, False, True, True]
         assert cache.get_size_bytes() == 2 * self.ENTRY
 
+    @pytest.mark.parametrize("read", ["get", "get_as_stream_bytes"])
+    def test_a_row_group_that_is_read_outlives_newer_ones(self, tmp_path, sample_batch, read):
+        cache = self._limited(tmp_path, 3.5)
+        for i in range(3):
+            self._put(cache, i, sample_batch)
+
+        assert getattr(cache, read)(self._key(0)) is not None
+        cache.put(self._key(3), sample_batch)
+
+        assert [cache.contains(self._key(i)) for i in range(4)] == [True, False, False, True]
+
     def test_the_limit_holds_in_a_burst(self, tmp_path, sample_batch):
         """No entry is spared for being new: a cold scan would fill the disk."""
         cache = self._limited(tmp_path, 3.5)

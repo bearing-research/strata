@@ -510,6 +510,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   directory's layout is new (`v8`), so the first server start after the upgrade removes
   the old entries and scans read from storage once. `STRATA_MAX_CACHE_SIZE_BYTES` now
   counts the disk blocks that entries and their metadata files take. (#1899)
+- **The row-group cache evicts the row groups read longest ago**, not the ones stored
+  first, so one that is read all day no longer goes before one read once. A read is
+  recorded at most once a minute. (#1902)
 - **A Python cell's run on an HTTP worker holds a build in the notebook's ledger, as a
   local run does.** Its outputs are that build's final release, and while it runs, a
   second run of the same computation is refused as "already running" instead of being
