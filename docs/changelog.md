@@ -1130,6 +1130,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A notebook opened again while its environment finishes runs its cells.** An open
+  that found an environment job in its last phase marked the environment pending with
+  nothing left to make it ready, and every cell was refused with "Notebook environment
+  is being created in the background" until the next sync. A second tab, or an app that
+  opens a notebook more than once, could meet it. Inspect now waits for a running
+  environment job too, as a cell does. (#1903)
 - **A DuckDB, Snowflake or BigQuery cell no longer serves a result its source has moved
   past.** DuckDB was keyed on its block counts, which a small insert, update or delete
   can leave as they were; it is now keyed on the contents of the database file and its
