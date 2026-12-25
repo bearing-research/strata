@@ -53,7 +53,6 @@ from strata.notebook.harness_user import (
 from strata.notebook.lifeline import lifeline_handoff
 from strata.notebook.local_runs import (
     EVENTS_DRAIN_SECONDS,
-    RESTORE_DIR,
     LocalRun,
     LocalRuns,
     RunFenced,
@@ -73,7 +72,7 @@ from strata.notebook.process_tree import ended_early_message, is_a_deadline
 from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.quiesce import NotebookQuiesced
 from strata.notebook.read_audit import UNDECLARED_IMPORT, UNDECLARED_LISTING, UNDECLARED_READ
-from strata.notebook.run_channel import CHECKPOINTS_DIR, EVENTS_FD_ENV
+from strata.notebook.run_channel import CHECKPOINTS_DIR, EVENTS_FD_ENV, RESTORE_DIR
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import RunScope, in_thread
 from strata.notebook.runtime_state import persist_cell_unsaved
@@ -241,6 +240,8 @@ def restore_manifest(
             target.parent.mkdir(parents=True, exist_ok=True)
             artifact_mgr.copy_ready_blob(version.id, version.version, target)
         restore["folder"] = folder
+        # What a worker fetches (``remote_channel``); a local run finds the folder written.
+        restore["files"] = list(files)
     parts: dict[str, dict[str, str]] = {}
     for version in bundle.outputs:
         if checkpoint_files.FILE in version.params or version.params.get(checkpoint_files.MANIFEST):
@@ -733,10 +734,14 @@ async def run_python_cell(
                 prov = prov.over_mounts(prepared_mounts)
                 provenance_hash = run_key(prov)
 
-            # A local run is an execution of the ledger: a build with an attempt whose
-            # lease this process renews, open until its outputs are stored.
+            # A run here or on an HTTP worker is an execution of the notebook's ledger: a
+            # build with an attempt whose lease this process renews, open until its outputs
+            # are stored. A remote one's transport build is another row, in the server's store.
             local_run: LocalRun | None = None
-            if worker_spec is not None and worker_spec.backend == WorkerBackendType.LOCAL:
+            on_this_machine = (
+                worker_spec is not None and worker_spec.backend == WorkerBackendType.LOCAL
+            )
+            if on_this_machine or remote_build_id is not None:
                 try:
                     local_run = await anyio.to_thread.run_sync(
                         functools.partial(
@@ -746,6 +751,7 @@ async def run_python_cell(
                             variant=fanout_variant,
                             input_versions=context.input_refs(cell_id, fanout_variant),
                             timeout_seconds=timeout_seconds,
+                            remote=not on_this_machine,
                             # A dead run's reads are unknown, so a scratchpad's is not
                             # resumed: its checkpoint may be of other code.
                             resume=use_cache and not host.notebook_state.scratchpad,
@@ -1089,6 +1095,8 @@ async def run_python_cell(
             success=False,
             duration_ms=duration_ms,
             error=str(e),
+            stdout=e.stdout,
+            stderr=e.stderr,
         ).apply_remote_metadata(
             **remote_metadata,
             remote_build_state=e.remote_build_state,
@@ -1349,6 +1357,7 @@ async def run_harness(
     result_path = manifest_path.parent / "harness-result.json"
     if not result_path.exists():
         stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
+        console = stderr_text
         if proc.returncode is not None and proc.returncode < 0:
             # Killed (the OOM killer, a crash): the cell says so, then the last of what it
             # printed (a fault handler's trace), all of which stays its console.
@@ -1356,11 +1365,14 @@ async def run_harness(
             if last := stderr_text.strip().splitlines()[-_STDERR_LINES_IN_ERROR:]:
                 error += "\n\n" + "\n".join(last)
         else:
+            # What it printed is the error, so it is not its console too: the cell would
+            # show it twice (#1877).
             error = stderr_text.strip() or "Harness exited without producing a result manifest"
+            console = ""
         return {
             "success": False,
             "error": error,
-            "stderr": stderr_text,
+            "stderr": console,
             "stdout": stdout.decode("utf-8", errors="replace") if stdout else "",
             "variables": {},
         }

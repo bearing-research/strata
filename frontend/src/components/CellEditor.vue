@@ -1521,6 +1521,16 @@ function outputKey(output: CellOutput, index: number): string {
             <summary>Full traceback</summary>
             <pre class="output-error-detail">{{ cell.output.tracebackFull }}</pre>
           </details>
+          <!-- A cell has no terminal for pdb: inspect its inputs instead (#1873). -->
+          <button
+            v-if="!isInspecting"
+            class="output-error-inspect"
+            data-testid="error-inspect-inputs"
+            title="Evaluate expressions against this cell's inputs"
+            @click="openInspect(cell.id)"
+          >
+            Inspect inputs
+          </button>
           <!-- R install needs a lockfile: without one, ``renv::install``
                writes into the system library, so show a read-only hint. -->
           <div
@@ -1582,12 +1592,19 @@ function outputKey(output: CellOutput, index: number): string {
             :key="outputKey(output, index)"
             class="output-block"
           >
-            <!-- A @per_variant cell shows each variant's displays in turn. -->
+            <!-- A @per_variant cell shows each variant's displays in turn, an @each
+                 cell each item's. -->
             <div
               v-if="output.variant && output.variant !== visibleOutputs[index - 1]?.variant"
               class="output-variant"
             >
               variant <code>{{ output.variant }}</code>
+            </div>
+            <div
+              v-else-if="output.item && output.item !== visibleOutputs[index - 1]?.item"
+              class="output-variant"
+            >
+              item <code>{{ output.item }}</code>
             </div>
             <DataTable
               v-if="output.rows?.length && output.columns?.length"
@@ -2516,6 +2533,19 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .output-error-full {
   margin-top: 8px;
+}
+.output-error-inspect {
+  margin-top: 8px;
+  background: none;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  padding: 3px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.output-error-inspect:hover {
+  border-color: var(--accent-primary);
 }
 .output-error-full summary {
   cursor: pointer;

@@ -326,6 +326,7 @@ async def execute_prompt_cell(
                     "error": None,
                     "cache_hit": True,
                     "duration_ms": int(duration_ms),
+                    "hit_run_ms": int(canonical.params.get("run_ms") or 0),
                     "execution_method": "cached",
                     "artifact_uri": uri,
                     "mutation_warnings": [],
@@ -489,6 +490,8 @@ async def execute_prompt_cell(
                     "input_tokens": total_input_tokens,
                     "output_tokens": total_output_tokens,
                     "validation_retries": validation_retries,
+                    # What a hit on this answer saves: its own run, not the latest (#1874).
+                    "run_ms": int((time.time() - start_time) * 1000),
                     **({"output_schema": output_schema} if output_schema is not None else {}),
                 },
                 inputs=[],

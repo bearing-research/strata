@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from vestigo.provenance import derive_subkey
 
 from strata.notebook.artifact_integration import StoredBytes, held_bytes
+from strata.notebook.cell_traceback import cell_filename
 from strata.notebook.harness_user import read_run_file, write_run_file
 from strata.notebook.module_export import build_module_export_plan, runtime_binding_names
 from strata.notebook.provenance import compute_source_hash, safe_filename_stem
@@ -149,6 +150,11 @@ def write_module_export_outputs(
     module_suffix = source_hash[:12]
     if injected_refs:
         module_suffix = f"{source_hash[:12]}_{injected_tag[:8]}"
+    # What a traceback through its code names, as a run of the cell does. A slice is
+    # its own text, with its own line numbers: named apart, so neither quotes the other.
+    filename = cell_filename(cell_id)
+    if export_plan.sliced:
+        filename = f"{filename[:-1]}: its definitions>"
 
     for var_name in exportable_vars:
         symbol = export_plan.exported_symbols[var_name]
@@ -157,6 +163,7 @@ def write_module_export_outputs(
             "symbol_name": var_name,
             "kind": symbol.kind,
             "source": export_plan.module_source,
+            "filename": filename,
             "provenance_hash": derive_subkey(provenance_hash, var_name),
             "injected": injected_refs,
         }

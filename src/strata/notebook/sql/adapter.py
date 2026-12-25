@@ -64,11 +64,14 @@ class FreshnessToken:
     available (e.g. DuckDB native) and a session-unique salt was used, so reuse
     is session-scoped. ``is_snapshot`` means a durable, queryable snapshot ID
     (e.g. Iceberg ``snapshot_id``), which ``-- @cache snapshot`` requires.
+    ``untracked`` names the tables whose changes the probe cannot see, so an equal
+    token says nothing about them and the query runs every time.
     """
 
     value: bytes
     is_session_only: bool = False
     is_snapshot: bool = False
+    untracked: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -111,8 +114,9 @@ class SchemaFingerprint:
 class DriverAdapter(Protocol):
     """Per-driver glue between Strata's SQL pipeline and ADBC.
 
-    Implementations in ``strata.notebook.sql.drivers.*`` call ``register_adapter``
-    at import time; the executor finds them with ``get_adapter(driver)``.
+    Built-in ones live in ``strata.notebook.sql.drivers``, others in packages of their
+    own (``docs/reference/sql-drivers.md``); the executor finds them with
+    ``get_adapter(driver)``.
     """
 
     name: str

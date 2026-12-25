@@ -71,7 +71,13 @@ import type { CheckpointRunInfo } from '../utils/checkpoints'
 import type { DatasetReader } from '../utils/datasetReaders'
 import { DirtySources, keepUnsentSources, shouldAdoptRemoteSource } from '../utils/cellSourceSync'
 import { OptimisticRuns } from '../utils/optimisticRun'
-import { appendConsole, replaceConsole, startConsoleRun, startsRun } from '../utils/consoleChunk'
+import {
+  appendConsole,
+  replaceConsole,
+  startConsoleRun,
+  startsRun,
+  syncConsole,
+} from '../utils/consoleChunk'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
@@ -89,7 +95,11 @@ let nextOrder = 0
 const FALLBACK_NOTEBOOK_PARENT_PATH = '/tmp/strata-notebooks'
 
 const connected = ref(false)
+// The notebook could not be loaded at all: the page shows this instead of it.
 const connectError = ref<string | null>(null)
+// Loaded, but the live channel's first connect failed: the socket keeps retrying, and
+// the page shows this above the cells until it connects.
+const socketError = ref<string | null>(null)
 // Set when the server closes this session (idle, limits, memory); the page offers to reopen.
 const sessionClosed = ref<SessionClosedPayload | null>(null)
 // Set when the server no longer has this session (it restarted); the page reopens by path.
@@ -885,6 +895,7 @@ function parseDisplayOutputPayload(
         : fallbackArtifactUri || undefined,
     computedAt: typeof raw.computed_at === 'number' ? raw.computed_at : undefined,
     variant: typeof raw.variant === 'string' && raw.variant ? raw.variant : undefined,
+    item: typeof raw.item === 'string' && raw.item ? raw.item : undefined,
   }
 
   if (contentType === 'arrow/ipc') {
@@ -1495,6 +1506,7 @@ async function boot(): Promise<void> {
   try {
     markNotebookPerf('boot_request_start')
     connectError.value = null
+    socketError.value = null
     dependencyError.value = null
     environmentError.value = null
     environmentWarnings.value = []
@@ -1520,11 +1532,11 @@ async function boot(): Promise<void> {
         markNotebookPerf('boot_ws_ready')
         measureNotebookPerf('boot_ws_connect_ms', 'boot_hydrated', 'boot_ws_ready')
         measureNotebookPerf('boot_total_ms', 'boot_request_start', 'boot_ws_ready')
-        connectError.value = null
+        socketError.value = null
         connected.value = true
       })
       .catch((e: any) => {
-        connectError.value = e?.message || 'Failed to connect to server'
+        socketError.value = e?.message || 'Failed to connect to server'
         connected.value = false
       })
   } catch (e: any) {
@@ -1560,11 +1572,11 @@ async function openNotebook(path: string): Promise<any> {
       markNotebookPerf('store_open_ws_ready')
       measureNotebookPerf('store_open_ws_connect_ms', 'store_open_hydrated', 'store_open_ws_ready')
       measureNotebookPerf('store_open_total_ms', 'store_open_request_start', 'store_open_ws_ready')
-      connectError.value = null
+      socketError.value = null
       connected.value = true
     })
     .catch((e: any) => {
-      connectError.value = e?.message || 'Failed to connect to server'
+      socketError.value = e?.message || 'Failed to connect to server'
       connected.value = false
     })
 
@@ -1620,11 +1632,11 @@ async function openBySessionId(sessionId: string): Promise<any> {
         'store_session_request_start',
         'store_session_ws_ready',
       )
-      connectError.value = null
+      socketError.value = null
       connected.value = true
     })
     .catch((e: any) => {
-      connectError.value = e?.message || 'Failed to connect to server'
+      socketError.value = e?.message || 'Failed to connect to server'
       connected.value = false
     })
 
@@ -2042,7 +2054,7 @@ function initializeWebSocket() {
     // The header and the run buttons follow the socket through drops and reconnects.
     stopConnectedWatch = watch(wsInstance.state, (state) => {
       connected.value = state === 'connected'
-      if (state === 'connected') connectError.value = null
+      if (state === 'connected') socketError.value = null
     })
     // Edits typed while the socket was down go out before the sync, which would
     // otherwise bring back the server's older text.
@@ -2417,6 +2429,11 @@ function initializeWebSocket() {
           notebook.cells.sort((a, b) => a.order - b.order)
         } else {
           syncCellsFromBackend(state.cells)
+          // Here only: a REST response can be older than the chunks already shown.
+          for (const serverCell of state.cells) {
+            const cell = cellMap.value.get(serverCell.id)
+            if (cell) syncConsole(cell, serverCell)
+          }
         }
       }
       if (state.dag) {
@@ -2637,6 +2654,7 @@ function initializeWebSocket() {
     })
 
     wsInstance.onSessionGone(() => {
+      socketError.value = null // nothing is retrying now: the page offers to reopen
       connected.value = false
       sessionGone.value = true
     })
@@ -2658,7 +2676,13 @@ async function waitForWebSocket(timeoutMs: number = 5000): Promise<void> {
   }
 }
 
+/** Try the live channel again now rather than at its next backoff step. */
+function retryConnection(): void {
+  wsInstance?.retryNow()
+}
+
 function cleanupWebSocket() {
+  socketError.value = null
   sessionClosed.value = null
   sessionGone.value = false
   stopConnectedWatch?.()
@@ -3706,6 +3730,8 @@ export function useNotebook() {
     cellMap,
     connected,
     connectError,
+    socketError,
+    retryConnection,
     sessionClosed,
     sessionGone,
     notebookPath,

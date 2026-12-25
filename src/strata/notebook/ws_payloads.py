@@ -624,7 +624,9 @@ class DisplayOutput(WsPayload):
     height: int | None = None
     error: str | None = None
     computed_at: float | None = None
+    # The ``@per_variant`` variant, or the ``@each`` item, whose run showed this.
     variant: str | None = None
+    item: str | None = None
 
 
 class CellOutputPayload(WsPayload):

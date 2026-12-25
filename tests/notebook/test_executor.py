@@ -532,8 +532,8 @@ z = [1, 2, 3]
 
     @pytest.mark.asyncio
     async def test_shared_mutable_outputs_warns_through_real_execution(self, tmp_path):
-        """Two stored outputs sharing a mutable object warn through real subprocess
-        execution into ``result.mutation_warnings``, which `strata run` prints.
+        """Two stored outputs sharing a mutable object are found through real subprocess
+        execution and recorded for the cell that reads both, which is warned (#1871).
         """
         from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
@@ -552,8 +552,7 @@ z = [1, 2, 3]
         result = await executor.execute_cell("cell1", source)
 
         assert result.success is True
-        messages = [w["message"] for w in result.mutation_warnings]
-        assert any("share a mutable" in m for m in messages), messages
+        assert result.shared_outputs == [["params", "trainer", "list"]]
 
     @pytest.mark.asyncio
     async def test_execute_dict_output(self, sample_notebook):
@@ -2053,16 +2052,24 @@ class Person:
 
         assert [m["origin"] for m in seen] == ["notebook", "run"]
         assert "origin" not in seen[0]["params"]
-        store = notebook_build_server["artifact_store"]
-        builds = notebook_build_server["build_store"]
-        hashes = [
-            store.get_artifact(b.artifact_id, b.version).provenance_hash
-            for b in (
-                builds.get_build(first.remote_build_id),
-                builds.get_build(second.remote_build_id),
-            )
-        ]
-        assert hashes[0] == hashes[1]
+        assert first.success and second.success
+        assert seen[0]["params"] == seen[1]["params"]
+        assert seen[0]["cell_provenance_hash"] == seen[1]["cell_provenance_hash"]
+
+    @pytest.mark.asyncio
+    async def test_a_rerun_returns_what_it_computed(
+        self, sample_notebook, notebook_executor_server, notebook_build_server
+    ):
+        """Not the first run's bundle, which the second's would be superseded by."""
+        self._signed_worker(sample_notebook, notebook_executor_server, notebook_build_server)
+        source = "import uuid\nx = str(uuid.uuid4())"
+        executor = CellExecutor(sample_notebook)
+
+        first = await executor.execute_cell("cell1", source)
+        second = await executor.execute_cell_rerun("cell1", source)
+
+        assert first.success and second.success
+        assert first.outputs["x"]["preview"] != second.outputs["x"]["preview"]
 
     @pytest.mark.asyncio
     async def test_identity_does_not_change_what_is_cached(
@@ -2072,9 +2079,8 @@ class Person:
         notebook_build_server,
         monkeypatch,
     ):
-        """The fields ride in the manifest metadata, not in ``params``, which is
-        hashed into the transport provenance: who ran a cell must not make the
-        same computation a different cache entry."""
+        """The fields ride in the manifest metadata, not in ``params``: who ran a cell
+        must not make the same computation a different cache entry."""
         from strata.types import Principal
 
         self._signed_worker(sample_notebook, notebook_executor_server, notebook_build_server)
@@ -2089,16 +2095,9 @@ class Person:
         assert [m["principal"] for m in seen] == ["alice", "bob"]
         for field in ("principal", "tenant", "notebook_id", "cell_id", "cell_provenance_hash"):
             assert field not in seen[0]["params"]
-        store = notebook_build_server["artifact_store"]
-        builds = notebook_build_server["build_store"]
-        hashes = [
-            store.get_artifact(b.artifact_id, b.version).provenance_hash
-            for b in (
-                builds.get_build(first.remote_build_id),
-                builds.get_build(second.remote_build_id),
-            )
-        ]
-        assert hashes[0] == hashes[1]
+        assert first.success and second.success
+        assert seen[0]["params"] == seen[1]["params"]
+        assert seen[0]["cell_provenance_hash"] == seen[1]["cell_provenance_hash"]
 
     @pytest.mark.asyncio
     async def test_execute_supports_signed_http_executor_worker_with_class_instances(
@@ -2330,6 +2329,7 @@ class Person:
             in_flight: dict | None = None,
             build_id: str | None = None,
             log_url: str | None = None,
+            checkpoint_url: str | None = None,
             env: dict[str, str] | None = None,
             interpreter: Path | None = None,
         ) -> dict[str, object]:
@@ -2340,6 +2340,7 @@ class Person:
                 in_flight,
                 build_id,
                 log_url,
+                checkpoint_url,
                 env,
                 interpreter,
             )
@@ -2979,6 +2980,41 @@ class TestPromptCellExecution:
         assert back.stderr == first.stderr
         assert session.notebook_state.get_cell("p1").console_stderr == first.stderr
         assert load_cell_console_output(notebook_dir, "p1") == ("", first.stderr)
+
+    @pytest.mark.asyncio
+    async def test_a_prompt_hit_saves_the_time_of_the_answer_it_serves(self, tmp_path):
+        """Undoing an edit serves the first answer, so the hit saved the first run's time."""
+        from unittest.mock import patch
+
+        from strata.notebook.llm import LlmCompletionResult
+        from strata.notebook.writer import add_cell_to_notebook, create_notebook
+
+        notebook_dir = create_notebook(tmp_path, "prompt_hit_saved")
+        add_cell_to_notebook(notebook_dir, "p1", language="prompt")
+        session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+        session.notebook_state.env["STRATA_AI_API_KEY"] = "sk-test"
+        executor = CellExecutor(session)
+        delays = iter([0.6, 0.0])
+
+        async def answer(*args, **kwargs):
+            await asyncio.sleep(next(delays))
+            return LlmCompletionResult(content="a", model="m", input_tokens=1, output_tokens=1)
+
+        with patch("strata.notebook.prompt_executor.chat_completion", side_effect=answer):
+            runs = []
+            for source in ("Say a.", "Say a, please.", "Say a."):
+                run = await executor.execute_cell("p1", source)
+                # As the route records each result.
+                session.record_execution(
+                    "p1", run.duration_ms, run.cache_hit, hit_run_ms=run.hit_run_ms
+                )
+                runs.append(run)
+        first, edited, back = runs
+
+        assert back.cache_hit is True
+        assert edited.duration_ms < 600 <= first.duration_ms
+        assert 600 <= back.hit_run_ms <= first.duration_ms
+        assert session.last_hit_saved_ms("p1") == back.hit_run_ms
 
     @pytest.mark.parametrize(
         ("sources", "kept"),
@@ -4087,3 +4123,48 @@ class TestConfigOutsideTheServer:
         assert executor._lake_config() is first
         assert len(loads) == 1
         assert CellExecutor(SimpleNamespace(path=Path("nb")))._lake_config() is not first
+
+
+async def test_a_cell_shows_the_figure_it_reads_and_draws_on(tmp_path):
+    """A stored figure comes back into pyplot where a later cell loads it, so that cell's
+    ``plt.show()`` shows what it drew on it (#1870 keeps it open for that)."""
+    pytest.importorskip("matplotlib.pyplot")
+    from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+
+    notebook_dir = create_notebook(tmp_path, "Figures")
+    up = "import matplotlib.pyplot as plt\nfig, ax = plt.subplots()\nprint('drawn later')\n"
+    down = "ax.set_title('t')\nplt.show()\n"
+    add_cell_to_notebook(notebook_dir, "up", None)
+    write_cell(notebook_dir, "up", up)
+    add_cell_to_notebook(notebook_dir, "down", "up")
+    write_cell(notebook_dir, "down", down)
+    session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+    session.refresh_environment_runtime()
+    executor = CellExecutor(session)
+
+    first = await executor.execute_cell("up", up)
+    result = await executor.execute_cell("down", down)
+
+    assert first.success, first.error
+    assert [d["content_type"] for d in first.display_outputs] == ["image/png"]
+    assert result.success, result.error
+    assert [d["content_type"] for d in result.display_outputs] == ["image/png"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+@pytest.mark.warm_pool
+async def test_breakpoint_in_a_warm_run_fails_at_once(sample_notebook, warm_pool):
+    """The pool keeps its worker's stdin open; pdb waited on it until Stop (#1872)."""
+    cell = next(c for c in sample_notebook.notebook_state.cells if c.id == "cell1")
+    cell.source = "x = 41\nbreakpoint()\n"
+    sample_notebook.re_analyze_cell("cell1")
+    pool = await warm_pool(sample_notebook)
+
+    result = await asyncio.wait_for(
+        CellExecutor(sample_notebook, pool).execute_cell("cell1", cell.source), timeout=60
+    )
+
+    assert result.execution_method == "warm"
+    assert result.success is False
+    assert "breakpoint() needs a terminal" in (result.error or "")

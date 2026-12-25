@@ -688,16 +688,15 @@ async def test_a_scratchpad_warns_of_shared_outputs_only_where_a_cell_reads_both
 
 
 @pytest.mark.asyncio
-async def test_a_notebook_still_warns_the_cell_whose_outputs_share(scratch):
+async def test_a_notebook_too_warns_the_cell_that_reads_both(scratch):
+    """As a scratchpad does (#1871): the cell that made them is not warned."""
     sm, session_id = scratch
     session = sm.get_session(session_id)
     made = await _scratch_run(sm, "recs = [{'a': 1}]\nr = recs[0]")
     read = await _scratch_run(sm, "recs[0] is r")
-    assert "diagnostics" not in read
 
-    # Stored once a cell reads them, it says so itself.
-    (diagnostic,) = session.notebook_state.get_cell(made["cell"]).run_diagnostics
-    assert diagnostic.message.startswith("outputs 'recs' and 'r' share a mutable dict")
+    assert [d["code"] for d in read["diagnostics"]] == ["shared_input"]
+    assert session.notebook_state.get_cell(made["cell"]).run_diagnostics == []
 
 
 def test_the_output_frame_keeps_its_shape_for_a_shared_output_warning():
@@ -739,14 +738,22 @@ def _apply(session, cell_id, **fields):
 @pytest.mark.asyncio
 async def test_a_batch_reader_gets_the_shared_value_itself_and_no_warning(scratchpad):
     sm, _ = scratchpad
-    await _scratch_run(sm, "recs = [{'a': 1}]\nr = recs[0]")
+    made = await _scratch_run(sm, "recs = [{'a': 1}]\nr = recs[0]")
     reader = await _scratch_run(sm, "recs[0] is r")
     session = sm.get_session(sm.list_sessions()[0])
+    producer = session.notebook_state.get_cell(made["cell"])
 
-    assert (
-        _apply(session, reader["cell"], success=True, execution_method="batch").run_diagnostics
-        == []
-    )
+    def read_in(batch: str) -> list[str]:
+        cell = _apply(session, reader["cell"], success=True, execution_method="batch", batch=batch)
+        return [d.code for d in cell.run_diagnostics]
+
+    producer.batch = "one"  # ran in the reader's harness: it handed on the values
+    assert read_in("one") == []
+    # Loaded from the store, as copies: it ran in another harness, or was a hit.
+    producer.batch = "another"
+    assert read_in("one") == ["shared_input"]
+    producer.batch = None
+    assert read_in("one") == ["shared_input"]
     (diagnostic,) = _apply(
         session, reader["cell"], success=True, execution_method="cold"
     ).run_diagnostics

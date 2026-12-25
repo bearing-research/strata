@@ -91,13 +91,12 @@ break here. The run still goes green in both:
    two *different* tensor sets - so `optimizer.step()` updates the optimizer's
    private copies and the `model` you evaluate/save never changes. Training is a
    no-op. When Strata can see that two of a cell's stored outputs share an
-   object, the cell's console warns that they "share a mutable ... object" and
-   will become independent copies downstream. A notebook stores what other
-   cells read (a scratchpad, and `strata run` for a cell no other cell reads,
-   keep the rest too), so `fig, ax = plt.subplots()` in a notebook cell that
-   only draws does not warn. A scratchpad keeps every variable, so its outputs
-   share objects all the time (`r` from `for r in recs`): there the warning goes
-   to a later cell that reads both, where the copies are what it gets.
+   object, a later cell that reads both is warned that they "shared a mutable
+   ... object" and that it reads each as its own copy: that is where the copies
+   are what it gets. A pair no cell reads together decouples nothing anyone
+   sees, so `fig, ax = plt.subplots()` in a cell that only draws warns nowhere,
+   even where it is stored (`strata run` and Run All keep a leaf's outputs, a
+   scratchpad keeps every variable).
 
 Both are the same root: **shared, mutable state doesn't survive a boundary where
 each variable is an independent immutable artifact.** Strata deliberately does

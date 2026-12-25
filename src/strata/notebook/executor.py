@@ -1787,6 +1787,7 @@ class CellExecutor:
             broadcast_remote_phase=self._broadcast_remote_phase,
             lake_config=self._lake_config,
             received_output_files=self._received_output_files,
+            local_runs=self._local_runs,
         )
 
     async def _dispatch_execution(
@@ -1948,6 +1949,8 @@ class CellExecutor:
         cell_id: str | None = None,
         cell_provenance_hash: str | None = None,
         language: str = "python",
+        local_run: LocalRun | None = None,
+        restore: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], Path, str, dict[str, ResolvedMount]]:
         """Run a cell over HTTP (see ``cell_paths/dispatch.py``)."""
         return await dispatch_http(
@@ -1967,6 +1970,8 @@ class CellExecutor:
             cell_id=cell_id,
             cell_provenance_hash=cell_provenance_hash,
             language=language,
+            local_run=local_run,
+            restore=restore,
         )
 
     async def _await_accepted_job(

@@ -8,6 +8,7 @@ import {
   replaceConsole,
   startConsoleRun,
   startsRun,
+  syncConsole,
 } from './consoleChunk.ts'
 
 test("a run's first chunk replaces the last run's console", () => {
@@ -31,6 +32,7 @@ function apply(cell: CellConsole, frames: Frame[]): void {
   for (const [type, payload] of frames) {
     if (type === 'cell_status' && startsRun(payload)) startConsoleRun(cell)
     else if (type === 'cell_console') appendConsole(cell, payload)
+    else if (type === 'notebook_state') syncConsole(cell, payload)
     else if (type === 'cell_output' || type === 'cell_error') replaceConsole(cell, payload)
   }
 }
@@ -80,4 +82,36 @@ test("a remote cell's phase frames keep the console streamed so far", () => {
     ['cell_console', { stream: 'stdout', text: 'epoch 2\n', chunk_seq: 1 }],
   ])
   assert.equal(cell.consoleStdout, 'epoch 1\nepoch 2\n')
+})
+
+test('a reconnect mid-run brings back what was printed while the socket was down', () => {
+  const cell: CellConsole = {}
+  apply(cell, [
+    ['cell_status', { cell_id: 'a', status: 'running' }],
+    ['cell_console', { stream: 'stdout', text: 'step 0\n', chunk_seq: 0 }],
+    // The socket was down for chunk 1.
+    [
+      'notebook_state',
+      { status: 'running', console_stdout: 'step 0\nstep 1\n', console_stderr: '' },
+    ],
+    ['cell_console', { stream: 'stdout', text: 'step 2\n', chunk_seq: 2 }],
+  ])
+  assert.equal(cell.consoleStdout, 'step 0\nstep 1\nstep 2\n')
+})
+
+test("a run started while the socket was down drops the last run's console", () => {
+  const cell: CellConsole = { consoleStdout: 'old\n', consoleStderr: 'old\n' }
+  syncConsole(cell, { status: 'running', console_stdout: '', console_stderr: '' })
+  assert.deepEqual(cell, { consoleStdout: '', consoleStderr: '' })
+})
+
+test('a sync does not shorten a long console to the tail the server keeps', () => {
+  const tail = 'x'.repeat(64 * 1024)
+  const cell: CellConsole = { consoleStdout: 'epoch 1\n' + tail }
+  syncConsole(cell, { status: 'running', console_stdout: tail })
+  assert.equal(cell.consoleStdout, 'epoch 1\n' + tail)
+
+  // Output was missed: the tail is all there is of it.
+  syncConsole(cell, { status: 'running', console_stdout: tail.slice(1) + 'y' })
+  assert.equal(cell.consoleStdout, tail.slice(1) + 'y')
 })

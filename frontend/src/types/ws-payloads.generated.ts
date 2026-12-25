@@ -355,6 +355,8 @@ export interface CellView {
   cache_hit: boolean
   /** Last execution method: cached, warm, cold, executor */
   execution_method?: string | null
+  /** Runtime-only: the Run All harness the last run ran in, if any */
+  batch?: string | null
   /** Remote worker name used for the last remote execution */
   remote_worker?: string | null
   /** Remote transport used for the last remote execution */
@@ -445,6 +447,7 @@ export interface DisplayOutput {
   error?: string | null
   computed_at?: number | null
   variant?: string | null
+  item?: string | null
 }
 
 export interface DownstreamImpactModel {

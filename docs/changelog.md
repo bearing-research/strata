@@ -17,6 +17,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A SQL driver can live in its own package.** Installing a package with an entry point in
+  the `strata.sql_drivers` group adds its driver, so a new database needs no change in
+  Strata. The new page "Write a SQL driver" (`docs/reference/sql-drivers.md`) has a
+  complete one, and `strata.notebook.sql.testing.check_change_is_seen` checks that a
+  driver never lets a stale result be served. (#1896)
 - **`benchmarks/w1_taxi.py` times the dogfood taxi notebook.** It builds the ten-cell
   W1 notebook with the CLI and prints, as JSON, the build, edit, all-hits and
   plain-Python times with each cell's duration, on the NYC TLC files or synthetic ones.
@@ -36,6 +41,22 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   others, so adding or moving a cell writes that cell's files alone, and `updated_at` is
   no longer stored. A notebook with a `[[cells]]` list moves it to entries on open, the
   same files on every machine, keeping `notebook.toml`'s comments. (#1812)
+- **A worker downloads an input once.** A worker on the `signed` transport, which SSH
+  workers use, fetched every input again on every run of a cell. It now keeps them by their
+  sha256, which the manifest gives, and downloads only bytes it does not have, from
+  whichever notebook they came. On a 100 Mbit/s link a cell with a 50 MiB input took 0.6 s
+  to run again instead of 4.8 s. The copies stay on the worker's disk after the run, in
+  `~/.strata/worker_inputs/`, up to 10 GiB or a tenth of the disk, and give way when the
+  disk has less than that free, the longest unused first
+  (`STRATA_WORKER_INPUT_CACHE_DIR`, `STRATA_WORKER_INPUT_CACHE_MAX_BYTES`; `0` keeps none).
+  (#1901)
+- **`strata.checkpoint` works on a remote worker, and a run survives losing its box.** A
+  Python cell on a worker with the `signed` transport, which SSH workers use, can call
+  `strata.checkpoint`, `restore`, `head`, `checkpoint_files` and `restore_files`. Each
+  checkpoint is sent to the server while the cell goes on, so after a preemption or a
+  dropped box the next run continues from the last one that arrived. Branching from a
+  checkpoint works there too. A `direct` worker still has no way to send one, and its
+  error now names the signed transport. (#1894, part of #1779)
 - **A lost remote run's folder files are kept.** A run on a worker whose result never
   comes back (a dropped SSH tunnel, a timeout, a killed worker) leaves its
   `# @output_dir` files on the worker, which serves them at `GET /v1/left-runs` until
@@ -482,6 +503,21 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **The Iceberg row-group cache runs on the `recondo` package.** Storing a row group is
+  about 2 to 5 times faster on Linux and macOS, since a put no longer waits for the disk
+  to flush. After a power loss the cache drops what it stored in the last minute before it
+  instead. Windows gives it no way to notice one, so there a put still flushes. The cache
+  directory's layout is new (`v8`), so the first server start after the upgrade removes
+  the old entries and scans read from storage once. `STRATA_MAX_CACHE_SIZE_BYTES` now
+  counts the disk blocks that entries and their metadata files take. (#1899)
+- **The row-group cache evicts the row groups read longest ago**, not the ones stored
+  first, so one that is read all day no longer goes before one read once. A read is
+  recorded at most once a minute. (#1902)
+- **A Python cell's run on an HTTP worker holds a build in the notebook's ledger, as a
+  local run does.** Its outputs are that build's final release, and while it runs, a
+  second run of the same computation is refused as "already running" instead of being
+  sent to the worker too. A run whose worker is lost after an accepted checkpoint stays
+  resumable. (#1892, part of #1779)
 - **A scratchpad's earlier attempt retires after a day.** An unnamed cell nothing reads,
   every variable of which a later cell that ran defines again, now retires after one day
   unused instead of 14 (`STRATA_NOTEBOOK_SCRATCH_RETIRE_DAYS`, if fewer). Variants are
@@ -1094,12 +1130,51 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A DuckDB, Snowflake or BigQuery cell no longer serves a result its source has moved
+  past.** DuckDB was keyed on its block counts, which a small insert, update or delete
+  can leave as they were; it is now keyed on the contents of the database file and its
+  WAL, as SQLite is, so each DuckDB cell runs once more after the upgrade. A view that
+  reads outside the file (`read_csv`, a quoted path, an attached database) runs every
+  time. So does a Snowflake or BigQuery query on a view, an external table or a table
+  the role cannot see, whose modification time does not follow the data. The console
+  says so, and `-- @cache session` or `-- @cache ttl=<seconds>` reuses the result. (#1895)
+- **A Postgres SQL cell sees changes under a view or a partitioned table.** Neither has
+  change counters of its own, so under the default cache a query through one kept its
+  first result after the tables under it changed. The probe now follows a view, nested or
+  redefined, to its tables, and a table to its partitions and inheriting tables. What
+  has no counters at all (a foreign table, a sequence, a system catalog, a view over
+  functions alone) runs every time, and the console says so. (#1893)
+- **Each cell shows its own figures, and a figure without `plt.show()` shows.** As
+  Jupyter's inline backend does, a figure the cell made and did not show now shows when
+  the cell ends: one never shown (an `@each` item's `monthly.plot(ax=ax)`) showed
+  nothing, in the cell or in `strata export --to html`. In Run All's batch, `plt.show()`
+  also showed every figure earlier cells had left open; now each cell's figures close
+  once its outputs are stored, and a later cell that reads one gets it back open, as it
+  would run alone. (#1881)
+- **`fig, ax = plt.subplots()` no longer warns that they share a Figure.** As in a
+  scratchpad (#1854), two outputs sharing an object now warn the cell that reads both,
+  with a `shared_input` diagnostic, the one place their copies differ, and not the cell
+  that made them. Under `strata run` and Run All, which store a leaf's outputs, nearly
+  every plotting cell warned `mutated_input`; a single rerun did not. (#1881)
+- **A rerun on a signed worker returns what it computed.** `↻` on a cell whose worker uses
+  the `signed` transport, as SSH workers do, ran the cell there and then handed back the
+  first run's result, since both runs' bundles were stored under one key. Each run's
+  bundle now has its own. (#1894)
+- **`breakpoint()` fails at once instead of hanging the cell.** A cell has no
+  terminal: in the UI they waited on the warm worker's stdin until Stop or the timeout,
+  and `strata run` failed with a bare `BdbQuit`. Now `breakpoint()` fails the cell with a
+  sentence pointing at Inspect inputs, and a cell's stdin is `/dev/null`, so `input()`
+  or `pdb.set_trace()` fails at once too. (#1882)
+- **Jupyter debugging habits get a pointer.** A `%magic` or `!shell` line is an error
+  before the run (`jupyter_magic`), and `%debug`/`%pdb` point at Inspect inputs, which a
+  failed cell now offers under its traceback. A function loaded from a cached module
+  cell names its frames `<cell 6a9f0777>` again, not an internal module id. (#1882)
 - **A forced rerun needs no disk for a second copy of an unchanged output.** A run
   checks each value against the bytes its cell holds as it writes it, drops the file
   when they match, and the new version keeps the stored bytes (a link on local disk).
   So while it runs, a rerun of unchanged cells holds one extra value at most, not a
-  copy of every output. Needs vestigo's `ArtifactStore.copy_blob`. (#1876, #1885)
-
+  copy of every output. The ledger is now vestigo 0.11.0, for its
+  `ArtifactStore.copy_blob`. (#1876, #1885)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
@@ -1111,6 +1186,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   cell now records the pair, and a cell reading both gets a `shared_input` diagnostic:
   it holds two copies. A batch reader, which gets the values themselves, is not warned;
   a notebook warns as before. (#1854)
+- **A slow first connect no longer blanks the notebook.** When the live connection took
+  over 5 s (a slow proxy, a paused tab, a laptop waking), "Server not reachable" replaced
+  every cell until a reload. The cells now stay, read-only, under a banner that says the
+  page is retrying, offers Retry now, and goes away once it connects. (#1880)
+- **New Notebook waits for the server's default folder.** A Create clicked before the
+  server's config arrived asked for `/tmp/strata-notebooks`, outside the notebook
+  storage, and was refused. The Parent directory field stays empty and Create disabled
+  until the default arrives, and the refusal now names the rejected path and the
+  storage root. (#1880)
 - **A repeated scratchpad snippet runs its cell again instead of adding a copy.** `run`
   added a cell per call, and a new cell never hits the cache, so an agent repeating a
   snippet ran it cold and left a duplicate. Now `run` reruns the cell with exactly that
@@ -1125,6 +1209,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   renv installs from Posit Package Manager, which serves binaries for the distributions
   renv recognizes, so there `arrow` needs neither a long compile nor `-dev` system
   libraries. The panel no longer says the compile takes "5–10 minutes on macOS". (#1843)
+- **A cell whose process fails at startup shows its error once.** When the harness
+  exits before writing its result (R's `library(jsonlite)` without the package, a
+  Python import error), what it printed is the cell's error and no longer its console
+  too. (#1883)
+- **A prompt cell's cache hit says what the answer it serves saved.** A hit carried no
+  run time of its own, so the badge showed the latest run's (an edit since undone). A
+  prompt's stored answer now keeps its `run_ms`. (#1883)
+- **An `@each` item is labelled an item.** Its console prefixes `[item=<key>]` and its
+  displays sit under `item <key>`, not `variant`, which is `@per_variant`'s. (#1883)
 - **An R cell's data frame output reaches the UI.** The R harness reported a frame's
   `columns` as a count, which the `cell_output` frame refuses, so the cell showed a
   validation error in place of its plots, and a Python cell that read the frame stayed
@@ -1136,6 +1229,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   R cell on `renv.lock`. A run restores an `renv.lock` that moved (a pull, a hand edit)
   before it starts, as it syncs a moved `uv.lock`. A notebook with an `renv.lock` syncs
   once after the upgrade, since its recorded `uv.lock` hash took `renv.lock` in. (#1841)
+- **A remote run that is lost keeps the console it streamed.** When the worker died or
+  the connection dropped before the result came back, the lines the cell had shown
+  vanished once the failure arrived, and nothing was saved. The failed result now
+  carries the last 64 KiB of each stream it received, saved as the cell's console. (#1884)
+- **A running remote cell's console has no missing lines after a reconnect.** The page
+  ignored the console in the state it syncs when its connection opens, so lines printed
+  while it was down, or while a page opened mid-run was still connecting, showed up only
+  when the run finished. (#1778)
 - **Run All loads a cached cell's outputs only for a cell that runs and reads them.** A
   batch read, copied and loaded every hit's outputs into its process, so a fully cached
   notebook could run out of memory doing nothing. A hit now loads nothing; when a cell

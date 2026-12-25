@@ -1,8 +1,9 @@
 """PostgreSQL driver adapter, backed by ``adbc-driver-postgresql``.
 
 Freshness combines ``pg_stat_user_tables`` DML counters with
-``pg_class.relfilenode`` to catch data changes and rewrite-style DDL. Read-only
-mode sets ``default_transaction_read_only = on`` so the engine rejects writes.
+``pg_class.relfilenode`` to catch data changes and rewrite-style DDL, of the
+tables under a view and the partitions of a table too. Read-only mode sets
+``default_transaction_read_only = on`` so the engine rejects writes.
 """
 
 from __future__ import annotations
@@ -38,18 +39,41 @@ _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 # ``to_regclass($1)`` resolves unqualified names through the real
 # ``search_path``; the resolved ``nspname`` goes into the fingerprint so
-# different schemas give different tokens.
+# different schemas give different tokens. A view and a partitioned table have no
+# counters of their own, so the relations their rows come from are read too: what a
+# view's SELECT rule depends on, and a table's partitions or inheriting tables.
 _FRESHNESS_QUERY = """
+WITH RECURSIVE source(oid) AS (
+    SELECT to_regclass($1)::oid
+    UNION
+    SELECT below.oid
+    FROM source
+    JOIN LATERAL (
+        SELECT d.refobjid AS oid
+        FROM pg_class v
+        JOIN pg_rewrite r ON r.ev_class = v.oid AND r.ev_type = '1'
+        JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+        WHERE v.oid = source.oid
+          AND v.relkind = 'v'
+          AND d.refclassid = 'pg_class'::regclass
+        UNION ALL
+        SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = source.oid
+    ) below ON true
+)
 SELECT
     COALESCE(s.n_tup_ins, 0)
         + COALESCE(s.n_tup_upd, 0)
         + COALESCE(s.n_tup_del, 0) AS dml,
     c.relfilenode,
-    n.nspname AS resolved_schema
-FROM pg_class c
+    n.nspname AS resolved_schema,
+    c.relkind::text AS kind,
+    s.relid IS NOT NULL AS counted,
+    CASE WHEN c.relkind = 'v' THEN pg_get_viewdef(c.oid) END AS definition
+FROM source
+JOIN pg_class c ON c.oid = source.oid
 JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
-WHERE c.oid = to_regclass($1)
+ORDER BY c.oid
 """
 
 # ``pg_attribute`` rather than ``information_schema.columns``: filters by the
@@ -236,33 +260,48 @@ class PostgresAdapter:
 
         ``to_regclass`` resolves unqualified names through the live
         ``search_path``, and the resolved schema is part of the digest. An
-        unresolvable name makes the token ``is_session_only``.
+        unresolvable name makes the token ``is_session_only``. A name whose rows
+        come from somewhere with no counters (a foreign table, a system catalog, a
+        view over functions alone) is ``untracked``.
         """
         if not tables:
             return FreshnessToken(value=b"")
 
         any_missing = False
+        untracked: list[str] = []
         h = hashlib.sha256()
         with probe_conn.cursor() as cursor:
             for table in sorted(tables, key=lambda t: t.render()):
                 cursor.execute(_FRESHNESS_QUERY, (_to_regclass_arg(table),))
-                row = cursor.fetchone()
+                rows = cursor.fetchall() or []
 
                 h.update(table.render().encode())
                 h.update(b"\x00")
-                if row is None:
+                if not rows:
                     any_missing = True
                     h.update(b"missing")
-                else:
-                    dml, relfilenode, resolved_schema = row
+                for dml, relfilenode, resolved_schema, _, _, definition in rows:
                     h.update(str(resolved_schema).encode())
                     h.update(b":")
                     h.update(str(dml).encode())
                     h.update(b":")
                     h.update(str(relfilenode).encode())
+                    if definition is not None:
+                        h.update(b":")
+                        h.update(str(definition).encode())
+                        h.update(b"\x00")
                 h.update(b"\x00")
 
-        return FreshnessToken(value=h.digest(), is_session_only=any_missing)
+                kinds = {kind for _, _, _, kind, _, _ in rows}
+                uncounted = any(
+                    kind not in ("v", "p") and not counted for _, _, _, kind, counted, _ in rows
+                )
+                if not rows or uncounted or kinds == {"v"}:
+                    untracked.append(table.render())
+
+        return FreshnessToken(
+            value=h.digest(), is_session_only=any_missing, untracked=tuple(untracked)
+        )
 
     def probe_schema(
         self,

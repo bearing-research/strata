@@ -8,7 +8,9 @@ imports, since a worker uses it too.
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
+import stat
 import tempfile
 import uuid
 from collections.abc import Generator
@@ -19,6 +21,25 @@ from filelock import FileLock, Timeout
 # The server's alone: another user able to open a lock (a harness user reaching the shared
 # inputs) could hold it, and a crashed run's directory would never be swept.
 _LOCK_MODE = 0o600
+
+
+def make_own_directory(root: Path) -> None:
+    """Make *root* if it is missing, and close it to other users.
+
+    Raises:
+        RuntimeError: it is a link, a file or another user's.
+    """
+    with contextlib.suppress(FileExistsError):  # not a directory: refused below
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not root.is_dir() or root.is_symlink():
+        raise RuntimeError(f"{root} is not a directory of this user's own")
+    if os.name != "nt":
+        # In a shared temp directory another user could have made it first.
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise RuntimeError(f"{root} is not a directory of this user's own")
+        if stat.S_IMODE(info.st_mode) & 0o077:
+            root.chmod(0o700)
 
 
 class HeldRun:

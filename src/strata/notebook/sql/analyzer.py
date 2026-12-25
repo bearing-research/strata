@@ -507,6 +507,21 @@ def _unresolved_text(table_node: Any, sql: str, dialect: str) -> str:
     return ".".join(part.sql(dialect=dialect) for part in table_node.parts)
 
 
+def view_sources(create_sql: str, dialect: str) -> list[QualifiedTable] | None:
+    """The tables a ``CREATE VIEW`` statement's query names, or ``None`` when one is named
+    only at run time (a file, a table function) or the statement cannot be read."""
+    import sqlglot
+
+    try:
+        query = sqlglot.parse_one(create_sql, dialect=dialect).expression
+        if query is None:
+            return None
+        tables, unresolved = _extract_tables(query.sql(dialect=dialect), dialect)
+    except _SqlglotError:
+        return None
+    return None if unresolved else tables
+
+
 def _extract_tables(sql: str, dialect: str) -> tuple[list[QualifiedTable], list[str]]:
     """Walk parsed SQL for base-table references, deduplicated and ordered.
 

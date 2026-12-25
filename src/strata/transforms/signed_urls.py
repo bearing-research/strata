@@ -49,7 +49,8 @@ def lease_attempt(lease: str) -> str | None:
 class SignedDownloadURL:
     """Signed URL for downloading an input artifact; ``expires_at`` is epoch seconds.
 
-    ``size_bytes`` is the version's stored size, ``None`` when the store has none recorded.
+    ``size_bytes`` and ``sha256`` are the version's stored ones, ``None`` when the store has
+    none recorded.
     """
 
     url: str
@@ -57,6 +58,7 @@ class SignedDownloadURL:
     version: int
     expires_at: float
     size_bytes: int | None = None
+    sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,12 +101,13 @@ class BuildManifest:
     finalize_url: str
     log_url: str = ""
     output_file_url: str = ""
+    checkpoint_url: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to the JSON wire shape sent to the executor.
 
-        ``{build_id, metadata, inputs, output, finalize_url, log_url, output_file_url}``;
-        ``output`` omits the
+        ``{build_id, metadata, inputs, output, finalize_url, log_url, output_file_url,
+        checkpoint_url}``; ``output`` omits the
         ``build_id`` already carried at the top level.
         """
         output = asdict(self.output_url)
@@ -114,8 +117,9 @@ class BuildManifest:
                 del output[optional]
         inputs = [asdict(url) for url in self.input_urls]
         for entry in inputs:
-            if entry["size_bytes"] is None:
-                del entry["size_bytes"]
+            for recorded in ("size_bytes", "sha256"):
+                if entry[recorded] is None:
+                    del entry[recorded]
         return {
             "build_id": self.build_id,
             "metadata": self.metadata,
@@ -124,6 +128,7 @@ class BuildManifest:
             "finalize_url": self.finalize_url,
             "log_url": self.log_url,
             "output_file_url": self.output_file_url,
+            "checkpoint_url": self.checkpoint_url,
         }
 
 
@@ -295,6 +300,22 @@ class URLSigner:
         params = {"expires_at": str(expires_at), "signature": self._sign(data)}
         return f"{base_url}/v1/builds/{build_id}/output-file?{urlencode(params)}"
 
+    def generate_checkpoint_url(
+        self,
+        base_url: str,
+        build_id: str,
+        expiry_seconds: float = 600.0,
+    ) -> str:
+        """Sign the URL of a running cell's checkpoint channel (``notebook/remote_channel``).
+
+        Its own ``op``. The executor sends files (``PUT``) and events (``POST``), and reads
+        what the run starts from (``GET``), appending ``path`` for a file.
+        """
+        expires_at = time.time() + expiry_seconds
+        data = {"op": "checkpoint", "build_id": build_id, "expires_at": expires_at}
+        params = {"expires_at": str(expires_at), "signature": self._sign(data)}
+        return f"{base_url}/v1/builds/{build_id}/checkpoint?{urlencode(params)}"
+
     def generate_finalize_url(
         self,
         base_url: str,
@@ -354,6 +375,18 @@ class URLSigner:
         data = {"op": "output_file", "build_id": build_id, "expires_at": expires_at}
         return self._verify(data, signature)
 
+    def verify_checkpoint_signature(
+        self,
+        build_id: str,
+        expires_at: float,
+        signature: str,
+    ) -> bool:
+        """Verify a checkpoint URL's signature and expiry."""
+        if time.time() > expires_at:
+            return False
+        data = {"op": "checkpoint", "build_id": build_id, "expires_at": expires_at}
+        return self._verify(data, signature)
+
     def verify_finalize_signature(
         self,
         build_id: str,
@@ -394,7 +427,7 @@ class URLSigner:
         store reads its bytes from, which may be an attempt's or another version's (vestigo's
         ``blob_of``). ``version_record`` (the store's ``get_artifact``) gives
         each input its recorded ``byte_size`` as ``size_bytes``, so a dispatcher can weigh the
-        inputs before placing the build.
+        inputs before placing the build, and its ``sha256``, by which a worker knows one it has.
         """
         expires_at = time.time() + url_expiry_seconds
         # The executor writes under this claim's own attempt, so an earlier
@@ -428,7 +461,9 @@ class URLSigner:
             )
             record = version_record(artifact_id, version) if version_record is not None else None
             input_urls.append(
-                replace(signed, size_bytes=record.byte_size) if record is not None else signed
+                replace(signed, size_bytes=record.byte_size, sha256=record.content_sha256)
+                if record is not None
+                else signed
             )
         output_artifact = metadata.get("artifact_id"), metadata.get("version")
         presigned_upload = presigned_put = None
@@ -489,6 +524,11 @@ class URLSigner:
                 expiry_seconds=url_expiry_seconds,
             ),
             output_file_url=self.generate_output_file_url(
+                base_url=base_url,
+                build_id=build_id,
+                expiry_seconds=url_expiry_seconds,
+            ),
+            checkpoint_url=self.generate_checkpoint_url(
                 base_url=base_url,
                 build_id=build_id,
                 expiry_seconds=url_expiry_seconds,

@@ -337,6 +337,12 @@ shows it, and its files are listed and downloaded over
 version's. A link in the folder, or a file with more than one hard link, is
 left out with a warning.
 
+**The next run does not load a failed run's files.** Its folder starts empty,
+so the loop above starts again at epoch 0. For a run that continues where the
+last one stopped, save with
+[`strata.checkpoint`](../../guides/cells/python.md#checkpoints-stratacheckpoint-stratarestore-stratahead)
+and start the cell from `strata.restore()`.
+
 **Files go with the last version that names them.** Folder versions are pruned
 like any cell output's earlier values
 ([`STRATA_NOTEBOOK_KEEP_SUPERSEDED_VERSIONS`](../configuration.md#notebook)),
@@ -463,7 +469,7 @@ runs every item. Going back to earlier inputs finds the values already stored. R
 
 **What the cell shows.** Each item's displays (a figure, `display(...)`, a trailing
 expression) are shown one after another in the order the items ran, each under its
-item's key, as its console prefixes each item's lines with `[variant=<key>]`. An item
+item's key, as its console prefixes each item's lines with `[item=<key>]`. An item
 that ran shows what it displayed now, and a cached one what it displayed when it ran,
 on a hit that lists nothing too. If any item fails, the cell shows no displays.
 

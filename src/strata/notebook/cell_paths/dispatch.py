@@ -26,7 +26,7 @@ from vestigo.provenance import TransformSpec as ArtifactTransformSpec
 from vestigo.provenance import derive_subkey
 from vestigo.store import get_artifact_store
 
-from strata.notebook import console_relay, output_dirs, output_file_relay
+from strata.notebook import console_relay, output_dirs, output_file_relay, remote_channel
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.cell_paths.context import RemoteExecutionError
 from strata.notebook.credentials import CredentialResolver
@@ -35,7 +35,7 @@ from strata.notebook.executor_protocol import (
     NOTEBOOK_EXECUTOR_TRANSFORM_REF,
 )
 from strata.notebook.left_runs import worker_route
-from strata.notebook.local_runs import LocalRun
+from strata.notebook.local_runs import LocalRun, LocalRuns
 from strata.notebook.models import CellLanguage, MountSpec, WorkerBackendType
 from strata.notebook.mounts import ResolvedMount, ensure_writable, parse_mount_uri
 from strata.notebook.provenance import compute_source_hash
@@ -102,6 +102,7 @@ class DispatchContext:
     lake_config: Callable[[], Any]
     # The executor's own dict, by cell id.
     received_output_files: dict[str, Any]
+    local_runs: Callable[[], LocalRuns]
 
 
 def ensure_worker_reachable(worker_spec: Any) -> None:
@@ -218,8 +219,8 @@ async def dispatch_execution(
     """Dispatch one cell execution through the selected worker backend.
 
     *result_dir* is an empty server-only directory an embedded worker's result is
-    unpacked into. *local_run* is the local path's execution, whose checkpoint
-    events it releases; *restore* is the manifest entry naming what the cell
+    unpacked into. *local_run* is the execution whose checkpoint events the local and
+    signed paths release; *restore* is the manifest entry naming what the cell
     starts from. *resolved_mounts* are the mounts a local or embedded run was keyed
     on, already prepared.
     """
@@ -282,6 +283,8 @@ async def dispatch_execution(
                 tables=tables,
                 cell_id=cell_id,
                 cell_provenance_hash=cell_provenance_hash,
+                local_run=local_run,
+                restore=restore,
             )
 
     raise RuntimeError(f"Unsupported worker backend: {worker_spec.backend.value}")
@@ -393,6 +396,8 @@ async def dispatch_http(
     cell_id: str | None = None,
     cell_provenance_hash: str | None = None,
     language: str = "python",
+    local_run: LocalRun | None = None,
+    restore: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Path, str, dict[str, ResolvedMount]]:
     """Run a cell through an external notebook executor over HTTP."""
     from strata.notebook.workers import worker_advertises
@@ -470,6 +475,8 @@ async def dispatch_http(
             cell_id=cell_id,
             cell_provenance_hash=cell_provenance_hash,
             language=language,
+            local_run=local_run,
+            restore=restore,
         )
         context.note_worker_mount_bytes(cell_id, signed[0], mount_specs)
         return signed
@@ -675,6 +682,8 @@ async def dispatch_signed(
     cell_id: str | None = None,
     cell_provenance_hash: str | None = None,
     language: str = "python",
+    local_run: LocalRun | None = None,
+    restore: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Path, str, dict[str, ResolvedMount]]:
     """Run a cell through the core build + signed-URL transport path."""
     from strata.auth.principal import get_principal
@@ -813,6 +822,10 @@ async def dispatch_signed(
                     for name, spec in sorted(input_specs.items())
                 ],
                 "params": recorded_params,
+                # Per run: what is cached is the cell's outputs, under the cell's own key. A
+                # bundle finalized under an earlier run's key is superseded by that run's,
+                # so a rerun or a branch would be handed the earlier result back.
+                "build_id": build_id,
             },
             sort_keys=True,
         ).encode("utf-8")
@@ -847,6 +860,15 @@ async def dispatch_signed(
         )
         build_store.start_build(build_id)
 
+    live: console_relay._Run | None = None
+
+    def _with_console(error: RemoteExecutionError) -> RemoteExecutionError:
+        """*error* with what the run showed before it failed, its only console (#1778)."""
+        if live is not None:
+            kept = live.received()
+            error.stdout, error.stderr = kept.get("stdout", ""), kept.get("stderr", "")
+        return error
+
     try:
         await anyio.to_thread.run_sync(_start_build)
 
@@ -864,9 +886,8 @@ async def dispatch_signed(
                     "params": build_params,
                     # Who and what this dispatch is for, so a dispatcher can attribute the job
                     # and dedupe submissions without a GET /v1/builds. Kept out of ``params``,
-                    # which feeds transport provenance: identity must not change what is
-                    # cached. ``cell_provenance_hash`` is the cell's own key, not the transport
-                    # hash.
+                    # which says what is computed. ``cell_provenance_hash`` is the cell's own
+                    # key, not the transport hash.
                     "principal": principal_id,
                     "tenant": tenant_id,
                     "notebook_id": host.notebook_state.id,
@@ -874,6 +895,9 @@ async def dispatch_signed(
                     **({} if stored_vars is None else {"stored_vars": list(stored_vars)}),
                     "cell_provenance_hash": cell_provenance_hash,
                     "origin": context.origin,
+                    # The run takes its cell's checkpoints, and starts from these files.
+                    **({} if local_run is None else {"checkpoints": True}),
+                    **({} if restore is None else {"restore": restore}),
                     # W3C trace context, for a worker reached without the headers (a
                     # dispatcher that forwards only the body).
                     **trace_context,
@@ -921,7 +945,18 @@ async def dispatch_signed(
             else nullcontext()
         )
         context.received_output_files.pop(cell_id or "", None)
-        async with relay:
+        checkpoints = (
+            remote_channel.receiving(
+                build_id,
+                remote_channel.Receiver(
+                    output_dir,
+                    lambda event: context.local_runs().handle(local_run, event, output_dir),
+                ),
+            )
+            if local_run is not None
+            else nullcontext()
+        )
+        async with relay as live, checkpoints:
             with receiving:
                 try:
                     submitted = True
@@ -948,6 +983,7 @@ async def dispatch_signed(
                     if cell_id:
                         context.received_output_files[cell_id] = receiver.received()
     except RemoteExecutionError as exc:
+        _with_console(exc)
         await _fail(str(exc), exc.remote_error_code or "EXECUTOR_ERROR")
         raise
     except asyncio.CancelledError:
@@ -959,10 +995,12 @@ async def dispatch_signed(
     except httpx.TimeoutException as exc:
         await _fail("Notebook manifest execution timed out", "TIMEOUT")
         await _stop_worker()
-        raise RemoteExecutionError(
-            context.timeout_message(cell_id, timeout_seconds),
-            remote_build_state="failed",
-            remote_error_code="TIMEOUT",
+        raise _with_console(
+            RemoteExecutionError(
+                context.timeout_message(cell_id, timeout_seconds),
+                remote_build_state="failed",
+                remote_error_code="TIMEOUT",
+            )
         ) from exc
     except httpx.HTTPError as exc:
         await _fail(
@@ -970,18 +1008,22 @@ async def dispatch_signed(
             "REQUEST_FAILED",
         )
         await _stop_worker()
-        raise RemoteExecutionError(
-            f"Remote executor request failed for worker '{worker_spec.name}': {exc}",
-            remote_build_state="failed",
-            remote_error_code="REQUEST_FAILED",
+        raise _with_console(
+            RemoteExecutionError(
+                f"Remote executor request failed for worker '{worker_spec.name}': {exc}",
+                remote_build_state="failed",
+                remote_error_code="REQUEST_FAILED",
+            )
         ) from exc
     except Exception as exc:
         await _fail(str(exc), "SETUP_FAILED")
         await _stop_worker()
-        raise RemoteExecutionError(
-            f"Remote executor setup failed for worker '{worker_spec.name}': {exc}",
-            remote_build_state="failed",
-            remote_error_code="SETUP_FAILED",
+        raise _with_console(
+            RemoteExecutionError(
+                f"Remote executor setup failed for worker '{worker_spec.name}': {exc}",
+                remote_build_state="failed",
+                remote_error_code="SETUP_FAILED",
+            )
         ) from exc
 
     def _executor_error(status_code: int, detail: str) -> RemoteExecutionError:
@@ -1078,14 +1120,16 @@ async def dispatch_signed(
     except asyncio.CancelledError:
         await asyncio.shield(_fail("Notebook manifest execution cancelled", "CANCELLED"))
         raise
-    except RemoteExecutionError:
-        raise
+    except RemoteExecutionError as exc:
+        raise _with_console(exc)
     except Exception as exc:
         await _fail(str(exc), "EXECUTOR_ERROR")
-        raise RemoteExecutionError(
-            str(exc),
-            remote_build_state="failed",
-            remote_error_code="EXECUTOR_ERROR",
+        raise _with_console(
+            RemoteExecutionError(
+                str(exc),
+                remote_build_state="failed",
+                remote_error_code="EXECUTOR_ERROR",
+            )
         ) from exc
 
 

@@ -2444,9 +2444,11 @@ class TestR:
         async def lost(*_args, **_kwargs):
             if uploaded:
                 received["c"] = ["part"]
-            raise RemoteExecutionError(
+            error = RemoteExecutionError(
                 "gone", remote_build_state="failed", remote_error_code="worker_lost"
             )
+            error.stdout = "step 7\n"
+            raise error
 
         host, context, calls = self._fakes(
             monkeypatch,
@@ -2461,6 +2463,7 @@ class TestR:
         assert result.error == "gone"
         assert result.remote_build_state == "failed"
         assert result.remote_error_code == "worker_lost"
+        assert (result.stdout, result.stderr) == ("step 7\n", "")
         assert calls.kept == ([("c", "src", None, "prov", "env")] if uploaded else [])
         assert calls.persisted == [("c", None)]
         assert calls.applied == [("c", result)]
@@ -2663,10 +2666,12 @@ class TestRHarness:
         assert kwargs["start_new_session"] is True
 
     async def test_no_result_file_reports_what_it_printed(self, spawned, tmp_path):
+        """Once: as the error, not again as the console (#1877)."""
         result = await self._run(tmp_path)
 
         assert result["success"] is False
         assert result["error"] == "err"
+        assert result["stderr"] == ""
         assert result["stdout"] == "out"
 
     async def test_a_result_file_is_the_result(self, spawned, tmp_path):
@@ -4758,6 +4763,16 @@ class TestPython:
     def _lost():
         return RemoteExecutionError("lost it", remote_build_state="failed", remote_error_code="E1")
 
+    async def test_a_lost_worker_keeps_the_console_it_streamed(self, monkeypatch):
+        """No bundle brings it back, so the lost run's result is its only record (#1778)."""
+        lost = self._lost()
+        lost.stdout, lost.stderr = "step 7\n", "warn\n"
+        host, context, _calls = self._fakes(monkeypatch, worker=self.HTTP, result=lost)
+
+        result = await self._run(host, context)
+
+        assert (result.stdout, result.stderr) == ("step 7\n", "warn\n")
+
     async def test_a_lost_worker_keeps_what_it_uploaded_and_says_so(self, monkeypatch):
         host, context, calls = self._fakes(monkeypatch, worker=self.HTTP)
 
@@ -5221,11 +5236,12 @@ class TestPythonHarness:
         assert spawned.timeouts == [7.0, 0.01]
 
     async def test_no_result_file_reports_what_it_printed(self, spawned, tmp_path):
+        """Once: as the error, not again as the console (#1877)."""
         result = await self._run(tmp_path)
 
         assert result["success"] is False
         assert result["error"] == "err"
-        assert result["stderr"] == "err"
+        assert result["stderr"] == ""
         assert result["stdout"] == "out"
 
     async def test_a_killed_harness_says_how_it_ended(self, spawned, tmp_path):

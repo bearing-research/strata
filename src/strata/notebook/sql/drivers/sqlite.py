@@ -14,7 +14,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from strata.notebook.mounts import STALENESS_READ_BYTES, local_digests
 from strata.notebook.sql.adapter import (
     AdapterCapabilities,
     ColumnInfo,
@@ -24,6 +23,7 @@ from strata.notebook.sql.adapter import (
     TableSchema,
     hash_connection_identity,
 )
+from strata.notebook.sql.database_files import file_signals
 from strata.notebook.sql.registry import register_adapter
 
 _CAPABILITIES = AdapterCapabilities(
@@ -138,32 +138,6 @@ def _database_path(probe_conn) -> str | None:
             path = str(row[2] or "")
             return path or None
     return None
-
-
-def _file_signals(path: str | None, digests_path: Path) -> list[bytes]:
-    """The contents of the database file and its WAL, what a query reads."""
-    if not path:
-        return [b"memory"]
-    return [
-        f"{candidate.name}:{_content(candidate, digests_path)}".encode()
-        for candidate in (Path(path), Path(f"{path}-wal"))
-    ]
-
-
-def _content(path: Path, digests_path: Path) -> str:
-    """*path*'s digest as a local mount's file gets it (:func:`local_digests`), its stat
-    when it has none and is too large to read before every run, or ``absent``: a WAL a
-    checkpoint removed between the look and the read is absent too."""
-    try:
-        # A database written all the time has a new stat on every commit.
-        digests = local_digests(path, digests_path, read_bytes=STALENESS_READ_BYTES)
-        if digests is None:
-            # What the digest cache trusts; a copy over it gets a new ctime.
-            st = path.stat()
-            return f"stat:{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
-    except FileNotFoundError:
-        return "absent"
-    return digests.get(path.name, "absent")
 
 
 class SqliteAdapter:
@@ -329,7 +303,9 @@ class SqliteAdapter:
         h.update(str(data_row[0]).encode())
         h.update(b":schema_version:")
         h.update(str(schema_row[0]).encode())
-        for part in _file_signals(_database_path(probe_conn), digests_path):
+        path = _database_path(probe_conn)
+        parts = file_signals(Path(path), Path(f"{path}-wal"), digests_path) if path else [b"memory"]
+        for part in parts:
             h.update(b":")
             h.update(part)
         return FreshnessToken(value=h.digest())

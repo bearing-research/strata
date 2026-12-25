@@ -24,7 +24,10 @@ const { entries: recentNotebooks, record, remove, clear } = useRecentNotebooks()
 
 const FALLBACK_NOTEBOOK_PARENT_PATH = '/tmp/strata-notebooks'
 const newName = ref('Untitled Notebook')
-const newParentPath = ref(FALLBACK_NOTEBOOK_PARENT_PATH)
+// Empty until the server's default arrives (or the person types one): a Create sent with
+// a guess would ask for a folder outside the notebook storage.
+const newParentPath = ref('')
+const runtimeConfigLoaded = ref(false)
 const availablePythonVersions = ref<string[]>([])
 const selectedPythonVersion = ref('')
 const pythonSelectionFixed = ref(true)
@@ -105,11 +108,16 @@ onMounted(async () => {
         : configuredPythonVersions[0] || ''
     pythonSelectionFixed.value =
       data?.python_selection_fixed === true || configuredPythonVersions.length <= 1
-    if (newParentPath.value === FALLBACK_NOTEBOOK_PARENT_PATH) {
+    if (!newParentPath.value.trim()) {
       newParentPath.value = defaultParentPath
     }
   } catch (e) {
     console.warn('Failed to load notebook config, using fallback parent path', e)
+    if (!newParentPath.value.trim()) {
+      newParentPath.value = FALLBACK_NOTEBOOK_PARENT_PATH
+    }
+  } finally {
+    runtimeConfigLoaded.value = true
   }
   void loadDiscoveredNotebooks()
   // Last, so a slow best-effort check doesn't gate the page.
@@ -117,7 +125,7 @@ onMounted(async () => {
 })
 
 async function createNotebook() {
-  if (!newName.value.trim()) return
+  if (!newName.value.trim() || !newParentPath.value.trim()) return
   loading.value = true
   dismissError()
   void preloadNotebookRoute()
@@ -531,7 +539,9 @@ function formatTime(ts: number): string {
             type="text"
             class="form-input"
             data-testid="new-notebook-parent-path"
-            :placeholder="FALLBACK_NOTEBOOK_PARENT_PATH"
+            :placeholder="
+              runtimeConfigLoaded ? FALLBACK_NOTEBOOK_PARENT_PATH : 'Loading the server’s default…'
+            "
           />
         </label>
         <label class="form-label">
@@ -558,7 +568,7 @@ function formatTime(ts: number): string {
           <button
             class="btn"
             data-testid="create-notebook-submit"
-            :disabled="loading"
+            :disabled="loading || !newParentPath.trim()"
             @click="createNotebook"
           >
             Create

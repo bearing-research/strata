@@ -49,6 +49,7 @@ Liveness + capabilities probe. No auth.
       "pull_model": true,
       "cancel": true,
       "output_dirs": true,
+      "checkpoints": true,
       "folder_inputs": true,
       "locked_environments": true,
       "locked_r_environments": true,
@@ -314,6 +315,7 @@ For workloads where streaming inputs through Strata is a bandwidth bottleneck (l
     "stored_vars": ["result"],
     "cell_provenance_hash": "5f2c…",
     "origin": "notebook",
+    "checkpoints": true,
     "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
   },
   "inputs": [
@@ -322,7 +324,8 @@ For workloads where streaming inputs through Strata is a bandwidth bottleneck (l
       "version": 4,
       "url": "https://strata.example.com/v1/artifacts/download?...&signature=...",
       "expires_at": 1789455608.2,
-      "size_bytes": 52428800
+      "size_bytes": 52428800,
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
     }
   ],
   "output": {
@@ -333,7 +336,8 @@ For workloads where streaming inputs through Strata is a bandwidth bottleneck (l
   },
   "finalize_url": "https://strata.example.com/v1/builds/01HZJV/finalize?...",
   "log_url": "https://strata.example.com/v1/builds/01HZJV/log?...",
-  "output_file_url": "https://strata.example.com/v1/builds/01HZJV/output-file?..."
+  "output_file_url": "https://strata.example.com/v1/builds/01HZJV/output-file?...",
+  "checkpoint_url": "https://strata.example.com/v1/builds/01HZJV/checkpoint?..."
 }
 ```
 
@@ -341,7 +345,9 @@ Each URL is a signed capability that expires at `expires_at`; `output.max_bytes`
 caps the upload. An input's `size_bytes` is the stored size of that artifact
 version, so a dispatcher can weigh a job's inputs before it places the job; it
 is absent when the store records no size, as for a version still being
-written. A worker can ignore it. Fetching a build's manifest again (`GET
+written. `sha256` is the digest of the bytes the URL serves, absent when the store
+records none. A worker that keeps its inputs can go by it to skip a download. A worker
+can ignore both. Fetching a build's manifest again (`GET
 /v1/builds/{build_id}/manifest`) renews its lease and retires the upload and
 finalize URLs of every earlier manifest, so an executor still holding an old
 one can no longer publish. If the lease lapsed and the build runner took the
@@ -351,8 +357,8 @@ the build is over and the upload URL has expired.
 
 With `STRATA_ARTIFACT_PRESIGNED_URLS` on and a blob store the server can sign
 for, the input URLs and `output.url` point straight at the object store.
-`finalize_url`, `log_url` and `output_file_url` stay Strata routes, and finalize checks the
-output's size against `output.max_bytes` before publishing.
+`finalize_url`, `log_url`, `output_file_url` and `checkpoint_url` stay Strata routes, and
+finalize checks the output's size against `output.max_bytes` before publishing.
 
 | Store | Inputs | Output | Signs with |
 | --- | --- | --- | --- |
@@ -371,9 +377,9 @@ dispatcher can attribute and match a job from the manifest alone rather than
 calling `GET /v1/builds/{build_id}`. `principal` and `tenant` are `null` when no
 authenticated caller dispatched the cell, as on a personal server.
 `cell_provenance_hash` is the cell's own cache key: two submissions of the same
-computation share it. They sit outside `params` deliberately, since `params` is
-hashed into the build's transport provenance and who ran a cell must not change
-what is cached. A worker can ignore them. `stored_vars` is as in the
+computation share it. They sit outside `params` deliberately, since `params` says
+what is computed and who ran a cell must not change what is cached. A worker can
+ignore them. `stored_vars` is as in the
 [push model's metadata](#post-v1execute-push-model-recommended): the outputs a
 worker need check for a shared object. Two runs of one cell can differ in it
 (`strata run` keeps a leaf's outputs, an open notebook does not), so a
@@ -383,6 +389,14 @@ dispatcher that dedupes on `cell_provenance_hash` should compare it too.
 for a headless `strata run`, so a dispatcher that orders a shared queue can put
 the cells someone is waiting on first. Like the fields above, it sits outside
 `params` and does not change what is cached.
+
+`checkpoints` is `true` when the server takes the cell's checkpoints at
+`checkpoint_url`; it is absent for an R cell and a `# @loop` cell. `restore` is
+present when the run starts from an earlier checkpoint. It names files to fetch
+before the cell runs: `parts` maps each part to its `content_type` and `file`,
+and for a checkpoint of files, `files` lists paths under `folder`. `sequence` is
+the last checkpoint sequence the run has used (0 for a branch), so the cell's
+next checkpoint is `sequence + 1`.
 
 `traceparent` and `tracestate` are the W3C trace context of the server's
 `notebook.dispatch` span, present when the server has tracing on. The same
@@ -395,9 +409,10 @@ carries the context in the request headers only.
 
 **Worker behavior:**
 
-1. For each entry in `metadata.params.input_specs`, look up its `uri` in `inputs[]` and stream-download from the signed URL to the input file, so an input is bounded by the worker's disk rather than its memory. Inputs that exceed `STRATA_WORKER_MAX_INPUT_BYTES` (declared via `Content-Length` or measured during stream) are rejected with `413`.
+1. For each entry in `metadata.params.input_specs`, look up its `uri` in `inputs[]` and stream-download from the signed URL to the input file, so an input is bounded by the worker's disk rather than its memory. Inputs that exceed `STRATA_WORKER_MAX_INPUT_BYTES` (declared via `Content-Length` or measured during stream) are rejected with `413`. The reference worker keeps each input that came with a `sha256` in a cache on its disk (`STRATA_WORKER_INPUT_CACHE_DIR`), and downloads only what is not there.
 2. Run the cell in a subprocess (same as `/v1/execute`). While it runs, `POST` each chunk of console output as the raw body to `log_url` with `&stream=stdout` or `&stream=stderr` and `&seq=N` appended, so the notebook shows it live. `seq` numbers each stream's chunks from 0, counting every chunk the cell printed: a worker that skips one (its queue was full, a post failed) leaves a gap, and the notebook then shows nothing after the gap until the cell finishes, so what it showed is always the start of the console. A repeated `seq` is ignored, so a chunk can be retried. The route answers `202`. `log_url` is optional: a worker that ignores it still delivers the console in the bundle.
    While it runs, a worker that advertises `output_dirs` also sends the cell's `# @output_dir` files to `output_file_url` as they settle: `POST` each file as the raw body with `&folder=<name>&path=<path>` appended (`<path>` relative to the folder, `/`-separated). The reference worker checks every `STRATA_WORKER_OUTPUT_DIR_POLL_SECONDS` (default 5) and sends a file once its size and mtime held from one check to the next, again if it changes later, and everything that changed since its last send when the cell ends. The route answers `201` once the file is stored in the notebook's store, so a worker lost afterwards still leaves it. It answers `409` when the server that dispatched the build is not the one receiving (or the run has ended), `413` past `max_upload_bytes`, and `400` for a folder the cell does not declare or a path with `..`, an empty part or a backslash. A refused file is not sent again, and goes in the bundle; one that failed on the network or with a `5xx` is tried at the next check. A file the server did not store goes in the bundle instead. `output_file_url` is optional: a worker that ignores it sends every file in the bundle.
+   A worker that advertises `checkpoints` gives the cell `strata.checkpoint`, `restore` and `head` when `metadata.checkpoints` is set. Before the cell starts it fetches each file `metadata.restore` names with `GET checkpoint_url&path=<path>`, and fails the run if it cannot: the cell would take a run that continues for a fresh one. For each checkpoint the cell publishes, it sends the files with `PUT checkpoint_url&path=checkpoints/<sequence>/<path>` (the raw body), then the event with `POST checkpoint_url`: `{"event": "checkpoint", "sequence": 3, "parts": {"model": {"content_type": "pickle/object", "file": "checkpoints/3/model.pickle"}}}`, or for a checkpoint of files `{"event": "checkpoint", "sequence": 3, "step": 40, "files": ["model/w.bin"]}`. A head is `{"event": "head", "name": "best", "sequence": 3}`. Events are sent in the cell's order, and all of them before the finalize; once the `POST` answers `200` the checkpoint is applied, and a repeat of it is ignored, so both requests can be retried on a network failure or a `5xx`. The route answers `410` when the run no longer holds its build: the worker stops the cell. It answers `409` when the server that dispatched the build is not the one receiving, or the run has ended, and `400` for a path outside `checkpoints/` or an event it cannot read; the worker says in the cell's console which checkpoint was not stored, and the cell goes on.
 3. Upload the resulting output bundle to `output.url`. With `output.fields`, it is a presigned form upload (S3, GCS): `POST` a multipart form containing each field plus the bundle as the `file` part (S3 and GCS answer `204`). With `output.method` `PUT` (Azure), `PUT` the bundle as the raw body with `output.headers` and `Content-Length` (Azure answers `201`). Otherwise `POST` the bundle as the raw body with `Content-Type: application/x-tar` (a Strata route).
 4. `POST {"output_format": "notebook-output-bundle@v1"}` to `finalize_url`.
 5. Return the `finalize` response body to the caller.

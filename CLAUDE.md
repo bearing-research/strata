@@ -172,7 +172,8 @@ Data plane: `types.py`, `planner.py`, `fetcher.py`, `fast_io.py`, `iceberg/` (`c
 `schema` evolution, position `deletes`, `equality` deletes, `lake_files`,
 `metadata_files`: the FileIO that keeps immutable Iceberg metadata on disk, so a
 planned snapshot plans again while the object store is down).
-Caches: `cache/` (`disk` row groups, `metadata` + `metadata_store` planning
+Caches: `cache/` (`disk` row groups, on the `recondo` package from PyPI, its own repository
+`bearing-research/recondo`, which owns the files, eviction and crash safety, `metadata` + `metadata_store` planning
 metadata, `warmer`, `metrics` evictions, `stats` hit rates).
 Ledger (the `vestigo` package from PyPI, its own repository
 `bearing-research/vestigo`, pinned exactly in `pyproject.toml`; ADR 002): `store`,
@@ -192,10 +193,14 @@ what a version requires, `graph` for a cell's node and the reconstruction of
 old rows, `upgrades` for the per-store steps run wherever a store is opened),
 `fast_io.register_arrow_validator`, `transforms/`, `migrate.py`,
 `notebook/worker_store.py` (the worker registry's own tables),
-`notebook/local_runs.py` (a local cell run's build, attempt and lease; its
+`notebook/worker_inputs.py` (a signed worker's inputs kept by sha256, on `recondo`),
+`notebook/local_runs.py` (a cell run's build, attempt and lease, held by the
+process that runs or dispatches it; its
 checkpoint and head events become releases) with `notebook/run_channel.py`
 (the cell side of `strata.checkpoint` / `restore` / `head`, over a pipe fd for
-the cold harness or the warm worker's protocol stdout). The ledger's
+the cold harness or the warm worker's protocol stdout) and
+`notebook/remote_channel.py` (that channel between a signed worker and the server that
+dispatched it). The ledger's
 tests live in its repository (no `strata` imports there); `tests/`
 keeps the ones that reach into Strata, Gate 1 (ADR 002 §8) among
 them in `tests/notebook/test_local_runs.py` (SQLite) and
@@ -308,9 +313,11 @@ Python cells:
 6. Store each consumed variable as `nb_{notebook_id}_cell_{cell_id}_var_{var}`
 7. Broadcast `cell_status` / `cell_output` / `cell_console` over WebSocket
 
-Every local Python run is an execution of the notebook's ledger: a build (found
-again by its `computation_key`, the provenance hash) with an attempt whose lease
-the server renews while the cell runs. `strata.checkpoint(**parts)` in the cell
+Every Python run, local or on an HTTP worker, is an execution of the notebook's
+ledger: a build (found again by its `computation_key`, the provenance hash) with an
+attempt whose lease the server renews while the cell runs. A signed worker's cell
+checkpoints through its build's signed URL; a direct one's cannot, nor a loop cell's.
+`strata.checkpoint(**parts)` in the cell
 is an accepted `checkpoint` release, the stored outputs are the `final` release
 (a run that stores nothing releases an empty final), `strata.head(name, seq)`
 advances a reference. A run that dies after a checkpoint resumes from it on the

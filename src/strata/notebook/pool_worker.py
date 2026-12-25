@@ -504,6 +504,8 @@ def main() -> None:
             # The next line, never the manifest file: see harness.read_run_token.
             if manifest.get("run_token_on_stdin"):
                 manifest["strata_run_token"] = sys.stdin.readline().strip()
+            # The pool's pipe stays open: pdb or input() would wait on it until Stop.
+            _traceback.without_a_terminal()
             result = execute_harness(manifest, out)
             # On a line of its own, after any event line an interrupt tore; the pool
             # skips the blank and the torn.

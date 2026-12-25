@@ -113,6 +113,8 @@ class CellExecutionResult:
     replaces_console: bool = False
     # What the run a local hit stands for cost. 0 when its record does not say.
     hit_run_ms: int = 0
+    # The Run All harness it ran in, which handed its values to the cells after it.
+    batch: str | None = None
 
     def __post_init__(self) -> None:
         # Legacy shim: accept either `display_outputs` or `display_output` and keep both

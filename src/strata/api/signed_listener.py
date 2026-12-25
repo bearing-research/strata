@@ -2,7 +2,8 @@
 
 An SSH worker reaches the server through a reverse forward from a socket on its box. The
 forward ends here, not at the server's own port, so whatever can reach that socket reaches
-the HMAC-checked data plane (inputs, output upload, console, folder files, finalize) and
+the HMAC-checked data plane (inputs, output upload, console, folder files,
+checkpoints, finalize) and
 nothing else. Started by the first SSH worker that asks, stopped with the server.
 """
 
@@ -31,6 +32,7 @@ SIGNED_PATHS = frozenset(
         "/v1/artifacts/upload",
         "/v1/builds/{build_id}/log",
         "/v1/builds/{build_id}/output-file",
+        "/v1/builds/{build_id}/checkpoint",
         "/v1/builds/{build_id}/finalize",
     }
 )

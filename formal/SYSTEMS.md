@@ -74,7 +74,7 @@ the same artifact id.
 ## 3. Row-group cache
 
 **What it is.** A scan's Parquet row groups are cached as Arrow IPC on disk
-(`cache/disk.py`), keyed by `CacheKey` (`types.py`). Since #1214 the key has
+(`cache/disk.py`, over a `recondo.Cache`), keyed by `CacheKey` (`types.py`). Since #1214 the key has
 no snapshot id: it names what a snapshot can change about a row group's rows
 instead, `hash(tenant | table_identity | table_uuid | file_path | file_size |
 row_group_id | projection | schema_id | deletes | reading | added)`. `deletes`
@@ -92,8 +92,8 @@ cache directory, eviction to the size limit, `clear()`.
 | --- | --- | --- |
 | CK-1 | Equal keys mean equal cached content: every input that decides a cached row group's bytes is in its key. | property `test_cache_soundness_properties.py` (finding 16): one long-lived planner and fetcher, with restarts on the same cache, under appends, positional and equality deletes, files registered and replaced at a fixed path (omitting their partition column), schema evolution and drop-and-recreate, against a model of the live rows; tests `tests/test_row_group_cache_key.py`. Lead (a), a file registered again under another partition value, was finding 16 and is fixed. Lead (b) rests on an assumption about writers: the delete-row caches (`DeletedRows`, `EqualityDeleteSets`) and the equality part of `deletes` name a delete file by its path alone, which is safe while writers never reuse a delete file's path (they name them by uuid; `add_files` registers data files only). |
 | CK-2 | The projection fingerprint is injective. | test `tests/test_smoke.py::TestCacheKey` (finding 4) |
-| CK-3 | A reader never sees a partial or torn entry. | construction: `put` writes a temp file, fsyncs and `os.replace`s it; an unlinked file stays readable through an open descriptor on POSIX. Not checked on Windows, where replace over an open file fails. |
-| CK-4 | A cache failure is a miss, never a failed scan. | test `tests/test_cache_optimized.py::TestAFailedCacheWriteIsAMiss` (finding 25: a `clear()` between a put's mkdir and its write; a full disk fails the write the same way). |
+| CK-3 | A reader never sees a partial or torn entry. | construction, in the `recondo` package, whose own suite kills writers at each step and runs on Windows: `put` writes a temp file and `os.replace`s it. On Linux and macOS it does not fsync, and the first open after a power loss or kernel crash drops what was put in the last minute before it. Windows has no boot id to notice one by, so there the file is fsynced before the rename. |
+| CK-4 | A cache failure is a miss, never a failed scan. | test `tests/test_cache_optimized.py::TestAFailedCacheWriteIsAMiss` (finding 25: a `clear()` during a put; a write the disk refuses). |
 
 ## 4. Planning metadata
 
@@ -202,17 +202,19 @@ is the sole source of truth".
 
 ## 10. Local cell runs and the ledger
 
-**What it is.** Every local Python run is a ledger build found again by its
-computation key, with an attempt whose lease the server renews every 20 s
-(`notebook/local_runs.py`). `strata.checkpoint` is an accepted checkpoint
-release, the stored outputs are the final release, `strata.head` advances a
+**What it is.** Every Python run, local or on an HTTP worker, is a ledger build
+found again by its computation key, with an attempt whose lease the server renews
+every 20 s (`notebook/local_runs.py`). A worker's run is held by the server that
+dispatches it; a signed worker sends its cell's events there, in order, and none is
+applied once the dispatch ended (`notebook/remote_channel.py`).
+`strata.checkpoint` is an accepted checkpoint release, the stored outputs are the final release, `strata.head` advances a
 reference (`notebook/run_channel.py`). `LocalRuns.open` resumes an
 interrupted build from its newest accepted checkpoint, or fails it and starts
 fresh for a rerun. A run's token (`auth/run_tokens.py`) stands in for the
 proxy token on the ambient client's routes until the run ends.
 
 **Actors.** The run's harness (cold, over a pipe; warm, over the worker's
-stdout), the renewal task, cancel, another process or session opening the
+stdout; on a signed worker, over its signed URL), the renewal task, cancel, another process or session opening the
 same key, server restart, and the wall clock: the lease is wall-clock time,
 read on the ledger's clock (the database's on Postgres, so hosts' skew does
 not count; `TestTheLedgersClock`, also on Postgres), so it lapses whenever
@@ -231,7 +233,7 @@ it, the other's renewal names the old attempt and fails.
 
 | ID | Property | Checked by |
 | --- | --- | --- |
-| LR-1 | A run interrupted after a checkpoint resumes from its newest accepted checkpoint; a rerun starts fresh. | test `tests/notebook/test_local_runs.py` (and on Postgres) |
+| LR-1 | A run interrupted after a checkpoint resumes from its newest accepted checkpoint; a rerun starts fresh. | test `tests/notebook/test_local_runs.py` (and on Postgres); `TestARunOnAWorker` for a run whose worker is lost, `tests/notebook/test_remote_checkpoints.py` for one whose cell published the checkpoint from the worker |
 | LR-2 | A live run of a key refuses a second. | test `tests/notebook/test_local_runs.py`, sequentially; `TestAnotherProcessBetweenTheReadAndTheWrite` for a second process that resumes or fails the lapsed build between `open`'s read and its write (finding 26); `TestTwoProcessesThatBothFindNoOpenBuild` for two that both read nothing open (finding 35), both on SQLite and Postgres. Model `LocalOpen_Patched` (`OneOpenBuild`: the `open` loop of two processes, with lapses, resumes and reruns; `LocalOpen_Split` shows finding 35). The open is vestigo's `BuildStore.open_build`, one transaction under the computation's lock. A live lease whose owner is a process of this boot (the owner carries the machine's boot id and, on Linux, its pid namespace; hostnames repeat) that no longer exists is ended at once (`_lapse_if_owner_died`, `BuildStore.lapse_lease`: an early lapse, which the models already allow); test `TestARunWhoseProcessDied` (#1724). Without a boot id (Windows) nothing is taken over. |
 | LR-3 | Only the attempt that holds the lease releases, renews or ends its build. | the ledger's fence for releases (section 7); model `LocalRun_Patched` (`RunAttemptIsOwn`, `OneLiveHolder`, `CloseLeavesOthers`, with the rival sharing the run's `hostname:pid`); test `tests/notebook/test_local_runs.py::TestTwoProcessesWithOneHostAndPid`. Finding 32: the lease owner was the process, and the close (`renew_lease(…, 0)`) of a lapsed run dropped the lease of the process that had resumed its build when the two shared a hostname and pid; `LocalRun_SharedOwner` shows it. Within one process the WebSocket, REST and MCP drivers take one reservation per notebook (`_reserve_execution_request`), and a live lease refuses a second run of a computation. The close takes the run's hold lock, so it names the attempt a hold in flight opens (`test_a_close_during_a_hold_names_the_attempt_the_hold_opened`). |
 | LR-6 | A lease that lapses while no other process wants the build never costs the run. | model `LocalRun_Patched` (`NoNeedlessFence`; `LocalRun_Lapse` shows finding 13, `LocalRun_Race` the fix without its lock); test `tests/notebook/test_local_runs.py::TestALapsedLeaseWithNoRival`, also on Postgres. Assumes a hold and its release take far less than the 60 s lease. |

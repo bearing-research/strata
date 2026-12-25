@@ -628,6 +628,8 @@ async def run_r_cell(
             success=False,
             duration_ms=duration_ms,
             error=str(e),
+            stdout=e.stdout,
+            stderr=e.stderr,
         ).apply_remote_metadata(
             **remote_metadata,
             remote_build_state=e.remote_build_state,
@@ -748,7 +750,8 @@ async def run_r_harness(
         return {
             "success": False,
             "error": (stderr_text.strip() or "Rscript exited without producing a result manifest"),
-            "stderr": stderr_text,
+            # Its error, so not its console too: the cell would show it twice (#1877).
+            "stderr": "",
             "stdout": stdout.decode("utf-8", errors="replace") if stdout else "",
             "variables": {},
         }

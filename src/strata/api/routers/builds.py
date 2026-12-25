@@ -8,6 +8,7 @@ store in-body to keep their gate ordering. Server-owned helpers are lazy-importe
 from __future__ import annotations
 
 import functools
+import json
 import os
 import tempfile
 import time
@@ -17,7 +18,7 @@ from typing import Any
 
 import anyio.to_thread
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from vestigo.blob_store import BLOB_STREAM_CHUNK_BYTES
 from vestigo.store import BuildLeaseLost
 
@@ -513,6 +514,105 @@ async def upload_output_file(
     finally:
         upload.unlink(missing_ok=True)
     return JSONResponse(status_code=201, content={"stored": True, "size": size})
+
+
+def _checkpoint_receiver(build_id: str, expires_at: str, signature: str) -> Any:
+    """The run a signed checkpoint URL belongs to; 403 unsigned, 409 when this node did not
+    dispatch it or it has ended."""
+    from strata.notebook import remote_channel
+    from strata.server import get_state
+
+    try:
+        expires_float = float(expires_at)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid parameter format")
+    if not get_state().url_signer.verify_checkpoint_signature(build_id, expires_float, signature):
+        raise HTTPException(status_code=403, detail="Invalid or expired signature")
+    receiver = remote_channel.receiver_for(build_id)
+    if receiver is None:
+        raise HTTPException(
+            status_code=409, detail="this server is not running the cell (or no longer is)"
+        )
+    return receiver
+
+
+@router.get("/v1/builds/{build_id}/checkpoint")
+async def read_restore_file(
+    build_id: str, expires_at: str, signature: str, path: str
+) -> FileResponse:
+    """One file of the checkpoint a remote run starts from, for its worker."""
+    from strata.notebook.remote_channel import channel_path
+    from strata.notebook.run_channel import RESTORE_DIR
+
+    receiver = _checkpoint_receiver(build_id, expires_at, signature)
+    rel = channel_path(path, RESTORE_DIR)
+    if rel is None:
+        raise HTTPException(status_code=400, detail="Invalid restore path")
+    file = receiver.run_dir / rel
+    if not await anyio.to_thread.run_sync(file.is_file):
+        raise HTTPException(status_code=404, detail=f"The run restores no {path!r}")
+    return FileResponse(file, media_type="application/octet-stream")
+
+
+@router.put("/v1/builds/{build_id}/checkpoint")
+async def upload_checkpoint_file(
+    build_id: str, expires_at: str, signature: str, path: str, request: Request
+) -> JSONResponse:
+    """One file of a checkpoint a remote cell is publishing; the event that names it follows."""
+    import uuid
+
+    from strata.api.routers.artifacts import _capped
+    from strata.notebook.remote_channel import channel_path
+    from strata.notebook.run_channel import CHECKPOINTS_DIR
+
+    receiver = _checkpoint_receiver(build_id, expires_at, signature)
+    rel = channel_path(path, CHECKPOINTS_DIR)
+    if rel is None:
+        raise HTTPException(status_code=400, detail="Invalid checkpoint path")
+    target = receiver.run_dir / rel
+    # Renamed in whole: a try that broke off may still be writing when the next one lands.
+    upload = receiver.run_dir / f".upload-{uuid.uuid4().hex}"
+    size = 0
+    try:
+        out = await anyio.to_thread.run_sync(open, upload, "xb")
+        try:
+            async for chunk in _capped(request).stream():
+                size += len(chunk)
+                await anyio.to_thread.run_sync(out.write, chunk)
+        finally:
+            await anyio.to_thread.run_sync(out.close)
+
+        def place() -> None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            upload.replace(target)
+
+        await anyio.to_thread.run_sync(place)
+    finally:
+        upload.unlink(missing_ok=True)
+    return JSONResponse(status_code=201, content={"stored": True, "size": size})
+
+
+@router.post("/v1/builds/{build_id}/checkpoint")
+async def apply_run_event(
+    build_id: str, expires_at: str, signature: str, request: Request
+) -> dict[str, bool]:
+    """Apply one event of a remote cell: a checkpoint whose files are here becomes a release,
+    a head points at one. 410 when the run lost its build, for its worker to stop it."""
+    from strata.api.routers.artifacts import _capped
+    from strata.notebook.local_runs import RunFenced
+    from strata.notebook.remote_channel import FENCED_STATUS
+
+    receiver = _checkpoint_receiver(build_id, expires_at, signature)
+    body = await _capped(request, metadata_only=True).body()
+    try:
+        applied = await anyio.to_thread.run_sync(receiver.apply, json.loads(body))
+    except RunFenced as exc:
+        raise HTTPException(status_code=FENCED_STATUS, detail=str(exc))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid run event: {exc!r}")
+    if not applied:
+        raise HTTPException(status_code=409, detail="the run has ended")
+    return {"applied": True}
 
 
 @router.post("/v1/builds/{build_id}/finalize")

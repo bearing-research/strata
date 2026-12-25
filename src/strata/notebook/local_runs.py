@@ -1,4 +1,4 @@
-"""Every local cell run is an execution of the ledger (ADR 002 E4b).
+"""A Python cell's run, here or on an HTTP worker, is an execution of the ledger (ADR 002 E4b).
 
 Before the harness starts, the run gets a build and an attempt whose lease this process
 renews for the cell's whole duration. The cell's checkpoint events (``run_channel``)
@@ -7,6 +7,10 @@ become ``checkpoint`` releases while it runs (a checkpoint of files in the layou
 ``final`` release when it returns. A run interrupted after a checkpoint leaves its
 build ``building`` with a lapsed lease, and the next normal run of the same computation
 resumes it in a new attempt, starting from the newest accepted checkpoint.
+
+A run on an HTTP worker holds its build here, in the process that dispatches it, so one
+whose worker is lost ends as a local crash does. A signed worker sends its cell's events
+back (``remote_channel``); a direct one has no way to.
 """
 
 from __future__ import annotations
@@ -53,8 +57,10 @@ RENEW_EVERY_SECONDS = 20.0
 EVENTS_DRAIN_SECONDS = 5.0
 # Past the cell's timeout: the final release is accepted after the harness returns.
 WRITE_WINDOW_MARGIN_SECONDS = 300.0
-RESTORE_DIR = "restore"
-"""Under the run directory: the parts ``strata.restore()`` returns."""
+# On top, for a run on a worker: queueing, a booting machine and moving its inputs and
+# result count against no cell timeout, and an outgrown window refuses the final release.
+# Wide because the lease, not the window, is what fences a run.
+REMOTE_WRITE_WINDOW_SECONDS = 24 * 3600.0
 
 
 def _this_boot() -> str | None:
@@ -131,7 +137,8 @@ class RunFenced(RuntimeError):
 
 @dataclass
 class LocalRun:
-    """One local execution: a build, its current attempt, and what the cell starts from."""
+    """One execution this process holds: a build, its current attempt, and what the cell
+    starts from."""
 
     build_id: str
     attempt: str
@@ -174,6 +181,7 @@ class LocalRuns:
         timeout_seconds: float,
         resume: bool,
         init: str | None = None,
+        remote: bool = False,
     ) -> LocalRun:
         """Start the run's execution: resume the computation's open build or create one.
 
@@ -181,7 +189,7 @@ class LocalRuns:
         lease has lapsed and that has an accepted checkpoint is continued in a new
         attempt; otherwise, and on a rerun, such a build is failed and a new one opens.
         ``init`` is the accepted release a branch starts from (part of the computation
-        key already; recorded on the build).
+        key already; recorded on the build). ``remote``: the cell runs on a worker.
 
         Raises:
             RunRefused: the computation's build still holds a live lease.
@@ -191,6 +199,8 @@ class LocalRuns:
         # this host's is off by its skew, enough to fail another host's live run.
         now = self.builds.now()
         writable_seconds = timeout_seconds + WRITE_WINDOW_MARGIN_SECONDS
+        if remote:
+            writable_seconds += REMOTE_WRITE_WINDOW_SECONDS
         writable_until = now + writable_seconds
         attempt = uuid.uuid4().hex
 

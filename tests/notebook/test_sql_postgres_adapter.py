@@ -67,6 +67,11 @@ class _FakeConn:
         self.commits += 1
 
 
+def _table_row(dml: int, relfilenode: int, schema: str) -> tuple:
+    """The freshness probe's row for an ordinary table."""
+    return (dml, relfilenode, schema, "r", True, None)
+
+
 # --- capability flags -------------------------------------------------------
 
 
@@ -337,7 +342,8 @@ def test_probe_freshness_token_reflects_dml_relfilenode_and_schema():
     a = PostgresAdapter()
 
     def make_token(dml: int, relfilenode: int, resolved_schema: str = "public") -> bytes:
-        cursor = _FakeCursor(scripts=[("to_regclass", (dml, relfilenode, resolved_schema))])
+        row = _table_row(dml, relfilenode, resolved_schema)
+        cursor = _FakeCursor(scripts=[("to_regclass", row)])
         conn = _FakeConn(cursor)
         return a.probe_freshness(
             conn,
@@ -355,24 +361,21 @@ def test_probe_freshness_token_reflects_dml_relfilenode_and_schema():
 def test_probe_freshness_is_order_invariant():
     """The token doesn't depend on the order the SQL parser yielded the tables."""
     a = PostgresAdapter()
-    # Map identifier-string → (dml, relfilenode, resolved_schema).
+    # Map identifier-string → the probe's row.
     rows = {
-        '"public"."users"': (10, 100, "public"),
-        '"public"."orders"': (20, 200, "public"),
+        '"public"."users"': _table_row(10, 100, "public"),
+        '"public"."orders"': _table_row(20, 200, "public"),
     }
 
     def conn_factory():
         cursor = MagicMock()
         cursor.execute = MagicMock()
 
-        def fetchone():
-            last_call = cursor.execute.call_args
-            if last_call is None:
-                return None
-            params = last_call[0][1]
-            return rows.get(params[0])
+        def fetchall():
+            params = cursor.execute.call_args[0][1]
+            return [rows[params[0]]]
 
-        cursor.fetchone = fetchone
+        cursor.fetchall = fetchall
         conn = MagicMock()
         conn.cursor.return_value.__enter__.return_value = cursor
         conn.cursor.return_value.__exit__.return_value = False
@@ -399,7 +402,7 @@ def test_probe_freshness_missing_table_marks_session_only():
 def test_probe_freshness_uses_to_regclass_for_qualified_name():
     """A qualified table goes to ``to_regclass`` as ``"schema"."name"``, an unqualified one bare."""
     a = PostgresAdapter()
-    cursor = _FakeCursor(scripts=[("to_regclass", (1, 2, "analytics"))])
+    cursor = _FakeCursor(scripts=[("to_regclass", _table_row(1, 2, "analytics"))])
     conn = _FakeConn(cursor)
     a.probe_freshness(
         conn,
@@ -414,7 +417,7 @@ def test_probe_freshness_uses_to_regclass_for_qualified_name():
 def test_probe_freshness_lets_search_path_resolve_unqualified_name():
     """Unqualified names resolve via the live ``search_path``, not a hardcoded ``public``."""
     a = PostgresAdapter()
-    cursor = _FakeCursor(scripts=[("to_regclass", (1, 2, "analytics"))])
+    cursor = _FakeCursor(scripts=[("to_regclass", _table_row(1, 2, "analytics"))])
     conn = _FakeConn(cursor)
     a.probe_freshness(
         conn,
@@ -433,7 +436,7 @@ def test_probe_freshness_resolved_schema_distinguishes_unqualified_collisions():
     a = PostgresAdapter()
 
     def token_for_resolved(resolved_schema: str) -> bytes:
-        cursor = _FakeCursor(scripts=[("to_regclass", (1, 2, resolved_schema))])
+        cursor = _FakeCursor(scripts=[("to_regclass", _table_row(1, 2, resolved_schema))])
         conn = _FakeConn(cursor)
         return a.probe_freshness(
             conn,
@@ -502,7 +505,7 @@ def test_probes_ask_for_the_names_postgres_stores():
         dialect="postgres",
     )
     a = PostgresAdapter()
-    cursor = _FakeCursor(scripts=[("to_regclass", (1, 2, "analytics"))])
+    cursor = _FakeCursor(scripts=[("to_regclass", _table_row(1, 2, "analytics"))])
     a.probe_freshness(_FakeConn(cursor), analysis.tables, digests_path=UNUSED_DIGESTS)
     assert sorted(params for _sql, params in cursor.executions) == [
         ('"MixedCase"',),

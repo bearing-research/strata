@@ -336,6 +336,44 @@ plt.show()
         assert "_" in result["variables"]
         assert result["variables"]["_"]["content_type"] == "image/png"
 
+    @pytest.mark.parametrize(
+        "last_line",
+        ["print('no show')", "fig", "plt.show()"],
+        ids=["left-open", "last-expression", "shown"],
+    )
+    def test_a_figure_the_cell_made_shows_once(self, harness_script, last_line):
+        """As Jupyter's inline backend: a figure left open shows when the cell ends, and a
+        figure also shown or returned shows once (#1870)."""
+        pytest.importorskip("matplotlib.pyplot")
+        manifest = {
+            "source": "import matplotlib.pyplot as plt\n"
+            "fig, ax = plt.subplots()\nax.plot([1, 2, 3])\n" + last_line + "\n",
+            "inputs": {},
+            "env": {"MPLBACKEND": "Agg"},
+        }
+
+        result = run_harness(harness_script, manifest)
+
+        assert result["success"] is True
+        assert [d["content_type"] for d in result["displays"]] == ["image/png"]
+
+    def test_show_lists_figures_by_number(self, harness_script):
+        """In ``plt.get_fignums()`` order, not the order they were last made current."""
+        pytest.importorskip("matplotlib.pyplot")
+        manifest = {
+            "source": "import matplotlib.pyplot as plt\n"
+            "a = plt.figure(figsize=(2, 2))\nb = plt.figure(figsize=(4, 4))\n"
+            "plt.figure(a.number)\nplt.show()\n",
+            "inputs": {},
+            "env": {"MPLBACKEND": "Agg"},
+        }
+
+        result = run_harness(harness_script, manifest)
+
+        assert result["success"] is True
+        sizes = [d["bytes"] for d in result["displays"]]
+        assert len(sizes) == 2 and sizes[0] < sizes[1], result["displays"]
+
     def test_the_strata_style_is_there_by_name_once_pyplot_is_imported(self, harness_script):
         """``plt.style.use("strata")`` works in a cell, and the chart it styles is saved
         with a transparent background, so it reads on either theme."""
@@ -1147,6 +1185,40 @@ def test_a_client_whose_close_cannot_even_be_read_is_still_closed_quietly():
             raise SystemExit(3)
 
     close_client(Client())
+
+
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ("x = 41\nbreakpoint()\ny = x + 1\n", "breakpoint() needs a terminal"),
+        ("name = input('name? ')\n", "EOFError"),
+    ],
+    ids=["breakpoint", "input"],
+)
+def test_a_cell_waiting_on_a_terminal_fails_at_once(harness_script, tmp_path, source, error):
+    """Its stdin a pipe the server keeps open, as the warm pool's is: pdb or ``input()``
+    would wait on it until Stop (#1872)."""
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps({"source": source, "output_dir": str(tmp_path)}))
+    proc = subprocess.Popen(
+        [sys.executable, str(harness_script), str(manifest_path)],
+        cwd=str(tmp_path),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        proc.wait(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        assert proc.stdin is not None
+        proc.stdin.close()
+
+    result = json.loads((tmp_path / "harness-result.json").read_text())
+    assert result["success"] is False
+    assert error in result["error"]
 
 
 class TestHarnessStoredBytes:

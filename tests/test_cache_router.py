@@ -711,27 +711,40 @@ class TestCachePlaneInformationDisclosure:
         assert status("admin:*") != 403
 
 
-class TestDebugInspectPrefixLayout:
-    """``?prefix=`` searches the real layout: versioned_dir/{tenant_prefix}/hash[:2]/hash[2:4]."""
+class TestDebugInspect:
+    """``/v1/debug/cache/inspect`` lists what is on disk, filtered by hash prefix and table."""
 
-    def test_prefix_search_finds_a_real_entry(self, cache_client, tmp_path):
-        import hashlib
-
-        from strata.cache.disk import CACHE_VERSION
-
-        client, state = cache_client
-        cache = state.fetcher.cache
-
-        # The real on-disk shape: versioned/{tenant}/xx/yy/<hash>
-        digest = "abcd1234" + "0" * 24
-        tenant_prefix = hashlib.sha256(b"").hexdigest()[:8]
-        entry_dir = cache.cache_dir / f"v{CACHE_VERSION}" / tenant_prefix / "ab" / "cd"
-        entry_dir.mkdir(parents=True, exist_ok=True)
-        (entry_dir / f"{digest}.arrow").write_bytes(b"x")
-
-        resp = client.get("/v1/debug/cache/inspect", params={"prefix": "abcd"})
+    @staticmethod
+    def _entries(client, **params):
+        resp = client.get("/v1/debug/cache/inspect", params=params)
         assert resp.status_code == 200
-        assert resp.json()["prefix_filter"] == "abcd"
+        return resp.json()
+
+    def test_entries_are_found_by_prefix_and_table(self, cache_client, warehouse_uri):
+        client, state = cache_client
+        client.post("/v1/cache/warm", json={"tables": [warehouse_uri]})
+        entry = self._entries(client)["entries"][0]
+        digest, table_id = entry["hash"], entry["metadata"]["table_id"]
+
+        assert entry["file_path"].endswith(f"{digest}.arrowstream")
+        assert (state.fetcher.cache.cache_dir / entry["file_path"]).exists()
+        for length in (1, 3, 10):
+            found = self._entries(client, prefix=digest[:length].upper())
+            assert digest in [e["hash"] for e in found["entries"]]
+        assert self._entries(client, prefix="zz")["total_matched"] == 0
+        assert self._entries(client, table_id=table_id)["total_matched"] > 0
+        assert self._entries(client, table_id="another.table")["total_matched"] == 0
+
+    def test_an_entry_with_a_damaged_metadata_file_is_listed(self, cache_client, warehouse_uri):
+        client, state = cache_client
+        client.post("/v1/cache/warm", json={"tables": [warehouse_uri]})
+        entry = self._entries(client)["entries"][0]
+        path = state.fetcher.cache.cache_dir / entry["file_path"]
+        path.with_suffix(".meta.json").write_text("{ invalid json }")
+
+        found = self._entries(client, prefix=entry["hash"], table_id="another.table")
+
+        assert [e["corrupted"] for e in found["entries"]] == [True]
 
 
 class TestWarmDoesNotReportFailuresAsSuccess:

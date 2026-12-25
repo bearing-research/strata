@@ -48,6 +48,9 @@ _CAPABILITIES = AdapterCapabilities(
     needs_separate_probe_conn=False,
 )
 
+# ``__TABLES__.type``: 1 a table, 2 a view, and others for external tables and the like.
+_ORDINARY_TABLE = 1
+
 # Project and dataset IDs follow different GCP rules, so each is validated
 # on its own. The regexes defend against splice injection; they don't
 # enforce GCP's length limits.
@@ -260,7 +263,9 @@ class BigQueryAdapter:
         """Per-table freshness via ``__TABLES__.last_modified_time`` (unix millis).
 
         One ``__TABLES__`` query per touched (project, dataset). Lags for
-        tables receiving streaming inserts (see the module docstring).
+        tables receiving streaming inserts (see the module docstring). A view's time is
+        its definition's and an external table's files are not in it, so anything but
+        an ordinary table is ``untracked``, as is a table the probe cannot find.
         """
         if not tables:
             return FreshnessToken(value=b"")
@@ -269,6 +274,7 @@ class BigQueryAdapter:
         for t in tables:
             by_dataset.setdefault((t.catalog, t.schema), []).append(t)
 
+        untracked: list[str] = []
         h = hashlib.sha256()
         with probe_conn.cursor() as cursor:
             current_proj, current_ds = self._resolve_session_defaults(cursor)
@@ -281,6 +287,7 @@ class BigQueryAdapter:
                 effective_dataset = schema or current_ds
                 if not effective_project or not effective_dataset:
                     for table in sorted(group, key=lambda t: t.render()):
+                        untracked.append(table.render())
                         h.update(b"no-dataset:")
                         h.update(table.render().encode())
                         h.update(b"\x00")
@@ -296,7 +303,7 @@ class BigQueryAdapter:
 
                 # ADBC BigQuery uses ``@name`` named-bind syntax.
                 query = (
-                    f"SELECT table_id, last_modified_time "
+                    f"SELECT table_id, last_modified_time, type "
                     f"FROM `{effective_project}.{effective_dataset}.__TABLES__` "
                     f"WHERE table_id = @table_id"
                 )
@@ -309,6 +316,8 @@ class BigQueryAdapter:
                     h.update(b".")
                     h.update(table.name.encode())
                     h.update(b":")
+                    if row is None or row[2] != _ORDINARY_TABLE:
+                        untracked.append(table.render())
                     if row is None:
                         h.update(b"missing")
                     else:
@@ -317,7 +326,7 @@ class BigQueryAdapter:
                         h.update(str(row[1]).encode())
                     h.update(b"\x00")
 
-        return FreshnessToken(value=h.digest())
+        return FreshnessToken(value=h.digest(), untracked=tuple(untracked))
 
     def probe_schema(
         self,

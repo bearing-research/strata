@@ -102,6 +102,7 @@ async def run_prompt_cell(
         cache_hit=result_dict.get("cache_hit", False),
         replaces_console=bool(replaces_console),
         duration_ms=result_dict.get("duration_ms", 0),
+        hit_run_ms=result_dict.get("hit_run_ms", 0),
         execution_method=result_dict.get("execution_method", "llm"),
         artifact_uri=result_dict.get("artifact_uri"),
         mutation_warnings=result_dict.get("mutation_warnings", []),

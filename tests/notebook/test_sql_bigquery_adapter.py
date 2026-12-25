@@ -6,6 +6,8 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
 from strata.notebook.models import ConnectionSpec
 from strata.notebook.sql import FreshnessToken, QualifiedTable, SchemaFingerprint
 from strata.notebook.sql.drivers.bigquery import BigQueryAdapter
@@ -256,7 +258,7 @@ def test_open_falls_back_to_read_credentials_when_no_write(tmp_path):
 def test_probe_freshness_groups_tables_by_dataset():
     """One ``__TABLES__`` query per (project, dataset) group."""
     cur = _FakeCursor(
-        [("__TABLES__", ("events", 1714596000000))],
+        [("__TABLES__", ("events", 1714596000000, 1))],
     )
     a = BigQueryAdapter()
     tables = [
@@ -277,8 +279,8 @@ def test_probe_freshness_token_changes_on_last_modified():
     a = BigQueryAdapter()
     tables = [QualifiedTable(catalog="acme", schema="events", name="orders")]
 
-    cur1 = _FakeCursor([("__TABLES__", ("orders", 1714596000000))])
-    cur2 = _FakeCursor([("__TABLES__", ("orders", 1714596001000))])
+    cur1 = _FakeCursor([("__TABLES__", ("orders", 1714596000000, 1))])
+    cur2 = _FakeCursor([("__TABLES__", ("orders", 1714596001000, 1))])
     t1 = a.probe_freshness(_FakeConn(cur1), tables, digests_path=UNUSED_DIGESTS)
     t2 = a.probe_freshness(_FakeConn(cur2), tables, digests_path=UNUSED_DIGESTS)
     assert t1.value != t2.value
@@ -289,7 +291,7 @@ def test_probe_freshness_uses_session_defaults_for_unqualified_tables():
     cur = _FakeCursor(
         [
             ("@@project_id, @@dataset_id", ("acme-prod", "events")),
-            ("__TABLES__", ("orders", 1714596000000)),
+            ("__TABLES__", ("orders", 1714596000000, 1)),
         ]
     )
     a = BigQueryAdapter()
@@ -314,12 +316,28 @@ def test_probe_freshness_no_dataset_yields_sentinel():
 def test_probe_freshness_missing_table_distinct_from_present():
     a = BigQueryAdapter()
     tables = [QualifiedTable(catalog="acme", schema="events", name="orders")]
-    cur_present = _FakeCursor([("__TABLES__", ("orders", 1714596000000))])
+    cur_present = _FakeCursor([("__TABLES__", ("orders", 1714596000000, 1))])
     cur_missing = _FakeCursor([("__TABLES__", None)])
     assert (
         a.probe_freshness(_FakeConn(cur_present), tables, digests_path=UNUSED_DIGESTS).value
         != a.probe_freshness(_FakeConn(cur_missing), tables, digests_path=UNUSED_DIGESTS).value
     )
+
+
+@pytest.mark.parametrize(
+    ("kind", "untracked"),
+    [(1, False), (2, True), (3, True), (None, True)],
+    ids=["table", "view", "external", "missing"],
+)
+def test_only_an_ordinary_table_is_tracked(kind, untracked):
+    """A view keeps its ``last_modified_time`` while the tables under it change."""
+    row = kind and ("events", 1700000000000, kind)
+    token = BigQueryAdapter().probe_freshness(
+        _FakeConn(_FakeCursor([("__TABLES__", row)])),
+        [QualifiedTable(catalog="my-project", schema="analytics", name="events")],
+        digests_path=UNUSED_DIGESTS,
+    )
+    assert token.untracked == (("my-project.analytics.events",) if untracked else ())
 
 
 def test_probe_freshness_empty_tables():

@@ -628,6 +628,7 @@ class CellOutput(BaseModel):
     variant: str | None = Field(
         default=None, description="The ``@per_variant`` variant whose run showed this"
     )
+    item: str | None = Field(default=None, description="The ``@each`` item whose run showed this")
 
 
 class InputWeight(BaseModel):
@@ -885,6 +886,11 @@ class CellState(BaseModel):
     execution_method: str | None = Field(
         default=None,
         description="Last execution method: cached, warm, cold, executor",
+    )
+    batch: str | None = Field(
+        default=None,
+        exclude=True,
+        description="Runtime-only: the Run All harness the last run ran in, if any",
     )
     remote_worker: str | None = Field(
         default=None,

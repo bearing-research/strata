@@ -29,6 +29,8 @@ _TAIL_CHARS = 64 * 1024
 # Chunks held behind a missing one. A lost chunk never arrives, so past this the
 # rest waits for the final report, which sends whatever was not shown.
 _MAX_PENDING_CHUNKS = 64
+# Where a lost run's console skips output that never arrived.
+_GAP = "\n[some output did not arrive]\n"
 # How often the dispatching node looks for chunks another node received.
 _SHARED_POLL_SECONDS = 0.5
 
@@ -46,6 +48,22 @@ class _Run:
     cell_id: str
     streams: dict[str, _Stream] = field(default_factory=dict)
 
+    def shown(self) -> dict[str, str]:
+        """The last part of each stream shown so far; a stream that showed nothing is absent."""
+        return {name: s.tail for name, s in self.streams.items() if s.next_seq > 0}
+
+    def received(self) -> dict[str, str]:
+        """What a lost run keeps: each stream's shown tail, then the chunks held behind a
+        missing one, which no final report will fill in, after a line saying so."""
+        kept = {}
+        for name, s in self.streams.items():
+            text = s.tail
+            if s.pending:
+                text += _GAP + "".join(s.pending[seq] for seq in sorted(s.pending))
+            if text:
+                kept[name] = text[-_TAIL_CHARS:]
+        return kept
+
 
 # build_id -> the run it belongs to
 _runs: dict[str, _Run] = {}
@@ -56,9 +74,10 @@ _runs: dict[str, _Run] = {}
 _streamed: dict[tuple[str, str], dict[str, int]] = {}
 
 
-def register(build_id: str, notebook_id: str, cell_id: str) -> None:
+def register(build_id: str, notebook_id: str, cell_id: str) -> _Run:
     """Say where a build's console output should be delivered (*notebook_id* is the session id)."""
-    _runs[build_id] = _Run(notebook_id, cell_id)
+    run = _runs[build_id] = _Run(notebook_id, cell_id)
+    return run
 
 
 def unregister(build_id: str) -> None:
@@ -87,7 +106,7 @@ def live_console(notebook_id: str, cell_id: str) -> dict[str, str]:
     """
     for run in _runs.values():
         if run.notebook_id == notebook_id and run.cell_id == cell_id:
-            return {name: s.tail for name, s in run.streams.items() if s.next_seq > 0}
+            return run.shown()
     return {}
 
 
@@ -164,13 +183,15 @@ async def relaying(
     cell_id: str,
     shared_store: BuildStore | None = None,
     poll_seconds: float = _SHARED_POLL_SECONDS,
-) -> AsyncGenerator[None]:
+) -> AsyncGenerator[_Run]:
     """Deliver a build's console to a cell for the duration of the block.
 
+    Yields the run, whose :meth:`_Run.received` stays readable after the block: a run
+    lost before its bundle came back has nothing else of its console.
     With *shared_store* (a multi-node deployment) also poll it for chunks that
     reached another node, and clear what is left at the end.
     """
-    register(build_id, notebook_id, cell_id)
+    run = register(build_id, notebook_id, cell_id)
 
     async def _follow(store: BuildStore) -> None:
         while True:
@@ -179,12 +200,15 @@ async def relaying(
 
     follower = asyncio.create_task(_follow(shared_store)) if shared_store is not None else None
     try:
-        yield
+        yield run
     finally:
-        unregister(build_id)
         if follower is not None and shared_store is not None:
             follower.cancel()
             await asyncio.gather(follower, return_exceptions=True)
+            # What landed on another node since the last poll: a lost run's last lines.
+            await deliver_shared(build_id, shared_store)
+        unregister(build_id)
+        if shared_store is not None:
             try:
                 await anyio.to_thread.run_sync(shared_store.delete_console_chunks, build_id)
             except Exception:

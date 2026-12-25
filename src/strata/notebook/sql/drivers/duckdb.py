@@ -7,9 +7,9 @@ different freshness semantics.
 
 Read-only is enforced in two layers: ``read_only=True`` on file-backed
 connections, and ``BEGIN TRANSACTION READ ONLY`` on every read-only open, which
-also covers ``:memory:``. Freshness is DB-wide (``PRAGMA database_size``), since
+also covers ``:memory:``. Freshness is DB-wide (the file's contents), since
 DuckDB has no per-table change counter; the schema fingerprint is per table
-(``duckdb_columns()``) and catches metadata-only changes.
+(``duckdb_columns()``).
 """
 
 from __future__ import annotations
@@ -31,6 +31,8 @@ from strata.notebook.sql.adapter import (
     TableSchema,
     hash_connection_identity,
 )
+from strata.notebook.sql.analyzer import view_sources
+from strata.notebook.sql.database_files import file_signals
 from strata.notebook.sql.registry import register_adapter
 from strata.transforms.duckdb_sql import lock_down
 
@@ -39,7 +41,7 @@ _CAPABILITIES = AdapterCapabilities(
     # writes, so freshness is DB-wide (as in SQLite).
     per_table_freshness=False,
     supports_snapshot=False,
-    # ``PRAGMA database_size`` and ``duckdb_columns()`` aren't frozen inside a
+    # The catalog functions (``duckdb_columns()`` and so on) aren't frozen inside a
     # transaction (unlike ``pg_stat_*``), so one connection can probe and query.
     needs_separate_probe_conn=False,
 )
@@ -49,8 +51,55 @@ _CAPABILITIES = AdapterCapabilities(
 _DUCKDB_IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 
-# ``PRAGMA database_size`` columns that are the process's, not the file's.
-_MEMORY_COLUMNS = frozenset({"memory_usage", "memory_limit"})
+# What the attached database files hold. A lake connection's own views are in a
+# ``:memory:`` database, which has no path: their mounts and snapshots are inputs of the
+# cell already.
+_RELATIONS_QUERY = """
+SELECT database_name, schema_name, view_name, sql FROM duckdb_views()
+WHERE NOT internal AND database_name IN (SELECT database_name FROM files)
+UNION ALL
+SELECT database_name, schema_name, table_name, NULL FROM duckdb_tables()
+WHERE NOT internal AND database_name IN (SELECT database_name FROM files)
+"""
+_FILES_QUERY = """
+SELECT database_name, path FROM duckdb_databases()
+WHERE type = 'duckdb' AND NOT internal AND path IS NOT NULL
+"""
+
+
+def _reads_outside(
+    relations: list[tuple[str, str, str, str | None]], table: QualifiedTable
+) -> bool:
+    """Whether *table* is a view of a database file that reads something not in that file.
+
+    A name is matched loosely (``a.v`` may be a schema's or a database's) and one under a
+    view that matches nothing counts as outside, so a doubt runs the query again.
+    """
+    pending: list[tuple[str | None, QualifiedTable]] = [(None, table)]
+    seen = set()
+    while pending:
+        within, name = pending.pop()
+        if (within, name) in seen:
+            continue
+        seen.add((within, name))
+        qualifiers = {q.lower() for q in (name.catalog, name.schema) if q}
+        found = [
+            (database, sql)
+            for database, schema, relation, sql in relations
+            if within in (None, database)
+            and relation.lower() == name.name.lower()
+            and qualifiers <= {database.lower(), schema.lower()}
+        ]
+        if within is not None and not found:
+            return True
+        for database, sql in found:
+            if sql is None:
+                continue
+            sources = view_sources(sql, "duckdb")
+            if sources is None:
+                return True
+            pending.extend((database, source) for source in sources)
+    return False
 
 
 class DuckDBAdapter:
@@ -213,42 +262,26 @@ class DuckDBAdapter:
         *,
         digests_path: Path,
     ) -> FreshnessToken:
-        """DB-wide freshness via ``PRAGMA database_size``; ``tables`` is ignored.
+        """DB-wide freshness: the contents of the database file and its WAL.
 
-        DuckDB has no per-table change counter. ``used_blocks``/``free_blocks`` advance
-        on block-aligned flushes, so between flushes two row states can share a token.
-        Notebooks against a shared DB under active writes should use ``-- @cache
-        forever`` or ``-- @cache off``.
+        DuckDB has no per-table change counter, and its block counts stay put when a
+        commit reuses a free block, as a small insert, update or delete does. A
+        ``:memory:`` database is new on every open, so it has nothing to go stale. A
+        view is part of the file, but what it reads outside the file (``read_csv``, an
+        attached catalog, a table macro) is not, so such a view is ``untracked``.
         """
         h = hashlib.sha256()
         with probe_conn.cursor() as cursor:
-            try:
-                cursor.execute("PRAGMA database_size")
-                rows = cursor.fetchall() or []
-                columns = [column[0] for column in cursor.description or []]
-            except Exception:  # noqa: BLE001
-                # Some DuckDB versions have no database_size row for in-memory connections.
-                return FreshnessToken(
-                    value=b"duckdb-no-database-size",
-                    is_session_only=True,
-                )
-
-        if not rows:
-            return FreshnessToken(
-                value=b"duckdb-empty-database-size",
-                is_session_only=True,
-            )
-
-        # Columns vary across DuckDB versions; hash the whole row, robust to additive changes,
-        # but its memory: another connection to the file in this process moves it.
-        kept = [i for i, name in enumerate(columns) if name not in _MEMORY_COLUMNS]
-        h.update(b"database_size:")
-        for row in sorted(rows, key=lambda r: str(r[0]) if r else ""):
-            for i in kept if columns else range(len(row)):
-                h.update(str(row[i]).encode())
+            cursor.execute(f"{_FILES_QUERY} ORDER BY path")
+            paths = [row[1] for row in cursor.fetchall()]
+            cursor.execute(f"WITH files AS ({_FILES_QUERY}) {_RELATIONS_QUERY}")
+            relations = cursor.fetchall()
+        untracked = [table.render() for table in tables if _reads_outside(relations, table)]
+        for path in paths:
+            for part in file_signals(Path(path), Path(f"{path}.wal"), digests_path):
+                h.update(part)
                 h.update(b"\x00")
-            h.update(b"\x00")
-        return FreshnessToken(value=h.digest())
+        return FreshnessToken(value=h.digest(), untracked=tuple(sorted(untracked)))
 
     def probe_schema(
         self,

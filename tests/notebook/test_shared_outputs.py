@@ -1,10 +1,11 @@
-"""Outputs sharing a mutable object warn only when both are stored.
+"""Outputs sharing a mutable object warn the cell that reads both.
 
 Stored as separate artifacts, two outputs that share an object reach downstream as
-independent copies. A notebook stores what another cell reads, so ``fig, ax =
-plt.subplots()`` in a cell nobody reads from is no reason to warn; ``strata run`` for a
-leaf stores the rest too, so there it is. A scratchpad stores everything, so it warns
-the cell that reads both instead.
+independent copies, which matters only to a cell that reads both. The cell that made
+them records the pair (only among what it stores), and the reader is warned with a
+``shared_input`` diagnostic. So ``fig, ax = plt.subplots()`` in a cell nobody reads
+both from is no reason to warn, even where it is stored (a leaf under ``strata run``,
+Run All's batch, a scratchpad) (#1871).
 """
 
 from __future__ import annotations
@@ -45,17 +46,20 @@ def _shared(warnings: list) -> list[str]:
     return [w["message"] for w in warnings if "share a mutable" in w["message"]]
 
 
-def _expected(reader: str) -> int:
-    return 1 if reader == "both" else 0
+def _recorded(reader: str) -> list[list[str]]:
+    """What ``up`` records: both are stored only when a cell reads both."""
+    return [["params", "trainer", "list"]] if reader == "both" else []
 
 
 @pytest.mark.parametrize("reader", list(READERS))
 async def test_a_cold_run(tmp_path, reader):
-    result = await CellExecutor(_session(tmp_path, reader)).execute_cell("up", SHARING)
+    session = _session(tmp_path, reader)
+    result = await CellExecutor(session).execute_cell("up", SHARING)
 
     assert result.success, result.error
     assert result.execution_method == "cold"
-    assert len(_shared(result.mutation_warnings)) == _expected(reader)
+    assert _shared(result.mutation_warnings) == []
+    assert session.notebook_state.get_cell("up").shared_outputs == _recorded(reader)
 
 
 @pytest.mark.integration
@@ -71,7 +75,7 @@ async def test_a_warm_run(tmp_path, warm_pool, reader):
 
     assert result.success, result.error
     assert result.execution_method == "warm"
-    assert len(_shared(result.mutation_warnings)) == _expected(reader)
+    assert result.shared_outputs == cold.shared_outputs == _recorded(reader)
     assert result.mutation_warnings == cold.mutation_warnings
 
 
@@ -91,7 +95,67 @@ async def test_a_run_on_a_worker(tmp_path, notebook_executor_server, reader):
 
     assert result.success, result.error
     assert result.execution_method == "executor"
-    assert len(_shared(result.mutation_warnings)) == _expected(reader)
+    assert result.shared_outputs == _recorded(reader)
+
+
+@pytest.mark.parametrize("reader", list(READERS))
+async def test_the_cell_reading_both_is_warned(tmp_path, reader):
+    session = _session(tmp_path, reader)
+    executor = CellExecutor(session)
+    assert (await executor.execute_cell("up", SHARING)).success
+
+    result = await executor.execute_cell("down", READERS[reader])
+
+    assert result.success, result.error
+    codes = [d.code for d in session.notebook_state.get_cell("down").run_diagnostics]
+    assert codes == (["shared_input"] if reader == "both" else [])
+
+
+async def test_a_fan_outs_pair_is_recorded_once(tmp_path):
+    """Each instance finds it; the reader is warned once."""
+    from strata.notebook.execution_result import CellExecutionResult
+    from strata.notebook.immutability import SharedOutputWarning
+
+    session = _session(tmp_path, "both")
+    warning = SharedOutputWarning(
+        var_name="params", message="m", suggestion="s", shared_with="trainer", shared_type="list"
+    )
+    cell = session.notebook_state.get_cell("up")
+
+    session._set_run_diagnostics(
+        cell, CellExecutionResult(cell_id="up", success=True, mutation_warnings=[warning] * 3)
+    )
+
+    assert cell.shared_outputs == [["params", "trainer", "list"]]
+
+
+async def test_run_all_warns_a_reader_only_where_it_loads_copies(tmp_path, monkeypatch):
+    """In one batch the reader gets the values themselves; once ``up`` is a hit, its
+    reader in the next Run All loads each from the store."""
+    from strata.notebook import ws
+    from strata.notebook.ws import NotebookExecutionState, _execute_run_all
+
+    async def quiet(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(ws, "_broadcast_message", quiet)
+    session = _session(tmp_path, "both")
+    ids = [c.id for c in session.notebook_state.cells]
+
+    def codes() -> list[str]:
+        return [d.code for d in session.notebook_state.get_cell("down").run_diagnostics]
+
+    await _execute_run_all(None, session, ids, NotebookExecutionState(), session.id)
+    assert session.notebook_state.get_cell("down").execution_method == "batch"
+    assert codes() == []
+
+    down = "n = len(params) + len(trainer) + 1\n"
+    write_cell(session.path, "down", down)
+    session.notebook_state.get_cell("down").source = down
+    session.re_analyze_cell("down")
+    await _execute_run_all(None, session, ids, NotebookExecutionState(), session.id)
+    assert session.notebook_state.get_cell("up").execution_method == "cached"
+    assert codes() == ["shared_input"]
 
 
 async def test_a_scratchpad_keeps_what_nobody_reads_yet(tmp_path):
@@ -121,7 +185,8 @@ async def test_a_stochastic_scratchpad_cell_keeps_nothing_unread(tmp_path):
 
 
 async def test_a_loops_carry_is_stored(tmp_path):
-    """Each iteration keeps the carry: one it shares with a stored output decouples."""
+    """Each iteration keeps the carry, so it is checked: one it shares with a stored output
+    decouples, which matters to no cell here, since none reads both."""
     source = "# @loop max_iter=1 carry=state\nmodel = [0.0]\nstate = {'model': model}\n"
     notebook_dir = create_notebook(tmp_path, "Loop")
     add_cell_to_notebook(notebook_dir, "seed", None)
@@ -138,10 +203,11 @@ async def test_a_loops_carry_is_stored(tmp_path):
     result = await executor.execute_cell("up", source)
 
     assert result.success, result.error
-    assert len(_shared(result.mutation_warnings)) == 1
+    assert _shared(result.mutation_warnings) == []
 
 
 async def test_strata_run_keeps_a_leafs_outputs(tmp_path):
+    """Both are stored, and no cell reads them, so no cell holds two copies (#1871)."""
     notebook_dir = create_notebook(tmp_path, "Leaf")
     add_cell_to_notebook(notebook_dir, "up", None)
     write_cell(notebook_dir, "up", SHARING)
@@ -153,7 +219,26 @@ async def test_strata_run_keeps_a_leafs_outputs(tmp_path):
     result = await executor.execute_cell("up", SHARING)
 
     assert result.success, result.error
-    assert len(_shared(result.mutation_warnings)) == 1
+    assert _shared(result.mutation_warnings) == []
+    assert session.notebook_state.get_cell("up").run_diagnostics == []
+
+
+async def test_two_cells_each_reading_one_are_not_warned_for(tmp_path):
+    """Both are stored, each for its own reader: neither reader holds two copies."""
+    notebook_dir = create_notebook(tmp_path, "Apart")
+    add_cell_to_notebook(notebook_dir, "up", None)
+    write_cell(notebook_dir, "up", SHARING)
+    add_cell_to_notebook(notebook_dir, "a", "up")
+    write_cell(notebook_dir, "a", "n = len(params)\n")
+    add_cell_to_notebook(notebook_dir, "b", "a")
+    write_cell(notebook_dir, "b", "m = len(trainer)\n")
+    session = NotebookSession(parse_notebook(notebook_dir), notebook_dir)
+    session.refresh_environment_runtime()
+
+    result = await CellExecutor(session).execute_cell("up", SHARING)
+
+    assert result.success, result.error
+    assert _shared(result.mutation_warnings) == []
 
 
 async def test_a_worker_refuses_stored_vars_that_are_not_names(monkeypatch):
