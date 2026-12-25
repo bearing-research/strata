@@ -19,7 +19,7 @@ from pyiceberg.schema import Schema
 from pyiceberg.types import DoubleType, LongType, NestedField, StringType
 from strata_client.client import StrataClient
 
-from strata.cache.disk import CACHE_FILE_EXTENSION, CACHE_VERSION, CachedFetcher, DiskCache
+from strata.cache.disk import CACHE_VERSION, CachedFetcher, DiskCache
 from strata.config import StrataConfig
 from strata.planner import ReadPlanner
 
@@ -144,7 +144,7 @@ class TestRestartPersistence:
         batches1 = fetcher1.execute_plan(plan1)
         total_rows1 = sum(b.num_rows for b in batches1)
 
-        cache_entries = list((cache_dir / f"v{CACHE_VERSION}").rglob(f"*{CACHE_FILE_EXTENSION}"))
+        cache_entries = list((cache_dir / f"v{CACHE_VERSION}").rglob("*.arrowstream"))
         assert len(cache_entries) > 0, "Cache should have entries after first run"
 
         # Simulate a restart with fresh planner and fetcher instances.
@@ -207,7 +207,7 @@ class TestCorruptedCacheSelfHealing:
             batches1 = fetcher.execute_plan(plan)
             total_rows1 = sum(b.num_rows for b in batches1)
 
-            cache_files = list((cache_dir / f"v{CACHE_VERSION}").rglob(f"*{CACHE_FILE_EXTENSION}"))
+            cache_files = list((cache_dir / f"v{CACHE_VERSION}").rglob("*.arrowstream"))
             assert len(cache_files) > 0
 
             corrupted_file = cache_files[0]
@@ -232,8 +232,6 @@ class TestCorruptedCacheSelfHealing:
             )
 
     def test_corrupted_metadata_sidecar_handled_gracefully(self, temp_warehouse, tmp_path):
-        from strata.cache.disk import CACHE_META_EXTENSION
-
         cache_dir = tmp_path / "cache"
         table_uri = temp_warehouse["table_uri"]
 
@@ -244,7 +242,7 @@ class TestCorruptedCacheSelfHealing:
             plan = planner.plan(table_uri)
         fetcher.execute_plan(plan)
 
-        meta_files = list((cache_dir / f"v{CACHE_VERSION}").rglob(f"*{CACHE_META_EXTENSION}"))
+        meta_files = list((cache_dir / f"v{CACHE_VERSION}").rglob("*.meta.json"))
         assert len(meta_files) > 0
 
         meta_files[0].write_text("{ invalid json }")

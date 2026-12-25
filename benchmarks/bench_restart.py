@@ -354,8 +354,6 @@ def run_single_benchmark(
     """Run cold, warm and post-restart scans; return the three results in that order."""
     from strata_client import StrataClient
 
-    from strata.cache.disk import CACHE_FILE_EXTENSION
-
     if port is None:
         port = find_free_port()
 
@@ -416,7 +414,7 @@ def run_single_benchmark(
         server.stop()
         time.sleep(1)
 
-        cache_files = list(cache_dir.rglob(f"*{CACHE_FILE_EXTENSION}"))
+        cache_files = list(cache_dir.rglob("*.arrowstream"))
         if verbose:
             print(f"       Cache files on disk: {len(cache_files)}")
 

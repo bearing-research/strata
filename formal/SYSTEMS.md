@@ -74,7 +74,7 @@ the same artifact id.
 ## 3. Row-group cache
 
 **What it is.** A scan's Parquet row groups are cached as Arrow IPC on disk
-(`cache/disk.py`), keyed by `CacheKey` (`types.py`). Since #1214 the key has
+(`cache/disk.py`, over a `recondo.Cache`), keyed by `CacheKey` (`types.py`). Since #1214 the key has
 no snapshot id: it names what a snapshot can change about a row group's rows
 instead, `hash(tenant | table_identity | table_uuid | file_path | file_size |
 row_group_id | projection | schema_id | deletes | reading | added)`. `deletes`
@@ -92,8 +92,8 @@ cache directory, eviction to the size limit, `clear()`.
 | --- | --- | --- |
 | CK-1 | Equal keys mean equal cached content: every input that decides a cached row group's bytes is in its key. | property `test_cache_soundness_properties.py` (finding 16): one long-lived planner and fetcher, with restarts on the same cache, under appends, positional and equality deletes, files registered and replaced at a fixed path (omitting their partition column), schema evolution and drop-and-recreate, against a model of the live rows; tests `tests/test_row_group_cache_key.py`. Lead (a), a file registered again under another partition value, was finding 16 and is fixed. Lead (b) rests on an assumption about writers: the delete-row caches (`DeletedRows`, `EqualityDeleteSets`) and the equality part of `deletes` name a delete file by its path alone, which is safe while writers never reuse a delete file's path (they name them by uuid; `add_files` registers data files only). |
 | CK-2 | The projection fingerprint is injective. | test `tests/test_smoke.py::TestCacheKey` (finding 4) |
-| CK-3 | A reader never sees a partial or torn entry. | construction: `put` writes a temp file, fsyncs and `os.replace`s it; an unlinked file stays readable through an open descriptor on POSIX. Not checked on Windows, where replace over an open file fails. |
-| CK-4 | A cache failure is a miss, never a failed scan. | test `tests/test_cache_optimized.py::TestAFailedCacheWriteIsAMiss` (finding 25: a `clear()` between a put's mkdir and its write; a full disk fails the write the same way). |
+| CK-3 | A reader never sees a partial or torn entry. | construction, in the `recondo` package, whose own suite kills writers at each step and runs on Windows: `put` writes a temp file and `os.replace`s it. On Linux and macOS it does not fsync, and the first open after a power loss or kernel crash drops what was put in the last minute before it. Windows has no boot id to notice one by, so there the file is fsynced before the rename. |
+| CK-4 | A cache failure is a miss, never a failed scan. | test `tests/test_cache_optimized.py::TestAFailedCacheWriteIsAMiss` (finding 25: a `clear()` during a put; a write the disk refuses). |
 
 ## 4. Planning metadata
 
