@@ -95,8 +95,9 @@ class InputCache:
                     return False  # the download refuses it
                 with target.open("wb") as out:
                     _copy(source, out, sha256)
+            # recondo records a use at most once a minute, too coarse for inputs this large.
             with contextlib.suppress(OSError):
-                os.utime(path)  # evicted by last use, not by age
+                os.utime(path)
             return True
         except _OtherBytes:
             logger.warning("A cached input was changed, and is downloaded again: %s", path)
