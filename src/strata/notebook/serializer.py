@@ -559,16 +559,21 @@ def drop_if_stored(
     if not stored or payload.get("content_type") not in _DROPPABLE:
         return payload
     path = Path(output_dir) / payload["file"]
-    # The size first: an output that changed rarely keeps its size, and is then not read.
-    if path.stat().st_size != stored["bytes"]:
+    try:
+        # The size first: an output that changed rarely keeps its size, and is then not read.
+        if path.stat().st_size != stored["bytes"]:
+            return payload
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 20):
+                digest.update(chunk)
+        if digest.hexdigest() != stored["sha256"]:
+            return payload
+        path.unlink()
+    except OSError:
+        # Only disk is saved here: the file stays, the output with it (a scanner holding
+        # it open on Windows refuses the unlink).
         return payload
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 20):
-            digest.update(chunk)
-    if digest.hexdigest() != stored["sha256"]:
-        return payload
-    path.unlink()
     return {**payload, "unchanged": stored}
 
 

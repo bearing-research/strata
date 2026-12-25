@@ -83,6 +83,7 @@ from strata.notebook.cell_paths.cell_tests import (
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
     DEFAULT_CELL_TIMEOUT_SECONDS,
+    HeldBytesGone,
     InputNotSaved,
     PathContext,
     cell_timeout_message,
@@ -496,6 +497,9 @@ class CellExecutor:
         # Local runs in flight, by cell: the build each holds and the task renewing its
         # lease (``local_runs``). Closed when the run's outputs are stored, or on exit.
         self._open_runs: dict[str, tuple[LocalRun, asyncio.Task[None]]] = {}
+        # Cells whose run skips the cache (force, rerun), whose outputs are likely unchanged:
+        # it drops a file equal to the stored bytes (``held_digests``, #1876).
+        self._drop_unchanged: set[str] = set()
         # ``init=`` of a pending branch run, by cell (design note 10 §4).
         self._branch_inits: dict[str, str] = {}
         # Upstreams this run settled, with their results, so the caller can tell a watching
@@ -1276,8 +1280,16 @@ class CellExecutor:
         fanout_variant: str | None = None,
         cell_provenance: _CellProvenance | None = None,
     ) -> CellExecutionResult:
-        """Run a Python cell (see ``cell_paths/python.py``)."""
-        return await run_python_cell(
+        """Run a Python cell (see ``cell_paths/python.py``).
+
+        A run that skips the cache drops an output equal to the bytes the cell holds
+        (``_drop_unchanged``); a miss ran because what it reads changed, so hashing its
+        outputs would mostly be wasted. When the store would not keep those bytes again
+        (``HeldBytesGone``), it runs once more keeping every file, so a forced rerun still
+        replaces bytes that went bad under their record.
+        """
+        run = functools.partial(
+            run_python_cell,
             self.session,
             self._python_context(),
             cell_id,
@@ -1289,6 +1301,18 @@ class CellExecutor:
             fanout_variant=fanout_variant,
             cell_provenance=cell_provenance,
         )
+        if use_cache:
+            return await run()
+        self._drop_unchanged.add(cell_id)
+        try:
+            return await run()
+        except HeldBytesGone as exc:
+            logger.warning("Cell %s runs again, keeping its files: %s", cell_id, exc)
+        finally:
+            self._drop_unchanged.discard(cell_id)
+        # Raised before the store closed it, a run is still open (module export).
+        await self._close_open_run(cell_id)
+        return await run()
 
     def _canonical_output(
         self, cell_id: str, var_name: str, provenance_hash: str
@@ -2886,8 +2910,9 @@ class CellExecutor:
         the part files ``strata.restore()`` returns (``_restore_manifest``). *events*
         says the host reads the run's checkpoint channel: without it a warm worker has
         none, as a cold harness has no pipe, and ``strata.checkpoint`` refuses on both.
-        With *stored_bytes*, each stored variable's current bytes are named
-        (``held_digests``): an output equal to them is not kept twice (#1876).
+        With *stored_bytes*, a run that skips the cache (``_drop_unchanged``) is named each
+        stored variable's current bytes (``held_digests``): an output equal to them is not
+        kept twice (#1876).
         """
         manifest_mounts = {
             name: {
@@ -2931,7 +2956,7 @@ class CellExecutor:
             manifest["restore"] = restore
         if events:
             manifest["events"] = True
-        if stored_bytes and cell_id is not None and stored_vars:
+        if stored_bytes and cell_id in self._drop_unchanged and stored_vars:
             manifest["stored_bytes"] = held_digests(self.session, cell_id, stored_vars)
         manifest_path = output_dir / "manifest.json"
         with open(manifest_path, "w", encoding="utf-8") as f:
@@ -3690,6 +3715,11 @@ class CellExecutor:
                 if dropped and run_outputs is not None
                 else None
             )
+            if dropped and unchanged is None:
+                artifact_mgr.discard_cell_outputs(staged)
+                raise HeldBytesGone(
+                    f"The run left no file for {var_name}, equal to bytes its cell no longer holds"
+                )
             # The server's copy of the run's file, or the file itself.
             copy = copied.get(var_name) if copied is not None and not dropped else None
             found = _output_file(output_dir, var_name) if copied is None and not dropped else None
@@ -3793,7 +3823,7 @@ class CellExecutor:
                         content_type=content_type,
                         provenance_hash=var_provenance,
                     )
-            except UnsafeRunFile:
+            except (UnsafeRunFile, HeldBytesGone):
                 artifact_mgr.discard_cell_outputs(staged)
                 raise
             except Exception:

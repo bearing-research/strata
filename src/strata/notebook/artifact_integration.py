@@ -37,6 +37,7 @@ from strata.artifact.graph import cell_definition, link_reconstructed
 from strata.artifact.retention import requirements
 from strata.artifact.upgrades import complete_upgrade
 from strata.auth.principal import get_principal
+from strata.notebook.cell_paths.context import HeldBytesGone
 from strata.notebook.file_clone import clone_reader
 from strata.notebook.models import ArtifactInfo
 from strata.notebook.quiesce import assert_writable
@@ -870,7 +871,7 @@ class NotebookArtifactManager:
                 raise
             if not copied:
                 self.artifact_store.fail_artifact(artifact_id, version)
-                raise ValueError(
+                raise HeldBytesGone(
                     f"{blob_data.artifact_id}@v={blob_data.version} no longer holds the bytes "
                     f"{variable_name} equals"
                 )

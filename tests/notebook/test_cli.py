@@ -252,6 +252,58 @@ class TestExecutionFlow:
         assert len(list(artifacts.rglob("*_var_x@v=*"))) == 1
         assert store.read_blob(x[0].id, 2) == store.read_blob(x[0].id, 1)
 
+    def test_a_forced_rerun_replaces_stored_bytes_that_went_bad(self, tmp_path):
+        """Bytes no longer what their version recorded are not kept again (``copy_blob``),
+        and the run left no file for its equal value: it runs once more keeping its files,
+        so the rerun meant to repair them does."""
+        from vestigo.store import ArtifactStore
+
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 'a' * 100_000", None)])
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+        artifacts = notebook_dir / ".strata" / "artifacts"
+        (blob,) = artifacts.rglob("*_var_x@v=1*")
+        good = blob.read_bytes()
+        blob.chmod(0o600)
+        blob.write_bytes(good.replace(b"a", b"b"))
+
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet", "--force"]) == 0
+
+        store = ArtifactStore(artifacts)
+        x = max(
+            (a for a in store.list_artifacts(limit=100) if a.id.endswith("_var_x")),
+            key=lambda a: a.version,
+        )
+        assert store.read_blob(x.id, x.version) == good
+
+    @pytest.mark.parametrize("batched", [False, True], ids=["single", "batch"])
+    def test_a_run_on_a_miss_hashes_no_output_against_the_store(
+        self, tmp_path, monkeypatch, batched
+    ):
+        """What a miss reads changed, so its outputs rarely did: only a run that skips the
+        cache drops a file equal to the stored bytes (#1876); a miss writes its own."""
+        from strata.notebook import artifact_integration
+
+        monkeypatch.setattr("strata.notebook.run_all.batching_allowed", lambda: batched)
+        notebook_dir = _build_notebook(
+            tmp_path, cells=[("c1", "x = 'a' * 100_000", None), ("c2", "y = len(x)", "c1")]
+        )
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+        (notebook_dir / "cells" / "c1.py").write_text("x = 'a' * 50_000 * 2\n")
+
+        adopted: list[str] = []
+        adopt = artifact_integration._adopt
+
+        def spy(store, artifact_id, version, run_file):
+            adopted.append(artifact_id)
+            return adopt(store, artifact_id, version, run_file)
+
+        with patch.object(artifact_integration, "_adopt", spy):
+            assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+
+        assert [a for a in adopted if a.endswith("_var_x")]
+
     def test_an_unchanged_value_rebinding_its_input_keeps_its_own_bytes(self, tmp_path):
         """With its file dropped, the run's input of that name is not taken for it."""
         from vestigo.store import ArtifactStore

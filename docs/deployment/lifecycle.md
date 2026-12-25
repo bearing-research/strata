@@ -258,9 +258,9 @@ store on its own), least recently used first; each output's current value stays
 whatever the cap, and a run that leaves the store over it says what holds it there:
 the values it must keep, earlier ones used within the idle floor, or values no sweep
 takes yet. Equal bytes are stored once, so a forced rerun that writes the same value,
-or two variables holding one object, costs no more disk. A run checks each value against
-the bytes its cell holds as it writes it, and keeps no copy of one that matches, so even
-while it runs a forced rerun needs room for one extra value at most. `strata gc
+or two variables holding one object, costs no more disk. A run that skips the cache (a forced run or
+a rerun) checks each value against the bytes its cell holds as it writes it, and keeps no
+copy of one that matches, so even while it runs it needs room for one extra value at most. `strata gc
 <notebook_dir>` runs the sweep now, with `--keep N` and `--max-bytes SIZE` to
 override the two limits. Deleting the notebook deletes its store.
 

@@ -790,8 +790,9 @@ async def batch_service_loop(
                     host, context, payload.get("cell_id", "")
                 )
                 miss = not response.get("cache_hit") and "error" not in response
-                if consume_files and miss and cell_id_check in provenance:
-                    # An output equal to what the cell holds is not written twice (#1876).
+                if consume_files and miss and not use_cache and cell_id_check in provenance:
+                    # An output equal to what the cell holds is not written twice (#1876),
+                    # in a run that skips the cache, where outputs are likely unchanged.
                     # Only where staging renames the files in: it puts the bytes back
                     # (``keep_run_files``), for a later cell's change to be undone from.
                     stored = context.stored_vars(

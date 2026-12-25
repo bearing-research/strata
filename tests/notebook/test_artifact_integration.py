@@ -1209,11 +1209,12 @@ class TestTheBytesARunHeld:
 
     def test_bytes_that_are_not_the_versions_fail_the_output(self, manager):
         from strata.notebook.artifact_integration import StoredBytes
+        from strata.notebook.cell_paths.context import HeldBytesGone
 
         first = self._store(manager, "c1", b"[1]")
         wrong = StoredBytes(first.id, first.version, 3, hashlib.sha256(b"[2]").hexdigest())
 
-        with pytest.raises(ValueError, match="no longer holds"):
+        with pytest.raises(HeldBytesGone, match="no longer holds"):
             manager.stage_cell_output(
                 cell_id="c1", variable_name="x", blob_data=wrong, content_type="json/object"
             )

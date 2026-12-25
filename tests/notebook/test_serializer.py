@@ -6,6 +6,7 @@ import collections
 import contextlib
 import datetime
 import fractions
+import hashlib
 import json
 import linecache
 import logging
@@ -2668,3 +2669,20 @@ def test_a_strata_put_handle_loads_where_no_client_module_is(tmp_path):
         "type": "Artifact",
         "text": "Artifact(strata://artifact/nb_x_kept@v=3)",
     }
+
+
+def test_an_output_whose_file_cannot_be_dropped_keeps_it(tmp_path, monkeypatch):
+    """Dropping only saves disk: a file the system will not remove (a scanner holding it
+    open on Windows) stays, and the output with it (#1876)."""
+    payload = serialize_value(list(range(1000)), tmp_path, "x")
+    data = (tmp_path / payload["file"]).read_bytes()
+    stored = {"artifact": "a", "version": 1, "sha256": hashlib.sha256(data).hexdigest()}
+    stored["bytes"] = len(data)
+
+    def refuse(self, missing_ok=False):
+        raise PermissionError(13, "in use", str(self))
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+
+    assert serializer_module.drop_if_stored(payload, tmp_path, stored) == payload
+    assert (tmp_path / payload["file"]).read_bytes() == data
