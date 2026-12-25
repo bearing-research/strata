@@ -6219,6 +6219,16 @@ without a URL or a config, to find the server. The server does not read
 <td>Per-input download cap for the pull-model (<code>/v1/execute-manifest</code>). Reject inputs larger than this with 413, as soon as the count passes it. Inputs stream to disk, so this bounds disk use, not memory.</td>
 </tr>
 <tr>
+<td><code>STRATA_WORKER_INPUT_CACHE_DIR</code></td>
+<td><code>~/.strata/worker_inputs</code></td>
+<td>Where a worker on the <code>signed</code> transport keeps the inputs it downloaded, by their sha256, so another run that is sent the same bytes does not download them. The copies stay after the run, readable by the worker's user alone, which its cells run as. It must be this user's own directory, and is closed to others. Safe to delete while the worker is stopped.</td>
+</tr>
+<tr>
+<td><code>STRATA_WORKER_INPUT_CACHE_MAX_BYTES</code></td>
+<td>10 GiB, or a tenth of the disk if that is less</td>
+<td>Once those copies pass this, the ones unused longest are removed. They also give way when the disk has less than 10 GiB, or a tenth of it, free, whatever this is set to. <code>0</code> keeps none, and every run downloads its inputs.</td>
+</tr>
+<tr>
 <td><code>STRATA_WORKER_OUTPUT_DIR_POLL_SECONDS</code></td>
 <td><code>5</code></td>
 <td>How often a worker on the <code>signed</code> transport checks a running cell's <a href="../annotations/python/#output_dir"><code># @output_dir</code></a> folders, sending each file to the server once its size and mtime held from one check to the next.</td>

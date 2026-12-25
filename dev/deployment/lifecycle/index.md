@@ -297,6 +297,7 @@ These caps bound what Strata stores, and they don't cover everything.
 | `STRATA_NOTEBOOK_SCRATCH_GC_SOFT_LIMIT_BYTES` | 5 GiB | A project scratchpad's store, swept by its daemon at start and hourly, least recently used first | Values live cells still use, which stay whatever the limit |
 | `STRATA_ARTIFACT_GC_MAX_BYTES` | 20 GiB in personal mode, off in service mode | The Core artifact store (`~/.strata/artifacts/`), least recently used first, on the hourly sweep; each notebook's own store (`.strata/artifacts/`) to the same size again, when the notebook is opened or run, so N notebooks can hold N times it | A notebook's current cell values, and anything named, pinned or published |
 | `STRATA_NOTEBOOK_MOUNT_CACHE_MAX_BYTES` | 20 GiB | The mount cache (`~/.strata/mount_cache/`), least recently used views first; views unused for `STRATA_NOTEBOOK_MOUNT_CACHE_MAX_IDLE_DAYS` (30) go too | Read-write mounts, which are not cached |
+| `STRATA_WORKER_INPUT_CACHE_MAX_BYTES` | 10 GiB, or a tenth of the disk if that is less | On a worker, the inputs it keeps between runs (`~/.strata/worker_inputs/`), longest unused first | A run's own directory |
 
 Things with **no built-in size limit**:
 

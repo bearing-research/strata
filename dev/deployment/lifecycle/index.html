@@ -4714,6 +4714,12 @@ hour.</p>
 <td>The mount cache (<code>~/.strata/mount_cache/</code>), least recently used views first; views unused for <code>STRATA_NOTEBOOK_MOUNT_CACHE_MAX_IDLE_DAYS</code> (30) go too</td>
 <td>Read-write mounts, which are not cached</td>
 </tr>
+<tr>
+<td><code>STRATA_WORKER_INPUT_CACHE_MAX_BYTES</code></td>
+<td>10 GiB, or a tenth of the disk if that is less</td>
+<td>On a worker, the inputs it keeps between runs (<code>~/.strata/worker_inputs/</code>), longest unused first</td>
+<td>A run's own directory</td>
+</tr>
 </tbody>
 </table>
 <p>Things with <strong>no built-in size limit</strong>:</p>
