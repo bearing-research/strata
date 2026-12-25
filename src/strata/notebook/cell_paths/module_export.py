@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 from vestigo.provenance import derive_subkey
 
-from strata.notebook.artifact_integration import StoredBytes, held_bytes
 from strata.notebook.cell_traceback import cell_filename
 from strata.notebook.harness_user import read_run_file, write_run_file
 from strata.notebook.module_export import build_module_export_plan, runtime_binding_names
@@ -199,17 +198,14 @@ def _store_same_cell_injected(
     spec = outputs.get(var_name)
     if not isinstance(spec, dict) or "file" not in spec or "error" in spec:
         return None
-    # Equal to the bytes the cell holds, the run left no file (``drop_if_stored``).
-    blob_data: bytes | StoredBytes | None = held_bytes(host, cell_id, var_name, spec)
-    if blob_data is None:
-        if not (output_dir / spec["file"]).exists():
-            return None
-        blob_data = read_run_file(output_dir, str(spec["file"]))
+    blob_path = output_dir / spec["file"]
+    if not blob_path.exists():
+        return None
     artifact_mgr = host.get_artifact_manager()
     artifact_version = artifact_mgr.store_cell_output(
         cell_id=cell_id,
         variable_name=var_name,
-        blob_data=blob_data,
+        blob_data=read_run_file(output_dir, str(spec["file"])),
         content_type=spec.get("content_type", "pickle/object"),
         provenance_hash=derive_subkey(provenance_hash, var_name),
         source_hash=compute_source_hash(source),

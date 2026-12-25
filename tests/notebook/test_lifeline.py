@@ -75,9 +75,7 @@ executor.served = None
 async def keyed(_cell_id, _source):
     from strata.notebook.cell_paths.batch import BatchKeyed
 
-    key = SimpleNamespace(
-        provenance_hash="p", annotations=SimpleNamespace(nocache=False, stochastic=False)
-    )
+    key = SimpleNamespace(provenance_hash="p", annotations=SimpleNamespace(nocache=False))
     return BatchKeyed(provenance=key, table_manifest={})
 
 

@@ -109,12 +109,6 @@ class OutputNotSaved(RuntimeError):
     """A run left no value for a variable another cell reads; the message says why."""
 
 
-class HeldBytesGone(OutputNotSaved):
-    """A run left no file for an output equal to the bytes its cell held
-    (``drop_if_stored``), and the store would not keep those bytes again: they are gone,
-    or no longer what their version recorded. Only a run that keeps its files stores it."""
-
-
 class InputNotSaved(RuntimeError):
     """A scratchpad cell reads a value its producer kept but could not serialize."""
 

@@ -224,8 +224,8 @@ class TestExecutionFlow:
         assert len(list(artifacts.rglob("*_var_x@v=*"))) == 1
 
     def test_a_forced_rerun_writes_an_unchanged_value_nowhere(self, tmp_path):
-        """The run finds its value equal to the stored bytes and drops its file as it is
-        written, so a forced rerun needs no room for a second copy (#1876)."""
+        """Staging finds the run's file equal to the stored bytes and keeps those, removing
+        the file, so a forced rerun needs no room for a second copy (#1876)."""
         from vestigo.store import ArtifactStore
 
         from strata.notebook import artifact_integration
@@ -253,9 +253,8 @@ class TestExecutionFlow:
         assert store.read_blob(x[0].id, 2) == store.read_blob(x[0].id, 1)
 
     def test_a_forced_rerun_replaces_stored_bytes_that_went_bad(self, tmp_path):
-        """Bytes no longer what their version recorded are not kept again (``copy_blob``),
-        and the run left no file for its equal value: it runs once more keeping its files,
-        so the rerun meant to repair them does."""
+        """Bytes no longer what their version recorded are not kept again (``copy_blob``):
+        the run's equal file is, so the rerun meant to repair them does."""
         from vestigo.store import ArtifactStore
 
         notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 'a' * 100_000", None)])
@@ -277,11 +276,9 @@ class TestExecutionFlow:
         assert store.read_blob(x.id, x.version) == good
 
     @pytest.mark.parametrize("batched", [False, True], ids=["single", "batch"])
-    def test_a_run_on_a_miss_hashes_no_output_against_the_store(
-        self, tmp_path, monkeypatch, batched
-    ):
-        """What a miss reads changed, so its outputs rarely did: only a run that skips the
-        cache drops a file equal to the stored bytes (#1876); a miss writes its own."""
+    def test_a_miss_whose_value_is_unchanged_keeps_it_once(self, tmp_path, monkeypatch, batched):
+        """Staging matches the file against the bytes the cell holds, whatever made the run
+        (#1876): an edit that computes the same value stores no second copy either."""
         from strata.notebook import artifact_integration
 
         monkeypatch.setattr("strata.notebook.run_all.batching_allowed", lambda: batched)
@@ -302,31 +299,12 @@ class TestExecutionFlow:
         with patch.object(artifact_integration, "_adopt", spy):
             assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
 
-        assert [a for a in adopted if a.endswith("_var_x")]
-
-    def test_an_unchanged_value_rebinding_its_input_keeps_its_own_bytes(self, tmp_path):
-        """With its file dropped, the run's input of that name is not taken for it."""
-        from vestigo.store import ArtifactStore
-
-        notebook_dir = _build_notebook(
-            tmp_path,
-            cells=[("c1", "x = 1", None), ("c2", "x = x + 1", "c1"), ("c3", "y = x", "c2")],
-        )
-        _mk_fake_venv(notebook_dir)
-        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
-        assert run_main([str(notebook_dir), "--no-sync", "--quiet", "--force"]) == 0
-
-        store = ArtifactStore(notebook_dir / ".strata" / "artifacts")
-        x = max(
-            (a for a in store.list_artifacts(limit=100) if a.id.endswith("_cell_c2_var_x")),
-            key=lambda a: a.version,
-        )
-        assert x.version == 2
-        assert json.loads(store.read_blob(x.id, x.version)) == 2
+        assert not [a for a in adopted if a.endswith("_var_x")]
+        assert len(list((notebook_dir / ".strata" / "artifacts").rglob("*_var_x@v=*"))) == 1
 
     def test_an_unchanged_value_a_later_cell_changes_is_put_back(self, tmp_path, monkeypatch):
         """The batch undoes a later cell's change to an input from the stored bytes, which
-        go back where the run dropped its file (#1876), and goes on."""
+        go back where staging removed the run's equal file (#1876), and goes on."""
         from vestigo.store import ArtifactStore
 
         from strata.notebook import artifact_integration

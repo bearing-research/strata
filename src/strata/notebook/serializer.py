@@ -188,9 +188,6 @@ class SerializedPayload(TypedDict):
     # pickle/object & module/cell-instance
     codec: NotRequired[str]
     type: NotRequired[str]
-    # The stored version this output equals, as the manifest named it; its file is
-    # removed (``drop_if_stored``).
-    unchanged: NotRequired[dict[str, Any]]
 
 
 OBJECT_CODEC_ENV_VAR = "STRATA_NOTEBOOK_OBJECT_CODEC"
@@ -541,40 +538,6 @@ def serialize_display_value(
             # id, so sharing the variable's file is safe.
             return cast(SerializedPayload, dict(payload))
     return serialize_value(value, output_dir, variable_name)
-
-
-# What a variable's file can be dropped for: the module kinds are read again by the server.
-_DROPPABLE = (ContentType.ARROW_IPC, ContentType.JSON_OBJECT, ContentType.PICKLE_OBJECT)
-
-
-def drop_if_stored(
-    payload: SerializedPayload, output_dir: Path | str, stored: dict[str, Any] | None
-) -> SerializedPayload:
-    """*payload*, with its file removed and ``unchanged`` set to *stored*, when its bytes
-    are the *stored* version's (``{"artifact", "version", "sha256", "bytes"}`` from the
-    manifest): the server then keeps that version's bytes for the new one too, so an
-    unchanged output never takes disk twice (#1876). Dropped as it is written, so a run
-    holds one extra output at most.
-    """
-    if not stored or payload.get("content_type") not in _DROPPABLE:
-        return payload
-    path = Path(output_dir) / payload["file"]
-    try:
-        # The size first: an output that changed rarely keeps its size, and is then not read.
-        if path.stat().st_size != stored["bytes"]:
-            return payload
-        digest = hashlib.sha256()
-        with open(path, "rb") as f:
-            while chunk := f.read(1 << 20):
-                digest.update(chunk)
-        if digest.hexdigest() != stored["sha256"]:
-            return payload
-        path.unlink()
-    except OSError:
-        # Only disk is saved here: the file stays, the output with it (a scanner holding
-        # it open on Windows refuses the unlink).
-        return payload
-    return {**payload, "unchanged": stored}
 
 
 def _serialize_arrow_with_fallback(

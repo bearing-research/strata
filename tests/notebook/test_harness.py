@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
 import sys
@@ -1219,46 +1218,3 @@ def test_a_cell_waiting_on_a_terminal_fails_at_once(harness_script, tmp_path, so
     result = json.loads((tmp_path / "harness-result.json").read_text())
     assert result["success"] is False
     assert error in result["error"]
-
-
-class TestHarnessStoredBytes:
-    """An output equal to the bytes the cell holds leaves no file, so a forced rerun needs
-    no room for a second copy (#1876)."""
-
-    @staticmethod
-    def _run(harness_script: Path, run_dir: Path, source: str, stored: dict) -> dict:
-        run_dir.mkdir()
-        manifest = {"source": source, "inputs": {}, "output_dir": str(run_dir)}
-        if stored:
-            manifest["stored_bytes"] = stored
-        (run_dir / "manifest.json").write_text(json.dumps(manifest))
-        subprocess.run(
-            [sys.executable, str(harness_script), str(run_dir / "manifest.json")],
-            cwd=str(run_dir),
-            capture_output=True,
-        )
-        return json.loads((run_dir / "harness-result.json").read_text())
-
-    def _stored(self, harness_script: Path, tmp_path: Path, source: str) -> dict:
-        first = self._run(harness_script, tmp_path / "first", source, {})
-        data = (tmp_path / "first" / first["variables"]["x"]["file"]).read_bytes()
-        return {"x": {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}}
-
-    def test_an_unchanged_output_leaves_no_file(self, harness_script, tmp_path):
-        source = "x = list(range(1000))"
-        stored = self._stored(harness_script, tmp_path, source)
-
-        result = self._run(harness_script, tmp_path / "run", source, stored)
-
-        assert result["variables"]["x"]["unchanged"] == stored["x"]
-        assert not (tmp_path / "run" / result["variables"]["x"]["file"]).exists()
-
-    def test_an_output_also_displayed_keeps_its_file(self, harness_script, tmp_path):
-        """The display reads the variable's file."""
-        source = "x = list(range(1000))\nx"
-        stored = self._stored(harness_script, tmp_path, source)
-
-        result = self._run(harness_script, tmp_path / "run", source, stored)
-
-        assert "unchanged" not in result["variables"]["x"]
-        assert (tmp_path / "run" / result["displays"][0]["file"]).exists()

@@ -6,7 +6,6 @@ is the contract pinned here.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -219,60 +218,6 @@ class TestExecuteHarnessDisplayDeduplication:
         assert result["success"] is True
         assert result["displays"][0]["file"] != result["variables"]["df"]["file"]
         assert list(tmp_path.glob("__display__*"))
-
-
-class TestExecuteHarnessStoredBytes:
-    """An output equal to the bytes the cell holds leaves no file (#1876), as in the cold
-    path."""
-
-    @staticmethod
-    def _stored(tmp_path: Path, source: str, name: str) -> dict[str, dict[str, object]]:
-        """What the manifest names for *name*: the bytes a first run of *source* wrote."""
-        first = tmp_path / "first"
-        result = execute_harness({"source": source, "inputs": {}, "output_dir": str(first)})
-        data = (first / result["variables"][name]["file"]).read_bytes()
-        return {name: {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}}
-
-    def test_an_unchanged_output_leaves_no_file(self, tmp_path: Path) -> None:
-        source = "x = list(range(1000))"
-        stored = self._stored(tmp_path, source, "x")
-        run = tmp_path / "run"
-
-        result = execute_harness(
-            {"source": source, "inputs": {}, "output_dir": str(run), "stored_bytes": stored}
-        )
-
-        assert result["variables"]["x"]["unchanged"] == stored["x"]
-        assert not (run / result["variables"]["x"]["file"]).exists()
-
-    def test_a_changed_output_is_written(self, tmp_path: Path) -> None:
-        stored = self._stored(tmp_path, "x = list(range(1000))", "x")
-        run = tmp_path / "run"
-
-        result = execute_harness(
-            {
-                "source": "x = list(range(1, 1001))",
-                "inputs": {},
-                "output_dir": str(run),
-                "stored_bytes": stored,
-            }
-        )
-
-        assert "unchanged" not in result["variables"]["x"]
-        assert (run / result["variables"]["x"]["file"]).exists()
-
-    def test_an_output_also_displayed_keeps_its_file(self, tmp_path: Path) -> None:
-        """The display reads the variable's file."""
-        source = "x = list(range(1000))\nx"
-        stored = self._stored(tmp_path, source, "x")
-        run = tmp_path / "run"
-
-        result = execute_harness(
-            {"source": source, "inputs": {}, "output_dir": str(run), "stored_bytes": stored}
-        )
-
-        assert "unchanged" not in result["variables"]["x"]
-        assert (run / result["displays"][0]["file"]).exists()
 
 
 def test_a_cells_sys_exit_fails_the_cell_and_the_worker_reports_it(tmp_path: Path) -> None:

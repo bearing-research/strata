@@ -1154,22 +1154,17 @@ class TestRunDirectories:
 
 
 class TestTheBytesARunHeld:
-    """An output the run left no file for, equal to bytes the cell held (#1876)."""
+    """A run's file equal to the bytes its cell holds is staged as those bytes (#1876)."""
 
     @staticmethod
-    def _host(manager, uris: dict[str, str]):
+    def _host(manager):
         from types import SimpleNamespace
 
-        cell = SimpleNamespace(artifact_uris=uris)
-
-        def parse(uri: str) -> tuple[str, int]:
-            artifact_id, _, version = uri.removeprefix("strata://artifact/").partition("@v=")
-            return artifact_id, int(version)
-
+        cell = SimpleNamespace(artifact_uris={})
         return SimpleNamespace(
             notebook_state=SimpleNamespace(get_cell=lambda _id: cell),
             get_artifact_manager=lambda: manager,
-            parse_artifact_uri=parse,
+            parse_artifact_uri=lambda uri: (_ for _ in ()).throw(ValueError(uri)),
         )
 
     @staticmethod
@@ -1178,19 +1173,22 @@ class TestTheBytesARunHeld:
             cell_id=cell_id, variable_name="x", blob_data=data, content_type="json/object"
         )
 
-    def test_the_version_the_run_was_named_is_kept_again(self, manager):
-        """Not the one the cell points at by staging: another run may have moved it."""
-        from strata.notebook.artifact_integration import held_bytes, held_digests
+    @staticmethod
+    def _run_file(tmp_path: Path, data: bytes):
+        from strata.notebook.artifact_integration import run_file
+
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        (run_dir / "x.json").write_bytes(data)
+        return run_file(run_dir, "x.json")
+
+    def test_an_equal_file_is_kept_as_the_held_bytes(self, manager, tmp_path):
+        from strata.notebook.artifact_integration import held_equal
 
         first = self._store(manager, "c1", b"[1]")
-        host = self._host(manager, {})
-        named = held_digests(host, "c1", ["x"])["x"]
-        later = self._store(manager, "c1", b"[2]")
-        host.notebook_state.get_cell("c1").artifact_uris["x"] = (
-            f"strata://artifact/{later.id}@v={later.version}"
-        )
+        output = self._run_file(tmp_path, b"[1]")
 
-        held = held_bytes(host, "c1", "x", {"unchanged": named})
+        held = held_equal(self._host(manager), "c1", "x", output)
 
         assert held is not None
         assert (held.artifact_id, held.version) == (first.id, first.version)
@@ -1198,25 +1196,33 @@ class TestTheBytesARunHeld:
             cell_id="c1", variable_name="x", blob_data=held, content_type="json/object"
         )
         assert manager.artifact_store.read_blob(staged.artifact_id, staged.version) == b"[1]"
+        # Not renamed in: the run's file stays for its directory to remove.
+        assert output.path.exists()
 
-    def test_another_cells_output_is_never_taken(self, manager):
-        from strata.notebook.artifact_integration import held_bytes, held_digests
+    def test_another_value_or_another_cells_is_not_held(self, manager, tmp_path):
+        from strata.notebook.artifact_integration import held_equal
 
-        self._store(manager, "c2", b"[1]")
-        named = held_digests(self._host(manager, {}), "c2", ["x"])["x"]
+        self._store(manager, "c1", b"[1]")
+        self._store(manager, "c2", b"[2]")
 
-        assert held_bytes(self._host(manager, {}), "c1", "x", {"unchanged": named}) is None
+        assert held_equal(self._host(manager), "c1", "x", self._run_file(tmp_path, b"[2]")) is None
 
-    def test_bytes_that_are_not_the_versions_fail_the_output(self, manager):
-        from strata.notebook.artifact_integration import StoredBytes
-        from strata.notebook.cell_paths.context import HeldBytesGone
+    def test_bytes_that_went_bad_are_staged_from_the_run_file(self, manager, tmp_path):
+        """The store will not copy bytes no longer what their version recorded: the run's
+        equal file is kept instead, so a forced rerun repairs them."""
+        from strata.notebook.artifact_integration import held_equal
 
         first = self._store(manager, "c1", b"[1]")
-        wrong = StoredBytes(first.id, first.version, 3, hashlib.sha256(b"[2]").hexdigest())
+        blob = manager.artifact_store.blob_store._blob_path(first.id, first.version)
+        blob.chmod(0o600)
+        blob.write_bytes(b"[2]")
+        output = self._run_file(tmp_path, b"[1]")
+        held = held_equal(self._host(manager), "c1", "x", output)
+        assert held is not None
 
-        with pytest.raises(HeldBytesGone, match="no longer holds"):
-            manager.stage_cell_output(
-                cell_id="c1", variable_name="x", blob_data=wrong, content_type="json/object"
-            )
-        failed = [a for a in manager.artifact_store.list_artifacts(limit=10) if a.state == "failed"]
-        assert len(failed) == 1
+        staged = manager.stage_cell_output(
+            cell_id="c1", variable_name="x", blob_data=held, content_type="json/object"
+        )
+
+        assert manager.artifact_store.read_blob(staged.artifact_id, staged.version) == b"[1]"
+        assert not output.path.exists()

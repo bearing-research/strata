@@ -359,8 +359,6 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
         sys.stdout = old_stdout
         sys.stderr = old_stderr
 
-        display_values = display_capture.resolve(_display_value)
-        stored_bytes = manifest.get("stored_bytes") or {}
         variables: dict[str, Any] = {}
         for key, value in namespace.items():
             if key.startswith("_") or key in _skip:
@@ -372,14 +370,10 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
             ):
                 try:
                     variables[key] = _ser.serialize_value(value, output_dir, key)
-                    # As the cold harness: a display reuses the variable's file.
-                    if not any(shown is value for shown in display_values):
-                        variables[key] = _ser.drop_if_stored(
-                            variables[key], output_dir, stored_bytes.get(key)
-                        )
                 except Exception as e:
                     variables[key] = {"content_type": "error", "error": str(e)}
 
+        display_values = display_capture.resolve(_display_value)
         written = [
             (namespace[name], payload) for name, payload in variables.items() if name in namespace
         ]

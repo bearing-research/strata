@@ -2836,7 +2836,6 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         "pull_from_team_store": pull_from_team_store,
         "push_to_team_store": push_to_team_store,
         "store_outputs": store_outputs,
-        "stored_vars": lambda *_args, **_kwargs: [],
         "run_dir_parent": lambda: _runs_parent(tmp_path),
         "store_console_outputs": lambda *args, **kwargs: seen.consoles.append((args, kwargs)),
         "store_display_outputs": lambda *_args, **_kwargs: [],
@@ -4968,8 +4967,6 @@ class TestPythonDispatchLocal:
             "restore": {"release_id": "r"},
             # The host reads the run's events: a warm worker gives it a channel.
             "events": True,
-            # Its staging reads back what the run found unchanged.
-            "stored_bytes": True,
         }
 
     async def test_the_cold_harness_gets_its_own_token_and_the_runs_events(self, monkeypatch):

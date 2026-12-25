@@ -37,7 +37,6 @@ from strata.artifact.graph import cell_definition, link_reconstructed
 from strata.artifact.retention import requirements
 from strata.artifact.upgrades import complete_upgrade
 from strata.auth.principal import get_principal
-from strata.notebook.cell_paths.context import HeldBytesGone
 from strata.notebook.file_clone import clone_reader
 from strata.notebook.models import ArtifactInfo
 from strata.notebook.quiesce import assert_writable
@@ -139,86 +138,58 @@ class RunFile:
 
 @dataclass(frozen=True)
 class StoredBytes:
-    """A stored version's bytes, which a run found its output equal to: staged as the new
-    version's without a second copy (``ArtifactStore.copy_blob``, #1876)."""
+    """A stored version's bytes, which a run's file (*run_file*, hashed) equals as that
+    version records them: staged as the new version's without a second copy
+    (``ArtifactStore.copy_blob``, #1876), or from *run_file* when the store will not copy
+    them (gone, or no longer what was recorded)."""
 
     artifact_id: str
     version: int
     byte_size: int
     content_sha256: str
-
-
-def _held_ids(host: ExecutorHost, cell_id: str, var_name: str) -> tuple[str | None, str]:
-    """The uri *cell_id* points *var_name* at, if any, and its plain artifact id."""
-    cell = host.notebook_state.get_cell(cell_id)
-    uri = cell.artifact_uris.get(var_name) if cell is not None else None
-    return uri, host.get_artifact_manager().cell_artifact_id(cell_id, var_name)
+    run_file: RunFile
 
 
 def held_version(host: ExecutorHost, cell_id: str, var_name: str) -> ArtifactVersion | None:
     """The version *cell_id* holds for *var_name* now, if it has one: the one it points
     at, or before anything set that (a session that has run nothing yet), its newest."""
-    store = host.get_artifact_manager().artifact_store
-    uri, plain = _held_ids(host, cell_id, var_name)
+    manager = host.get_artifact_manager()
+    cell = host.notebook_state.get_cell(cell_id)
+    uri = cell.artifact_uris.get(var_name) if cell is not None else None
     if uri is None:
-        return store.get_latest_version(plain)
+        return manager.artifact_store.get_latest_version(
+            manager.cell_artifact_id(cell_id, var_name)
+        )
     try:
         ref = host.parse_artifact_uri(uri)
     except ValueError:
         return None
-    return store.get_artifact(*ref)
+    return manager.artifact_store.get_artifact(*ref)
 
 
-def held_digests(
-    host: ExecutorHost, cell_id: str, names: Collection[str]
-) -> dict[str, dict[str, Any]]:
-    """The version *cell_id* holds for each of *names*, with its digest and size, for its
-    run to drop an output equal to it (``serializer.drop_if_stored``) and staging to keep
-    those bytes for the new version (``held_bytes``). A version with no recorded digest
-    is left out: hashing it here would cost what is saved."""
-    known: dict[str, dict[str, Any]] = {}
-    for name in names:
-        held = held_version(host, cell_id, name)
-        if (
-            held is not None
-            and held.state in ("ready", "superseded")
-            and held.content_sha256
-            and held.byte_size is not None
-        ):
-            known[name] = {
-                "artifact": held.id,
-                "version": held.version,
-                "sha256": held.content_sha256,
-                "bytes": held.byte_size,
-            }
-    return known
+def held_size(host: ExecutorHost, cell_id: str, var_name: str) -> int | None:
+    """The size of the bytes *cell_id* holds for *var_name*, if a run's file of that size
+    could be equal to them (``held_equal``)."""
+    held = held_version(host, cell_id, var_name)
+    if held is None or held.state not in ("ready", "superseded") or not held.content_sha256:
+        return None
+    return held.byte_size
 
 
-def held_bytes(host: ExecutorHost, cell_id: str, var_name: str, output: Any) -> StoredBytes | None:
-    """The bytes the run of *cell_id* reported *var_name*'s output equal to and left no
-    file for (``serializer.drop_if_stored``): the version it was named, whatever the cell
-    points at since. Only a version of the cell's own output, so a run cannot take
-    another's bytes; the store checks the digest against the version's before keeping
-    them again (``copy_blob``). ``None`` when the run reported none, or one it may not."""
-    unchanged = output.get("unchanged") if isinstance(output, dict) else None
-    if not isinstance(unchanged, dict):
+def held_equal(
+    host: ExecutorHost, cell_id: str, var_name: str, output: RunFile
+) -> StoredBytes | None:
+    """The bytes *cell_id* holds for *var_name*, if the run's *output* (hashed) is equal to
+    them as their version records them."""
+    held = held_version(host, cell_id, var_name)
+    if (
+        held is None
+        or held.state not in ("ready", "superseded")
+        or not held.content_sha256
+        or (held.byte_size, held.content_sha256) != (output.byte_size, output.content_sha256)
+    ):
         return None
-    artifact_id, version = unchanged.get("artifact"), unchanged.get("version")
-    digest = unchanged.get("sha256")
-    if not (isinstance(version, int) and isinstance(digest, str)):
-        return None
-    uri, plain = _held_ids(host, cell_id, var_name)
-    owned = {plain}
-    if uri is not None:
-        # Not an artifact uri: the plain id alone is the cell's own output.
-        with contextlib.suppress(ValueError):
-            owned.add(host.parse_artifact_uri(uri)[0])
-    if artifact_id not in owned:
-        return None
-    held = host.get_artifact_manager().artifact_store.get_artifact(artifact_id, version)
-    if held is None or held.byte_size is None:
-        return None
-    return StoredBytes(held.id, held.version, held.byte_size, digest)
+    return StoredBytes(held.id, held.version, output.byte_size, held.content_sha256, output)
 
 
 def file_identity(info: os.stat_result) -> tuple[int, int, int, int]:
@@ -866,15 +837,12 @@ class NotebookArtifactManager:
                     version,
                     blob_data.content_sha256,
                 )
+                if not copied:
+                    # Gone, or no longer what their version recorded: the run's equal file.
+                    _adopt(self.artifact_store, artifact_id, version, blob_data.run_file)
             except BaseException:
                 self.artifact_store.fail_artifact(artifact_id, version)
                 raise
-            if not copied:
-                self.artifact_store.fail_artifact(artifact_id, version)
-                raise HeldBytesGone(
-                    f"{blob_data.artifact_id}@v={blob_data.version} no longer holds the bytes "
-                    f"{variable_name} equals"
-                )
             byte_size, digest = blob_data.byte_size, blob_data.content_sha256
         else:
             self.artifact_store.blob_store.write_blob(artifact_id, version, blob_data)

@@ -27,7 +27,6 @@ from strata.notebook import runs
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
-    HeldBytesGone,
     OutputNotSaved,
     RemoteExecutionError,
     _mount_sync_failure_result,
@@ -930,7 +929,6 @@ async def run_python_cell(
 
             if exec_result.success:
                 store_error: str | None = None
-                held_gone: HeldBytesGone | None = None
                 records: list[StagedVersion] = []
 
                 def stage_records() -> list[StagedVersion]:
@@ -990,14 +988,9 @@ async def run_python_cell(
                             str(output.get("file") or "") for output in exec_result.display_outputs
                         },
                     )
-                except HeldBytesGone as exc:
-                    # Raised once the run is closed: the caller runs it again, keeping files.
-                    stored_ok, store_error, held_gone = False, str(exc), exc
                 except (UnsafeRunFile, TableWriteError, OutputNotSaved) as exc:
                     stored_ok, store_error = False, str(exc)
                 await context.close_open_run(cell_id)
-                if held_gone is not None:
-                    raise held_gone
                 if stored_ok:
                     context.show_run_records(exec_result, records)
                     if recorded_code:
@@ -1112,8 +1105,6 @@ async def run_python_cell(
         host.persist_display_outputs(cell_id, None)
         host.apply_execution_result_metadata(cell_id, error_result)
         return error_result
-    except HeldBytesGone:
-        raise
     except Exception as e:
         duration_ms = (time.time() - start_time) * 1000
         if provenance_hash is not None and context.received_output_files.get(cell_id):
@@ -1193,8 +1184,6 @@ async def dispatch_local(
                 run_token=run_token,
                 restore=restore,
                 events=on_event is not None,
-                # Read back by this path's staging alone (``_stage_outputs``).
-                stored_bytes=True,
             )
         )
 

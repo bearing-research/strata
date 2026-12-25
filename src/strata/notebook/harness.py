@@ -546,7 +546,6 @@ def _run_one_batched_cell(
 
             # Prepared at the check, after the cells before it ran: what the key is over.
             mount_manifest: dict = response.get("mount_manifest") or {}
-            stored_bytes: dict = response.get("stored_bytes") or {}
             inject_mounts({"mounts": mount_manifest}, view)
             inject_tables({"tables": response.get("table_manifest") or {}}, view)
 
@@ -682,7 +681,6 @@ def _run_one_batched_cell(
                 # ``pickle/object``, not ``module/cell-instance`` (single-cell tags the class
                 # in the parent before serialization). Content type only; the value
                 # round-trips.
-                display_values = display_capture.resolve(display_value)
                 outputs: dict[str, Any] = {}
                 for var_name in consumed_vars:
                     if var_name not in bound:
@@ -691,17 +689,13 @@ def _run_one_batched_cell(
                         outputs[var_name] = _ser.serialize_value(
                             bound[var_name], cell_output_dir, var_name
                         )
-                        # As a single run: a display reuses the variable's file.
-                        if not any(shown is bound[var_name] for shown in display_values):
-                            outputs[var_name] = _ser.drop_if_stored(
-                                outputs[var_name], cell_output_dir, stored_bytes.get(var_name)
-                            )
                     except Exception as exc:
                         outputs[var_name] = {
                             "error": str(exc),
                             "type": type(bound[var_name]).__name__,
                         }
 
+                display_values = display_capture.resolve(display_value)
                 written = [(bound[name], payload) for name, payload in outputs.items()]
                 serialized_displays: list[dict[str, Any]] = []
                 for idx, display in enumerate(display_values):
@@ -1000,15 +994,9 @@ def main():
                 stderr_text += _ser.X64_NOTE
 
         serialized: dict[str, Any] = {}
-        stored_bytes = manifest.get("stored_bytes") or {}
         for var_name, value in outputs.items():
             try:
                 serialized[var_name] = _ser.serialize_value(value, output_dir, var_name)
-                # A display reuses the variable's file (``serialize_display_value``).
-                if not any(shown is value for shown in display_values):
-                    serialized[var_name] = _ser.drop_if_stored(
-                        serialized[var_name], output_dir, stored_bytes.get(var_name)
-                    )
             except Exception as e:
                 serialized[var_name] = {"error": str(e), "type": type(value).__name__}
 

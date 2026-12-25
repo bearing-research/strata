@@ -56,8 +56,8 @@ from strata.notebook.artifact_integration import (
     StoredBytes,
     copied_run_file,
     hash_blob,
-    held_bytes,
-    held_digests,
+    held_equal,
+    held_size,
     run_file,
     stored_copy,
 )
@@ -83,7 +83,6 @@ from strata.notebook.cell_paths.cell_tests import (
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
     DEFAULT_CELL_TIMEOUT_SECONDS,
-    HeldBytesGone,
     InputNotSaved,
     PathContext,
     cell_timeout_message,
@@ -497,9 +496,6 @@ class CellExecutor:
         # Local runs in flight, by cell: the build each holds and the task renewing its
         # lease (``local_runs``). Closed when the run's outputs are stored, or on exit.
         self._open_runs: dict[str, tuple[LocalRun, asyncio.Task[None]]] = {}
-        # Cells whose run skips the cache (force, rerun), whose outputs are likely unchanged:
-        # it drops a file equal to the stored bytes (``held_digests``, #1876).
-        self._drop_unchanged: set[str] = set()
         # ``init=`` of a pending branch run, by cell (design note 10 §4).
         self._branch_inits: dict[str, str] = {}
         # Upstreams this run settled, with their results, so the caller can tell a watching
@@ -1280,16 +1276,8 @@ class CellExecutor:
         fanout_variant: str | None = None,
         cell_provenance: _CellProvenance | None = None,
     ) -> CellExecutionResult:
-        """Run a Python cell (see ``cell_paths/python.py``).
-
-        A run that skips the cache drops an output equal to the bytes the cell holds
-        (``_drop_unchanged``); a miss ran because what it reads changed, so hashing its
-        outputs would mostly be wasted. When the store would not keep those bytes again
-        (``HeldBytesGone``), it runs once more keeping every file, so a forced rerun still
-        replaces bytes that went bad under their record.
-        """
-        run = functools.partial(
-            run_python_cell,
+        """Run a Python cell (see ``cell_paths/python.py``)."""
+        return await run_python_cell(
             self.session,
             self._python_context(),
             cell_id,
@@ -1301,18 +1289,6 @@ class CellExecutor:
             fanout_variant=fanout_variant,
             cell_provenance=cell_provenance,
         )
-        if use_cache:
-            return await run()
-        self._drop_unchanged.add(cell_id)
-        try:
-            return await run()
-        except HeldBytesGone as exc:
-            logger.warning("Cell %s runs again, keeping its files: %s", cell_id, exc)
-        finally:
-            self._drop_unchanged.discard(cell_id)
-        # Raised before the store closed it, a run is still open (module export).
-        await self._close_open_run(cell_id)
-        return await run()
 
     def _canonical_output(
         self, cell_id: str, var_name: str, provenance_hash: str
@@ -2900,7 +2876,6 @@ class CellExecutor:
         run_token: str | None = None,
         restore: dict[str, Any] | None = None,
         events: bool = False,
-        stored_bytes: bool = False,
     ) -> Path:
         """Write the harness manifest for one local execution.
 
@@ -2910,9 +2885,6 @@ class CellExecutor:
         the part files ``strata.restore()`` returns (``_restore_manifest``). *events*
         says the host reads the run's checkpoint channel: without it a warm worker has
         none, as a cold harness has no pipe, and ``strata.checkpoint`` refuses on both.
-        With *stored_bytes*, a run that skips the cache (``_drop_unchanged``) is named each
-        stored variable's current bytes (``held_digests``): an output equal to them is not
-        kept twice (#1876).
         """
         manifest_mounts = {
             name: {
@@ -2956,8 +2928,6 @@ class CellExecutor:
             manifest["restore"] = restore
         if events:
             manifest["events"] = True
-        if stored_bytes and cell_id in self._drop_unchanged and stored_vars:
-            manifest["stored_bytes"] = held_digests(self.session, cell_id, stored_vars)
         manifest_path = output_dir / "manifest.json"
         with open(manifest_path, "w", encoding="utf-8") as f:
             json.dump(manifest, f)
@@ -3525,16 +3495,24 @@ class CellExecutor:
             copied: dict[str, tuple[RunFile | Exception, str]] | None = None
             if not consume_files and to_store is not None:
                 copied = {}
-                # A file the run dropped is not looked for (``_dropped``).
-                files = {
-                    name for name in to_store.files if not _dropped(kwargs.get("run_outputs"), name)
-                }
-                if files:
+                if to_store.files:
                     keep = copies.enter_context(
                         run_directory(self.session.get_artifact_manager().run_dir_parent())
                     )
                     copied = await in_thread(
-                        self._copied_outputs, output_dir, files, keep, inputs or {}
+                        self._copied_outputs, output_dir, to_store.files, keep, inputs or {}
+                    )
+            hashed: dict[str, RunFile] = {}
+            if consume_files and to_store is not None:
+                # On the loop, as staging reads it: the size of the bytes the cell holds.
+                sizes = {
+                    name: size
+                    for name in to_store.files
+                    if (size := held_size(self.session, cell_id, name)) is not None
+                }
+                if sizes:
+                    hashed = await in_thread(
+                        _hashed_like, output_dir, sizes, kwargs.get("displayed") or ()
                     )
             # A copy the store did not take goes with its directory.
             uris = self._stage_outputs(
@@ -3543,6 +3521,7 @@ class CellExecutor:
                 *args,
                 to_store=to_store,
                 copied=copied,
+                hashed=hashed,
                 finalize_later=finalize_later or finals.append,
                 source=source,
                 variant=variant,
@@ -3589,6 +3568,7 @@ class CellExecutor:
         hash_now: bool = False,
         to_store: _ToStore | None,
         copied: dict[str, tuple[RunFile | Exception, str]] | None = None,
+        hashed: Mapping[str, RunFile] | None = None,
         unsaved_ok: bool = False,
     ) -> dict[str, str] | None:
         """Stage *to_store* (:meth:`_vars_to_store`) as artifacts; the uris the cell's
@@ -3707,23 +3687,10 @@ class CellExecutor:
                     break
                 staged_names.append((var_name, output_dirs.CONTENT_TYPE))
                 continue
-            # Equal to the bytes it held, the run left no file (``drop_if_stored``): never
-            # look for one, which would find its input of that name.
-            dropped = _dropped(run_outputs, var_name)
-            unchanged = (
-                held_bytes(self.session, cell_id, var_name, run_outputs[var_name])
-                if dropped and run_outputs is not None
-                else None
-            )
-            if dropped and unchanged is None:
-                artifact_mgr.discard_cell_outputs(staged)
-                raise HeldBytesGone(
-                    f"The run left no file for {var_name}, equal to bytes its cell no longer holds"
-                )
             # The server's copy of the run's file, or the file itself.
-            copy = copied.get(var_name) if copied is not None and not dropped else None
-            found = _output_file(output_dir, var_name) if copied is None and not dropped else None
-            if copy is None and found is None and unchanged is None:
+            copy = copied.get(var_name) if copied is not None else None
+            found = _output_file(output_dir, var_name) if copied is None else None
+            if copy is None and found is None:
                 if var_name in leaf_vars:
                     continue
                 if unsaved_ok and _unsaveable(run_outputs, var_name):
@@ -3743,28 +3710,28 @@ class CellExecutor:
 
             try:
                 blob_data: bytes | RunFile | StoredBytes
-                if unchanged is not None:
-                    assert run_outputs is not None  # it reported the output unchanged
-                    # Only an ``.arrow``, ``.json`` or ``.pickle`` file is dropped.
-                    ext = Path(str(run_outputs[var_name]["file"])).suffix
-                    # A table write reads the value whole anyway.
-                    blob_data = (
-                        artifact_mgr.load_artifact_data(unchanged.artifact_id, unchanged.version)
-                        if var_name in written
-                        else unchanged
-                    )
-                elif copy is not None:
+                if copy is not None:
                     taken, ext = copy
                     if isinstance(taken, Exception):
                         raise taken
                     # A table write reads the value whole anyway: from the server's copy.
-                    blob_data = taken.path.read_bytes() if var_name in written else taken
+                    blob_data = (
+                        taken.path.read_bytes()
+                        if var_name in written
+                        # Equal to the bytes the cell holds, kept once (#1876).
+                        else held_equal(self.session, cell_id, var_name, taken) or taken
+                    )
                 else:
                     assert found is not None  # one of the two, checked above
                     output_file, ext, reused_input = found
+                    early = (hashed or {}).get(var_name)
                     # A table write reads the value whole anyway.
                     blob_data = (
-                        run_file(
+                        held_equal(self.session, cell_id, var_name, early) or early
+                        if early is not None
+                        and early.path == output_file
+                        and var_name not in written
+                        else run_file(
                             output_dir,
                             output_file.name,
                             hashed=hash_now,
@@ -3803,16 +3770,23 @@ class CellExecutor:
                     )
                 )
                 staged_names.append((var_name, content_type))
-                if keep_run_files and (isinstance(blob_data, RunFile) or unchanged is not None):
+                if isinstance(blob_data, StoredBytes):
+                    # Equal to bytes the store keeps: not held twice while the run goes on
+                    # (a scanner may hold it open on Windows; its directory goes later).
+                    with contextlib.suppress(OSError):
+                        blob_data.run_file.path.unlink(missing_ok=True)
+                    blob_data = blob_data.run_file
+                if (
+                    keep_run_files
+                    and isinstance(blob_data, RunFile)
+                    and not os.path.lexists(blob_data.path)
+                ):
                     # An input a later cell changes in place is put back from it. Copied on
                     # Windows, as a single run's: an open link keeps the store's file.
                     artifact_mgr.copy_blob(
                         staged[-1].artifact_id,
                         staged[-1].version,
-                        blob_data.path
-                        if isinstance(blob_data, RunFile)
-                        # The file the run dropped, equal to these bytes.
-                        else output_dir / str((run_outputs or {})[var_name]["file"]),
+                        blob_data.path,
                         link=os.name != "nt",
                     )
                 if isinstance(blob_data, bytes):
@@ -3823,7 +3797,7 @@ class CellExecutor:
                         content_type=content_type,
                         provenance_hash=var_provenance,
                     )
-            except (UnsafeRunFile, HeldBytesGone):
+            except UnsafeRunFile:
                 artifact_mgr.discard_cell_outputs(staged)
                 raise
             except Exception:
@@ -4951,7 +4925,6 @@ class CellExecutor:
             pull_from_team_store=self._pull_from_team_store,
             push_to_team_store=self._push_to_team_store,
             store_outputs=self._store_outputs,
-            stored_vars=self._stored_vars,
             run_dir_parent=lambda: self.session.get_artifact_manager().run_dir_parent(),
             store_console_outputs=self._store_console_outputs,
             store_display_outputs=self._store_display_outputs,
@@ -5033,9 +5006,25 @@ class _ToStore(NamedTuple):
         return (self.consumed | self.leaf) - self.folders
 
 
-def _dropped(run_outputs: dict[str, Any] | None, var_name: str) -> bool:
-    """The run left no file for *var_name*, equal to bytes the cell held (``unchanged``)."""
-    return "unchanged" in ((run_outputs or {}).get(var_name) or {})
+def _hashed_like(
+    output_dir: Path, sizes: Mapping[str, int], displayed: Collection[str]
+) -> dict[str, RunFile]:
+    """Each run file the size of the bytes its cell holds for it (*sizes*), hashed, for
+    staging to keep an equal one once (``held_equal``, #1876). Not a display's file, which
+    the display reuses, nor the run's input. Blocking: in a worker thread."""
+    hashed: dict[str, RunFile] = {}
+    for var_name, size in sizes.items():
+        found = _output_file(output_dir, var_name)
+        if found is None or found[2] or found[0].name in displayed:
+            continue
+        try:
+            if found[0].lstat().st_size != size:
+                continue
+            hashed[var_name] = run_file(output_dir, found[0].name)
+        except OSError:
+            # Staging reads it as before, and says what is wrong with it.
+            continue
+    return hashed
 
 
 def _unsaveable(run_outputs: dict[str, Any] | None, var_name: str) -> bool:
