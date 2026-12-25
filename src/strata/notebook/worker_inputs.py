@@ -20,10 +20,11 @@ from typing import BinaryIO
 
 import recondo
 
+from strata.notebook.run_dirs import make_own_directory
+
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_BYTES = 10 * 1024**3
-# Of the disk, at most, by default: a small box needs the room for its cells.
+_DEFAULT_BYTES = 10 * 1024**3
 _DISK_SHARE = 10
 _CHUNK_BYTES = 1024 * 1024
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -55,19 +56,35 @@ def _copy(source: BinaryIO, target: BinaryIO, sha256: str) -> None:
 
 
 class InputCache:
-    """Inputs by their sha256, under *root*, for every worker process of this user."""
+    """Inputs by their sha256, under *root*, for every worker process of this user.
 
-    def __init__(self, root: Path, max_bytes: int) -> None:
+    It holds *max_bytes* at most, and less when the disk has under *keep_free* left: a run
+    needs that room, and does not know that it could be had from here.
+    """
+
+    def __init__(self, root: Path, max_bytes: int, keep_free: int) -> None:
         self.max_bytes = max_bytes
+        self.keep_free = keep_free
         self._store = recondo.Cache(root, max_bytes=max_bytes)
+
+    def _room_for(self, size: int) -> bool:
+        """Whether the disk has *size* to spare, once entries went for it if need be."""
+
+        def missing() -> int:
+            return size + self.keep_free - shutil.disk_usage(self._store.root).free
+
+        if (short := missing()) > 0:
+            self._store.evict(to_bytes=max(0, self._store.size_bytes - short))
+        return missing() <= 0
 
     def fetch(self, sha256: str, target: Path, max_bytes: int) -> bool:
         """Write the input to *target*, if it is here and at most *max_bytes*."""
         key = _Digest(sha256)
-        path = self._store.get_path(key)
-        if path is None:
-            return False
         try:
+            self._room_for(0)  # for the run, whether or not its input is here
+            path = self._store.get_path(key)
+            if path is None:
+                return False
             with path.open("rb") as source:
                 if os.fstat(source.fileno()).st_size > max_bytes:
                     return False  # the download refuses it
@@ -87,6 +104,10 @@ class InputCache:
     def add(self, sha256: str, source: Path) -> None:
         """Keep a copy of a downloaded input, unless it is not what the manifest said."""
         try:
+            size = source.stat().st_size
+            if size >= self.max_bytes or not self._room_for(size):
+                logger.info("Not cached: there is no room for an input of %d bytes", size)
+                return
             with source.open("rb") as file:
                 self._store.put_stream(_Digest(sha256), lambda out: _copy(file, out, sha256))
         except _OtherBytes:
@@ -107,14 +128,10 @@ def open_input_cache() -> InputCache | None:
         limit = os.environ.get("STRATA_WORKER_INPUT_CACHE_MAX_BYTES")
         if limit and int(limit) <= 0:
             return None
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        max_bytes = (
-            int(limit)
-            if limit
-            else min(DEFAULT_MAX_BYTES, shutil.disk_usage(root).total // _DISK_SHARE)
-        )
-        return InputCache(root, max_bytes)
-    # RuntimeError: no home directory.
+        make_own_directory(root)
+        share = min(_DEFAULT_BYTES, shutil.disk_usage(root).total // _DISK_SHARE)
+        return InputCache(root, int(limit) if limit else share, keep_free=share)
+    # RuntimeError: no home directory, or the root is not this user's.
     except (OSError, RuntimeError, ValueError) as exc:
         logger.warning("Inputs are not cached, and every run downloads its own: %s", exc)
         return None

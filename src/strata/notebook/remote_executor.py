@@ -15,7 +15,6 @@ import math
 import os
 import re
 import shutil
-import stat
 import sys
 import tempfile
 import time
@@ -53,7 +52,7 @@ from strata.notebook.mounts import MountResolver, cached_share, parse_mount_uri
 from strata.notebook.provenance import input_file_name
 from strata.notebook.remote_bundle import pack_notebook_output_bundle
 from strata.notebook.run_channel import EVENTS_FD_ENV
-from strata.notebook.run_dirs import HeldRun, dead_run, run_names
+from strata.notebook.run_dirs import HeldRun, dead_run, make_own_directory, run_names
 from strata.notebook.worker_inputs import is_sha256, open_input_cache
 from strata.observability.tracing import trace_span_from
 from strata.types import EXECUTOR_PROTOCOL_HEADER, EXECUTOR_PROTOCOL_VERSION
@@ -808,17 +807,7 @@ def runs_root() -> Path:
     else:
         owner = os.getuid() if hasattr(os, "getuid") else getpass.getuser()
         root = Path(tempfile.gettempdir()) / f"strata-worker-runs-{owner}"
-    with contextlib.suppress(FileExistsError):  # not a directory: refused below
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if not root.is_dir() or root.is_symlink():
-        raise RuntimeError(f"{root} is not a directory of this user's own")
-    if os.name != "nt":
-        # In a shared temp directory another user could have made it first.
-        info = root.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-            raise RuntimeError(f"{root} is not a directory of this user's own")
-        if stat.S_IMODE(info.st_mode) & 0o077:
-            root.chmod(0o700)
+    make_own_directory(root)
     return root
 
 

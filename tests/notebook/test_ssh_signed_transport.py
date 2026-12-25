@@ -178,8 +178,11 @@ async def test_a_cell_runs_through_the_socket(tmp_path, notebook_executor_server
 
 
 async def test_a_cell_run_again_does_not_download_its_input_again(
-    tmp_path, notebook_executor_server, server_socket
+    tmp_path, notebook_executor_server, server_socket, monkeypatch
 ):
+    # The cache keeps nothing when this machine's own disk is nearly full.
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: usage._replace(free=usage.total))
     nb = create_notebook(tmp_path, "Inputs once")
     add_cell_to_notebook(nb, "u", None)
     write_cell(nb, "u", UPSTREAM)

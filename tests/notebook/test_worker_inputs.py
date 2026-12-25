@@ -81,6 +81,20 @@ class _Server:
         }
 
 
+@pytest.fixture(autouse=True)
+def disk(monkeypatch):
+    """Sets what the disk has free, and half of 100 GiB to begin with: the machine's own may
+    have less than the cache leaves."""
+    usage = shutil.disk_usage(".")
+
+    def set_disk(total_gib: int, free_gib: int) -> None:
+        now = usage._replace(total=total_gib * 1024**3, free=free_gib * 1024**3)
+        monkeypatch.setattr(worker_inputs.shutil, "disk_usage", lambda root: now)
+
+    set_disk(100, 50)
+    return set_disk
+
+
 @pytest.fixture
 def server():
     server = _Server(b"first bytes")
@@ -199,16 +213,48 @@ def test_the_cache_goes_where_it_is_told(read, server, monkeypatch, tmp_path):
     assert len(list((tmp_path / "inputs").rglob("*.bin"))) == 1
 
 
-def test_a_small_disk_gives_a_tenth_of_itself(monkeypatch):
-    disk = shutil.disk_usage(".")._replace(total=20 * 1024**3)
-    monkeypatch.setattr(worker_inputs.shutil, "disk_usage", lambda root: disk)
+def test_a_small_disk_gives_a_tenth_of_itself(disk):
+    disk(20, 10)
     cache = open_input_cache()
-    assert cache is not None and cache.max_bytes == 2 * 1024**3
+    assert cache is not None
+    assert cache.max_bytes == cache.keep_free == 2 * 1024**3
+
+
+def test_a_disk_that_fills_up_gets_its_room_back(read, server, disk):
+    """What fills it may be anything. A run that finds it full could not evict."""
+    digest = _sha256(server.data)
+    read(sha256=digest)
+    (entry,) = _entries()
+    os.utime(entry, (1000, 1000))  # one just put is spared
+
+    disk(100, 5)
+    assert read(sha256=digest) == "first bytes"
+    assert server.downloads == 2
+    assert _entries() == [], "nor is the input kept while there is no room"
+
+
+def test_an_input_the_cache_cannot_hold_is_not_copied_at_all(tmp_path, monkeypatch):
+    cache = InputCache(tmp_path / "cache", max_bytes=10**6, keep_free=0)
+    source = tmp_path / "source"
+    source.write_bytes(bytes(10**6))
+    monkeypatch.setattr(worker_inputs, "_copy", lambda *args: pytest.fail("copied"))
+    cache.add(_sha256(source.read_bytes()), source)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_a_directory_others_could_read_is_closed_to_them(read, server, monkeypatch, tmp_path):
+    root = tmp_path / "inputs"
+    root.mkdir()
+    root.chmod(0o755)
+    monkeypatch.setenv("STRATA_WORKER_INPUT_CACHE_DIR", str(root))
+    read(sha256=_sha256(server.data))
+    modes = {path.stat().st_mode & 0o077 for path in [root, *root.rglob("*")]}
+    assert len(list(root.rglob("*.bin"))) == 1 and modes == {0}
 
 
 def test_the_input_unused_longest_goes_first(tmp_path):
     kilobytes = [bytes([n]) * 8000 for n in range(4)]
-    cache = InputCache(tmp_path / "cache", max_bytes=3 * 12288)
+    cache = InputCache(tmp_path / "cache", max_bytes=3 * 12288, keep_free=0)
     source, target = tmp_path / "source", tmp_path / "target"
     for n, data in enumerate(kilobytes[:3]):
         source.write_bytes(data)
