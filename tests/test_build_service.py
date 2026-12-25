@@ -125,7 +125,7 @@ def test_a_manifest_input_carries_its_stored_size_and_an_unknown_one_none(tmp_pa
     store = ArtifactStore(tmp_path / "artifacts")
     store.create_artifact("A", "prov-a")
     store.write_blob("A", 1, b"x")
-    store.finalize_artifact("A", 1, "{}", 1, 4321)
+    store.finalize_artifact("A", 1, "{}", 1, 4321, content_sha256="ab" * 32)
     store.create_artifact("B", "prov-b")  # still building: no size recorded
     store.create_artifact("OUT", "prov-earlier")
     store.create_artifact("OUT", "prov-out")
@@ -141,8 +141,9 @@ def test_a_manifest_input_carries_its_stored_size_and_an_unknown_one_none(tmp_pa
 
     first, second = manifest["inputs"]
     assert (first["artifact_id"], first["size_bytes"]) == ("A", 4321)
+    assert first["sha256"] == "ab" * 32
     assert second["artifact_id"] == "B"
-    assert "size_bytes" not in second
+    assert "size_bytes" not in second and "sha256" not in second
 
 
 def test_assemble_manifest_raises_valueerror_on_unresolvable_input(captured_manifest):

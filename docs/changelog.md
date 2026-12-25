@@ -41,6 +41,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   others, so adding or moving a cell writes that cell's files alone, and `updated_at` is
   no longer stored. A notebook with a `[[cells]]` list moves it to entries on open, the
   same files on every machine, keeping `notebook.toml`'s comments. (#1812)
+- **A worker downloads an input once.** A worker on the `signed` transport, which SSH
+  workers use, fetched every input again on every run of a cell. It now keeps them by their
+  sha256, which the manifest gives, and downloads only bytes it does not have, from
+  whichever notebook they came. On a 100 Mbit/s link a cell with a 50 MiB input took 0.6 s
+  to run again instead of 4.8 s. The copies stay on the worker's disk after the run, in
+  `~/.strata/worker_inputs/`, up to 10 GiB or a tenth of the disk, the longest unused going
+  first (`STRATA_WORKER_INPUT_CACHE_DIR`, `STRATA_WORKER_INPUT_CACHE_MAX_BYTES`; `0` keeps
+  none). (#PRNUM)
 - **`strata.checkpoint` works on a remote worker, and a run survives losing its box.** A
   Python cell on a worker with the `signed` transport, which SSH workers use, can call
   `strata.checkpoint`, `restore`, `head`, `checkpoint_files` and `restore_files`. Each

@@ -689,6 +689,8 @@ Remote execution results are cached identically to local cells. The provenance h
 
 `runtime_id` names the hardware and drivers a worker runs on. The Python packages a cell imports come from the notebook's lock on a worker that runs locked environments, and the lock is already part of the provenance hash.
 
+A worker on the `signed` transport also keeps the inputs it downloads, by their sha256, so a cell you edit and run again, or another cell that reads the same value, does not wait for them twice. They stay on the worker's disk after the run, up to a limit: see `STRATA_WORKER_INPUT_CACHE_MAX_BYTES` in the [worker settings](../reference/configuration.md), where `0` turns it off. A `direct` worker is sent every input on each run.
+
 **When to bump `runtime_id`:**
 
 - You upgraded what the image provides outside the lock (CUDA, drivers, model weights baked into the image), or, on a worker that runs cells in its own environment, its Python dependencies, and want downstream cells to re-run.

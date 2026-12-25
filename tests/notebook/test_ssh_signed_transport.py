@@ -143,6 +143,19 @@ def server_socket(notebook_personal_server, notebook_executor_server, monkeypatc
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def _remote_worker(notebook_executor_server) -> WorkerSpec:
+    return WorkerSpec(
+        name="remote",
+        backend=WorkerBackendType.EXECUTOR,
+        runtime_id="r",
+        config={
+            "url": notebook_executor_server["execute_url"],
+            "transport": "signed",
+            "strata_url": SERVER_VIA_SOCKET,
+        },
+    )
+
+
 async def test_a_cell_runs_through_the_socket(tmp_path, notebook_executor_server, server_socket):
     nb = create_notebook(tmp_path, "Through the socket")
     add_cell_to_notebook(nb, "u", None)
@@ -151,18 +164,7 @@ async def test_a_cell_runs_through_the_socket(tmp_path, notebook_executor_server
     write_cell(nb, "w", REMOTE)
     session = NotebookSession(parse_notebook(nb), nb)
     session.refresh_environment_runtime()
-    session.notebook_state.workers = [
-        WorkerSpec(
-            name="remote",
-            backend=WorkerBackendType.EXECUTOR,
-            runtime_id="r",
-            config={
-                "url": notebook_executor_server["execute_url"],
-                "transport": "signed",
-                "strata_url": SERVER_VIA_SOCKET,
-            },
-        )
-    ]
+    session.notebook_state.workers = [_remote_worker(notebook_executor_server)]
     executor = CellExecutor(session)
     assert (await executor.execute_cell("u", UPSTREAM)).success
 
@@ -173,6 +175,29 @@ async def test_a_cell_runs_through_the_socket(tmp_path, notebook_executor_server
     assert "epoch 0" in result.stdout
     asked = {re.sub(r"^/v1/builds/[^/]+/", "/v1/builds/{build_id}/", p) for p in server_socket}
     assert asked - {SERVER_PING_PATH} == SIGNED_PATHS
+
+
+async def test_a_cell_run_again_does_not_download_its_input_again(
+    tmp_path, notebook_executor_server, server_socket
+):
+    nb = create_notebook(tmp_path, "Inputs once")
+    add_cell_to_notebook(nb, "u", None)
+    write_cell(nb, "u", UPSTREAM)
+    add_cell_to_notebook(nb, "w", "u")
+    write_cell(nb, "w", REMOTE)
+    session = NotebookSession(parse_notebook(nb), nb)
+    session.refresh_environment_runtime()
+    session.notebook_state.workers = [_remote_worker(notebook_executor_server)]
+    executor = CellExecutor(session)
+    assert (await executor.execute_cell("u", UPSTREAM)).success
+
+    for _ in range(2):
+        result = await executor.execute_cell_rerun("w", REMOTE)
+        assert result.success, result.error
+        assert result.outputs["total"]["preview"] == 6
+
+    assert len([path for path in server_socket if path.endswith("/finalize")]) == 2
+    assert server_socket.count("/v1/artifacts/download") == 1
 
 
 async def test_the_listener_refuses_an_unsigned_request_and_answers_a_ping(

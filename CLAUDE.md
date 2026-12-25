@@ -193,6 +193,7 @@ what a version requires, `graph` for a cell's node and the reconstruction of
 old rows, `upgrades` for the per-store steps run wherever a store is opened),
 `fast_io.register_arrow_validator`, `transforms/`, `migrate.py`,
 `notebook/worker_store.py` (the worker registry's own tables),
+`notebook/worker_inputs.py` (a signed worker's inputs kept by sha256, on `recondo`),
 `notebook/local_runs.py` (a cell run's build, attempt and lease, held by the
 process that runs or dispatches it; its
 checkpoint and head events become releases) with `notebook/run_channel.py`
