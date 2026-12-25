@@ -73,8 +73,13 @@ class InputCache:
         def missing() -> int:
             return size + self.keep_free - shutil.disk_usage(self._store.root).free
 
-        if (short := missing()) > 0:
-            self._store.evict(to_bytes=max(0, self._store.size_bytes - short))
+        if (short := missing()) <= 0:
+            return True
+        # Looks at the root: ``size_bytes`` leaves out what other processes put since.
+        held = self._store.evict(to_bytes=self.max_bytes).size_bytes
+        if size and held < short:
+            return False  # an input that would not fit even then costs the others nothing
+        self._store.evict(to_bytes=max(0, held - short))
         return missing() <= 0
 
     def fetch(self, sha256: str, target: Path, max_bytes: int) -> bool:

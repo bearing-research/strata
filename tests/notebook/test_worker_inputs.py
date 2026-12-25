@@ -233,6 +233,44 @@ def test_a_disk_that_fills_up_gets_its_room_back(read, server, disk):
     assert _entries() == [], "nor is the input kept while there is no room"
 
 
+def _filled(root: Path, count: int) -> tuple[InputCache, list[str]]:
+    """A cache with *count* entries of 8 KiB on the disk, too old to be spared."""
+    cache = InputCache(root, max_bytes=2**30, keep_free=10 * 1024**3)
+    source = root.with_suffix(".source")
+    digests = []
+    for n in range(count):
+        source.write_bytes(bytes([n]) * 4000)
+        digests.append(_sha256(source.read_bytes()))
+        cache.add(digests[-1], source)
+    for n, digest in enumerate(digests):
+        (entry,) = root.rglob(f"{digest}.bin")
+        os.utime(entry, (1000 + n, 1000 + n))
+    return cache, digests
+
+
+def test_an_input_there_is_no_room_for_costs_the_others_nothing(tmp_path, disk):
+    cache, digests = _filled(tmp_path / "cache", 3)
+    disk(100, 10)  # what is to be left free, to the byte
+    big = tmp_path / "big"
+    big.write_bytes(bytes(10**6))
+    cache.add(_sha256(big.read_bytes()), big)
+    target = tmp_path / "target"
+    assert all(cache.fetch(digest, target, 10**6) for digest in digests)
+    assert not cache.fetch(_sha256(big.read_bytes()), target, 10**7)
+
+
+def test_a_disk_a_little_short_costs_one_entry(tmp_path, monkeypatch):
+    """Of what another process put, too, which this one has not counted."""
+    root = tmp_path / "cache"
+    mine = InputCache(root, max_bytes=2**30, keep_free=10 * 1024**3)
+    _, digests = _filled(root, 5)
+    usage = shutil.disk_usage(".")._replace(free=10 * 1024**3 - 1)
+    monkeypatch.setattr(worker_inputs.shutil, "disk_usage", lambda root: usage)
+    assert not mine.fetch(_sha256(b"not here"), tmp_path / "target", 10**6)
+    left = {path.stem for path in root.rglob("*.bin")}
+    assert left == set(digests[1:])
+
+
 def test_an_input_the_cache_cannot_hold_is_not_copied_at_all(tmp_path, monkeypatch):
     cache = InputCache(tmp_path / "cache", max_bytes=10**6, keep_free=0)
     source = tmp_path / "source"
