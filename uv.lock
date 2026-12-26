@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -4230,7 +4230,7 @@ requires-dist = [
     { name = "tomli-w", specifier = ">=1.0.0" },
     { name = "uv", specifier = ">=0.12,<0.14" },
     { name = "uvicorn", specifier = ">=0.35.0" },
-    { name = "vestigo", specifier = "==0.10.0" },
+    { name = "vestigo", specifier = "==0.11.0" },
     { name = "websockets", specifier = ">=17.1" },
 ]
 provides-extras = ["otel", "azure", "s3", "gcs", "postgres", "notebook", "sql", "sql-postgres", "sql-sqlite", "sql-snowflake", "sql-bigquery", "sql-duckdb", "tui", "mcp", "infisical"]
@@ -4516,11 +4516,11 @@ wheels = [
 
 [[package]]
 name = "vestigo"
-version = "0.10.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/83/78/736c4fab87497c59a31f3a6ba7e196cb52a0adea755f335ba6c1952baaae/vestigo-0.10.0.tar.gz", hash = "sha256:99d047757adb24c80fd0c12d7a3f022f21bf8f49323ee13dee5c0a04cbee3353", size = 202031, upload-time = "2026-12-09T19:47:53.379Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/97/b2/b60c20a01fe1d8b4f810558ad87635721dd722331e3a1513ac342a5052c3/vestigo-0.11.0.tar.gz", hash = "sha256:b045fbd8850ba63dae6081b99aa5ed05ca8cf249a66fea9e5915830fc60204d9", size = 207481, upload-time = "2026-12-25T21:48:49.734Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a6/4d/43b1ed4eaa47193741d55ac5ee111b16f463f79d651052ec71905ab75ca1/vestigo-0.10.0-py3-none-any.whl", hash = "sha256:af6ec3f69e5f5ba6892ea77e64b065d50c170c9a5702078be8012571bbb6c0ff", size = 205614, upload-time = "2026-12-09T19:47:51.864Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/61/b852d17b18b3471fb9dae43eefeeb9a4a3c7de237aab5e39e07f23fb0f11/vestigo-0.11.0-py3-none-any.whl", hash = "sha256:81387769d451efa3644ad90ce4b5dcfdf38b9d0264089c1f0343ce09682ee43a", size = 211017, upload-time = "2026-12-25T21:48:47.84Z" },
 ]
 
 [[package]]

@@ -53,8 +53,11 @@ from strata.notebook.annotations import CellAnnotations, LoopAnnotation, parse_a
 from strata.notebook.artifact_integration import (
     PendingFinal,
     RunFile,
+    StoredBytes,
     copied_run_file,
     hash_blob,
+    held_equal,
+    held_size,
     run_file,
     stored_copy,
 )
@@ -3499,6 +3502,18 @@ class CellExecutor:
                     copied = await in_thread(
                         self._copied_outputs, output_dir, to_store.files, keep, inputs or {}
                     )
+            hashed: dict[str, RunFile] = {}
+            if consume_files and to_store is not None:
+                # On the loop, as staging reads it: the size of the bytes the cell holds.
+                sizes = {
+                    name: size
+                    for name in to_store.files
+                    if (size := held_size(self.session, cell_id, name)) is not None
+                }
+                if sizes:
+                    hashed = await in_thread(
+                        _hashed_like, output_dir, sizes, kwargs.get("displayed") or ()
+                    )
             # A copy the store did not take goes with its directory.
             uris = self._stage_outputs(
                 cell_id,
@@ -3506,6 +3521,7 @@ class CellExecutor:
                 *args,
                 to_store=to_store,
                 copied=copied,
+                hashed=hashed,
                 finalize_later=finalize_later or finals.append,
                 source=source,
                 variant=variant,
@@ -3552,6 +3568,7 @@ class CellExecutor:
         hash_now: bool = False,
         to_store: _ToStore | None,
         copied: dict[str, tuple[RunFile | Exception, str]] | None = None,
+        hashed: Mapping[str, RunFile] | None = None,
         unsaved_ok: bool = False,
     ) -> dict[str, str] | None:
         """Stage *to_store* (:meth:`_vars_to_store`) as artifacts; the uris the cell's
@@ -3692,19 +3709,29 @@ class CellExecutor:
                 raise output_not_saved(var_name, run_outputs)
 
             try:
-                blob_data: bytes | RunFile
+                blob_data: bytes | RunFile | StoredBytes
                 if copy is not None:
                     taken, ext = copy
                     if isinstance(taken, Exception):
                         raise taken
                     # A table write reads the value whole anyway: from the server's copy.
-                    blob_data = taken.path.read_bytes() if var_name in written else taken
+                    blob_data = (
+                        taken.path.read_bytes()
+                        if var_name in written
+                        # Equal to the bytes the cell holds, kept once (#1876).
+                        else held_equal(self.session, cell_id, var_name, taken) or taken
+                    )
                 else:
                     assert found is not None  # one of the two, checked above
                     output_file, ext, reused_input = found
+                    early = (hashed or {}).get(var_name)
                     # A table write reads the value whole anyway.
                     blob_data = (
-                        run_file(
+                        held_equal(self.session, cell_id, var_name, early) or early
+                        if early is not None
+                        and early.path == output_file
+                        and var_name not in written
+                        else run_file(
                             output_dir,
                             output_file.name,
                             hashed=hash_now,
@@ -3743,7 +3770,17 @@ class CellExecutor:
                     )
                 )
                 staged_names.append((var_name, content_type))
-                if keep_run_files and isinstance(blob_data, RunFile):
+                if isinstance(blob_data, StoredBytes):
+                    # Equal to bytes the store keeps: not held twice while the run goes on
+                    # (a scanner may hold it open on Windows; its directory goes later).
+                    with contextlib.suppress(OSError):
+                        blob_data.run_file.path.unlink(missing_ok=True)
+                    blob_data = blob_data.run_file
+                if (
+                    keep_run_files
+                    and isinstance(blob_data, RunFile)
+                    and not os.path.lexists(blob_data.path)
+                ):
                     # An input a later cell changes in place is put back from it. Copied on
                     # Windows, as a single run's: an open link keeps the store's file.
                     artifact_mgr.copy_blob(
@@ -4967,6 +5004,27 @@ class _ToStore(NamedTuple):
     def files(self) -> set[str]:
         """The variables stored from a file each."""
         return (self.consumed | self.leaf) - self.folders
+
+
+def _hashed_like(
+    output_dir: Path, sizes: Mapping[str, int], displayed: Collection[str]
+) -> dict[str, RunFile]:
+    """Each run file the size of the bytes its cell holds for it (*sizes*), hashed, for
+    staging to keep an equal one once (``held_equal``, #1876). Not a display's file, which
+    the display reuses, nor the run's input. Blocking: in a worker thread."""
+    hashed: dict[str, RunFile] = {}
+    for var_name, size in sizes.items():
+        found = _output_file(output_dir, var_name)
+        if found is None or found[2] or found[0].name in displayed:
+            continue
+        try:
+            if found[0].lstat().st_size != size:
+                continue
+            hashed[var_name] = run_file(output_dir, found[0].name)
+        except OSError:
+            # Staging reads it as before, and says what is wrong with it.
+            continue
+    return hashed
 
 
 def _unsaveable(run_outputs: dict[str, Any] | None, var_name: str) -> bool:

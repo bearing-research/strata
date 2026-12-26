@@ -223,6 +223,134 @@ class TestExecutionFlow:
         assert sorted(a.version for a in versions) == [1, 2]
         assert len(list(artifacts.rglob("*_var_x@v=*"))) == 1
 
+    def test_a_forced_rerun_writes_an_unchanged_value_nowhere(self, tmp_path):
+        """Staging finds the run's file equal to the stored bytes and keeps those, removing
+        the file, so a forced rerun needs no room for a second copy (#1876)."""
+        from vestigo.store import ArtifactStore
+
+        from strata.notebook import artifact_integration
+
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 'a' * 100_000", None)])
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+
+        adopted: list[str] = []
+        adopt = artifact_integration._adopt
+
+        def spy(store, artifact_id, version, run_file):
+            adopted.append(artifact_id)
+            return adopt(store, artifact_id, version, run_file)
+
+        with patch.object(artifact_integration, "_adopt", spy):
+            assert run_main([str(notebook_dir), "--no-sync", "--quiet", "--force"]) == 0
+
+        assert not [a for a in adopted if a.endswith("_var_x")]
+        artifacts = notebook_dir / ".strata" / "artifacts"
+        store = ArtifactStore(artifacts)
+        x = [a for a in store.list_artifacts(limit=100) if a.id.endswith("_var_x")]
+        assert sorted(a.version for a in x) == [1, 2]
+        assert len(list(artifacts.rglob("*_var_x@v=*"))) == 1
+        assert store.read_blob(x[0].id, 2) == store.read_blob(x[0].id, 1)
+
+    def test_a_forced_rerun_replaces_stored_bytes_that_went_bad(self, tmp_path):
+        """Bytes no longer what their version recorded are not kept again (``copy_blob``):
+        the run's equal file is, so the rerun meant to repair them does."""
+        from vestigo.store import ArtifactStore
+
+        notebook_dir = _build_notebook(tmp_path, cells=[("c1", "x = 'a' * 100_000", None)])
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+        artifacts = notebook_dir / ".strata" / "artifacts"
+        (blob,) = artifacts.rglob("*_var_x@v=1*")
+        good = blob.read_bytes()
+        blob.chmod(0o600)
+        blob.write_bytes(good.replace(b"a", b"b"))
+
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet", "--force"]) == 0
+
+        store = ArtifactStore(artifacts)
+        x = max(
+            (a for a in store.list_artifacts(limit=100) if a.id.endswith("_var_x")),
+            key=lambda a: a.version,
+        )
+        assert store.read_blob(x.id, x.version) == good
+
+    @pytest.mark.parametrize("batched", [False, True], ids=["single", "batch"])
+    def test_a_miss_whose_value_is_unchanged_keeps_it_once(self, tmp_path, monkeypatch, batched):
+        """Staging matches the file against the bytes the cell holds, whatever made the run
+        (#1876): an edit that computes the same value stores no second copy either."""
+        from strata.notebook import artifact_integration
+
+        monkeypatch.setattr("strata.notebook.run_all.batching_allowed", lambda: batched)
+        notebook_dir = _build_notebook(
+            tmp_path, cells=[("c1", "x = 'a' * 100_000", None), ("c2", "y = len(x)", "c1")]
+        )
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+        (notebook_dir / "cells" / "c1.py").write_text("x = 'a' * 50_000 * 2\n")
+
+        adopted: list[str] = []
+        adopt = artifact_integration._adopt
+
+        def spy(store, artifact_id, version, run_file):
+            adopted.append(artifact_id)
+            return adopt(store, artifact_id, version, run_file)
+
+        with patch.object(artifact_integration, "_adopt", spy):
+            assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+
+        assert not [a for a in adopted if a.endswith("_var_x")]
+        assert len(list((notebook_dir / ".strata" / "artifacts").rglob("*_var_x@v=*"))) == 1
+
+    def test_an_unchanged_value_a_later_cell_changes_is_put_back(self, tmp_path, monkeypatch):
+        """The batch undoes a later cell's change to an input from the stored bytes, which
+        go back where staging removed the run's equal file (#1876), and goes on."""
+        from vestigo.store import ArtifactStore
+
+        from strata.notebook import artifact_integration
+        from strata.notebook.cell_paths import batch
+
+        # One harness for the three cells, whatever this process's server decided.
+        monkeypatch.setattr("strata.notebook.run_all.batching_allowed", lambda: True)
+
+        notebook_dir = _build_notebook(
+            tmp_path,
+            cells=[
+                ("c1", "x = list(range(50_000))", None),
+                ("c2", "x.append(1)\ny = len(x)", "c1"),
+                ("c3", "z = len(x)", "c2"),
+            ],
+        )
+        _mk_fake_venv(notebook_dir)
+        assert run_main([str(notebook_dir), "--no-sync", "--quiet"]) == 0
+        adopted: list[str] = []
+        adopt = artifact_integration._adopt
+
+        def spy(store, artifact_id, version, run_file):
+            adopted.append(artifact_id)
+            return adopt(store, artifact_id, version, run_file)
+
+        with (
+            patch.object(batch.logger, "warning") as warning,
+            patch.object(artifact_integration, "_adopt", spy),
+        ):
+            assert run_main([str(notebook_dir), "--no-sync", "--quiet", "--force"]) == 0
+
+        # Not one harness for all three, which ran c3 alone once it died.
+        assert not [c for c in warning.call_args_list if "harness ended" in c.args[0]]
+        assert not [a for a in adopted if a.endswith("_var_x")]
+        store = ArtifactStore(notebook_dir / ".strata" / "artifacts")
+        x, z = (
+            max(
+                (a for a in store.list_artifacts(limit=100) if a.id.endswith(f"_var_{name}")),
+                key=lambda a: a.version,
+            )
+            for name in "xz"
+        )
+        assert (x.version, z.version) == (2, 2)
+        assert json.loads(store.read_blob(z.id, z.version)) == 50_000
+        assert len(list((notebook_dir / ".strata" / "artifacts").rglob("*_var_x@v=*"))) == 1
+
     def test_a_failed_sweep_is_a_note_not_a_failed_run(self, notebook_with_chain, capsys):
         async def fake_execute_cell(self, cell_id, source, timeout_seconds=30):
             return _make_result(cell_id)

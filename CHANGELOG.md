@@ -1173,6 +1173,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   before the run (`jupyter_magic`), and `%debug`/`%pdb` point at Inspect inputs, which a
   failed cell now offers under its traceback. A function loaded from a cached module
   cell names its frames `<cell 6a9f0777>` again, not an internal module id. (#1882)
+- **A forced rerun needs no disk for a second copy of an unchanged output.** As a
+  cell's outputs are stored, each file the size of the bytes the cell holds is hashed;
+  an equal one is removed and the new version keeps the stored bytes (a link on local
+  disk). So while it runs, a rerun of unchanged cells holds one cell's outputs extra at
+  most, not a copy of every output. Stored bytes no longer what their version recorded
+  are not kept again: the run's file is. The ledger is now vestigo 0.11.0, for its
+  `ArtifactStore.copy_blob`. (#1876, #1885)
 - **A scratchpad shares a lambda by value, and keeps a value it cannot save.** Code
   the module export refuses (a lambda, a def over a value set at run time) is pickled
   by value instead of failing its reader. A value that cannot be serialized (a
