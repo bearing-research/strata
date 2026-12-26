@@ -85,7 +85,7 @@ def cursor_expected_to_fail_on_close(conn):
                 cursor._closed = True
 
 
-def test_capabilities_match_design_doc():
+def test_capabilities():
     a = SqliteAdapter()
     assert a.name == "sqlite"
     assert a.sqlglot_dialect == "sqlite"

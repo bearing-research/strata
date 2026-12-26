@@ -11,7 +11,7 @@ from typing import Any
 from . import stats
 from .tasks import MUST_NOT, TASKS_BY_ID
 
-# Above this share of discarded runs, a gate is not scored (§5 validity).
+# Above this share of discarded runs, a gate is not scored.
 DISCARD_LIMIT = 0.10
 
 

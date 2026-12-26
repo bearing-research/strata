@@ -1,4 +1,4 @@
-"""Strata's annotations, declared on cellgraph (design 6).
+"""Strata's annotations, declared on cellgraph.
 
 Nothing at run time imports this module yet: the conformance replay does
 (``tests/contract/cellgraph/test_replay.py``), and the facade that adopts cellgraph

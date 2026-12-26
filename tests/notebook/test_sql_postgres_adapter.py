@@ -75,7 +75,7 @@ def _table_row(dml: int, relfilenode: int, schema: str) -> tuple:
 # --- capability flags -------------------------------------------------------
 
 
-def test_capabilities_match_design_doc():
+def test_capabilities():
     a = PostgresAdapter()
     assert a.name == "postgresql"
     assert a.sqlglot_dialect == "postgres"
