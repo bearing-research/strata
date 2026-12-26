@@ -66,7 +66,7 @@ dependencies = [
     # The uv binary notebooks run (resolve_uv), whatever installed Strata. The floor is
     # conda-forge's; the ceiling is the newest minor CI has run, since Strata reads
     # uv's preview JSON output.
-    "uv>=0.12,<0.14",
+    "uv>=0.12,<0.15",
 ]
 
 [project.optional-dependencies]
