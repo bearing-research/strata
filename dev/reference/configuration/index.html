@@ -5951,6 +5951,11 @@ carries upload and finalize capabilities; under any other auth mode it returns
 <td>A shared environment no notebook links to is removed once unused this long, by an hourly sweep in the server or <code>strata env gc</code>. One a notebook links to is never removed.</td>
 </tr>
 <tr>
+<td><code>STRATA_NOTEBOOK_SHARED_ENV_REGISTRY_URL</code></td>
+<td><code>None</code></td>
+<td>Fetch a missing shared Python environment from <code>&lt;url&gt;/&lt;key&gt;/&lt;interpreter&gt;/&lt;platform&gt;</code>, the path workers fetch from, before building it with <code>uv sync</code>. A <code>404</code>, a registry that does not answer, or an archive whose interpreter does not start here is built locally. R libraries are always restored locally.</td>
+</tr>
+<tr>
 <td><code>STRATA_NOTEBOOK_WORKERS_PANEL</code></td>
 <td><code>shown</code></td>
 <td><code>hidden</code> leaves the Workers panel off the notebook page, for a host that offers its own machine choice. A cell's worker badge and health, <code># @worker</code>, and the notebook's default worker (<code>PUT /v1/notebooks/{id}/worker</code>) are unchanged, so the host's own panel sets the default through the API.</td>
@@ -6271,7 +6276,7 @@ without a URL or a config, to find the server. The server does not read
 <tr>
 <td><code>STRATA_WORKER_ENV_REGISTRY_URL</code></td>
 <td><code>None</code></td>
-<td>Fetch a missing locked environment from <code>&lt;url&gt;/&lt;key&gt;/&lt;interpreter&gt;/&lt;platform&gt;</code> as a <code>.tar.gz</code> instead of building it with <code>uv sync</code>, and a missing R library from <code>&lt;url&gt;/r/&lt;key&gt;/&lt;R version&gt;/&lt;platform&gt;</code> instead of restoring it with renv; a <code>404</code> is built locally. See <a href="../executor-protocol/#the-environment-block">the <code>environment</code> block</a>.</td>
+<td>Fetch a missing locked environment from <code>&lt;url&gt;/&lt;key&gt;/&lt;interpreter&gt;/&lt;platform&gt;</code> as a <code>.tar.gz</code> instead of building it with <code>uv sync</code>, and a missing R library from <code>&lt;url&gt;/r/&lt;key&gt;/&lt;R version&gt;/&lt;platform&gt;</code> instead of restoring it with renv; a redirect is followed, and a <code>404</code> is built locally. See <a href="../executor-protocol/#the-environment-block">the <code>environment</code> block</a>.</td>
 </tr>
 </tbody>
 </table>

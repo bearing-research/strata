@@ -5023,6 +5023,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A server can fetch a shared environment instead of building it.</strong> With
+  <code>STRATA_NOTEBOOK_SHARED_ENV_REGISTRY_URL</code> set, a server on the shared environment
+  backend asks the registry workers use for an environment it lacks, and runs
+  <code>uv sync</code> only when the registry has none, does not answer, or sends one that does not
+  start there. The fetch now follows redirects, for workers too, so a registry can hand
+  out its object store's own URL. (#1905)</li>
 <li><strong>A SQL driver can live in its own package.</strong> Installing a package with an entry point in
   the <code>strata.sql_drivers</code> group adds its driver, so a new database needs no change in
   Strata. The new page "Write a SQL driver" (<code>docs/reference/sql-drivers.md</code>) has a
