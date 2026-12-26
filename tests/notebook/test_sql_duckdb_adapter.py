@@ -20,7 +20,7 @@ duckdb = pytest.importorskip("duckdb")
 # --- capability flags -------------------------------------------------------
 
 
-def test_capabilities_match_design_doc():
+def test_capabilities():
     a = DuckDBAdapter()
     assert a.name == "duckdb"
     assert a.sqlglot_dialect == "duckdb"

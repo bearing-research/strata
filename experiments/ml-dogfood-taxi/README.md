@@ -1,7 +1,6 @@
 # ml-dogfood-taxi
 
-Phase 0 dogfood for the ML all-in-one investigation
-(`docs/internal/design-ml-allinone.md`): run a real tabular ML project
+Phase 0 dogfood for the ML all-in-one investigation: run a real tabular ML project
 end-to-end using **only Strata** — notebook + SDK + CLI as they exist today —
 and log every gap in `friction-log.md`, in order hit, with severity.
 

@@ -1,4 +1,4 @@
-"""The agent hook: what the project's scratchpad holds, checked now (design 4.7).
+"""The agent hook: what the project's scratchpad holds, checked now.
 
 Claude Code runs it at session start (``session-start``) and on each prompt
 (``prompt``, only the cells the prompt names), with the hook's JSON on stdin. It reads

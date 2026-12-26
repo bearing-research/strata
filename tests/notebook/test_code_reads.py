@@ -1,4 +1,4 @@
-"""What a scratchpad cell's run read, as ``code_reads`` records it (design 4.3).
+"""What a scratchpad cell's run read, as ``code_reads`` records it.
 
 Each case runs its body in a fresh interpreter: the recorder patches the import system and
 installs an audit hook that cannot be removed.

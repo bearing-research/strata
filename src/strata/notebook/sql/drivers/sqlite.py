@@ -2,7 +2,7 @@
 
 SQLite has no per-table change tracking, so freshness is database-wide (the file's
 contents plus pragmas) while the schema fingerprint is per table. Read-only opens
-use ``mode=ro`` plus ``PRAGMA query_only``. See ``docs/internal/design-sql-cells.md``.
+use ``mode=ro`` plus ``PRAGMA query_only``.
 """
 
 from __future__ import annotations

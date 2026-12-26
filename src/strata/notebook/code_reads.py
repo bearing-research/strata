@@ -839,7 +839,7 @@ def warm_list(notebook_dir: str) -> list[str]:
 
 
 def scratch_warm_list(anchor: str, notebook_dir: str) -> list[str]:
-    """A scratchpad's warm list (design 4.2): what its project and the scratchpad itself
+    """A scratchpad's warm list: what its project and the scratchpad itself
     declare, as the modules those distributions install."""
     import importlib.metadata as metadata
     import re
@@ -975,7 +975,7 @@ def probe_environment(
     warm: list[str] | None = None,
 ) -> dict[str, Any]:
     """A scratchpad's environment identity E's parts, as a cell started here would find
-    them (design 4.2): the distributions D, the interpreter build, the import resolution I,
+    them: the distributions D, the interpreter build, the import resolution I,
     the base record B; and what to observe to know they still hold.
 
     *sites* are the project's site-packages an overlay adds. The base image is imported

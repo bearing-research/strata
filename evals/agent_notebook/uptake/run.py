@@ -1,5 +1,5 @@
 """One uptake trial: a task's turns sent to headless Claude Code in a fresh copy of the
-project, under an arm's setup, then scored (design-agent-uptake §5).
+project, under an arm's setup, then scored.
 
 Each trial gets its own ``CLAUDE_CONFIG_DIR``, so nothing of the author's own config
 reaches it, and the follow-up turns go through ``--resume`` one at a time. A trial
@@ -27,7 +27,7 @@ from . import server
 from . import workspace as ws
 from .tasks import Task
 
-# Cp is the design's C': arm C with a hand-written MCP entry, before the installer (P4).
+# Cp is C': arm C with a hand-written MCP entry, before the installer (P4).
 # Cpp is C' as a user sets it up: `strata mcp` over stdio, its daemon started by the
 # first call, nothing warmed beforehand. C is what ships: `strata agent install` (P4).
 ARMS = ("A", "B", "Cp", "Cpp", "C")

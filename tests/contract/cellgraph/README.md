@@ -1,9 +1,8 @@
 # cellgraph conformance traces
 
 What today's Strata does, step by step, on small scenario notebooks, recorded as
-JSON. `cellgraph` must reproduce these traces with its legacy formats
-(`docs/internal/cell-graph-package.md`, section 10). `test_cellgraph_traces.py`
-re-records every scenario and requires an exact match, so the baseline stays
+JSON. `cellgraph` must reproduce these traces with its legacy formats.
+`test_cellgraph_traces.py` re-records every scenario and requires an exact match, so the baseline stays
 true. `test_replay.py` replays every step through `cellgraph` and Strata's
 vocabulary (`src/strata/notebook/vocabulary.py`) and compares:
 

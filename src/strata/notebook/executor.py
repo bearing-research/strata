@@ -496,7 +496,7 @@ class CellExecutor:
         # Local runs in flight, by cell: the build each holds and the task renewing its
         # lease (``local_runs``). Closed when the run's outputs are stored, or on exit.
         self._open_runs: dict[str, tuple[LocalRun, asyncio.Task[None]]] = {}
-        # ``init=`` of a pending branch run, by cell (design note 10 §4).
+        # ``init=`` of a pending branch run, by cell.
         self._branch_inits: dict[str, str] = {}
         # Upstreams this run settled, with their results, so the caller can tell a watching
         # client what became of them. Two kinds: each failure along a broken chain, and a
