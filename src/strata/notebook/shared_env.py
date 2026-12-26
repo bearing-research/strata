@@ -64,6 +64,13 @@ def _probe(interpreter: Path) -> str:
     ).stdout.strip()
 
 
+def _registry_build(build: str) -> str:
+    """*build* as a registry's path names it: ``cpython-3.13.1/linux-x86_64``."""
+    implementation, _, rest = build.partition(" ")
+    version, _, platform = rest.rpartition(" ")
+    return f"{implementation}-{version.replace(' ', '')}/{platform}"
+
+
 def _failure(command: str, error: str) -> _UvCommandResult:
     return _UvCommandResult(
         success=False, error=error, operation_log=EnvironmentOperationLog(command=command)
@@ -159,10 +166,10 @@ class SharedEnvBackend:
             return "timed out looking for this notebook's interpreter"
         return interpreter, build
 
-    def key(self, build: str) -> str:
-        """The environment key for the notebook's current lock and *build*."""
+    def keys(self, build: str) -> tuple[str, str]:
+        """The key of the notebook's current lock, and of its environment on *build*."""
         lock = uv_lock_key((self.notebook_dir / "uv.lock").read_text())
-        return hashlib.sha256(f"{lock}\n{build}".encode()).hexdigest()[:32]
+        return lock, hashlib.sha256(f"{lock}\n{build}".encode()).hexdigest()[:32]
 
     # --- linking ---
 
@@ -190,21 +197,20 @@ class SharedEnvBackend:
     def _prepare(
         self, python_version: str | None
     ) -> tuple[Path, str, str, filelock.FileLock] | str:
+        """The interpreter, the environment's path in a registry, its key and its lock."""
         found = self._interpreter(python_version)
         if isinstance(found, str):
             return found
         interpreter, build = found
-        key = self.key(build)
+        lock, key = self.keys(build)
+        path = f"{lock}/{_registry_build(build)}"
         self.root.mkdir(parents=True, exist_ok=True)
-        return interpreter, build, key, _key_lock(self.root, key)
+        return interpreter, path, key, _key_lock(self.root, key)
 
-    def _fetched(self, key: str, build: str) -> bool:
+    def _fetched(self, key: str, path: str) -> bool:
         """Whether the registry had the environment for *key*, now complete here."""
         if not self.registry_url:
             return False
-        implementation, version, abiflags, platform = build.split(" ")
-        lock = uv_lock_key((self.notebook_dir / "uv.lock").read_text())
-        path = f"{lock}/{implementation}-{version}{abiflags}/{platform}"
         env_dir = self.root / key
         try:
             if not fetch(
@@ -216,7 +222,7 @@ class SharedEnvBackend:
         except (EnvRegistryError, OSError, subprocess.SubprocessError) as exc:
             logger.warning("environment %s not fetched, building it: %s", path, exc)
             return False
-        if fetched != build:
+        if not path.endswith(f"/{_registry_build(fetched)}"):
             logger.warning("environment %s is for %s, building it", path, fetched)
             return False
         (env_dir / COMPLETE_MARKER).touch()
@@ -260,10 +266,10 @@ class SharedEnvBackend:
         prepared = self._prepare(python_version)
         if isinstance(prepared, str):
             return _failure("uv sync", prepared)
-        interpreter, build, key, lock = prepared
+        interpreter, path, key, lock = prepared
         results = [locked]
         with lock:
-            if not self._is_complete(key) and not self._fetched(key, build):
+            if not self._is_complete(key) and not self._fetched(key, path):
                 # What a build that failed halfway left, which uv would refuse.
                 shutil.rmtree(self.root / key, ignore_errors=True)
                 created = _run_uv_command(
@@ -309,13 +315,11 @@ class SharedEnvBackend:
         prepared = await asyncio.to_thread(self._prepare, python_version)
         if isinstance(prepared, str):
             return _failure("uv sync", prepared)
-        interpreter, build, key, lock = prepared
+        interpreter, path, key, lock = prepared
         results = [locked]
         await asyncio.to_thread(lock.acquire)
         try:
-            if not self._is_complete(key) and not await asyncio.to_thread(
-                self._fetched, key, build
-            ):
+            if not self._is_complete(key) and not await asyncio.to_thread(self._fetched, key, path):
                 # What a build that failed halfway left, which uv would refuse.
                 await asyncio.to_thread(shutil.rmtree, self.root / key, ignore_errors=True)
                 created = await run_uv_command_streaming(

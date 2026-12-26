@@ -204,9 +204,8 @@ def test_the_key_names_the_interpreter_build(tmp_path):
     (notebook / "uv.lock").write_text("version = 1\n")
     backend = SharedEnvBackend(notebook, tmp_path / "envs")
 
-    assert backend.key("cpython 3.13.1  macosx-14-arm64") != backend.key(
-        "cpython 3.13.2  macosx-14-arm64"
-    )
+    first, second = (backend.keys(f"cpython 3.13.{n}  macosx-14-arm64") for n in (1, 2))
+    assert first[0] == second[0] and first[1] != second[1]
 
 
 def _lock(
@@ -476,7 +475,7 @@ class TestARegistry:
         notebook, env = await self._built(tmp_path, shared)
         registry.answer = (200, self._archive(env))
         backend = get_backend(notebook)
-        interpreter, build, key, _ = backend._prepare(None)
+        _, path, key, _ = backend._prepare(None)
         shutil.rmtree(shared / key)
 
         def stopped(_python):
@@ -485,7 +484,7 @@ class TestARegistry:
 
         monkeypatch.setattr(shared_env, "_probe", stopped)
         with pytest.raises(KeyboardInterrupt):
-            backend._fetched(key, build)
+            backend._fetched(key, path)
         assert not backend._is_complete(key)
 
     @pytest.mark.parametrize(
