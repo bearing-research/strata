@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import http.server
+import io
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import sysconfig
+import tarfile
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import strata.server
 from strata.notebook import shared_env
 from strata.notebook.cell_paths.python import run_harness
 from strata.notebook.dependencies import EnvironmentOperationLog, _UvCommandResult
@@ -197,9 +204,8 @@ def test_the_key_names_the_interpreter_build(tmp_path):
     (notebook / "uv.lock").write_text("version = 1\n")
     backend = SharedEnvBackend(notebook, tmp_path / "envs")
 
-    assert backend.key("cpython 3.13.1  macosx-14-arm64") != backend.key(
-        "cpython 3.13.2  macosx-14-arm64"
-    )
+    first, second = (backend.keys(f"cpython 3.13.{n}  macosx-14-arm64") for n in (1, 2))
+    assert first[0] == second[0] and first[1] != second[1]
 
 
 def _lock(
@@ -344,6 +350,167 @@ async def test_starting_a_cell_installs_nothing_into_the_shared_environment(tmp_
     assert not _has_tinydep(environment), "starting a cell installed into a shared environment"
 
 
+class TestARegistry:
+    """An environment this server lacks is fetched where the registry has it."""
+
+    @pytest.fixture
+    def registry(self, monkeypatch):
+        """A registry answering ``answer`` (status, body), its object store behind a redirect."""
+        state = SimpleNamespace(answer=(404, b""), asked=[], installs=0)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                if self.path == "/bucket":
+                    status, body = state.answer
+                else:
+                    state.asked.append(self.path)
+                    status, body = state.answer
+                    if status == 200:
+                        self.send_response(302)
+                        self.send_header("Location", "/bucket")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                return None
+
+        install_args = SharedEnvBackend._install_args
+
+        def counted(self, interpreter):
+            state.installs += 1
+            return install_args(self, interpreter)
+
+        monkeypatch.setattr(SharedEnvBackend, "_install_args", counted)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        config = strata.server._state.config
+        config.notebook_shared_env_registry_url = f"http://127.0.0.1:{server.server_port}/envs/"
+        yield state
+        server.shutdown()
+        server.server_close()
+
+    @staticmethod
+    def _archive(env: Path, python: bytes | None = None) -> bytes:
+        """*env* with its interpreter in it (or *python* for one)."""
+        packed = env.with_name("packed")
+        shutil.copytree(env, packed, symlinks=True)
+        interpreter = packed / "bin" / "python"
+        real = interpreter.resolve()
+        interpreter.unlink()
+        if python is None:
+            shutil.copy2(real, interpreter)
+        else:
+            interpreter.write_bytes(python)
+            interpreter.chmod(0o755)
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as tar:
+            tar.add(packed, arcname=".")
+        shutil.rmtree(packed)
+        return out.getvalue()
+
+    async def _built(self, tmp_path, shared) -> tuple[Path, Path]:
+        """A notebook with a package and its environment, built here."""
+        notebook = _notebook(tmp_path, "first")
+        added = await asyncio.to_thread(
+            get_backend(notebook).add, str(_package(tmp_path)), timeout=180
+        )
+        assert added.success, added.error
+        return notebook, _linked(notebook)
+
+    @pytest.mark.parametrize("streaming", [False, True])
+    async def test_what_the_registry_has_is_fetched_and_not_installed(
+        self, tmp_path, shared, registry, streaming
+    ):
+        notebook, env = await self._built(tmp_path, shared)
+        registry.answer = (200, self._archive(env))
+        shutil.rmtree(shared)
+        registry.asked.clear()
+        registry.installs = 0
+
+        synced = await _sync(notebook, streaming)
+
+        assert synced.success, synced.error
+        assert registry.installs == 0
+        build = f"{sys.implementation.name}-{platform.python_version()}{sys.abiflags}"
+        key = uv_lock_key((notebook / "uv.lock").read_text())
+        assert registry.asked == [f"/envs/{key}/{build}/{sysconfig.get_platform()}"], (
+            "the path a worker asks for the same environment"
+        )
+        assert _linked(notebook) == env and (env / COMPLETE_MARKER).exists()
+        ran = subprocess.run(
+            [str(notebook / ".venv" / "bin" / "python"), "-c", "import tinydep; tinydep.main()"],
+            capture_output=True,
+            text=True,
+        )
+        assert ran.stdout.strip() == "tinydep ran", ran.stderr
+        assert (await _sync(notebook, streaming)).success and len(registry.asked) == 1
+
+    async def test_a_damaged_archive_or_address_is_built_here_too(self, tmp_path, shared, registry):
+        notebook, env = await self._built(tmp_path, shared)
+        archive = self._archive(env)
+        flipped = archive[:2000] + bytes(200) + archive[2200:]
+        for body, url in (
+            (archive[: len(archive) // 2], None),
+            (flipped, None),
+            (archive, "http://[registry"),
+        ):
+            registry.answer = (200, body)
+            if url:
+                strata.server._state.config.notebook_shared_env_registry_url = url
+            shutil.rmtree(shared)
+            registry.installs = 0
+            synced = await _sync(notebook, streaming=True)
+            assert synced.success, synced.error
+            assert registry.installs == 1
+
+    async def test_an_archive_s_own_marker_does_not_make_it_complete(
+        self, tmp_path, shared, registry, monkeypatch
+    ):
+        """A server stopped before it has started the interpreter has checked nothing."""
+        notebook, env = await self._built(tmp_path, shared)
+        registry.answer = (200, self._archive(env))
+        backend = get_backend(notebook)
+        _, path, key, _ = backend._prepare(None)
+        shutil.rmtree(shared / key)
+
+        def stopped(_python):
+            assert (shared / key).exists()
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(shared_env, "_probe", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            backend._fetched(key, path)
+        assert not backend._is_complete(key)
+
+    @pytest.mark.parametrize(
+        ("status", "python"),
+        [
+            (404, None),
+            (500, None),
+            (200, None),
+            (200, b"#!/bin/sh\necho no library >&2; exit 1\n"),
+            (200, b"#!/bin/sh\necho cpython 2.7.18  plan9\n"),
+        ],
+        ids=["has none", "is broken", "sends no archive", "sends one that does not start",
+             "sends another build"],
+    )  # fmt: skip
+    async def test_anything_else_is_built_here(self, tmp_path, shared, registry, status, python):
+        notebook, env = await self._built(tmp_path, shared)
+        registry.answer = (status, self._archive(env, python) if python else b"")
+        shutil.rmtree(shared)
+        registry.installs = 0
+
+        synced = await _sync(notebook, streaming=True)
+
+        assert synced.success, synced.error
+        assert registry.installs == 1 and _has_tinydep(_linked(notebook))
+
+
 def test_a_shared_environment_moved_elsewhere_runs_its_console_scripts(tmp_path, shared):
     """As an archive of the directory is, unpacked where the path it was built at is not."""
     notebook = _notebook(tmp_path, "alpha")
@@ -466,7 +633,7 @@ async def building(shared, monkeypatch):
         self.root.mkdir(parents=True, exist_ok=True)
         # Counted on the loop, so a loop blocked after this call never counts it.
         loop.call_soon_threadsafe(counted)
-        return Path(sys.executable), "k", shared_env._key_lock(self.root, "k")
+        return Path(sys.executable), "b", "k", shared_env._key_lock(self.root, "k")
 
     async def streaming(notebook_dir, args, *, env=None, **kwargs):
         if args[0] == "sync":

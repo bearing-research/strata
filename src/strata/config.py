@@ -388,6 +388,9 @@ class StrataConfig(BaseSettings):
     notebook_env_backend: Literal["uv", "shared"] = "uv"
     notebook_shared_env_dir: Path | None = None
     notebook_shared_env_ttl_days: Annotated[float, Field(ge=0)] = 7.0
+    # The environment registry workers use (STRATA_WORKER_ENV_REGISTRY_URL): asked for a
+    # shared Python environment this server lacks, before uv builds it.
+    notebook_shared_env_registry_url: str | None = None
     # "hidden" leaves the Workers panel off the notebook page, for a host that presents its own
     # machine choice. A cell's worker badge, `# @worker` and the default-worker API are unchanged.
     notebook_workers_panel: Literal["shown", "hidden"] = "shown"

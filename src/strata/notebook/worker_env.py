@@ -30,8 +30,6 @@ import os
 import re
 import shutil
 import subprocess
-import tarfile
-import tempfile
 import tomllib
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -39,14 +37,13 @@ from pathlib import Path
 from typing import Any
 
 import filelock
-import httpx
 
 from strata._uv_runtime import resolve_uv
 from strata.notebook.env import renv_lock_key, uv_lock_key
+from strata.notebook.env_registry import COMPLETE_MARKER, EnvRegistryError, fetch
 
 ENV_ROOT_VAR = "STRATA_WORKER_ENV_ROOT"
 REGISTRY_VAR = "STRATA_WORKER_ENV_REGISTRY_URL"
-COMPLETE_MARKER = ".strata-env-complete"
 INSTALL_TIMEOUT_SECONDS = 900
 _KEY = re.compile(r"^[0-9a-f]{64}$")
 # The build, ``cpython-3.13.1 linux-x86_64``: the registry path's last two segments.
@@ -168,28 +165,11 @@ def _install(spec: dict[str, str], interpreter: Path, env_dir: Path) -> None:
 
 
 def _fetch(url: str, env_dir: Path) -> bool:
-    """Unpack *url* into *env_dir*; False when the registry has no such environment."""
-    with tempfile.TemporaryDirectory(dir=env_dir.parent) as scratch:
-        archive = Path(scratch) / "environment.tar.gz"
-        try:
-            with httpx.stream("GET", url, timeout=INSTALL_TIMEOUT_SECONDS) as response:
-                if response.status_code == 404:
-                    return False
-                response.raise_for_status()
-                with open(archive, "wb") as out:
-                    for chunk in response.iter_bytes():
-                        out.write(chunk)
-        except httpx.HTTPError as exc:
-            raise WorkerEnvironmentError(f"could not fetch environment from {url}: {exc}") from exc
-        unpacked = Path(scratch) / "environment"
-        try:
-            with tarfile.open(archive) as tar:
-                tar.extractall(unpacked, filter="data")
-            shutil.rmtree(env_dir, ignore_errors=True)
-            os.replace(unpacked, env_dir)
-        except (tarfile.TarError, OSError) as exc:
-            raise WorkerEnvironmentError(f"could not unpack environment from {url}: {exc}") from exc
-    return True
+    """:func:`env_registry.fetch`, its failure the cell's environment error."""
+    try:
+        return fetch(url, env_dir, timeout=INSTALL_TIMEOUT_SECONDS)
+    except EnvRegistryError as exc:
+        raise WorkerEnvironmentError(str(exc)) from exc
 
 
 @contextlib.contextmanager

@@ -231,7 +231,11 @@ def get_backend(notebook_dir: Path) -> EnvironmentBackend:
     if getattr(config, "notebook_env_backend", "uv") == "shared":
         from strata.notebook.shared_env import SharedEnvBackend
 
-        return SharedEnvBackend(notebook_dir, shared_env_root(config))
+        return SharedEnvBackend(
+            notebook_dir,
+            shared_env_root(config),
+            getattr(config, "notebook_shared_env_registry_url", None),
+        )
     return UvBackend(notebook_dir)
 
 
