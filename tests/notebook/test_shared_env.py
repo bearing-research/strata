@@ -408,7 +408,6 @@ class TestARegistry:
         else:
             interpreter.write_bytes(python)
             interpreter.chmod(0o755)
-        (packed / COMPLETE_MARKER).unlink()
         out = io.BytesIO()
         with tarfile.open(fileobj=out, mode="w:gz") as tar:
             tar.add(packed, arcname=".")
@@ -451,6 +450,43 @@ class TestARegistry:
         )
         assert ran.stdout.strip() == "tinydep ran", ran.stderr
         assert (await _sync(notebook, streaming)).success and len(registry.asked) == 1
+
+    async def test_a_damaged_archive_or_address_is_built_here_too(self, tmp_path, shared, registry):
+        notebook, env = await self._built(tmp_path, shared)
+        archive = self._archive(env)
+        flipped = archive[:2000] + bytes(200) + archive[2200:]
+        for body, url in (
+            (archive[: len(archive) // 2], None),
+            (flipped, None),
+            (archive, "http://[registry"),
+        ):
+            registry.answer = (200, body)
+            if url:
+                strata.server._state.config.notebook_shared_env_registry_url = url
+            shutil.rmtree(shared)
+            registry.installs = 0
+            synced = await _sync(notebook, streaming=True)
+            assert synced.success, synced.error
+            assert registry.installs == 1
+
+    async def test_an_archive_s_own_marker_does_not_make_it_complete(
+        self, tmp_path, shared, registry, monkeypatch
+    ):
+        """A server stopped before it has started the interpreter has checked nothing."""
+        notebook, env = await self._built(tmp_path, shared)
+        registry.answer = (200, self._archive(env))
+        backend = get_backend(notebook)
+        interpreter, build, key, _ = backend._prepare(None)
+        shutil.rmtree(shared / key)
+
+        def stopped(_python):
+            assert (shared / key).exists()
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(shared_env, "_probe", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            backend._fetched(key, build)
+        assert not backend._is_complete(key)
 
     @pytest.mark.parametrize(
         ("status", "python"),

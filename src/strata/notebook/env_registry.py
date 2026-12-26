@@ -13,9 +13,13 @@ import os
 import shutil
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path
 
 import httpx
+
+# Written last on success: a directory without it is a dead install to redo.
+COMPLETE_MARKER = ".strata-env-complete"
 
 
 class EnvRegistryError(RuntimeError):
@@ -34,14 +38,16 @@ def fetch(url: str, env_dir: Path, *, timeout: float) -> bool:
                 with open(archive, "wb") as out:
                     for chunk in response.iter_bytes():
                         out.write(chunk)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise EnvRegistryError(f"could not fetch environment from {url}: {exc}") from exc
         unpacked = Path(scratch) / "environment"
         try:
             with tarfile.open(archive) as tar:
                 tar.extractall(unpacked, filter="data")
+            # The caller's to write, once it has looked at what arrived.
+            (unpacked / COMPLETE_MARKER).unlink(missing_ok=True)
             shutil.rmtree(env_dir, ignore_errors=True)
             os.replace(unpacked, env_dir)
-        except (tarfile.TarError, OSError) as exc:
+        except (tarfile.TarError, EOFError, zlib.error, OSError) as exc:
             raise EnvRegistryError(f"could not unpack environment from {url}: {exc}") from exc
     return True

@@ -43,12 +43,10 @@ from strata.notebook.dependencies import (
 )
 from strata.notebook.env import uv_lock_key
 from strata.notebook.env_backend import _StreamCallback
-from strata.notebook.env_registry import EnvRegistryError, fetch
+from strata.notebook.env_registry import COMPLETE_MARKER, EnvRegistryError, fetch
 
 logger = logging.getLogger(__name__)
 
-# Written last on success: a directory without it is a dead sync to redo.
-COMPLETE_MARKER = ".strata-env-complete"
 _REFS = "refs"
 _PROBE = (
     "import platform, sys, sysconfig; "

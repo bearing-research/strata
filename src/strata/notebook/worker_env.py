@@ -40,11 +40,10 @@ import filelock
 
 from strata._uv_runtime import resolve_uv
 from strata.notebook.env import renv_lock_key, uv_lock_key
-from strata.notebook.env_registry import EnvRegistryError, fetch
+from strata.notebook.env_registry import COMPLETE_MARKER, EnvRegistryError, fetch
 
 ENV_ROOT_VAR = "STRATA_WORKER_ENV_ROOT"
 REGISTRY_VAR = "STRATA_WORKER_ENV_REGISTRY_URL"
-COMPLETE_MARKER = ".strata-env-complete"
 INSTALL_TIMEOUT_SECONDS = 900
 _KEY = re.compile(r"^[0-9a-f]{64}$")
 # The build, ``cpython-3.13.1 linux-x86_64``: the registry path's last two segments.
