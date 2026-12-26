@@ -22,7 +22,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   backend asks the registry workers use for an environment it lacks, and runs
   `uv sync` only when the registry has none, does not answer, or sends one that does not
   start there. The fetch now follows redirects, for workers too, so a registry can hand
-  out its object store's own URL. (#PRNUM)
+  out its object store's own URL. (#1905)
 - **A SQL driver can live in its own package.** Installing a package with an entry point in
   the `strata.sql_drivers` group adds its driver, so a new database needs no change in
   Strata. The new page "Write a SQL driver" (`docs/reference/sql-drivers.md`) has a
