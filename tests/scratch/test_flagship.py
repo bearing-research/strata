@@ -1,4 +1,4 @@
-"""The flagship workflow (design §3, P4's acceptance test), scripted against a real daemon in
+"""The flagship workflow, scripted against a real daemon in
 a project with its own environment and package: load a dataset, answer three questions,
 edit a project function one derived cell uses, see only that cell and its downstream rerun,
 stop the daemon, and in a new session answer a fourth question without loading again."""

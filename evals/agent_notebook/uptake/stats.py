@@ -1,4 +1,4 @@
-"""The decision rules' intervals (design-agent-uptake §5): Wilson for a rate, Newcombe
+"""The decision rules' intervals: Wilson for a rate, Newcombe
 for a difference of two rates, a bootstrap for a ratio of medians."""
 
 from __future__ import annotations

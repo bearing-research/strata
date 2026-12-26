@@ -1,4 +1,4 @@
-"""A scratchpad's digest: what its cells held at the last staleness pass (design 4.7).
+"""A scratchpad's digest: what its cells held at the last staleness pass.
 
 The daemon writes ``.strata/digest.json`` after each pass; it outlives the daemon. The
 agent hook (``strata/agent_hook.py``) reads it at session start and on each prompt, and

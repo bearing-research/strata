@@ -1,9 +1,8 @@
 """What each cell path does to decide a hit, kept apart on purpose.
 
-The table in ``docs/internal/executor-cleanup-brief.md`` (PR 1) names the policies. Each row is
-pinned here at the layer it names, the case they differ on included: a key with a row in the
-store and no local canonical output, which Python and R treat as a miss with no team pull, and
-batch pulls for.
+Each policy is pinned here at the layer that applies it, the case they differ on included: a
+key with a row in the store and no local canonical output, which Python and R treat as a miss
+with no team pull, and batch pulls for.
 """
 
 from __future__ import annotations

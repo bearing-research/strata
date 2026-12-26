@@ -1,4 +1,4 @@
-"""Arm C' (design-agent-uptake §6, P1): a scratchpad-profile Strata server per trial.
+"""Arm C': a scratchpad-profile Strata server per trial.
 
 One notebook, open on a server of its own whose MCP endpoint lists ``run`` and
 ``scratchpad``; the trial's config dir gets a user-scope HTTP entry for it, as the
@@ -106,7 +106,7 @@ def server_env(root: Path, port: int, load_log: Path, load_seconds: float) -> di
 def mcp_entry_command(claude: str, url: str) -> list[str]:
     """The ``claude mcp add-json`` call writing the server's user-scope entry.
 
-    ``add-json`` keeps ``alwaysLoad`` (checked on Claude Code 2.1.323, §7)."""
+    ``add-json`` keeps ``alwaysLoad`` (checked on Claude Code 2.1.323)."""
     entry = {"type": "http", "url": f"{url}/mcp/", "alwaysLoad": True}
     return [claude, "mcp", "add-json", "-s", "user", SERVER_NAME, json.dumps(entry)]
 

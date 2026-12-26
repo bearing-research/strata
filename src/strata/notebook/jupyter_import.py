@@ -4,8 +4,6 @@
 ``!shell`` lines, captures dependencies, and writes ``import_report.md``. The
 conversion is light: rebinding such as ``df = transform(df)`` already flows
 through the DAG, and the harness auto-displays a final bare expression.
-
-Design doc: ``docs/internal/design-jupyter-import.md``.
 """
 
 from __future__ import annotations

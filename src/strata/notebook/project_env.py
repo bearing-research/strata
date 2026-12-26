@@ -738,7 +738,7 @@ def base_image(notebook_dir: Path) -> tuple[str, list[str]] | None:
 
 
 def base_image_holds(notebook_dir: Path, stamp: str | None) -> bool:
-    """Whether a warm worker built on *stamp* may run a cell now (design 4.2): E is the
+    """Whether a warm worker built on *stamp* may run a cell now: E is the
     one it was built on, and that E's base record B still holds. Stats, so off the loop.
     """
     from strata.notebook.code_reads import base_candidates
@@ -783,7 +783,7 @@ def owned_identity(notebook_dir: Path, *, check: bool = True) -> bytes | None:
 
 
 def current_identity(notebook_dir: Path, *, owned: bool = False) -> bytes:
-    """E, once its observations show it still holds, else probed again (design 4.2):
+    """E, once its observations show it still holds, else probed again:
     before any key is computed, so a changed environment never meets an old result.
     It may start a probe, so never on the event loop.
 

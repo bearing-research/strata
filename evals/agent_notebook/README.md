@@ -157,8 +157,7 @@ uv run python -m evals.agent_notebook.runner --driver claude_code \
 ```
 
 The headline is the same in-tool rate; because the prompt never mentions the
-notebook, that number **is** the un-primed trigger rate. Round-1/round-2 results
-are in `docs/internal/design-agent-scratchpad-spike.md`.
+notebook, that number **is** the un-primed trigger rate.
 
 In `--driver replay` the same path scores a committed transcript (e.g.
 `scratch_distinct_cities.json`, a `strata cell add --run` run) so CI validates the

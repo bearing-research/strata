@@ -80,7 +80,7 @@ class WarmProcessPool:
             ready_timeout_seconds: Wait for the worker's "ready" line. Long, because nothing
                 waits on it and a first start is slow: Python compiles a fresh environment's
                 modules, R activates renv.
-            base_image: A scratchpad's (design 4.2): what a worker spawned now imports
+            base_image: A scratchpad's: what a worker spawned now imports
                 before its cell, and the stamp it is built on (``None``: nothing, unstamped).
             base_image_holds: Whether a worker on a stamp may still run a cell; one that
                 may not is killed when claimed, and replaced.

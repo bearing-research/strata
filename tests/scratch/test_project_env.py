@@ -1,4 +1,4 @@
-"""A scratchpad runs in its project's environment when it has one (design 4.2)."""
+"""A scratchpad runs in its project's environment when it has one."""
 
 from __future__ import annotations
 
@@ -1346,7 +1346,7 @@ async def test_the_projects_packages_are_its_environment_and_an_editable_source_
     assert json.dumps(str(src / "editmod.py")) in index
 
 
-# --- environment identity E (design 4.2) ---
+# --- environment identity E ---
 
 
 def _attached(project: Path) -> Path:

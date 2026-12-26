@@ -1,4 +1,4 @@
-"""A scratchpad's warm workers and their base image (design 4.2)."""
+"""A scratchpad's warm workers and their base image."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 @pytest.mark.asyncio
 async def test_a_claimed_worker_whose_base_image_no_longer_holds_is_replaced(tmp_path, monkeypatch):
-    """A scratchpad worker built on an older environment never runs a cell (design 4.2)."""
+    """A scratchpad worker built on an older environment never runs a cell."""
     from strata.notebook.pool import WarmProcess, WarmProcessPool
     from strata.notebook.process_tree import (
         subprocess_kwargs_for_new_group,

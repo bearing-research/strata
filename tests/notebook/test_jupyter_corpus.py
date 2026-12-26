@@ -258,7 +258,7 @@ def test_corpus_smoke_directory_is_populated() -> None:
     """At least 5 fixtures; catches fixtures deleted or moved out of the discovery path."""
     assert len(_SMOKE_NOTEBOOKS) >= 5, (
         f"Smoke corpus has only {len(_SMOKE_NOTEBOOKS)} notebooks under {_SMOKE_DIR}; "
-        "the design doc requires at least 5"
+        "expected at least 5"
     )
 
 
