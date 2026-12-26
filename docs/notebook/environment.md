@@ -165,6 +165,10 @@ my_notebook/
   environment another notebook is still installing (an import opened straight
   away on a new server, say) waits for that install in its own environment
   job, then only links. The server keeps answering other requests meanwhile.
+- **A registry can hold them.** With `STRATA_NOTEBOOK_SHARED_ENV_REGISTRY_URL`
+  set, an environment the server lacks is fetched from there before it is
+  built. Its interpreter is started first, and one that does not run here, or
+  a registry that does not answer, means the usual local install.
 - **Clean-up.** An environment no notebook links to is removed once it has
   gone unused for `STRATA_NOTEBOOK_SHARED_ENV_TTL_DAYS` (default 7), by an
   hourly sweep in the server or by `strata env gc` (`--dir` names the store,

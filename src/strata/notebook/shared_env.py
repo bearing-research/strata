@@ -11,12 +11,18 @@ notebook's files, then sync into another key and move only that link.
 ``collect`` removes a key no notebook links to after
 ``notebook_shared_env_ttl_days`` unused. R libraries are shared the same way,
 one per ``renv.lock``.
+
+With ``notebook_shared_env_registry_url`` set, a missing Python environment is
+fetched from the registry workers use (``strata.notebook.env_registry``) and
+kept only if its interpreter starts here and is the build asked for; anything
+else is built with uv, since a notebook must open while the registry is away.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 import shutil
 import subprocess
@@ -37,6 +43,9 @@ from strata.notebook.dependencies import (
 )
 from strata.notebook.env import uv_lock_key
 from strata.notebook.env_backend import _StreamCallback
+from strata.notebook.env_registry import EnvRegistryError, fetch
+
+logger = logging.getLogger(__name__)
 
 # Written last on success: a directory without it is a dead sync to redo.
 COMPLETE_MARKER = ".strata-env-complete"
@@ -46,6 +55,15 @@ _PROBE = (
     "print(sys.implementation.name, platform.python_version(), sys.abiflags, "
     "sysconfig.get_platform())"
 )
+# Seconds the registry may take to connect, or between two reads.
+_FETCH_TIMEOUT = 30.0
+
+
+def _probe(interpreter: Path) -> str:
+    """The exact build of *interpreter*."""
+    return subprocess.run(
+        [str(interpreter), "-c", _PROBE], capture_output=True, text=True, check=True, timeout=30
+    ).stdout.strip()
 
 
 def _failure(command: str, error: str) -> _UvCommandResult:
@@ -108,10 +126,11 @@ class SharedEnvBackend:
     name = "uv-shared"
     supports_mutations = True
 
-    def __init__(self, notebook_dir: Path, root: Path) -> None:
+    def __init__(self, notebook_dir: Path, root: Path, registry_url: str | None = None) -> None:
         self.notebook_dir = Path(notebook_dir)
         # Absolute, because references are compared against where links point.
         self.root = Path(root).resolve()
+        self.registry_url = registry_url
 
     def python_executable(self) -> Path:
         return self.notebook_dir / ".venv" / "bin" / "python"
@@ -135,13 +154,7 @@ class SharedEnvBackend:
                 timeout=30,
             )
             interpreter = Path(found.stdout.strip())
-            build = subprocess.run(
-                [str(interpreter), "-c", _PROBE],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=30,
-            ).stdout.strip()
+            build = _probe(interpreter)
         except subprocess.CalledProcessError as exc:
             return f"no interpreter for this notebook: {(exc.stderr or exc.stdout).strip()}"
         except subprocess.TimeoutExpired:
@@ -176,14 +189,40 @@ class SharedEnvBackend:
         # Last used, for the sweep.
         os.utime(target / COMPLETE_MARKER)
 
-    def _prepare(self, python_version: str | None) -> tuple[Path, str, filelock.FileLock] | str:
+    def _prepare(
+        self, python_version: str | None
+    ) -> tuple[Path, str, str, filelock.FileLock] | str:
         found = self._interpreter(python_version)
         if isinstance(found, str):
             return found
         interpreter, build = found
         key = self.key(build)
         self.root.mkdir(parents=True, exist_ok=True)
-        return interpreter, key, _key_lock(self.root, key)
+        return interpreter, build, key, _key_lock(self.root, key)
+
+    def _fetched(self, key: str, build: str) -> bool:
+        """Whether the registry had the environment for *key*, now complete here."""
+        if not self.registry_url:
+            return False
+        implementation, version, abiflags, platform = build.split(" ")
+        lock = uv_lock_key((self.notebook_dir / "uv.lock").read_text())
+        path = f"{lock}/{implementation}-{version}{abiflags}/{platform}"
+        env_dir = self.root / key
+        try:
+            if not fetch(
+                f"{self.registry_url.rstrip('/')}/{path}", env_dir, timeout=_FETCH_TIMEOUT
+            ):
+                return False
+            # Its interpreter may look for a library where only the builder has one.
+            fetched = _probe(env_dir / "bin" / "python")
+        except (EnvRegistryError, OSError, subprocess.SubprocessError) as exc:
+            logger.warning("environment %s not fetched, building it: %s", path, exc)
+            return False
+        if fetched != build:
+            logger.warning("environment %s is for %s, building it", path, fetched)
+            return False
+        (env_dir / COMPLETE_MARKER).touch()
+        return True
 
     def _venv_args(self, interpreter: Path, key: str) -> list[str]:
         # Relocatable, so the directory works wherever it is moved or copied: the venv
@@ -223,10 +262,10 @@ class SharedEnvBackend:
         prepared = self._prepare(python_version)
         if isinstance(prepared, str):
             return _failure("uv sync", prepared)
-        interpreter, key, lock = prepared
+        interpreter, build, key, lock = prepared
         results = [locked]
         with lock:
-            if not self._is_complete(key):
+            if not self._is_complete(key) and not self._fetched(key, build):
                 # What a build that failed halfway left, which uv would refuse.
                 shutil.rmtree(self.root / key, ignore_errors=True)
                 created = _run_uv_command(
@@ -272,11 +311,13 @@ class SharedEnvBackend:
         prepared = await asyncio.to_thread(self._prepare, python_version)
         if isinstance(prepared, str):
             return _failure("uv sync", prepared)
-        interpreter, key, lock = prepared
+        interpreter, build, key, lock = prepared
         results = [locked]
         await asyncio.to_thread(lock.acquire)
         try:
-            if not self._is_complete(key):
+            if not self._is_complete(key) and not await asyncio.to_thread(
+                self._fetched, key, build
+            ):
                 # What a build that failed halfway left, which uv would refuse.
                 await asyncio.to_thread(shutil.rmtree, self.root / key, ignore_errors=True)
                 created = await run_uv_command_streaming(
