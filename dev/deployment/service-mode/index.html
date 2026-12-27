@@ -4859,11 +4859,23 @@ fails; rotate it between runs and give every replica the same value.</p>
   (<code>GET /v1/streams/{id}</code>) is readable only by the principal that
   started it, in the tenant it started it in, and admin endpoints such as <code>POST /v1/cache/clear</code> need
   their <a href="#scope-gated-endpoints">scope</a>.</li>
-<li><strong>Per-tenant resources</strong> when multi-tenancy is on. Each tenant
+<li>
+<p><strong>Per-tenant resources</strong> when multi-tenancy is on. Each tenant
   gets its own QoS limiter pool and its own cache keying, so bulk
   queries from tenant A can't starve tenant B's dashboards. Per-tenant
   usage comes from <code>GET /v1/admin/tenants</code>, not Prometheus labels (see
-  <a href="#multi-tenancy">Multi-tenancy</a>).</li>
+  <a href="#multi-tenancy">Multi-tenancy</a>).</p>
+</li>
+<li>
+<p><strong>Each member has their own session of a notebook.</strong> Two members who open the
+  same notebook work on the same files without seeing each other: the edit saved
+  last replaces the other's. If your members edit notebooks together, set
+  <a href="../../reference/configuration/"><code>STRATA_NOTEBOOK_SHARED_SESSIONS=true</code></a> and
+  they share one session, with each other's edits, presence and cell locks, and
+  with any secret one of them types into the notebook's environment. A session
+  lives in one process, so with <a href="#running-more-than-one-replica">several replicas</a>
+  the proxy must then send a whole tenant to one node, not each user.</p>
+</li>
 </ul>
 <h2 id="running-more-than-one-replica">Running more than one replica<a class="headerlink" href="#running-more-than-one-replica" title="Permanent link">&para;</a></h2>
 <p>Several service-mode nodes can sit behind one proxy when they share

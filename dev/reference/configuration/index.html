@@ -6106,6 +6106,11 @@ carries upload and finalize capabilities; under any other auth mode it returns
 <td>How long the last person to change a notebook cell holds it. An edit by someone else inside the window is refused with <code>cell_locked</code> and the holder's name, over the WebSocket and over REST, unless it sends <code>force</code>. One identity never contends with itself, so a single user in several tabs is unaffected. <code>0</code> turns the soft lock off. See the <a href="../notebook-protocol/#presence-and-soft-locks">client protocol</a>.</td>
 </tr>
 <tr>
+<td><code>STRATA_NOTEBOOK_SHARED_SESSIONS</code></td>
+<td><code>false</code></td>
+<td>Whether members of a tenant who open the same notebook get one session. On, each sees the others' edits, runs and presence as they happen, and the cell lock applies between them. Off, a service-mode server gives each member a session of their own over the same files: neither sees the other's edits until they open the notebook again, and the last one saved replaces the other. A shared session shares everything in it, so a secret one member types into the notebook's environment is there for every member's runs. A personal server always reuses the open session.</td>
+</tr>
+<tr>
 <td><code>STRATA_NOTEBOOK_WARM_POOL_SIZE</code></td>
 <td><code>2</code></td>
 <td>Pre-spawned processes each open notebook keeps ready, so a cell starts with its imports loaded. Applies to the Python pool and, for a notebook with R cells, the R pool. Each holds memory for as long as the notebook is open. <code>0</code> turns the pools off: cells start cold.</td>
