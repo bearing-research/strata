@@ -97,6 +97,22 @@ class TestRunDirectories:
             assert dead == run.path
         assert (run.path / "f.bin").read_bytes() == b"x"
 
+    def test_a_run_that_ends_unreturned_leaves_its_folders_and_not_its_inputs(self):
+        """It may stay for days, and any cell on the machine can read it."""
+        from strata.notebook.remote_executor import _end_unreturned
+
+        run = _start_run(
+            {"build_id": "b", "notebook_id": "nb", "cell_id": "w"}, {"ckpt/e0.bin": b"0"}
+        )
+        (run.path / "input.arrow").write_bytes(b"an input")
+        (run.path / "data.dir").mkdir()
+        (run.path / "data.dir" / "part").write_bytes(b"an input")
+
+        _end_unreturned(run)
+
+        assert {path.name for path in run.path.iterdir()} == {RUN_INFO, OUTPUT_DIRS}
+        assert (run.path / OUTPUT_DIRS / "ckpt" / "e0.bin").read_bytes() == b"0"
+
     def test_a_look_at_a_left_run_waits_for_another_not_takes_it_for_live(self, tmp_path):
         """A listing while a file is read: the run is still dead, not live."""
         from strata.notebook.remote_executor import left_runs as worker_left_runs

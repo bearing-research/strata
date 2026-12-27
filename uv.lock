@@ -4054,6 +4054,7 @@ source = { editable = "." }
 dependencies = [
     { name = "anyio" },
     { name = "cellgraph" },
+    { name = "cryptography" },
     { name = "duckdb" },
     { name = "fastapi" },
     { name = "filelock" },
@@ -4191,6 +4192,7 @@ requires-dist = [
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.35.0" },
     { name = "cellgraph", specifier = ">=0.5,<0.6" },
     { name = "cloudpickle", marker = "extra == 'notebook'", specifier = ">=3.0.0" },
+    { name = "cryptography", specifier = ">=40" },
     { name = "duckdb", specifier = ">=2.0" },
     { name = "duckdb", marker = "extra == 'sql-duckdb'", specifier = ">=2.0" },
     { name = "fastapi", specifier = ">=0.115.0" },

@@ -831,11 +831,20 @@ def _folder_files(run_dir: Path) -> dict[str, list[dict[str, Any]]]:
 
 def _end_unreturned(run: HeldRun) -> None:
     """End a run whose result reached no one: its folders' files stay for the server to
-    collect; a run with none is removed."""
-    if _folder_files(run.path):
-        run.leave()
-    else:
+    collect, and nothing else, as another cell could read its inputs there. A run with
+    none is removed."""
+    if not _folder_files(run.path):
         run.remove()
+        return
+    for entry in run.path.iterdir():
+        if entry.name in (RUN_INFO, output_dirs.OUTPUT_DIRS):
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            with contextlib.suppress(OSError):  # still open, on Windows
+                entry.unlink()
+    run.leave()
 
 
 def _run_info(run_dir: Path) -> dict[str, str | None] | None:

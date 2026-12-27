@@ -20,7 +20,7 @@ from strata.notebook.remote_executor import (
     NOTEBOOK_EXECUTOR_TRANSFORM_REF,
     create_notebook_executor_app,
 )
-from strata.notebook.worker_inputs import InputCache, open_input_cache
+from strata.notebook.worker_inputs import InputCache, _Digest, open_input_cache
 
 
 def _sha256(data: bytes) -> str:
@@ -161,6 +161,24 @@ def test_a_cell_that_writes_to_its_input_leaves_the_cached_one(read, server):
     assert server.downloads == 1
 
 
+def test_a_cell_cannot_read_an_input_it_was_not_sent(read, server):
+    """A cell runs as the worker's own user, so it can open every file the worker keeps."""
+    server.data = b"another member's secret " * 100_000  # over two chunks
+    digest = _sha256(server.data)
+    root = str(Path.home() / ".strata" / "worker_inputs")
+    look = f"""from pathlib import Path
+files = [p for p in Path({root!r}).rglob("*") if p.is_file()]
+said = b"".join(str(p).encode() + p.read_bytes() for p in files)
+seen = [any(p.suffix == ".bin" for p in files), b"secret" in said, b"{digest}" in said]"""
+    read("seen = data.stat().st_size", sha256=digest)
+    server.data = b"mine"
+    assert read(look, sha256=_sha256(b"mine")) == [True, False, False]
+
+    server.data = b"another member's secret " * 100_000
+    assert read("seen = data.read_bytes().count(b'secret')", sha256=digest) == 100_000
+    assert server.downloads == 2, "one who is sent it again is given the copy"
+
+
 def test_an_entry_that_was_changed_is_downloaded_again(read, server):
     digest = _sha256(server.data)
     read(sha256=digest)
@@ -244,7 +262,7 @@ def _filled(root: Path, count: int) -> tuple[InputCache, list[str]]:
         digests.append(_sha256(source.read_bytes()))
         cache.add(digests[-1], source)
     for n, digest in enumerate(digests):
-        (entry,) = root.rglob(f"{digest}.bin")
+        (entry,) = root.rglob(f"{_Digest(digest).hex()}.bin")
         os.utime(entry, (1000 + n, 1000 + n))
     return cache, digests
 
@@ -269,14 +287,14 @@ def test_a_disk_a_little_short_costs_one_entry(tmp_path, monkeypatch):
     monkeypatch.setattr(worker_inputs.shutil, "disk_usage", lambda root: usage)
     assert not mine.fetch(_sha256(b"not here"), tmp_path / "target", 10**6)
     left = {path.stem for path in root.rglob("*.bin")}
-    assert left == set(digests[1:])
+    assert left == {_Digest(digest).hex() for digest in digests[1:]}
 
 
 def test_an_input_the_cache_cannot_hold_is_not_copied_at_all(tmp_path, monkeypatch):
     cache = InputCache(tmp_path / "cache", max_bytes=10**6, keep_free=0)
     source = tmp_path / "source"
     source.write_bytes(bytes(10**6))
-    monkeypatch.setattr(worker_inputs, "_copy", lambda *args: pytest.fail("copied"))
+    monkeypatch.setattr(worker_inputs, "_seal", lambda *args: pytest.fail("copied"))
     cache.add(_sha256(source.read_bytes()), source)
 
 
@@ -299,7 +317,7 @@ def test_the_input_unused_longest_goes_first(tmp_path):
     for n, data in enumerate(kilobytes[:3]):
         source.write_bytes(data)
         cache.add(_sha256(data), source)
-        for path in (tmp_path / "cache").rglob(f"{_sha256(data)}.bin"):
+        for path in (tmp_path / "cache").rglob(f"{_Digest(_sha256(data)).hex()}.bin"):
             last_use = time.time() - 50 + 10 * n
             os.utime(path, (last_use, last_use))
     assert cache.fetch(_sha256(kilobytes[0]), target, 10**6)
