@@ -83,6 +83,7 @@ const {
   updateSource,
   flushCellSource,
   takeOverCell,
+  useTheirCell,
   focusCellPresence,
   othersOnCell,
   cellLocks,
@@ -1422,8 +1423,9 @@ function outputKey(output: CellOutput, index: number): string {
       <WidgetCell v-if="!folded && cell.language === 'widget' && !widgetShowSource" :cell="cell" />
 
       <div v-if="lockedBy" class="cell-lock-banner" data-testid="cell-lock-banner">
-        <span>{{ lockedBy }} changed this cell moments ago; your edit was not saved.</span>
+        <span>{{ lockedBy }} changed this cell too; your edit is not saved yet.</span>
         <button type="button" @click="takeOverCell(cell.id)">Take over</button>
+        <button type="button" @click="useTheirCell(cell.id)">Use theirs</button>
       </div>
       <div
         v-show="
@@ -2192,12 +2194,14 @@ function outputKey(output: CellOutput, index: number): string {
 .cell-lock-banner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   padding: 4px 8px;
   font-size: 12px;
   background: var(--tint-warning);
   color: var(--accent-warning);
+}
+.cell-lock-banner span {
+  flex: 1;
 }
 
 .author-badge {

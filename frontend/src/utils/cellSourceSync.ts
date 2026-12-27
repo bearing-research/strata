@@ -46,11 +46,13 @@ export function keepUnsentSources(
  * A cell stays dirty until its `cell_source_update` actually goes out, so text
  * typed while the socket is down is sent on reconnect and no snapshot replaces
  * it meanwhile. An edit refused with `cell_busy` (the cell was running) comes
- * back dirty and is resent once the cell's run settles.
+ * back dirty and is resent once the cell's run settles. One held because someone
+ * else changed the cell waits for the person to choose whose text stays.
  */
 export class DirtySources {
   private readonly dirty = new Set<string>()
   private readonly heldForRun = new Set<string>()
+  private readonly heldForChoice = new Set<string>()
   private readonly send: (cellId: string) => boolean
 
   /** `send` sends the cell's current text and says whether the frame went out. */
@@ -72,6 +74,7 @@ export class DirtySources {
   }
 
   flush(cellId: string) {
+    if (this.heldForChoice.has(cellId)) return
     if (this.dirty.has(cellId) && this.send(cellId)) this.dirty.delete(cellId)
   }
 
@@ -82,6 +85,18 @@ export class DirtySources {
   refusedWhileRunning(cellId: string) {
     this.dirty.add(cellId)
     this.heldForRun.add(cellId)
+  }
+
+  /** Someone else changed the cell: keep this text, unsent, until `settled`. */
+  holdForChoice(cellId: string) {
+    this.dirty.add(cellId)
+    this.heldForChoice.add(cellId)
+  }
+
+  /** The person chose, and the caller sent this tab's text or drops it for the server's. */
+  settled(cellId: string) {
+    this.heldForChoice.delete(cellId)
+    this.dirty.delete(cellId)
   }
 
   /** A `cell_status` arrived: a held edit goes out once the cell stops running. */

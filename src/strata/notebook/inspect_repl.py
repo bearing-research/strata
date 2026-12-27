@@ -194,44 +194,43 @@ class InspectSession:
 
 
 class InspectManager:
-    """Tracks inspect sessions; at most one per cell."""
+    """Tracks inspect sessions; at most one per person and cell."""
 
     def __init__(self):
-        self._sessions: dict[str, InspectSession] = {}
+        self._sessions: dict[tuple[str, str], InspectSession] = {}
 
     async def open_session(
         self,
+        author: str,
         cell_id: str,
         notebook_session: NotebookSession,
     ) -> tuple[InspectSession, str]:
-        """Open an inspect session for a cell, closing any existing one first.
+        """Open *author*'s inspect session for a cell, closing any they already have on it.
 
         Returns the session and a status message.
         """
-        if cell_id in self._sessions:
-            await self._sessions[cell_id].close()
-            del self._sessions[cell_id]
+        await self.close_session(author, cell_id)
 
         inspect = InspectSession(cell_id)
         status = await inspect.start(notebook_session)
 
         if inspect.ready:
-            self._sessions[cell_id] = inspect
+            self._sessions[author, cell_id] = inspect
 
         return inspect, status
 
-    async def get_session(self, cell_id: str) -> InspectSession | None:
-        """Return the cell's live inspect session, or ``None``; a dead one is closed and dropped."""
-        session = self._sessions.get(cell_id)
+    async def get_session(self, author: str, cell_id: str) -> InspectSession | None:
+        """Return *author*'s live inspect session on the cell; a dead one is closed and dropped."""
+        session = self._sessions.get((author, cell_id))
         if session and not session.ready:
             await session.close()
-            del self._sessions[cell_id]
+            del self._sessions[author, cell_id]
             return None
         return session
 
-    async def close_session(self, cell_id: str) -> None:
-        """Close the cell's inspect session, if any."""
-        session = self._sessions.pop(cell_id, None)
+    async def close_session(self, author: str, cell_id: str) -> None:
+        """Close *author*'s inspect session on the cell, if any."""
+        session = self._sessions.pop((author, cell_id), None)
         if session:
             await session.close()
 

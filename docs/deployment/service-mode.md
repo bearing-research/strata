@@ -288,7 +288,9 @@ Compared to personal mode:
   last replaces the other's. If your members edit notebooks together, set
   [`STRATA_NOTEBOOK_SHARED_SESSIONS=true`](../reference/configuration.md) and
   they share one session, with each other's edits, presence and cell locks, and
-  with any secret one of them types into the notebook's environment.
+  with any secret one of them types into the notebook's environment. A session
+  lives in one process, so with [several replicas](#running-more-than-one-replica)
+  the proxy must then send a whole tenant to one node, not each user.
 
 ## Running more than one replica
 

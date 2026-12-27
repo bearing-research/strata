@@ -1553,7 +1553,7 @@ async def test_inspect_eval_answers_a_malformed_reply_with_an_error(
     async def evaluate(expr):
         return reply
 
-    async def fake_get_session(self, cell_id):
+    async def fake_get_session(self, author, cell_id):
         return SimpleNamespace(evaluate=evaluate)
 
     monkeypatch.setattr(InspectManager, "get_session", fake_get_session)
@@ -1577,7 +1577,7 @@ def _patch_inspect_manager(monkeypatch, *, close_counter):
     """Patch InspectManager.open_session / close_all and count close calls."""
     from strata.notebook.inspect_repl import InspectManager
 
-    async def fake_open_session(self, cell_id, notebook_session):
+    async def fake_open_session(self, author, cell_id, notebook_session):
         return SimpleNamespace(ready=True), "ready"
 
     async def fake_close_all(self):
