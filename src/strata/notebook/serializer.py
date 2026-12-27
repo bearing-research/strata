@@ -1310,7 +1310,12 @@ def _png_via_matplotlib(value: Any) -> _PngHandlerResult | None:
         return None
     buffer = io.BytesIO()
     # Tight, as Jupyter saves one: a label past the figure's edge is kept, not cut off.
-    value.savefig(buffer, format="png", bbox_inches="tight")
+    # Not for an artist far outside it (a note on a point zoomed out of view), which would
+    # make the image as large as the distance to it.
+    content = value.get_tightbbox()
+    width_in, height_in = value.get_size_inches()
+    near = content.width <= 3 * width_in and content.height <= 3 * height_in
+    value.savefig(buffer, format="png", bbox_inches="tight" if near else None)
     png = buffer.getvalue()
     width, height = struct.unpack(">II", png[16:24])  # the IHDR chunk's first two fields
     return png, width, height

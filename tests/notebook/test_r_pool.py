@@ -142,6 +142,7 @@ class TestRPoolSessionGating:
         session.path = notebook_path
         session.r_warm_pool = None
         session.closed = False
+        session.opened_for_reading = False
         session.notebook_state = NotebookState(
             id="gate-test",
             name="Gating Test",

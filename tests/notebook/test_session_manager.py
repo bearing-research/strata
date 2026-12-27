@@ -19,7 +19,7 @@ from strata.notebook.models import (
 )
 from strata.notebook.pool import WarmProcessPool
 from strata.notebook.provenance import compute_source_hash
-from strata.notebook.session import EnvironmentJobSnapshot, SessionManager
+from strata.notebook.session import EnvironmentJobSnapshot, NotebookSession, SessionManager
 from strata.notebook.writer import (
     add_cell_to_notebook,
     create_notebook,
@@ -739,8 +739,49 @@ def test_a_stored_missing_package_is_still_offered(tmp_path: Path):
         "nothere",
     )
 
+    # Raised from a missing optional import, whose install would not fix it.
+    cell.error = (
+        "Traceback (most recent call last):\n"
+        '  File "<cell>", line 2, in <module>\n'
+        "ModuleNotFoundError: No module named 'gone'\n\n"
+        "The above exception was the direct cause of the following exception:\n\n"
+        "Traceback (most recent call last):\n"
+        '  File "<cell>", line 4, in <module>\n'
+        "    raise RuntimeError(\"No module named 'gone'?\"[:4])\n"
+        "RuntimeError: No m"
+    )
+    assert "suggest_install" not in cell.serialize()
+
     cell.source = "x = 1\n"
     assert "suggest_install" not in cell.serialize()
+
+
+def test_an_open_for_reading_changes_nothing_until_a_writer_opens(tmp_path, monkeypatch):
+    """A sync runs packages' build scripts, and a parse moves an older layout to the
+    current one: neither is a reader's to start."""
+    nb_dir = create_notebook(tmp_path, "read", initialize_environment=False)
+    toml = nb_dir / "notebook.toml"
+    toml.write_text(toml.read_text() + '\n[cache]\nold = "1"\n')
+    before = {p: p.read_bytes() for p in nb_dir.rglob("*") if p.is_file() and p.suffix != ".db"}
+    started: list[str] = []
+    monkeypatch.setattr(SessionManager, "_start_prunes", lambda self, _: started.append("prune"))
+    monkeypatch.setattr(NotebookSession, "ensure_venv_synced", lambda self: started.append("sync"))
+    manager = SessionManager()
+
+    reading = manager.open_notebook(
+        nb_dir, for_reading=True, reuse_existing=True, defer_initial_venv_sync=True
+    )
+    again = manager.open_notebook(nb_dir, for_reading=True, reuse_existing=True)
+
+    assert again is reading
+    assert (started, reading.warm_pool) == ([], None)
+    assert {p: p.read_bytes() for p in before} == before
+
+    writing = manager.open_notebook(nb_dir, reuse_existing=True, defer_initial_venv_sync=True)
+    assert writing is reading
+    assert writing.environment_sync_state == "pending"  # which the open route then syncs
+    assert not writing.opened_for_reading
+    assert "[cache]" not in toml.read_text()
 
 
 def test_serialize_cell_does_not_flag_pure_data_cell_as_module(tmp_path: Path):

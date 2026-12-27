@@ -681,6 +681,9 @@ def _retire_sourceless_copy(store: ArtifactStore, record: ArtifactVersion, blob:
     A cache publish carries no source, so an import resolving onto one would leave a
     promoted or published result with no code to show. Only for the same bytes, or a
     folder of the same files: a write must not change what a shared key answers.
+
+    Its own transaction, before the import's. An import that then fails leaves the key
+    unanswered until a retry or the next run: a recomputation, never a wrong answer.
     """
     from strata.notebook import output_dirs
 

@@ -389,6 +389,9 @@ class NotebookSession:
         # (principal, tenant) of whoever opened it; open reuses it only for them,
         # and MCP hides it from other tenants.
         self.opened_by: tuple[str, str | None] | None = None
+        # Opened by someone who may only read it, so nothing was prepared to run its
+        # cells; the next open by someone who may write does that.
+        self.opened_for_reading = False
 
         # Seeded from ``.strata/runtime.json`` so the cache-savings figure survives a restart.
         self.execution_history: dict[str, list[ExecutionSample]] = (
@@ -3584,7 +3587,9 @@ class NotebookSession:
 
         ``owner`` is the mutation the caller is finishing: its own venv work is done.
         """
-        if self.closed or _session_setting("notebook_warm_pool_size") == 0:
+        if self.closed or self.opened_for_reading:
+            return False
+        if _session_setting("notebook_warm_pool_size") == 0:
             return False
         if self.has_active_environment_mutation(besides=owner):
             return False
@@ -4000,6 +4005,7 @@ class SessionManager:
         reuse_existing: bool = False,
         opened_by: tuple[str, str | None] | None = None,
         share_in_tenant: bool = False,
+        for_reading: bool = False,
         timing: NotebookTimingRecorder | None = None,
     ) -> NotebookSession:
         """Open a notebook directory and return its session.
@@ -4015,6 +4021,9 @@ class SessionManager:
             opened_by: ``(principal, tenant)`` of the caller, recorded on a new session.
             share_in_tenant: Let ``reuse_existing`` return a session that anyone in the
                 tenant of ``opened_by`` opened.
+            for_reading: Change nothing for a caller who may only read: no committed file
+                migrated, no environment synced, no process started, nothing pruned, and a
+                live session handed out as it is.
             timing: Request timing recorder for internal phases.
         """
         self._evict_stale(making_room=True)
@@ -4027,7 +4036,7 @@ class SessionManager:
                 self.close_session(existing.id, reason="deleted")
                 existing = None
             if existing is not None:
-                if existing._has_active_execution():
+                if for_reading or existing._has_active_execution():
                     existing.touch()
                     return existing
                 if existing.has_active_environment_mutation():
@@ -4044,7 +4053,8 @@ class SessionManager:
                         existing.reload()
                 # No interpreter means the sync raised on open. Refreshing would make cells
                 # runnable on whatever .venv holds; syncing again keeps the failure visible.
-                if existing.venv_python is None:
+                unprepared, existing.opened_for_reading = existing.opened_for_reading, False
+                if existing.venv_python is None or unprepared:
                     phase, prepare = "session_env_sync", existing.ensure_venv_synced
                 else:
                     phase, prepare = "session_env_refresh", existing.refresh_environment_runtime
@@ -4078,18 +4088,24 @@ class SessionManager:
                 return existing
 
         if timing is None:
-            notebook_state = parse_notebook(Path(directory))
+            notebook_state = parse_notebook(Path(directory), migrate=not for_reading)
         else:
             with timing.phase("session_parse"):
-                notebook_state = parse_notebook(Path(directory))
+                notebook_state = parse_notebook(Path(directory), migrate=not for_reading)
         # The caller fetches secrets with ``refresh_secrets_async``, off the event loop.
         session = NotebookSession(notebook_state, Path(directory), fetch_secrets=False)
-        self._start_prunes([session])
+        session.opened_for_reading = for_reading
+        if not for_reading:
+            self._start_prunes([session])
 
         # A fresh notebook may already have a synced .venv from create_notebook(), so
         # refresh runtime metadata instead of a second uv sync.
         try:
-            if defer_initial_venv_sync:
+            if for_reading:
+                # What the last sync left, read only where there is one.
+                if session.backend.python_executable().exists():
+                    session.refresh_environment_runtime()
+            elif defer_initial_venv_sync:
                 session.mark_environment_pending()
             elif skip_initial_venv_sync:
                 if timing is None:
@@ -4109,7 +4125,7 @@ class SessionManager:
 
         # No-op without ``renv.lock``. A failed R sync doesn't block opening. Deferred,
         # the environment job restores it.
-        if not defer_initial_venv_sync:
+        if not defer_initial_venv_sync and not for_reading:
             try:
                 if timing is None:
                     session.ensure_renv_synced()

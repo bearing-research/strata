@@ -1009,7 +1009,10 @@ class CellState(BaseModel):
             # Read off the error again, so the offer to install survives a reload as it does.
             from strata.notebook.executor import detect_missing_module
 
-            missing = detect_missing_module(data["error"], "")
+            # The error raised, not one it was raised from, nor a quoted line of source.
+            raised = (self.current_error() or "").rpartition("Traceback (most recent call last)")[2]
+            message = "\n".join(line for line in raised.splitlines() if line[:1].strip())
+            missing = detect_missing_module(message, "")
             if missing is not None:
                 data["suggest_install_language"], data["suggest_install"] = missing
 

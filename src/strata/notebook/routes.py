@@ -923,6 +923,21 @@ async def _open_with_synced_environment(
     return session
 
 
+def _open_for_reading(notebook_path: Path, timing: NotebookTimingRecorder) -> NotebookSession:
+    """Open a session for a caller who may only read: a sync runs packages' build scripts,
+    and secrets are a writer's to fetch."""
+    reuse_existing, opened_by = _reuse_open_session_by_path()
+    with timing.phase("session_open"):
+        return _session_manager.open_notebook(
+            notebook_path,
+            reuse_existing=reuse_existing,
+            opened_by=opened_by,
+            share_in_tenant=_sessions_shared_in_tenant(),
+            for_reading=True,
+            timing=timing,
+        )
+
+
 @router.post("/open")
 async def open_notebook(req: OpenNotebookRequest, request: Request) -> JSONResponse:
     """Open a notebook directory and return its state, session ID and DAG.
@@ -937,7 +952,10 @@ async def open_notebook(req: OpenNotebookRequest, request: Request) -> JSONRespo
             if not notebook_path.exists():
                 raise HTTPException(status_code=404, detail="Notebook directory not found")
 
-        session = await _open_with_synced_environment(notebook_path, timing)
+        if _caller_holds(NOTEBOOK_SCOPE_WRITE):
+            session = await _open_with_synced_environment(notebook_path, timing)
+        else:
+            session = _open_for_reading(notebook_path, timing)
 
         with timing.phase("serialize"):
             data = session.serialize_notebook_state()

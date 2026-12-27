@@ -10,7 +10,8 @@ import { isLive as readLive, withLive } from '../utils/widgetLive'
  * (`name = slider(...)`); changes send a debounced `widget_update`.
  */
 // readOnly: the app view, whose viewer connection may move controls but not edit source.
-const props = defineProps<{ cell: Cell; readOnly?: boolean }>()
+// locked: someone who may only read the notebook, so a moved control would be refused.
+const props = defineProps<{ cell: Cell; readOnly?: boolean; locked?: boolean }>()
 const { updateWidgetValues, updateSource, flushCellSource } = useNotebook()
 
 const descriptors = computed<WidgetDescriptor[]>(() => props.cell.widget?.descriptors ?? [])
@@ -65,7 +66,7 @@ function onCheckbox(d: WidgetDescriptor, e: Event) {
   <div class="widget-cell">
     <div class="widget-toolbar">
       <span
-        v-if="readOnly"
+        v-if="readOnly || locked"
         class="live-toggle live-state"
         :class="{ on: isLive }"
         data-testid="live-state"
@@ -95,7 +96,7 @@ function onCheckbox(d: WidgetDescriptor, e: Event) {
     <div v-if="!descriptors.length" class="widget-empty">
       No controls. Declare one per line, e.g. <code>alpha = slider(0, 1, default=0.5)</code>.
     </div>
-    <div v-for="d in descriptors" :key="d.name" class="widget-control">
+    <fieldset v-for="d in descriptors" :key="d.name" class="widget-control" :disabled="locked">
       <label class="widget-label">{{ d.name }}</label>
 
       <template v-if="d.kind === 'slider'">
@@ -144,7 +145,7 @@ function onCheckbox(d: WidgetDescriptor, e: Event) {
       <template v-else-if="d.kind === 'text'">
         <input type="text" :value="String(currentValue(d) ?? '')" @input="onText(d, $event)" />
       </template>
-    </div>
+    </fieldset>
   </div>
 </template>
 
@@ -186,6 +187,10 @@ function onCheckbox(d: WidgetDescriptor, e: Event) {
   border-radius: 4px;
 }
 .widget-control {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: 140px 1fr auto;
   align-items: center;

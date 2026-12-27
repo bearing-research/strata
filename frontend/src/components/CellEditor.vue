@@ -124,6 +124,8 @@ const variantSelectedCellId = computed(() =>
 
 function onVariantTabClick(member: { cellId: string; name: string }): void {
   if (!variantGroup.value) return
+  // Choosing the active variant is an edit; choosing which one a sweep shows is not.
+  if (readOnly.value && !isSweepVariant.value) return
   if (isSweepVariant.value) {
     selectVariantDisplay(variantGroup.value.group, member.cellId)
   } else {
@@ -1070,11 +1072,13 @@ function outputKey(output: CellOutput, index: number): string {
                 : `Switch to ${member.name}`
           "
           :data-variant-name="member.name"
+          :disabled="readOnly && !isSweepVariant"
           @click="onVariantTabClick(member)"
         >
           {{ member.name }}
         </button>
         <button
+          v-if="!readOnly"
           class="variant-tab variant-tab-add"
           title="Add a new variant (clones the active one)"
           data-testid="variant-tab-add"
@@ -1101,6 +1105,7 @@ function outputKey(output: CellOutput, index: number): string {
             {{ variantGroupReadyCount }}/{{ variantGroup.members.length }} ready
           </span>
           <button
+            v-if="!readOnly"
             class="variant-tab variant-run-all"
             data-testid="variant-run-all"
             title="Run all variants in this group"
@@ -1299,7 +1304,7 @@ function outputKey(output: CellOutput, index: number): string {
                 <component :is="stateInfo.icon" /> {{ stateInfo.label }}
               </span>
               <button
-                v-if="testBadge"
+                v-if="testBadge && !readOnly"
                 class="tests-badge"
                 :class="`tests-badge--${testBadge.cls}`"
                 :title="testBadge.title"
@@ -1430,7 +1435,11 @@ function outputKey(output: CellOutput, index: number): string {
           <template v-else><Pencil /> Edit controls</template>
         </button>
       </div>
-      <WidgetCell v-if="!folded && cell.language === 'widget' && !widgetShowSource" :cell="cell" />
+      <WidgetCell
+        v-if="!folded && cell.language === 'widget' && !widgetShowSource"
+        :cell="cell"
+        :locked="readOnly"
+      />
 
       <div v-if="lockedBy" class="cell-lock-banner" data-testid="cell-lock-banner">
         <span>{{ personName(lockedBy) }} changed this cell too; your edit is not saved yet.</span>
@@ -1535,7 +1544,7 @@ function outputKey(output: CellOutput, index: number): string {
           </details>
           <!-- A cell has no terminal for pdb: inspect its inputs instead (#1873). -->
           <button
-            v-if="!isInspecting"
+            v-if="!isInspecting && !readOnly"
             class="output-error-inspect"
             data-testid="error-inspect-inputs"
             title="Evaluate expressions against this cell's inputs"
@@ -1568,6 +1577,7 @@ function outputKey(output: CellOutput, index: number): string {
             v-else-if="
               cell.suggestInstall &&
               cell.suggestInstallLanguage === 'r' &&
+              !readOnly &&
               notebook.rEnvironment.hasLockfile
             "
             class="suggest-install"
@@ -1588,7 +1598,7 @@ function outputKey(output: CellOutput, index: number): string {
             </button>
           </div>
           <div
-            v-else-if="cell.suggestInstall && cell.suggestInstallLanguage === 'r'"
+            v-else-if="cell.suggestInstall && cell.suggestInstallLanguage === 'r' && !readOnly"
             class="suggest-install suggest-install-readonly"
           >
             <span

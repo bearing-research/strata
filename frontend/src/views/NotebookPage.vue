@@ -1027,7 +1027,7 @@ function goHome() {
         </aside>
 
         <div
-          v-if="!sidebarRail"
+          v-if="!readOnly && !sidebarRail"
           class="sidebar-resizer"
           role="separator"
           aria-label="Resize sidebar"
@@ -1036,7 +1036,8 @@ function goHome() {
         ></div>
 
         <!-- Runtime / config panels (ProfilingPanel is in the DAG drawer) -->
-        <aside class="sidebar" :class="{ 'sidebar-rail': sidebarRail }">
+        <!-- Not for someone who may only read: every panel here is for changing something. -->
+        <aside v-if="!readOnly" class="sidebar" :class="{ 'sidebar-rail': sidebarRail }">
           <!-- Panels stay mounted in one list, so moving in or out of the group keeps their state. -->
           <button
             class="settings-toggle"

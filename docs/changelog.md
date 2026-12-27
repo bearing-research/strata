@@ -1154,8 +1154,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **Someone with only `notebook:read` can read a notebook.** Opening one needed
   `notebook:write`, and a notebook is read through its session, so a viewer on a shared
   server could see nothing. Opening now needs `notebook:read`, and the editor is read-only
-  for them: no edit, run or add buttons, where each was offered and then refused. The open
-  payload says so as `read_only`. (#1910)
+  for them: no edit, run or add buttons, where each was offered and then refused, and no
+  settings. Their open changes nothing on the server: no environment sync, no secret
+  fetched, no process started, no older layout migrated; the next open by someone who may
+  write does those. The open payload says so as `read_only`. (#1910)
 - **A result promoted after the team cache had it keeps its code.** With
   `STRATA_NOTEBOOK_TEAM_CACHE_PUBLISH=all`, a run offers its results to the team store
   without their source, and a promotion of the same result landed on that copy, so a figure

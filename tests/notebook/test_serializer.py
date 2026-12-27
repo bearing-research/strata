@@ -2446,6 +2446,18 @@ def test_a_figure_keeps_a_label_past_its_edge(tmp_path):
         assert image.size == (shown["width"], shown["height"])
 
 
+def test_a_note_far_outside_a_figure_does_not_make_the_image_that_large(tmp_path):
+    """A note on a point zoomed out of view is drawn thousands of pixels away, and the whole
+    distance came out as the image."""
+    figure_module = pytest.importorskip("matplotlib.figure")
+    figure = figure_module.Figure(figsize=(2, 2), dpi=50)
+    axes = figure.add_subplot()
+    axes.set_xlim(0, 1)
+    axes.text(500, 0.5, "far")
+    shown = serializer_module.serialize_display_value(figure, tmp_path, 0)
+    assert (shown["width"], shown["height"]) == (100, 100)
+
+
 def test_an_image_is_shown_as_a_png_of_its_size(tmp_path):
     image = pytest.importorskip("PIL.Image").new("RGB", (7, 3))
     shown = serializer_module.serialize_display_value(image, tmp_path, 0)

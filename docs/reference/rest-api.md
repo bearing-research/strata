@@ -75,6 +75,8 @@ Under `trusted_proxy`, **every** `/v1/*` endpoint requires `X-Strata-Principal` 
 | A `POST /v1/artifacts/gc` sweep of the whole store, another tenant, or the tenantless rows (`include_tenantless=true`), and another tenant's `GET /v1/artifacts/usage` / `stats` | `admin:*` |
 | `GET /metrics/tables`, `GET /metrics/tables/{table_id}` (every tenant's table names), and `/v1/debug/*` other than cache inspection | `admin:*` |
 
+A caller without `notebook:write` changes nothing by opening a notebook: no environment sync, secret fetch, warm process or migration of an older layout. The next open by someone who may write does those.
+
 `notebook:execute` is the default on purpose: an operation nobody classified is treated as the most dangerous kind. The per-route table is `src/strata/notebook/scopes.py`, and the same table checks WebSocket frames - a principal that cannot run a cell over the socket cannot run it over REST either.
 
 Without principal auth (personal mode; service mode refuses `auth_mode="none"` at startup), the scope gate returns immediately and none of this applies.

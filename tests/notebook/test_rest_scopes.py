@@ -66,7 +66,9 @@ class TestUnderPrincipalAuth:
 
         assert response.status_code == 200
 
-    def test_read_scope_opens_a_notebook_and_is_told_it_is_read_only(self, server, tmp_path):
+    def test_read_scope_opens_a_notebook_and_is_told_it_is_read_only(
+        self, server, tmp_path, monkeypatch
+    ):
         """A notebook is read through its session, so a viewer who could not open one could
         read nothing."""
         server.notebook_storage_dir = tmp_path
@@ -80,7 +82,12 @@ class TestUnderPrincipalAuth:
             assert response.status_code == 200, response.text
             return response.json()
 
-        assert opened("notebook:read")["read_only"] is True
+        with monkeypatch.context() as patched:
+            patched.setattr(
+                "strata.notebook.routes._open_with_synced_environment",
+                lambda *_: pytest.fail("a reader's open prepared the notebook to run"),
+            )
+            assert opened("notebook:read")["read_only"] is True
         assert opened("notebook:read notebook:write")["read_only"] is False
 
     def test_write_scope_edits_but_does_not_execute(self):
