@@ -101,6 +101,7 @@ const {
   variantDisplayCellId,
   addVariant,
   cancelCellWebSocket,
+  readOnly,
 } = useNotebook()
 
 const reads = computed(() => cellReads(props.cell.id, props.cell.references, dagEdges.value))
@@ -216,11 +217,23 @@ interface GutterAction {
   testid?: string
 }
 
+function foldAction(): GutterAction {
+  return {
+    key: 'fold',
+    label: folded.value ? 'Expand cell' : 'Collapse cell',
+    title: folded.value ? 'Expand cell' : 'Collapse cell',
+    icon: folded.value ? ChevronRight : ChevronDown,
+    active: folded.value,
+    run: () => (folded.value = !folded.value),
+  }
+}
+
 // In order of use: what a short cell has no room for goes in its "more" menu.
 const gutterActions = computed<GutterAction[]>(() => {
   const id = props.cell.id
   const blocked = !connected.value || environmentMutationActive.value
   const actions: GutterAction[] = []
+  if (readOnly.value) return [foldAction()]
   if (props.cell.language !== 'markdown' && props.cell.status !== 'running') {
     actions.push(
       {
@@ -284,14 +297,7 @@ const gutterActions = computed<GutterAction[]>(() => {
       icon: Copy,
       run: () => emit('duplicate', id),
     },
-    {
-      key: 'fold',
-      label: folded.value ? 'Expand cell' : 'Collapse cell',
-      title: folded.value ? 'Expand cell' : 'Collapse cell',
-      icon: folded.value ? ChevronRight : ChevronDown,
-      active: folded.value,
-      run: () => (folded.value = !folded.value),
-    },
+    foldAction(),
     {
       key: 'inspect',
       label: 'Inspect inputs',
@@ -357,7 +363,7 @@ const renderedMarkdownSource = computed(() => {
 })
 
 function enterMarkdownEdit() {
-  if (props.cell.language !== 'markdown') return
+  if (props.cell.language !== 'markdown' || readOnly.value) return
   isMarkdownPreviewing.value = false
   // Next tick, or the click races CodeMirror's mount/show transition.
   setTimeout(() => view.value?.focus(), 0)
@@ -372,6 +378,7 @@ function exitMarkdownEditOnBlur() {
 }
 
 const { view, setDoc } = useCodemirror(editorEl, {
+  readOnly: () => readOnly.value,
   initialDoc: props.cell.source,
   language: props.cell.language,
   onUpdate: (doc) => updateSource(props.cell.id, doc),
@@ -1412,12 +1419,12 @@ function outputKey(output: CellOutput, index: number): string {
         v-if="!folded && cell.language === 'markdown' && isMarkdownPreviewing"
         class="markdown-preview"
         :class="{ empty: !renderedMarkdownSource }"
-        title="Click to edit"
+        :title="readOnly ? undefined : 'Click to edit'"
         @click="enterMarkdownEdit"
         v-html="renderedMarkdownSource || '<p class=\'placeholder\'>(empty markdown cell)</p>'"
       ></div>
 
-      <div v-if="!folded && cell.language === 'widget'" class="widget-source-toggle">
+      <div v-if="!folded && cell.language === 'widget' && !readOnly" class="widget-source-toggle">
         <button type="button" @click="widgetShowSource = !widgetShowSource">
           <template v-if="widgetShowSource"><Check /> Done editing controls</template>
           <template v-else><Pencil /> Edit controls</template>
@@ -1539,7 +1546,7 @@ function outputKey(output: CellOutput, index: number): string {
           <!-- R install needs a lockfile: without one, ``renv::install``
                writes into the system library, so show a read-only hint. -->
           <div
-            v-if="cell.suggestInstall && cell.suggestInstallLanguage === 'python'"
+            v-if="cell.suggestInstall && cell.suggestInstallLanguage === 'python' && !readOnly"
             class="suggest-install"
           >
             <span

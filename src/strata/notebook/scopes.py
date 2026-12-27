@@ -77,12 +77,14 @@ def required_scope_for_frame(msg_type: str) -> str:
 
 
 # --- REST routes ---
-# GETs and the two previews below only read. Write routes change committed
+# GETs, an open and the two previews below only read. A notebook is read through its
+# session, so whoever may read one may open it. Write routes change committed
 # content or config without running anything. Every other route defaults to
 # ``notebook:execute`` (fail closed), including routes nobody has classified yet.
 # Keys are (method, route path template).
 _READ_POST_ROUTES = frozenset(
     {
+        ("POST", "/v1/notebooks/open"),
         ("POST", "/v1/notebooks/{notebook_id}/environment/requirements.txt/preview"),
         ("POST", "/v1/notebooks/{notebook_id}/environment/environment.yaml/preview"),
     }
@@ -90,14 +92,13 @@ _READ_POST_ROUTES = frozenset(
 
 _WRITE_ROUTES = frozenset(
     {
-        ("POST", "/v1/notebooks/open"),
         ("POST", "/v1/notebooks/create"),
         ("POST", "/v1/notebooks/samples/{name}/open"),
         ("POST", "/v1/notebooks/import"),
         ("POST", "/v1/notebooks/import-snapshot"),
         ("POST", "/v1/notebooks/{notebook_id}/quiesce"),
         ("POST", "/v1/notebooks/{notebook_id}/release"),
-        # The inverse of open, which needs write: a reader cannot end others' sessions.
+        # A reader cannot end others' sessions.
         ("POST", "/v1/notebooks/{notebook_id}/close"),
         ("DELETE", "/v1/notebooks/{notebook_id}"),
         ("POST", "/v1/notebooks/recents/validate"),

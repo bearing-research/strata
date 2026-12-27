@@ -1388,6 +1388,7 @@ function loadNotebookStateFromBackend(data: any) {
   teamStoreConfigured.value = data?.team_store_configured === true
   workersPanelShown.value = data?.workers_panel !== 'hidden'
   serviceMode.value = data?.deployment_mode !== 'personal'
+  readOnly.value = data?.read_only === true
   scheduleRegistryRefresh()
   applyEnvSources(data)
   notebook.workers = Array.isArray(data.workers) ? data.workers.map(parseWorkerSpec) : []
@@ -1726,6 +1727,8 @@ const registryEnabled = ref(false)
 const teamStoreConfigured = ref(false)
 // A host that offers its own machine choice hides the Workers panel.
 const workersPanelShown = ref(true)
+// The caller may read this notebook and not change or run it.
+const readOnly = ref(false)
 const workerHealthLoading = ref(false)
 const workerHealthCheckedAt = ref<number | null>(null)
 
@@ -3798,6 +3801,7 @@ export function useNotebook() {
     promoteToTeamAction,
     teamStoreConfigured,
     workersPanelShown,
+    readOnly,
     approvePendingAction,
     rejectPendingAction,
     fetchLineageAction,

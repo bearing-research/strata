@@ -13,6 +13,7 @@ const {
   setAliasAction,
   promoteToTeamAction,
   teamStoreConfigured,
+  readOnly,
   cellMap,
   pushToast,
   openLineageAction,
@@ -69,7 +70,7 @@ async function promote(row: StripRow, alias: 'champion' | 'candidate') {
 // Any stored output can be promoted, not only put(name=...) results. Needs a
 // team store; promotableOutputs drops outdated variables.
 const shareable = computed<Record<string, string>>(() => {
-  if (!teamStoreConfigured.value) return {}
+  if (!teamStoreConfigured.value || readOnly.value) return {}
   return promotableOutputs(cellMap.value.get(props.cellId))
 })
 const shareVariables = computed(() => Object.keys(shareable.value).sort())
@@ -134,7 +135,7 @@ function tagList(tags: Record<string, string>): string {
       >
       <span v-if="tagList(row.tags)" class="tags">{{ tagList(row.tags) }}</span>
       <span class="spacer"></span>
-      <div class="promote-wrap">
+      <div v-if="!readOnly" class="promote-wrap">
         <button
           class="promote-btn"
           :disabled="busy === row.key"

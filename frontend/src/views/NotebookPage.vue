@@ -93,6 +93,7 @@ const {
   ensureWorkersLoaded,
   registryEnabled,
   workersPanelShown,
+  readOnly,
   toasts,
   dismissToast,
   pushToast,
@@ -561,6 +562,7 @@ onUnmounted(() => {
 })
 
 function startEditName() {
+  if (readOnly.value) return
   nameDraft.value = notebook.name
   renameError.value = null
   editingName.value = true
@@ -607,6 +609,7 @@ async function commitEditName() {
 }
 
 async function runCell(cellId: string) {
+  if (readOnly.value) return
   if (environmentMutationActive.value) return
   const cell = orderedCells.value.find((c) => c.id === cellId)
   if (!cell || !cell.source.trim()) return
@@ -614,6 +617,7 @@ async function runCell(cellId: string) {
 }
 
 async function rerunCell(cellId: string) {
+  if (readOnly.value) return
   if (environmentMutationActive.value) return
   const cell = orderedCells.value.find((c) => c.id === cellId)
   if (!cell || !cell.source.trim()) return
@@ -625,6 +629,7 @@ const renderedIds = computed(() => renderedCells.value.map((c) => c.id))
 
 /** Shift+Enter: run, then on to the next cell, adding a Python cell after the last. */
 async function runAndAdvance(cellId: string) {
+  if (readOnly.value) return
   // As the Run button: nothing runs while the environment changes, so nothing moves.
   if (environmentMutationActive.value) return
   void runCell(cellId)
@@ -654,17 +659,20 @@ function editAdded(from: string, added: string) {
 
 /** Alt+Enter: run, then a new cell below. */
 async function runAndInsert(cellId: string) {
+  if (readOnly.value) return
   if (environmentMutationActive.value) return
   void runCell(cellId)
   await insertBelow(cellId)
 }
 
 async function insertBelow(cellId: string) {
+  if (readOnly.value) return
   const added = await addCell(cellId)
   if (added) editAdded(cellId, added)
 }
 
 async function insertAbove(cellId: string) {
+  if (readOnly.value) return
   const added = await addCell(undefined, undefined, cellId)
   if (added) editAdded(cellId, added)
 }
@@ -677,10 +685,12 @@ function goToCell(cellId: string, step: -1 | 1, mode: 'edit' | 'select') {
 }
 
 async function runAll() {
+  if (readOnly.value) return
   await executeNotebookRunAllWebSocket()
 }
 
 async function rerunAll() {
+  if (readOnly.value) return
   await executeNotebookRerunAllWebSocket()
 }
 
@@ -768,7 +778,16 @@ function goHome() {
           :aria-label="connection.label"
           :title="connection.label"
         ></span>
+        <span
+          v-if="readOnly"
+          class="mode-badge"
+          data-testid="notebook-read-only"
+          title="You can read this notebook, not change or run it"
+        >
+          Read only
+        </span>
         <button
+          v-if="!readOnly"
           class="btn"
           data-testid="notebook-run-all"
           :disabled="!connected || environmentMutationActive"
@@ -777,7 +796,7 @@ function goHome() {
           <Play fill="currentColor" /> Run All
         </button>
         <button
-          v-if="!overflow.includes('rerunAll')"
+          v-if="!readOnly && !overflow.includes('rerunAll')"
           class="btn btn-secondary"
           data-testid="notebook-rerun-all"
           title="Force re-execute every cell, bypassing cache"
@@ -787,6 +806,7 @@ function goHome() {
           <RotateCw /> Rerun All
         </button>
         <AddCellMenu
+          v-if="!readOnly"
           variant="header"
           data-testid="notebook-add-cell"
           :disabled="!connected"
@@ -807,7 +827,7 @@ function goHome() {
         </button>
         <OverflowMenu v-if="overflow.length">
           <button
-            v-if="overflow.includes('rerunAll')"
+            v-if="!readOnly && overflow.includes('rerunAll')"
             class="overflow-item"
             role="menuitem"
             data-testid="notebook-rerun-all"
@@ -857,7 +877,7 @@ function goHome() {
             Logs
           </router-link>
           <button
-            v-if="overflow.includes('delete')"
+            v-if="!readOnly && overflow.includes('delete')"
             class="overflow-item overflow-item-danger"
             role="menuitem"
             data-testid="notebook-delete"
@@ -963,11 +983,11 @@ function goHome() {
           <!-- Empty notebook -->
           <div v-if="orderedCells.length === 0" class="cells-empty">
             <p class="cells-empty-title">This notebook is empty.</p>
-            <p class="cells-empty-hint">
+            <p v-if="!readOnly" class="cells-empty-hint">
               Add a cell to start. Every cell you run is cached by its source, its inputs, and the
               environment, so re-running unchanged work costs nothing.
             </p>
-            <div class="cells-empty-kinds">
+            <div v-if="!readOnly" class="cells-empty-kinds">
               <button
                 v-for="kind in emptyStateKinds"
                 :key="kind.language"
@@ -993,7 +1013,7 @@ function goHome() {
             </p>
           </div>
 
-          <div class="add-cell-row">
+          <div v-if="!readOnly" class="add-cell-row">
             <AddCellMenu
               variant="inline"
               :disabled="!connected"

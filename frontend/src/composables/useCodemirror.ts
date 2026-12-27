@@ -24,6 +24,8 @@ export function useCodemirror(
     initialDoc?: string
     language?: CellLanguage
     onUpdate?: (doc: string) => void
+    /** The text can be selected and copied, not typed over. */
+    readOnly?: () => boolean
   } & RunHandlers = {},
 ) {
   const view = ref<EditorView | null>(null)
@@ -35,6 +37,8 @@ export function useCodemirror(
   // for fenced code), so it loads only when a markdown cell mounts. Until then
   // the cell renders as plain text.
   const langCompartment = new Compartment()
+  const readOnlyCompartment = new Compartment()
+  const readOnlyExt = () => EditorState.readOnly.of(opts.readOnly?.() ?? false)
   const { resolved } = useTheme()
 
   onMounted(() => {
@@ -68,6 +72,7 @@ export function useCodemirror(
         closeBrackets(),
         langCompartment.of(langExt),
         themeCompartment.of(editorTheme(resolved.value)),
+        readOnlyCompartment.of(readOnlyExt()),
         ...editorKeymaps(opts),
         updateListener,
         EditorView.theme({
@@ -104,6 +109,11 @@ export function useCodemirror(
     if (!v) return
     v.dispatch({ effects: themeCompartment.reconfigure(editorTheme(mode)) })
   })
+
+  watch(
+    () => opts.readOnly?.() ?? false,
+    () => view.value?.dispatch({ effects: readOnlyCompartment.reconfigure(readOnlyExt()) }),
+  )
 
   onBeforeUnmount(() => {
     view.value?.destroy()
