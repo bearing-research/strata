@@ -78,6 +78,7 @@ import {
   startsRun,
   syncConsole,
 } from '../utils/consoleChunk'
+import { nameOf, peopleFromMessage, type PeopleNames } from '../utils/people'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
@@ -2034,10 +2035,21 @@ function setViewerMode(on: boolean) {
   viewerMode.value = on
 }
 
-// Editor framed by a platform (`?framed=1`): the focused cell is posted to its page.
+// Editor framed by a platform (`?framed=1`): the focused cell is posted to its page,
+// which can answer with what the people here are called.
+const peopleNames = ref<PeopleNames>({})
 const framed = ref(false)
 
 function setFramed(on: boolean) {
+  if (on && !framed.value && window.parent !== window) {
+    window.addEventListener('message', (e) => {
+      if (e.source !== window.parent) return
+      const people = peopleFromMessage(e.data)
+      if (people) peopleNames.value = people
+    })
+    // The page cannot tell when the frame listens. Nothing here is secret, as with focus.
+    window.parent.postMessage({ type: 'strata:frame:ready' }, '*')
+  }
   framed.value = on
 }
 
@@ -3804,6 +3816,7 @@ export function useNotebook() {
     flushCellSource,
     takeOverCell,
     useTheirCell,
+    personName: (identity: string) => nameOf(peopleNames.value, identity),
     focusCellPresence,
     othersOnCell,
     cellLocks,

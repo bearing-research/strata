@@ -86,3 +86,17 @@ window.addEventListener('message', (e) => {
   }
 })
 ```
+
+The editor shows who is on a cell, who last changed it and whose edit came
+first, by the principal your proxy sends. If that is an id, tell the frame what
+to call each person. It posts `strata:frame:ready` when it starts to listen, and
+takes the names from its parent page only; send them again whenever they change:
+
+```js
+if (e.data && e.data.type === 'strata:frame:ready') {
+  const people = { user_01JABC: 'Ana Ruiz' } // principal: name
+  frame.contentWindow.postMessage({ type: 'strata:host:people', people }, strataOrigin)
+}
+```
+
+A principal you leave out is shown as it is.

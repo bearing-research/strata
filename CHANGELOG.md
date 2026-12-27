@@ -20,6 +20,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   session already open on it, so each sees the others' edits and runs, and the cell lock
   applies between them. Without it each member has their own session over the same files, and
   an edit saved from one replaces the other's. (#1909)
+- **A framing platform can say what people are called.** A page that frames the editor posts
+  `{type: 'strata:host:people', people: {<principal>: <name>}}`, and the editor shows those
+  names instead of principals on who is on a cell, who changed it and whose edit came first.
+  (#1910)
 - **A refused edit is kept until you choose.** When someone else has just changed the cell you
   are typing in, your text stays in the editor, unsent, with "Take over" and "Use theirs";
   before, the next update could replace it, or a run would use the other person's text. (#1909)

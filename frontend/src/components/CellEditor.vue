@@ -84,6 +84,7 @@ const {
   flushCellSource,
   takeOverCell,
   useTheirCell,
+  personName,
   focusCellPresence,
   othersOnCell,
   cellLocks,
@@ -728,12 +729,14 @@ const effectiveWorkerLabel = computed(
   () => props.cell.annotations?.worker || props.cell.worker || 'local',
 )
 
-const authorBadge = computed(() => authorBadgeLabel(props.cell.createdBy, props.cell.updatedBy))
+const createdByName = computed(() => props.cell.createdBy && personName(props.cell.createdBy))
+const updatedByName = computed(() => props.cell.updatedBy && personName(props.cell.updatedBy))
+const authorBadge = computed(() => authorBadgeLabel(createdByName.value, updatedByName.value))
 // Who else on the session is on this cell, and who holds it if this tab's last
 // edit was refused.
 const othersHere = computed(() => othersOnCell(props.cell.id))
 const lockedBy = computed(() => cellLocks.value[props.cell.id] ?? null)
-const authorTooltip = computed(() => authorTitle(props.cell.createdBy, props.cell.updatedBy))
+const authorTooltip = computed(() => authorTitle(createdByName.value, updatedByName.value))
 const effectiveWorkerEntry = computed(() =>
   resolveEffectiveWorkerEntry(availableWorkers.value, effectiveWorkerLabel.value),
 )
@@ -1143,9 +1146,9 @@ function outputKey(output: CellOutput, index: number): string {
                 :key="who"
                 class="presence-badge"
                 data-testid="presence-badge"
-                :title="`${who} is on this cell`"
+                :title="`${personName(who)} is on this cell`"
               >
-                {{ who }}
+                {{ personName(who) }}
               </span>
               <span
                 v-if="dispatchBadge"
@@ -1423,7 +1426,7 @@ function outputKey(output: CellOutput, index: number): string {
       <WidgetCell v-if="!folded && cell.language === 'widget' && !widgetShowSource" :cell="cell" />
 
       <div v-if="lockedBy" class="cell-lock-banner" data-testid="cell-lock-banner">
-        <span>{{ lockedBy }} changed this cell too; your edit is not saved yet.</span>
+        <span>{{ personName(lockedBy) }} changed this cell too; your edit is not saved yet.</span>
         <button type="button" @click="takeOverCell(cell.id)">Take over</button>
         <button type="button" @click="useTheirCell(cell.id)">Use theirs</button>
       </div>
