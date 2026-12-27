@@ -833,6 +833,7 @@ def test_get_notebook_runtime_config_endpoint(client, monkeypatch):
         "registry_enabled": True,
         "team_store_configured": False,
         "workers_panel": "shown",
+        "read_only": False,
     }
 
 
