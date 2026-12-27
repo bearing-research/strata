@@ -368,7 +368,10 @@ class TestAHitSaysWhichPromotionItCameFrom:
             store = TeamStore(team_store)
             try:
                 assert await store.publish(
-                    derive_subkey(cell_provenance, "rows"), b"[3]", content_type="json/object"
+                    derive_subkey(cell_provenance, "rows"),
+                    b"[3]",
+                    content_type="json/object",
+                    notebook_id="nb",
                 )
                 return await pull_cell_outputs(
                     store,
