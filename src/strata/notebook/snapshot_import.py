@@ -102,13 +102,15 @@ def import_snapshot(
     dest: Path | str,
     *,
     taken_ids: set[str] | frozenset[str] = frozenset(),
+    new_id: bool = False,
     name: str | None = None,
 ) -> ImportedSnapshot:
     """Unpack *bundle* into the new notebook directory *dest*.
 
     ``taken_ids`` are notebook ids already in use where the caller looks for
-    notebooks; the bundle's id is kept unless it is among them. ``name`` renames
-    the notebook; ``None`` keeps the bundle's.
+    notebooks; the bundle's id is kept unless it is among them, or ``new_id`` asks
+    for another whatever is in use here. ``name`` renames the notebook; ``None``
+    keeps the bundle's.
 
     Raises:
         NotASnapshotError: The file is not a snapshot, predates the records a
@@ -125,8 +127,8 @@ def import_snapshot(
         by_reference = _by_reference_cells(manifest)
 
         old_id = manifest["notebook_id"]
-        new_id = str(uuid.uuid4()) if old_id in taken_ids else old_id
-        rename = _renamer(old_id, new_id)
+        notebook_id = str(uuid.uuid4()) if new_id or old_id in taken_ids else old_id
+        rename = _renamer(old_id, notebook_id)
 
         # Built beside the destination and renamed in only once whole, so a failure
         # leaves no half-written notebook for discovery to list or to block a retry.
@@ -149,7 +151,7 @@ def import_snapshot(
             _write_fetched_bytes(archive, staging)
 
             # 2. The committed files.
-            _write_committed_files(archive, staging, notebook_toml, old_id, new_id, name)
+            _write_committed_files(archive, staging, notebook_toml, old_id, notebook_id, name)
 
             # 3. Runtime state last: it points at what steps 1 and 2 wrote.
             _write_runtime_state(archive, staging, manifest, landed, rename)
@@ -163,8 +165,8 @@ def import_snapshot(
 
     return ImportedSnapshot(
         notebook_dir=dest,
-        notebook_id=new_id,
-        replaced_id=old_id if new_id != old_id else None,
+        notebook_id=notebook_id,
+        replaced_id=old_id if notebook_id != old_id else None,
         imported_artifacts=len(landed),
         by_reference_cells=by_reference,
     )

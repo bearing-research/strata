@@ -95,6 +95,7 @@ strata import <path/to/notebook.ipynb> [options]
 | ------------ | ------------------------------------------------------------------------------------------------- |
 | `--out <dir>` | Target notebook directory, used as typed. Defaults to a sibling directory named after the file's stem, lowercased with spaces as `_`. |
 | `--check-deps` | After capturing dependencies, run `uv lock` to verify they resolve into a lockfile. |
+| `--new-id` | For a [snapshot](#importing-a-snapshot): give the copy a notebook id of its own, even when the original's is not in use here. |
 
 ### Examples
 
@@ -378,7 +379,8 @@ What you get:
   every artifact id and lineage edge that embeds it is rewritten. That way two
   copies of one notebook never share an id, which would collide as soon as both
   publish to a shared store. A copy living outside the storage root can't be
-  seen, so it can't be detected.
+  seen, so it can't be detected: `strata import --new-id` replaces the id whatever
+  is in use, for a copy that will share a store with the original.
 
 The destination must be absent or empty. The import is built beside it and
 moved into place only once it's complete. A failure partway leaves nothing
