@@ -751,6 +751,9 @@ class CellView(CellState, WsPayload):
     widget: WidgetModel | None = None
     is_module_cell: bool | None = None
     module_exports: list[ModuleExportModel] | None = None
+    # The package a stored failure was missing, as its ``cell_error`` frame offered it.
+    suggest_install: str | None = None
+    suggest_install_language: str | None = None
     causality: dict[str, Any] | None = None
     # Names this cell defines that an earlier cell defined too.
     shadow_warnings: list[str] | None = None

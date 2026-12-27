@@ -454,7 +454,8 @@ async function addPackage() {
   const pkg = newPackage.value.trim()
   if (!pkg) return
   await addDependencyAction(pkg)
-  newPackage.value = ''
+  // Refused: what was typed stays, to be put right.
+  if (!dependencyError.value) newPackage.value = ''
 }
 
 async function removePackage(name: string) {

@@ -18,6 +18,7 @@ from strata.notebook.models import (
     WorkerSpec,
 )
 from strata.notebook.pool import WarmProcessPool
+from strata.notebook.provenance import compute_source_hash
 from strata.notebook.session import EnvironmentJobSnapshot, SessionManager
 from strata.notebook.writer import (
     add_cell_to_notebook,
@@ -720,6 +721,26 @@ def test_serialize_cell_surfaces_module_cell_status(tmp_path: Path):
     runtime_payload = session.serialize_cell(runtime_cell)
     assert runtime_payload["is_module_cell"] is False
     assert "module_exports" not in runtime_payload
+
+
+def test_a_stored_missing_package_is_still_offered(tmp_path: Path):
+    """The error came back after a reload without the button that fixes it."""
+    source = "import nothere\n"
+    nb_dir = create_notebook(tmp_path, "offer", initialize_environment=False)
+    add_cell_to_notebook(nb_dir, "a")
+    write_cell(nb_dir, "a", source)
+    cell = SessionManager().open_notebook(nb_dir).notebook_state.cells[0]
+    cell.error = "ModuleNotFoundError: No module named 'nothere'"
+    cell.error_source_hash = compute_source_hash(source)
+
+    offered = cell.serialize()
+    assert (offered["suggest_install_language"], offered["suggest_install"]) == (
+        "python",
+        "nothere",
+    )
+
+    cell.source = "x = 1\n"
+    assert "suggest_install" not in cell.serialize()
 
 
 def test_serialize_cell_does_not_flag_pure_data_cell_as_module(tmp_path: Path):

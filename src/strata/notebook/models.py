@@ -1005,6 +1005,13 @@ class CellState(BaseModel):
             data["error"] = self.current_error()
         if data.get("error") is None:
             data["error_full"] = None
+        else:
+            # Read off the error again, so the offer to install survives a reload as it does.
+            from strata.notebook.executor import detect_missing_module
+
+            missing = detect_missing_module(data["error"], "")
+            if missing is not None:
+                data["suggest_install_language"], data["suggest_install"] = missing
 
         # Drives the "module" pill and the module_export_blocked tooltip.
         if self.language == CellLanguage.PYTHON:

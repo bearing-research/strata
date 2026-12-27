@@ -608,6 +608,12 @@ class TestPackageSpecifierValidation:
         with pytest.raises(ValidationError):
             AddDependencyRequest(package=package)
 
+    def test_names_typed_together_are_said_to_be_several(self):
+        from strata.notebook.routes import validate_package_name
+
+        with pytest.raises(ValueError, match="is several; add them one at a time"):
+            validate_package_name("scipy matplotlib")
+
 
 class TestDependencyRESTEndpoints:
     """REST endpoints for dependency management."""

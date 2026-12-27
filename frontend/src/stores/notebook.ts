@@ -43,7 +43,7 @@ import {
 } from '../utils/cacheBadge'
 import { type AiSettingsRequest, parseAiSettings } from '../utils/aiDraft'
 import { parseCatalogs } from '../utils/catalogDraft'
-import { storedErrorOutput } from '../utils/storedError'
+import { storedErrorOutput, storedInstallOffer } from '../utils/storedError'
 import { lastGotOf } from '../utils/provenanceLine'
 import { applyMountProgress } from '../utils/mountProgress'
 import { useStrata } from '../composables/useStrata'
@@ -1054,6 +1054,8 @@ function applyBackendCellState(localCell: Cell, serverCell: any) {
     typeof serverCell.artifact_uri === 'string' ? serverCell.artifact_uri : null,
   )
   localCell.output = storedErrorOutput(serverCell) ?? localCell.output
+  // Not once the package is in: the stored error still names it.
+  if (!localCell.installedPackage) Object.assign(localCell, storedInstallOffer(serverCell))
   localCell.lastGot = parseLastGot(serverCell.last_got) ?? localCell.lastGot
   const restored = restoredTimes(serverCell)
   localCell.durationMs ??= restored.runMs
@@ -1359,6 +1361,7 @@ function parseBackendCellPayload(raw: any): Cell {
   )
 
   cell.output = storedErrorOutput(raw) ?? cell.output
+  Object.assign(cell, storedInstallOffer(raw))
   applySerializedExecutionMetadata(cell, raw)
 
   // Console lives on the Cell, not in the output, so @output_schema cells

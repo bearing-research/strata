@@ -389,6 +389,8 @@ export interface CellView {
   widget?: WidgetModel | null
   is_module_cell?: boolean | null
   module_exports?: ModuleExportModel[] | null
+  suggest_install?: string | null
+  suggest_install_language?: string | null
   causality?: Record<string, unknown> | null
   shadow_warnings?: string[] | null
   last_got?: LastGotModel | null

@@ -341,6 +341,11 @@ def validate_package_name(package: str) -> str:
     try:
         Requirement(package)
     except InvalidRequirement as exc:
+        words = package.replace(",", " ").split()
+        if len(words) > 1 and all(re.fullmatch(r"[A-Za-z0-9._-]+", word) for word in words):
+            raise ValueError(
+                f"Not a single package requirement: {package!r} is several; add them one at a time"
+            ) from exc
         raise ValueError(f"Not a single package requirement: {exc}") from exc
     return package
 

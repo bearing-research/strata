@@ -1309,10 +1309,11 @@ def _png_via_matplotlib(value: Any) -> _PngHandlerResult | None:
     if figure is None or not isinstance(value, figure):
         return None
     buffer = io.BytesIO()
-    value.savefig(buffer, format="png")
-    width = int(round(value.get_figwidth() * value.dpi))
-    height = int(round(value.get_figheight() * value.dpi))
-    return buffer.getvalue(), width, height
+    # Tight, as Jupyter saves one: a label past the figure's edge is kept, not cut off.
+    value.savefig(buffer, format="png", bbox_inches="tight")
+    png = buffer.getvalue()
+    width, height = struct.unpack(">II", png[16:24])  # the IHDR chunk's first two fields
+    return png, width, height
 
 
 def _png_via_pil(value: Any) -> _PngHandlerResult | None:

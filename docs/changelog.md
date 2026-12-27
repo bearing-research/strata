@@ -1151,6 +1151,20 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A result promoted after the team cache had it keeps its code.** With
+  `STRATA_NOTEBOOK_TEAM_CACHE_PUBLISH=all`, a run offers its results to the team store
+  without their source, and a promotion of the same result landed on that copy, so a figure
+  published from it showed every step's code but its own. A promotion of the same bytes, or
+  of a folder of the same files, now takes the key over with its source; the cache's copy
+  stays readable by its id. (#1910)
+- **A figure's display keeps what reaches past its edge.** A matplotlib figure a cell shows
+  is saved with a tight bounding box, as Jupyter does; a long axis label or a legend beside
+  the axes was cut off. The image's size follows its content. (#1910)
+- **The Install button for a missing package is there after a reload.** The error came back
+  without it. (#1910)
+- **A package that cannot be added says why.** Typing `scipy matplotlib` in the Environment
+  panel answered "Failed to add dependency: 422" and cleared the box; it now says to add
+  them one at a time, and keeps what was typed. (#1910)
 - **A notebook opened again while its environment finishes runs its cells.** An open
   that found an environment job in its last phase marked the environment pending with
   nothing left to make it ready, and every cell was refused with "Notebook environment

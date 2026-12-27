@@ -2430,7 +2430,20 @@ def test_a_figure_is_still_shown_as_a_png(tmp_path):
     figure = figure_module.Figure(figsize=(1, 1), dpi=10)
     figure.add_subplot().plot([1, 2])
     shown = serializer_module.serialize_display_value(figure, tmp_path, 0)
-    assert (shown["content_type"], shown["width"], shown["height"]) == ("image/png", 10, 10)
+    assert shown["content_type"] == "image/png"
+
+
+def test_a_figure_keeps_a_label_past_its_edge(tmp_path):
+    """Nothing in a cell asks for a tight layout, so a long label was cut off in the display,
+    and so in what was published from it."""
+    figure_module = pytest.importorskip("matplotlib.figure")
+    image_module = pytest.importorskip("PIL.Image")
+    figure = figure_module.Figure(figsize=(2, 2), dpi=50)
+    figure.add_subplot().set_xlabel("\n".join(["label"] * 12))
+    shown = serializer_module.serialize_display_value(figure, tmp_path, 0)
+    assert shown["height"] > 100
+    with image_module.open(tmp_path / shown["file"]) as image:
+        assert image.size == (shown["width"], shown["height"])
 
 
 def test_an_image_is_shown_as_a_png_of_its_size(tmp_path):
