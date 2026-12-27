@@ -122,15 +122,17 @@ class NotebookExecutionState:
     # a stop on any of them stops the run.
     run_all_cells: frozenset[str] = frozenset()
     cascade_plan: CascadePlan | None = None
-    # A read_confirm_prompt waiting for its answer. Not cleared with the execution: a
-    # run that ends meanwhile does not answer it.
-    read_confirm: _PendingReads | None = None
+    # Each person's read_confirm_prompt waiting for its answer. Not cleared with the
+    # execution: a run that ends meanwhile does not answer it.
+    read_confirms: dict[str, _PendingReads] = field(default_factory=dict)
     # WS runs resolve to None; REST/MCP exclusive runs to a CellExecutionResult.
     execution_task: asyncio.Task[Any] | None = None
     control_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # The widget whose update holds the notebook: a newer value for it waits in
     # ``widget_pending`` and is applied when the update (and its live cascade) ends.
     widget_cell: str | None = None
+    # Who moved it: the update runs as them, so nobody else's value may join it.
+    widget_author: str | None = None
     widget_pending: dict[str, Any] = field(default_factory=dict)
     # Batch cells started and not yet reported: a cell's result comes once its outputs are
     # final, so the next one may have started meanwhile.
@@ -1239,7 +1241,7 @@ async def _ask_before_reading(
     if not asking:
         return False
     prompt_id = uuid.uuid4().hex
-    execution_state.read_confirm = _PendingReads(prompt_id, asking, replay)
+    execution_state.read_confirms[resolve_author()] = _PendingReads(prompt_id, asking, replay)
     await _send_message(
         websocket,
         _make_message(
@@ -1263,7 +1265,8 @@ async def _handle_read_confirm(
     notebook_id: str,
 ) -> None:
     """Handle read_confirm: keep each yes, then send the asking request again."""
-    pending = execution_state.read_confirm
+    asked = resolve_author()
+    pending = execution_state.read_confirms.get(asked)
     if pending is None or payload.get("prompt_id") != pending.prompt_id:
         await websocket.send_text(
             _json_encode(
@@ -1275,7 +1278,7 @@ async def _handle_read_confirm(
             )
         )
         return
-    execution_state.read_confirm = None
+    del execution_state.read_confirms[asked]
     for read in pending.reads:
         session.approve_reads(read.cell_id, read.machine, read.fingerprint)
     await pending.replay()
@@ -3067,7 +3070,7 @@ async def _handle_inspect_open(
     seq = execution_state.next_sequence()
 
     mgr = _get_inspect_manager(notebook_id)
-    inspect_session, status = await mgr.open_session(cell_id, session)
+    inspect_session, status = await mgr.open_session(resolve_author(), cell_id, session)
 
     await websocket.send_text(
         _json_encode(
@@ -3104,7 +3107,7 @@ async def _handle_inspect_eval(
     seq = execution_state.next_sequence()
 
     mgr = _get_inspect_manager(notebook_id)
-    inspect_session = await mgr.get_session(cell_id)
+    inspect_session = await mgr.get_session(resolve_author(), cell_id)
 
     if inspect_session is None:
         await websocket.send_text(
@@ -3153,7 +3156,7 @@ async def _handle_inspect_close(
     seq = execution_state.next_sequence()
 
     mgr = _get_inspect_manager(notebook_id)
-    await mgr.close_session(cell_id)
+    await mgr.close_session(resolve_author(), cell_id)
 
     await websocket.send_text(
         _json_encode(
@@ -3819,9 +3822,10 @@ async def _handle_widget_update(
         )
         return
 
+    author = resolve_author()
     async with execution_state.control_lock:
         busy_cell = None
-        if execution_state.widget_cell == cell_id:
+        if execution_state.widget_cell == cell_id and execution_state.widget_author == author:
             # This widget's own update is running: the newest value wins once it ends.
             execution_state.widget_pending.update(coerced)
             return
@@ -3832,6 +3836,7 @@ async def _handle_widget_update(
         else:
             execution_state.requested_cell = cell_id
             execution_state.widget_cell = cell_id
+            execution_state.widget_author = author
     if busy_cell is not None:
         await _send_busy_refusal(
             websocket,

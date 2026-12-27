@@ -513,6 +513,12 @@ class StrataConfig(BaseSettings):
     # is forced. 0 turns the soft lock off.
     notebook_cell_lock_seconds: Annotated[float, Field(ge=0)] = 5.0
 
+    # Give everyone in a tenant who opens the same notebook one session, so each sees the
+    # others' edits, runs and presence. Off, each member of a service-mode server gets
+    # their own over the same files, and an edit saved from one replaces the other's.
+    # On, a secret typed into the notebook's environment serves every member's runs.
+    notebook_shared_sessions: bool = False
+
     # Open notebook sessions. Each open notebook keeps this many pre-spawned
     # Python (and R) processes; 0 turns the pools off. A session nobody has
     # edited, run or focused for the TTL is closed, with a tab connected or

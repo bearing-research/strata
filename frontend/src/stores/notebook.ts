@@ -2332,7 +2332,10 @@ function initializeWebSocket() {
           if (!cell) continue
           // Another tab's edit carries its text; unflushed typing here still wins.
           if (typeof sc.source === 'string' && sc.source !== cell.source) {
-            if (dirtyCells.has(cell.id)) {
+            const by = typeof sc.updated_by === 'string' ? sc.updated_by : null
+            if (dirtyCells.has(cell.id) && by && presenceYou.value && by !== presenceYou.value) {
+              holdForChoice(cell.id, by)
+            } else if (dirtyCells.has(cell.id)) {
               const notice =
                 'Another tab changed a cell you are editing; your edit here will replace that change.'
               if (!toasts.value.some((t) => t.message === notice)) pushToast(notice, 'info', 6000)
@@ -2613,7 +2616,7 @@ function initializeWebSocket() {
         environmentError.value = p.error
       }
       if (p.code === 'cell_locked' && typeof p.cell_id === 'string') {
-        cellLocks.value[p.cell_id] = typeof p.held_by === 'string' ? p.held_by : 'someone'
+        holdForChoice(p.cell_id as CellId, typeof p.held_by === 'string' ? p.held_by : 'someone')
       }
       if (p.code === 'cell_busy' && typeof p.cell_id === 'string') {
         dirtyCells.refusedWhileRunning(p.cell_id)
@@ -2733,6 +2736,7 @@ function updateWidgetValues(cellId: CellId, values: Record<string, unknown>): vo
 
 /** Run a cell; with `init`, as a branch from that checkpoint's release. */
 async function executeCellWebSocket(cellId: CellId, init?: string) {
+  if (runWaitsForChoice(cellId)) return
   if (environmentMutationActive.value) {
     environmentError.value =
       environmentOperation.value?.error ||
@@ -2800,6 +2804,7 @@ function executeCascadeWebSocket(cellId: CellId, planId: string) {
 }
 
 async function executeForceWebSocket(cellId: CellId) {
+  if (runWaitsForChoice(cellId)) return
   if (environmentMutationActive.value) {
     environmentError.value =
       environmentOperation.value?.error ||
@@ -2825,6 +2830,7 @@ async function executeForceWebSocket(cellId: CellId) {
 }
 
 async function executeRerunWebSocket(cellId: CellId) {
+  if (runWaitsForChoice(cellId)) return
   if (environmentMutationActive.value) {
     environmentError.value =
       environmentOperation.value?.error ||
@@ -3620,8 +3626,29 @@ function updateSourceWebSocket(cellId: CellId, source: string): boolean {
 function takeOverCell(cellId: CellId) {
   const cell = cellMap.value.get(cellId)
   if (!cell || !wsInstance || !wsInstance.connected()) return
-  wsInstance.updateCellSource(cellId, cell.source, true)
+  if (!wsInstance.updateCellSource(cellId, cell.source, true)) return
+  dirtyCells.settled(cellId)
   delete cellLocks.value[cellId]
+}
+
+/** Drop this tab's edit of a cell someone else changed, for the server's text. */
+function useTheirCell(cellId: CellId) {
+  if (!wsInstance || !wsInstance.connected()) return
+  dirtyCells.settled(cellId)
+  delete cellLocks.value[cellId]
+  wsInstance.requestSync()
+}
+
+function holdForChoice(cellId: CellId, by: string) {
+  dirtyCells.holdForChoice(cellId)
+  cellLocks.value[cellId] = by
+}
+
+/** Whether a run must wait: the server would run the other person's text, not the one shown. */
+function runWaitsForChoice(cellId: CellId): boolean {
+  if (!cellLocks.value[cellId]) return false
+  pushToast('Someone else changed this cell. Choose whose version to keep, then run it.', 'info')
+  return true
 }
 
 function focusCellPresence(cellId: CellId | null) {
@@ -3776,6 +3803,7 @@ export function useNotebook() {
     flushDirtyCells,
     flushCellSource,
     takeOverCell,
+    useTheirCell,
     focusCellPresence,
     othersOnCell,
     cellLocks,

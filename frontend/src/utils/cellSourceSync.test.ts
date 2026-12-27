@@ -85,6 +85,25 @@ test('an edit refused while its cell runs is resent when the run ends', () => {
   assert.deepEqual(link.sent, ['a', 'a'])
 })
 
+test('an edit someone else got in before is kept and sent by nothing but a choice', () => {
+  const { link, dirty } = tracker()
+  dirty.mark('a')
+  dirty.flush('a')
+  dirty.holdForChoice('a')
+  dirty.mark('a')
+  dirty.flushAll()
+  dirty.statusChanged('a', 'ready')
+
+  assert.deepEqual(link.sent, ['a'], 'more typing does not replace the other edit')
+  assert.equal(dirty.has('a'), true, 'nor does a snapshot replace this one')
+
+  dirty.settled('a')
+  assert.equal(dirty.has('a'), false)
+  dirty.mark('a')
+  dirty.flushAll()
+  assert.deepEqual(link.sent, ['a', 'a'])
+})
+
 test('a status change does not flush typing that was never refused', () => {
   const { link, dirty } = tracker()
   dirty.mark('a')

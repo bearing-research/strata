@@ -302,3 +302,49 @@ def test_recents_validation_in_personal_mode_keeps_paths_under_the_root(server):
 
     assert response.status_code == 200, response.text
     assert response.json()["valid"] == [str(inside)]
+
+
+class TestSharedSessions:
+    """Two members of one tenant open the same notebook."""
+
+    @pytest.fixture
+    def notebook(self, trusted_proxy, server):
+        notebook_dir = create_notebook(server.notebook_storage_dir, "shared_nb")
+        add_cell_to_notebook(notebook_dir, "c1")
+        write_cell(notebook_dir, "c1", "x = 1")
+        return notebook_dir
+
+    def _open(self, notebook, member: str, tenant: str = "acme") -> str:
+        headers = _headers(tenant) | {"x-strata-principal": member}
+        opened = _client().post("/v1/notebooks/open", json={"path": str(notebook)}, headers=headers)
+        assert opened.status_code == 200, opened.text
+        return opened.json()["session_id"]
+
+    def _edit(self, session_id: str, member: str, source: str):
+        return _client().put(
+            f"/v1/notebooks/{session_id}/cells/c1",
+            json={"source": source},
+            headers=_headers("acme") | {"x-strata-principal": member},
+        )
+
+    def test_a_members_edit_is_not_overwritten_from_the_text_before_it(self, server, notebook):
+        server.notebook_shared_sessions = True
+        ana = self._open(notebook, "ana")
+        bo = self._open(notebook, "bo")
+
+        assert self._edit(ana, "ana", "x = 2").status_code == 200
+        late = self._edit(bo, "bo", "x = 1  # bo")
+
+        assert late.status_code == 409
+        assert late.json()["detail"]["held_by"] == "ana"
+        cells = _client().get(f"/v1/notebooks/{bo}/cells", headers=_headers("acme")).json()
+        assert [c["source"] for c in cells["cells"]] == ["x = 2"]
+
+    def test_another_tenant_still_gets_a_session_of_its_own(self, server, notebook):
+        server.notebook_shared_sessions = True
+
+        assert self._open(notebook, "ana") == self._open(notebook, "bo")
+        assert self._open(notebook, "cy", tenant="globex") != self._open(notebook, "ana")
+
+    def test_sessions_stay_apart_unless_the_server_shares_them(self, notebook):
+        assert self._open(notebook, "ana") != self._open(notebook, "bo")

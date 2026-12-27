@@ -3959,12 +3959,18 @@ class SessionManager:
         self._memory_unreadable_logged = False
 
     def _find_session_by_path(
-        self, directory: Path, opened_by: tuple[str, str | None] | None
+        self, directory: Path, opened_by: tuple[str, str | None] | None, share_in_tenant: bool
     ) -> NotebookSession | None:
-        """Return a live session for *directory* that *opened_by* opened, if any."""
+        """Return a live session for *directory* that *opened_by* may be given, if any.
+
+        Only one they opened, or with *share_in_tenant* one anyone in their tenant did.
+        """
         target = Path(directory).resolve()
         for session in self._sessions.values():
-            if session.opened_by != opened_by:
+            theirs = session.opened_by == opened_by
+            if share_in_tenant and session.opened_by is not None and opened_by is not None:
+                theirs = session.opened_by[1] == opened_by[1]
+            if not theirs:
                 continue
             try:
                 if session.path.resolve() == target:
@@ -3993,6 +3999,7 @@ class SessionManager:
         defer_initial_venv_sync: bool = False,
         reuse_existing: bool = False,
         opened_by: tuple[str, str | None] | None = None,
+        share_in_tenant: bool = False,
         timing: NotebookTimingRecorder | None = None,
     ) -> NotebookSession:
         """Open a notebook directory and return its session.
@@ -4006,12 +4013,14 @@ class SessionManager:
             reuse_existing: Return an already-open session for the same path that
                 the same ``opened_by`` opened.
             opened_by: ``(principal, tenant)`` of the caller, recorded on a new session.
+            share_in_tenant: Let ``reuse_existing`` return a session that anyone in the
+                tenant of ``opened_by`` opened.
             timing: Request timing recorder for internal phases.
         """
         self._evict_stale(making_room=True)
 
         if reuse_existing:
-            existing = self._find_session_by_path(Path(directory), opened_by)
+            existing = self._find_session_by_path(Path(directory), opened_by, share_in_tenant)
             if existing is not None and not existing.owns_its_directory():
                 # The notebook was deleted and put back (a re-clone, a re-import): the
                 # session's store is gone, and reloading it fails every open of the path.
