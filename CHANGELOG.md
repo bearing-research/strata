@@ -15,6 +15,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **Members of a service-mode server can work in one notebook session.** With
+  `STRATA_NOTEBOOK_SHARED_SESSIONS=true`, everyone in a tenant who opens a notebook gets the
+  session already open on it, so each sees the others' edits and runs, and the cell lock
+  applies between them. Without it each member has their own session over the same files, and
+  an edit saved from one replaces the other's. (#1909)
 - **`strata import --new-id` gives a snapshot's copy an id of its own.** An import
   replaced the notebook's id only when it was in use under the storage root, so a copy made
   on another machine could share it with the original in a store both publish to. (#1908)

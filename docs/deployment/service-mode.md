@@ -283,6 +283,13 @@ Compared to personal mode:
   usage comes from `GET /v1/admin/tenants`, not Prometheus labels (see
   [Multi-tenancy](#multi-tenancy)).
 
+- **Each member has their own session of a notebook.** Two members who open the
+  same notebook work on the same files without seeing each other: the edit saved
+  last replaces the other's. If your members edit notebooks together, set
+  [`STRATA_NOTEBOOK_SHARED_SESSIONS=true`](../reference/configuration.md) and
+  they share one session, with each other's edits, presence and cell locks, and
+  with any secret one of them types into the notebook's environment.
+
 ## Running more than one replica
 
 Several service-mode nodes can sit behind one proxy when they share

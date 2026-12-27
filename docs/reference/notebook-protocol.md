@@ -107,7 +107,10 @@ every endpoint. This is the local-dev default.
 - `/open` returns the session the same principal already has open on that
   path, and never another principal's: service mode has no per-session owner
   check, so a session id is what keeps members of one tenant out of each
-  other's live sessions. Without a principal, every open starts a new session.
+  other's live sessions. With `STRATA_NOTEBOOK_SHARED_SESSIONS` set it returns
+  the session anyone in the tenant has open on that path, so members work in
+  one notebook together (see [below](#presence-and-soft-locks)). Without a
+  principal, every open starts a new session.
 - A session records the tenant of whoever opened, created or imported it.
   Another tenant's session looks missing: every `/{session_id}` REST route
   answers `404` and the WS upgrade is refused with HTTP `403`, as

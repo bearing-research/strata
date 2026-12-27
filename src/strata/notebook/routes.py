@@ -201,7 +201,8 @@ def _reuse_open_session_by_path() -> tuple[bool, tuple[str, str | None] | None]:
     """Whether open may return a live session for the path, and whose.
 
     Service mode has no per-session owner check, so a session id is all that keeps
-    one member out of another's live session: reuse only one the caller opened.
+    one member out of another's live session: reuse only one the caller opened, unless
+    ``notebook_shared_sessions`` is set (``_sessions_shared_in_tenant``).
     """
     try:
         from strata.server import get_state
@@ -220,6 +221,14 @@ def _reuse_open_session_by_path() -> tuple[bool, tuple[str, str | None] | None]:
         return False, None
     # A caller the proxy sent without a tenant is the default tenant, as for storage.
     return True, (principal.id, principal.tenant or DEFAULT_TENANT_ID)
+
+
+def _sessions_shared_in_tenant() -> bool:
+    """Whether members of a tenant who open the same notebook get one session."""
+    from strata.serving import server_config
+
+    config = server_config()
+    return config is not None and config.notebook_shared_sessions
 
 
 def _get_notebook_storage_root() -> Path | None:
@@ -874,6 +883,7 @@ async def _open_with_synced_environment(
             notebook_path,
             reuse_existing=reuse_existing,
             opened_by=opened_by,
+            share_in_tenant=_sessions_shared_in_tenant(),
             defer_initial_venv_sync=True,
             timing=timing,
         )
