@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TypedDict
 
 from vestigo.store import ArtifactStore
 
@@ -73,3 +74,79 @@ def record_folder_edges(store: ArtifactStore) -> None:
     store.mark_upgrade_applied(FOLDER_EDGES_UPGRADE)
     if declared:
         logger.info("Recorded the files of %d folder manifests stored before edges", len(declared))
+
+
+#: A notebook id its artifacts can be found by. One holding "_" could be another's prefix.
+NOTEBOOK_ID = r"^[A-Za-z0-9-]+$"
+
+
+class ForgottenNotebook(TypedDict):
+    deleted: list[str]
+    kept: list[str]
+
+
+def forget_notebook(
+    store: ArtifactStore, notebook_id: str, *, tenant: str | None, actor: str | None
+) -> ForgottenNotebook:
+    """Delete what a notebook stored for *tenant*: every version its cells wrote or shared,
+    with the names, aliases and pending alias changes that point at them.
+
+    Only what a publication (withdrawn too) or a retention root (a pin) needs stays, listed
+    under ``kept`` with its names. Another notebook's result computed from a deleted version
+    keeps its own bytes and shows a gap in its lineage: this is for data that must go.
+    """
+    # Its cells' outputs and what it shared, then what a dispatch to a worker stored.
+    prefixes = ("nb_", "nb_remote_", "nb_remote_input_")
+    ours = [
+        (v.id, v.version)
+        for prefix in prefixes
+        for v in store.list_versions_by_id_prefix(f"{prefix}{notebook_id}_")
+        if (v.tenant or None) == tenant
+    ]
+    held = _held(store, tenant)
+    pending = store.list_pending_changes(tenant)
+    deleted: list[str] = []
+    kept: list[str] = []
+    for key in ours:
+        ref = "{}@v={}".format(*key)
+        if key in held:
+            kept.append(ref)
+            continue
+        try:
+            for change in pending:
+                if (change["artifact_id"], change["version"]) == key:
+                    store.reject_alias_change(
+                        change["name"], change["alias"], tenant, actor, reviewed=change
+                    )
+            store.delete_artifact(*key, tenant=tenant)
+        except ValueError as exc:
+            # Published, pinned or asked for since it was read above.
+            logger.info("Kept %s of notebook %s: %s", ref, notebook_id, exc)
+            kept.append(ref)
+        else:
+            deleted.append(ref)
+    return {"deleted": deleted, "kept": kept}
+
+
+def _held(store: ArtifactStore, tenant: str | None) -> set[tuple[str, int]]:
+    """Every version a publication or a retention root holds, with all it was computed from
+    and every file or instance it names."""
+    from strata.notebook import each, output_dirs
+    from strata.services.artifact import input_artifacts
+
+    todo = [(p.artifact_id, p.version) for p in store.list_publications(tenant, True)]
+    todo += [(root["artifact_id"], root["version"]) for root in store.retention_roots()]
+    held: set[tuple[str, int]] = set()
+    while todo:
+        key = todo.pop()
+        if key in held:
+            continue
+        held.add(key)
+        version = store.get_artifact(*key)
+        if version is None:
+            continue
+        todo += input_artifacts(version.input_versions)
+        content_type = version.params.get("content_type")
+        if content_type in (each.CONTENT_TYPE, output_dirs.CONTENT_TYPE):
+            todo += requirements(key[0], content_type, store.read_blob(*key, note_use=False))
+    return held

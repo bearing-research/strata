@@ -170,6 +170,15 @@ def _load_input_versions(input_versions: str | None) -> dict[str, str]:
         return {}
 
 
+def input_artifacts(input_versions: str | None) -> list[tuple[str, int]]:
+    """``(id, version)`` of each stored artifact a version was computed from."""
+    refs = (
+        _input_version_to_artifact_ref(uri, recorded)
+        for uri, recorded in _load_input_versions(input_versions).items()
+    )
+    return [(artifact_id, version) for _, artifact_id, version in filter(None, refs)]
+
+
 class ArtifactService:
     """Stateless read-side artifact introspection."""
 

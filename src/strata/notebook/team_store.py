@@ -165,6 +165,7 @@ class TeamStore:
         blob: bytes | BinaryIO,
         *,
         content_type: str,
+        notebook_id: str,
         variable_name: str | None = None,
         build_env: str = "",
         build_duration_ms: int = 0,
@@ -178,7 +179,10 @@ class TeamStore:
         it landed on, or ``None``: a failed push costs the next person a recompute and must
         not fail a cell that ran fine.
         """
-        metadata: dict[str, str | int] = {"content_type": content_type}
+        metadata: dict[str, str | int] = {
+            "content_type": content_type,
+            "notebook_id": notebook_id,
+        }
         if variable_name:
             metadata["variable_name"] = variable_name
         if build_env:
@@ -583,6 +587,7 @@ async def publish_cell_outputs(
                 stored.provenance_hash,
                 blob,
                 content_type=content_type,
+                notebook_id=artifact_mgr.notebook_id,
                 variable_name=var,
                 build_env=_spec_param(stored, "build_env"),
                 build_duration_ms=_spec_int(stored, "build_duration_ms"),
@@ -741,6 +746,7 @@ async def _offer_folder_files(
                     record.provenance_hash,
                     handle,
                     content_type=_spec_param(record, "content_type"),
+                    notebook_id=artifact_mgr.notebook_id,
                 )
             if held is None:
                 return None

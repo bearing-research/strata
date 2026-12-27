@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from vestigo.provenance import TransformSpec
 from vestigo.store import ArtifactStore
 
 
@@ -309,3 +311,185 @@ async def test_the_scheduled_sweep_runs_and_survives_a_failing_pass():
     task.cancel()
 
     assert calls[:3] == [policy, policy, policy]
+
+
+class TestForgettingANotebook:
+    """``artifacts:delete`` lets a platform destroy what an ended project's notebook stored."""
+
+    NOTEBOOK = "0b8f2b8e-6f0e-4c53-9d0c-2f6b9c1d7a11"
+    OTHER = "7d1f0c55-20c1-4c89-8f49-1a2b3c4d5e6f"
+
+    def _cell(self, store, name: str, *, of: str = NOTEBOOK, tenant="a", inputs=None) -> tuple:
+        artifact_id = f"nb_{of}_cell_c1_var_{name}"
+        ref = {f"strata://artifact/{i}@v={v}": f"{i}@v={v}" for i, v in inputs or ()}
+        payload = f"{of}{name}{tenant}".encode()
+        return artifact_id, _version(store, artifact_id, payload, inputs=ref, tenant=tenant)
+
+    def _forget(self, client, scopes="artifacts:delete", tenant="a"):
+        return client.delete(
+            f"/v1/artifacts/notebooks/{self.NOTEBOOK}", headers=_as("amber", tenant, scopes)
+        )
+
+    def test_its_versions_go_with_their_names(self, service):
+        client, store = service
+        named = self._cell(store, "named")
+        cached = self._cell(store, "cached")
+        remote = f"nb_remote_{self.NOTEBOOK}_nbbuild-1"
+        sent = (remote, _version(store, remote, b"[3]", tenant="a"))
+        store.set_name("table", *named, tenant="a")
+        store.set_alias("table", "champion", *named, tenant="a")
+        for alias in ("candidate", "next"):
+            store.request_alias_change("table", alias, "set", *named, tenant="a", actor="m")
+        others = self._cell(store, "x", of=self.OTHER)
+
+        response = self._forget(client)
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {"deleted": self._refs(cached, named, sent), "kept": []}
+        assert [store.get_artifact(*gone) for gone in (named, cached, sent)] == [None] * 3
+        assert store.get_artifact(*others) is not None
+        assert store.list_names("a") == []
+        assert store.list_aliases(tenant="a") == []
+        assert store.list_pending_changes("a") == []
+
+    @staticmethod
+    def _refs(*keys):
+        return sorted((f"{i}@v={v}" for i, v in keys), key=lambda ref: ("remote" in ref, ref))
+
+    def test_what_a_publication_or_a_pin_needs_stays_with_its_name(self, service):
+        client, store = service
+        rows = self._cell(store, "rows")
+        published = self._cell(store, "published", inputs=[rows])
+        pinned = self._cell(store, "pinned")
+        gone = self._cell(store, "gone")
+        token = store.publish_artifact(*published, tenant="a").token
+        store.revoke_publication(token, tenant="a")
+        store.retain(*pinned, kind="pin", holder="snapshot:s1", tenant="a")
+        store.set_name("figure", *pinned, tenant="a")
+
+        first = self._forget(client).json()
+        store.release(*pinned, kind="pin", holder="snapshot:s1", tenant="a")
+        second = self._forget(client).json()
+
+        assert first == {
+            "deleted": self._refs(gone),
+            "kept": self._refs(pinned, published, rows),
+        }
+        assert second["deleted"] == self._refs(pinned)
+
+    def test_the_files_of_a_published_folder_stay(self, service):
+        from strata.notebook import output_dirs
+
+        client, store = service
+        folder = f"nb_{self.NOTEBOOK}_cell_c1_var_out"
+        digest = hashlib.sha256(b"file").hexdigest()
+        file = self._cell(store, f"__file__{digest}")
+        entry = {"sha256": digest, "size": 4, "version": file[1]}
+        manifest = json.dumps({"cell_id": "c1", "files": {"a.txt": entry}}).encode()
+        version = store.create_artifact(
+            folder,
+            hashlib.sha256(manifest).hexdigest(),
+            transform_spec=TransformSpec(
+                executor="notebook/cell@v1",
+                params={"content_type": output_dirs.CONTENT_TYPE},
+                inputs=[],
+            ),
+            tenant="a",
+        )
+        with store.open_blob_writer(folder, version) as writer:
+            writer.write(manifest)
+        store.finalize_artifact(folder, version, "", 0, len(manifest))
+        store.publish_artifact(folder, version, tenant="a")
+
+        assert self._forget(client).json()["deleted"] == []
+        assert store.get_artifact(*file) is not None
+
+    def test_another_notebooks_result_holds_nothing_and_keeps_its_bytes(self, service):
+        client, store = service
+        read = self._cell(store, "read")
+        theirs = self._cell(store, "plot", of=self.OTHER, inputs=[read])
+        store.set_name("plot", *theirs, tenant="a")
+
+        assert self._forget(client).json() == {"deleted": self._refs(read), "kept": []}
+        assert store.read_blob(*theirs) is not None
+
+    def test_what_it_shared_with_the_team_goes_too(self, service, monkeypatch):
+        import strata.server as server_module
+
+        client, store = service
+        state = server_module._state
+        monkeypatch.setattr(
+            state, "config", state.config.model_copy(update={"service_writes_enabled": True})
+        )
+
+        def share(notebook_id: str) -> str:
+            key = hashlib.sha256(notebook_id.encode()).hexdigest()
+            metadata = {"content_type": "json/object", "notebook_id": notebook_id}
+            response = client.put(
+                f"/v1/artifacts/by-provenance/{key}",
+                files={
+                    "metadata": ("m.json", json.dumps(metadata), "application/json"),
+                    "data": ("d.bin", b"[1]", "application/octet-stream"),
+                },
+                headers=_as("server", "a", "artifacts:write"),
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["artifact_uri"].removeprefix("strata://artifact/")
+
+        ours, theirs = share(self.NOTEBOOK), share(self.OTHER)
+        # An id that could pass for another notebook's prefix is not used.
+        odd = share(f"{self.NOTEBOOK}_x")
+
+        assert self._forget(client).json() == {"deleted": [ours], "kept": []}
+        for ref in (theirs, odd):
+            artifact_id, _, version = ref.rpartition("@v=")
+            assert store.get_artifact(artifact_id, int(version)) is not None
+
+    def test_another_tenants_copy_stays(self, service):
+        client, store = service
+        self._cell(store, "x")
+        theirs = f"nb_{self.NOTEBOOK}_cell_c2_var_x"
+        version = _version(store, theirs, b"[2]", tenant="b")
+        store.set_name("x", theirs, version, tenant="b")
+
+        assert len(self._forget(client).json()["deleted"]) == 1
+        assert store.get_artifact(theirs, version) is not None
+        assert [n.name for n in store.list_names("b")] == ["x"]
+
+    @pytest.mark.parametrize("scopes", ["artifacts:gc", "artifacts:write"])
+    def test_it_needs_its_scope(self, service, scopes):
+        client, store = service
+        kept = self._cell(store, "x")
+
+        assert self._forget(client, scopes).status_code == 403
+        assert store.get_artifact(*kept) is not None
+
+    def test_it_needs_a_tenant(self, service):
+        client, store = service
+        headers = _as("amber", "a", "artifacts:delete")
+        del headers["X-Strata-Tenant"], headers["X-Tenant-ID"]
+
+        response = client.delete(f"/v1/artifacts/notebooks/{self.NOTEBOOK}", headers=headers)
+
+        assert response.status_code == 400
+
+    def test_an_id_that_could_reach_another_notebook_is_refused(self, service):
+        client, _ = service
+
+        response = client.delete(
+            "/v1/artifacts/notebooks/a_b", headers=_as("amber", "a", "artifacts:delete")
+        )
+
+        assert response.status_code == 422
+
+    def test_a_personal_store_needs_no_scope(self, tmp_path):
+        from strata.artifact.retention import forget_notebook
+
+        store = ArtifactStore(tmp_path / "personal")
+        mine = self._cell(store, "x", tenant=None)
+        store.set_name("x", *mine)
+
+        forgotten = forget_notebook(store, self.NOTEBOOK, tenant=None, actor=None)
+
+        assert forgotten == {"deleted": self._refs(mine), "kept": []}
+        assert store.get_artifact(*mine) is None

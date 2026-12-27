@@ -222,6 +222,33 @@ store.
 A publication (withdrawn ones included) or a pin protects its whole lineage, not
 only the version. A page or a snapshot needs every step behind the result.
 
+### Deleting what a notebook stored
+
+A sweep keeps every named result. When data must be destroyed, such as at the end
+of a data-use agreement, delete everything one notebook stored in a shared store:
+
+```bash
+curl -X DELETE 'http://localhost:8765/v1/artifacts/notebooks/0b8f2b8e-6f0e-4c53-9d0c-2f6b9c1d7a11'
+# {"deleted": ["nb_0b8f2b8e-..._cell_c1_var_rows@v=1"], "kept": ["nb_0b8f2b8e-..._cell_c1_var_table@v=3"]}
+```
+
+Every version its cells wrote or shared through the team cache goes, with the
+names, aliases and pending alias changes that point at it. This overrides a
+protected alias: whoever holds the scope decides alone. A version stays, listed
+under `kept` with its names, while a publication (a withdrawn one included) or a
+pin needs it. Ask again once those are released.
+
+- Another notebook's result computed from a deleted version keeps its own bytes,
+  and its lineage shows the gap.
+- A result two notebooks shared belongs to the one that shared it first.
+- It does not find what a cell stored under an id of its own (`strata.put`), or
+  what a notebook shared before 0.12.0. The sweep collects those once they are idle.
+- If the blob backend refuses a delete, the row is gone and the server logs the
+  bytes it could not delete.
+
+In service mode the route needs the `artifacts:delete` scope and the tenant header,
+and deletes that tenant's versions alone.
+
 ### Pins
 
 A pin holds a version and its chain for a reason the store has no other way to

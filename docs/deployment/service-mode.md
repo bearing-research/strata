@@ -440,6 +440,7 @@ auth (`admin:*` satisfies any of them):
 | `admin:notebooks` | Quiescing a notebook or project and releasing it (`POST /v1/notebooks/{id}/quiesce` and `/release`, `POST /v1/projects/{path}/quiesce` and `/release`) |
 | `admin:*` | Garbage collection over the whole store, another tenant or the tenantless rows (`POST /v1/artifacts/gc`), reading another tenant's `GET /v1/artifacts/usage` / `stats`, the server-wide log buffer (`GET /v1/logs`, `GET /v1/logs/stream`), per-table metrics (`GET /metrics/tables*`), and the process diagnostics under `/v1/debug/*` (latency, GC pauses, pools, connections, memory, rate limits) |
 | `admin:registry` | `POST /v1/registry/pending/approve` and `.../reject` - deciding protected-alias changes |
+| `artifacts:delete` | Deleting everything a notebook stored for the caller's own tenant, with its names and aliases, protected ones too (`DELETE /v1/artifacts/notebooks/{notebook_id}`); the tenant header is required. See [Deleting what a notebook stored](lifecycle.md#deleting-what-a-notebook-stored) |
 | `artifacts:gc` | Garbage collection of the caller's own tenant (`POST /v1/artifacts/gc`); the tenant header is required, and tenantless rows are left alone |
 | `artifacts:pin` | Pinning and unpinning a version against garbage collection (`POST` / `DELETE /v1/artifacts/{id}/v/{n}/pin`) |
 | `artifacts:publish` | Minting, editing and withdrawing a publication (`POST /v1/artifacts/{id}/v/{n}/publish`, `PATCH` / `DELETE /v1/publications/{token}`) |

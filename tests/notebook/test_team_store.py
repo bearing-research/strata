@@ -806,7 +806,9 @@ async def test_a_kept_value_comes_if_the_store_has_it(tmp_path):
     """Kept best-effort by a run, so pulled best-effort; a consumed value is required."""
     store = _MemoryStore()
     for var in ("x", "y"):
-        await store.publish(derive_subkey(CELL_PROVENANCE, var), b"1", content_type="json/object")
+        await store.publish(
+            derive_subkey(CELL_PROVENANCE, var), b"1", content_type="json/object", notebook_id="n"
+        )
 
     async def pull(kept: set[str]):
         manager = NotebookArtifactManager(NOTEBOOK_ID, artifact_dir=tmp_path / "-".join(kept))
@@ -1941,7 +1943,9 @@ async def test_a_console_whose_displays_cannot_be_known_is_no_leaf_hit(tmp_path,
     And the count is whatever a publisher sent, so it is capped before anything is fetched."""
     store = _MemoryStore()
     key = derive_subkey(CELL_PROVENANCE, "__console__")
-    await store.publish(key, b"{}", content_type="json/object", display_count=count)
+    await store.publish(
+        key, b"{}", content_type="json/object", notebook_id="n", display_count=count
+    )
     fetched: list[str] = []
     fetch = store.fetch
 
@@ -1957,7 +1961,9 @@ async def test_a_console_whose_displays_cannot_be_known_is_no_leaf_hit(tmp_path,
 
 async def test_a_kept_folder_that_cannot_be_rebuilt_leaves_the_rest(tmp_path):
     store = _MemoryStore()
-    await store.publish(derive_subkey(CELL_PROVENANCE, "x"), b"1", content_type="json/object")
+    await store.publish(
+        derive_subkey(CELL_PROVENANCE, "x"), b"1", content_type="json/object", notebook_id="n"
+    )
     await store.publish(
         derive_subkey(CELL_PROVENANCE, "out"),
         b"not a manifest",

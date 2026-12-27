@@ -67,6 +67,7 @@ Under `trusted_proxy`, **every** `/v1/*` endpoint requires `X-Strata-Principal` 
 | Minting, editing and withdrawing a publication (`POST /v1/artifacts/{id}/v/{n}/publish`, `PATCH` / `DELETE /v1/publications/{token}`) | `artifacts:publish` |
 | Pinning and unpinning a version (`POST` / `DELETE /v1/artifacts/{id}/v/{n}/pin`) | `artifacts:pin` |
 | Collecting the caller's own tenant's unneeded versions (`POST /v1/artifacts/gc`) | `artifacts:gc` |
+| Deleting what a notebook stored for the caller's own tenant (`DELETE /v1/artifacts/notebooks/{notebook_id}`) | `artifacts:delete` |
 | `GET /v1/admin/tenants`, `GET /v1/admin/tenants/{tenant_id}` | `admin:tenants` |
 | `/v1/admin/notebook-workers*` (the server-managed worker registry) | `admin:notebook-workers` |
 | `GET` / `PUT /v1/admin/notebook-credentials` (the named credentials and catalogs cells use) | `admin:notebook-credentials` |
@@ -1368,6 +1369,7 @@ by that team store, after this server's own gate.
 | `DELETE` | `/v1/artifacts/{id}/v/{n}/tags/{key}` | write | Delete one tag |
 | `POST` | `/v1/artifacts/{id}/v/{n}/pin` | `artifacts:pin` | Hold a version and its chain against garbage collection under a `reason`; pinning again under the same reason refreshes it (see [Pins](../deployment/lifecycle.md#pins)) |
 | `DELETE` | `/v1/artifacts/{id}/v/{n}/pin` | `artifacts:pin` | Release the pin placed under `?reason=`; no such pin is a `404` |
+| `DELETE` | `/v1/artifacts/notebooks/{notebook_id}` | `artifacts:delete` | Delete everything a notebook stored or shared for the caller's tenant, with its names; answers `deleted` and `kept` (see [Deleting what a notebook stored](../deployment/lifecycle.md#deleting-what-a-notebook-stored)) |
 | `GET` | `/v1/artifacts/by-provenance/{hash}` | read | A ready artifact by provenance hash (the team-cache lookup); an `# @output_dir` folder whose files are gone is a miss |
 | `PUT` | `/v1/artifacts` | write | Store a locally computed result (`client.put`) under its inputs and transform, optionally naming it. The name is written in the commit that makes the version ready, so a name that cannot be written fails the request with `500` and leaves nothing ready |
 | `PUT` | `/v1/artifacts/by-provenance/{hash}` | write | Store a result under a provenance key the caller computed; the first writer's result stays the answer, unless it is a folder whose files are gone. An `artifact_id` another tenant holds, at any version, is a `409` |

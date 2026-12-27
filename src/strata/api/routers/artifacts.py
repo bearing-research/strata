@@ -48,7 +48,12 @@ from strata.api.dependencies import (
 )
 from strata.api.remote_registry import quoted, relay, remote_registry
 from strata.api.served_bytes import BlobResponse, data_headers
-from strata.artifact.retention import requirements
+from strata.artifact.retention import (
+    NOTEBOOK_ID,
+    ForgottenNotebook,
+    forget_notebook,
+    requirements,
+)
 from strata.artifact.transfer import NOTHING_STAGED_HEADER, PROMOTION_TAG
 from strata.services.artifact import artifact_service
 from strata.types import (
@@ -883,7 +888,10 @@ def _store_put_by_provenance(
         params["display_count"] = str(display_count)
 
     named_id = metadata.get("artifact_id")
-    artifact_id = str(named_id or uuid.uuid4())
+    # Under the notebook's id, so what it shared can be deleted with it (forget_notebook).
+    shared_by = str(metadata.get("notebook_id") or "")
+    prefix = f"nb_{shared_by}_shared_" if re.fullmatch(NOTEBOOK_ID, shared_by) else ""
+    artifact_id = str(named_id or f"{prefix}{uuid.uuid4()}")
     if named_id:
         # The id becomes a blob key: ``../blobs/<theirs>`` would name another tenant's bytes.
         try:
@@ -1365,6 +1373,32 @@ def garbage_collect_artifacts(
         include_tenantless=include_tenantless,
         collect_latest=collect_latest,
         dry_run=dry_run,
+    )
+
+
+@router.delete("/v1/artifacts/notebooks/{notebook_id}")
+def delete_notebook_artifacts(
+    notebook_id: Annotated[str, FastPath(pattern=NOTEBOOK_ID)],
+    principal: CurrentPrincipal,
+    store: ArtifactStore = store_for_scope("artifacts:delete"),
+) -> ForgottenNotebook:
+    """Delete every version a notebook stored or shared for the caller's tenant.
+
+    Their names, aliases and pending alias changes go with them, protected ones too:
+    service mode needs ``artifacts:delete``, and the tenant header. What a publication
+    (withdrawn too) or a pin needs stays, listed under ``kept``. Asking again takes what
+    has been released since.
+    """
+    from strata.server import get_state
+
+    tenant = principal.tenant if principal is not None else None
+    if tenant is None and get_state().config.deployment_mode != "personal":
+        raise HTTPException(status_code=400, detail="Tenant header required")
+    return forget_notebook(
+        store,
+        notebook_id,
+        tenant=tenant,
+        actor=principal.id if principal is not None else None,
     )
 
 
