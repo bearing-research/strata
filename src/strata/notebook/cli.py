@@ -1149,6 +1149,15 @@ def add_import_arguments(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--new-id",
+        dest="new_id",
+        action="store_true",
+        help=(
+            "Snapshots: give the copy a notebook id of its own, even when the snapshot's "
+            "is not in use on this machine. For a copy that will share a store with the original."
+        ),
+    )
+    parser.add_argument(
         "--check-deps",
         dest="check_deps",
         action="store_true",
@@ -1177,7 +1186,7 @@ def _import_snapshot_bundle(path: Path, args: argparse.Namespace) -> int:
     import zipfile
 
     try:
-        result = import_snapshot(path, dest, taken_ids=taken)
+        result = import_snapshot(path, dest, taken_ids=taken, new_id=args.new_id)
     except (NotASnapshotError, FileExistsError, zipfile.BadZipFile) as exc:
         # Not a bundle: an input error, not a traceback.
         print(f"error: {exc}", file=sys.stderr)
@@ -1186,10 +1195,8 @@ def _import_snapshot_bundle(path: Path, args: argparse.Namespace) -> int:
     print(f"Imported {path} → {result.notebook_dir}")
     print(f"  artifacts: {result.imported_artifacts} imported")
     if result.replaced_id:
-        print(
-            f"  notebook id {result.replaced_id} was already in use, so this copy is "
-            f"{result.notebook_id}"
-        )
+        why = "was already in use, so" if result.replaced_id in taken else "stays the original's:"
+        print(f"  notebook id {result.replaced_id} {why} this copy is {result.notebook_id}")
     if result.by_reference_cells:
         print(
             f"  not carried (they open idle; run them, or pull from a team store): "

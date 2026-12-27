@@ -329,10 +329,10 @@ class TestAFailureHalfwayThrough:
 
 
 class TestTheCommandLine:
-    def _args(self, path, out=None):
+    def _args(self, path, out=None, new_id=False):
         import argparse
 
-        return argparse.Namespace(path=str(path), output_path=out, check_deps=False)
+        return argparse.Namespace(path=str(path), output_path=out, check_deps=False, new_id=new_id)
 
     def test_a_zip_is_imported_as_a_snapshot(self, ran, tmp_path, monkeypatch, capsys):
         """`strata import` tells a `.zip` bundle from `.ipynb` by the file."""
@@ -363,6 +363,22 @@ class TestTheCommandLine:
         out = capsys.readouterr().out
         assert "already in use" in out
         assert parse_notebook(root / "first").id != parse_notebook(root / "second").id
+
+    def test_new_id_gives_an_id_of_its_own_though_the_old_one_is_free(
+        self, ran, tmp_path, monkeypatch, capsys
+    ):
+        from strata.notebook.cli import import_main
+
+        monkeypatch.setenv("STRATA_NOTEBOOK_STORAGE_DIR", str(tmp_path / "root"))
+        source_id = parse_notebook(ran).id
+        bundle = _export(ran, tmp_path / "snap.zip")
+
+        assert import_main(self._args(bundle, out=str(tmp_path / "copy"), new_id=True)) == 0
+
+        copy_id = parse_notebook(tmp_path / "copy").id
+        assert copy_id != source_id
+        out = capsys.readouterr().out
+        assert f"notebook id {source_id} stays the original's: this copy is {copy_id}" in out
 
     def test_a_zip_that_is_not_a_snapshot_is_a_usage_error(self, tmp_path, monkeypatch, capsys):
         from strata.notebook.cli import import_main

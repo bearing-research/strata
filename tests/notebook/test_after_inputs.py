@@ -519,13 +519,16 @@ async def test_a_stopped_run_still_ends(tmp_path):
 
     from strata.notebook import runs
 
+    # Not when the token is in the file, which is a moment before the run has begun.
+    started = asyncio.Event()
+
     async def run() -> None:
         async with runs.running(tmp_path, "setup"):
+            started.set()
             await asyncio.sleep(30)
 
     task = asyncio.create_task(run())
-    while "setup" not in runs.read(tmp_path):
-        await asyncio.sleep(0.01)
+    await started.wait()
     during = runs.read(tmp_path)["setup"]
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

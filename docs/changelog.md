@@ -17,6 +17,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **`strata import --new-id` gives a snapshot's copy an id of its own.** An import
+  replaced the notebook's id only when it was in use under the storage root, so a copy made
+  on another machine could share it with the original in a store both publish to. (#1908)
 - **A server can fetch a shared environment instead of building it.** With
   `STRATA_NOTEBOOK_SHARED_ENV_REGISTRY_URL` set, a server on the shared environment
   backend asks the registry workers use for an environment it lacks, and runs
