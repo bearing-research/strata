@@ -20,7 +20,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   with its names and aliases, for data that must be destroyed when a project ends. What a
   publication or a pin needs stays and is listed. Service mode needs the new
   `artifacts:delete` scope. A result shared through the team cache is now stored under its
-  notebook's id; one shared before the upgrade is not found and goes when it is idle.
+  notebook's id; one shared before the upgrade is not found and goes when it is idle. (#1907)
 - **A server can fetch a shared environment instead of building it.** With
   `STRATA_NOTEBOOK_SHARED_ENV_REGISTRY_URL` set, a server on the shared environment
   backend asks the registry workers use for an environment it lacks, and runs
