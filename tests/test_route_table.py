@@ -59,7 +59,7 @@ EXPECTED_ROUTES = [
     ("/v1/artifacts/import/blobs/{content_sha256}", "PUT", 0),
     ("/v1/artifacts/materialize", "POST", 0),
     ("/v1/artifacts/names/{name:path}/status", "GET", 0),
-    ("/v1/artifacts/notebooks/{notebook_id}", "DELETE", 0),
+    ("/v1/artifacts/notebooks/{notebook}", "DELETE", 0),
     ("/v1/artifacts/stats", "GET", 0),
     ("/v1/artifacts/upload", "POST", 0),
     ("/v1/artifacts/upload/{artifact_id}/v/{version}", "POST", 0),

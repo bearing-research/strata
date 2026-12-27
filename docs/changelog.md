@@ -17,7 +17,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
-- **`DELETE /v1/artifacts/notebooks/{notebook_id}` deletes what a notebook stored.** Every
+- **`DELETE /v1/artifacts/notebooks/{notebook}` deletes what a notebook stored.** Every
   version its cells wrote or shared through the team cache goes for the caller's tenant,
   with its names and aliases, for data that must be destroyed when a project ends. What a
   publication or a pin needs stays and is listed. Service mode needs the new

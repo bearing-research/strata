@@ -1376,9 +1376,9 @@ def garbage_collect_artifacts(
     )
 
 
-@router.delete("/v1/artifacts/notebooks/{notebook_id}")
+@router.delete("/v1/artifacts/notebooks/{notebook}")
 def delete_notebook_artifacts(
-    notebook_id: Annotated[str, FastPath(pattern=NOTEBOOK_ID)],
+    notebook: Annotated[str, FastPath(pattern=NOTEBOOK_ID)],
     principal: CurrentPrincipal,
     store: ArtifactStore = store_for_scope("artifacts:delete"),
 ) -> ForgottenNotebook:
@@ -1396,7 +1396,7 @@ def delete_notebook_artifacts(
         raise HTTPException(status_code=400, detail="Tenant header required")
     return forget_notebook(
         store,
-        notebook_id,
+        notebook,
         tenant=tenant,
         actor=principal.id if principal is not None else None,
     )
