@@ -1,15 +1,17 @@
 """A worker's copies of the inputs its cells were sent, so a run fetches only new ones.
 
-A server's manifest gives each input's sha256, and that is the entry's key: two notebooks,
-or two servers, that send the same bytes share one copy. An entry is checked against its
-key each time it is read, as a cell runs as the worker's own user and could have written
-to it.
+A server's manifest gives each input's sha256, and an entry's name and its encryption key
+both come from that: two notebooks, or two servers, that send the same bytes share one
+copy. A cell runs as the worker's own user, so it can read and write every entry here. It
+can make sense of one only with the input's sha256, which the disk does not hold, and an
+entry is checked against that sha256 each time it is read.
 """
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import logging
 import os
 import re
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import recondo
+from cryptography.hazmat.primitives.ciphers import Cipher, CipherContext, algorithms, modes
 
 from strata.notebook.run_dirs import make_own_directory
 
@@ -32,26 +35,49 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 @dataclass(frozen=True)
 class _Digest:
-    """A sha256 as recondo takes a key. It says all there is to say of the bytes, so there
-    is one tenant."""
+    """An input's sha256 as recondo takes a key. It says all there is to say of the bytes,
+    so there is one tenant."""
 
     sha256: str
     tenant: str = ""
 
+    def _derive(self, use: bytes) -> bytes:
+        return hmac.digest(bytes.fromhex(self.sha256), use, "sha256")
+
     def hex(self) -> str:
-        return self.sha256
+        """The entry's name, which does not tell the sha256."""
+        return self._derive(b"strata worker input name").hex()
+
+    def cipher(self) -> CipherContext:
+        """What seals the bytes, and opens them: in counter mode the two are one.
+
+        The counter can start at zero: a key is one input's, so it never seals two. The
+        sha256 is checked on opening, so the mode need not vouch for the bytes itself.
+        """
+        key = self._derive(b"strata worker input key")
+        return Cipher(algorithms.AES256(key), modes.CTR(bytes(16))).encryptor()
 
 
 class _OtherBytes(Exception):
     """What was copied is not what its digest says."""
 
 
-def _copy(source: BinaryIO, target: BinaryIO, sha256: str) -> None:
-    hasher = hashlib.sha256()
+def _seal(source: BinaryIO, target: BinaryIO, digest: _Digest) -> None:
+    hasher, cipher = hashlib.sha256(), digest.cipher()
     while chunk := source.read(_CHUNK_BYTES):
         hasher.update(chunk)
+        target.write(cipher.update(chunk))
+    if hasher.hexdigest() != digest.sha256:
+        raise _OtherBytes
+
+
+def _open(source: BinaryIO, target: BinaryIO, digest: _Digest) -> None:
+    hasher, cipher = hashlib.sha256(), digest.cipher()
+    while sealed := source.read(_CHUNK_BYTES):
+        chunk = cipher.update(sealed)
+        hasher.update(chunk)
         target.write(chunk)
-    if hasher.hexdigest() != sha256:
+    if hasher.hexdigest() != digest.sha256:
         raise _OtherBytes
 
 
@@ -94,7 +120,7 @@ class InputCache:
                 if os.fstat(source.fileno()).st_size > max_bytes:
                     return False  # the download refuses it
                 with target.open("wb") as out:
-                    _copy(source, out, sha256)
+                    _open(source, out, key)
             # recondo records a use at most once a minute, too coarse for inputs this large.
             with contextlib.suppress(OSError):
                 os.utime(path)
@@ -108,14 +134,15 @@ class InputCache:
         return False
 
     def add(self, sha256: str, source: Path) -> None:
-        """Keep a copy of a downloaded input, unless it is not what the manifest said."""
+        """Keep a sealed copy of a downloaded input, unless it is not what the manifest said."""
         try:
             size = source.stat().st_size
             if size >= self.max_bytes or not self._room_for(size):
                 logger.info("Not cached: there is no room for an input of %d bytes", size)
                 return
+            key = _Digest(sha256)
             with source.open("rb") as file:
-                self._store.put_stream(_Digest(sha256), lambda out: _copy(file, out, sha256))
+                self._store.put_stream(key, lambda out: _seal(file, out, key))
         except _OtherBytes:
             logger.warning("Not cached: an input's bytes are not the ones of %s", sha256)
         except OSError as exc:
