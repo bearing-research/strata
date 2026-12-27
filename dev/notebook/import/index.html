@@ -4701,6 +4701,10 @@ from then on. There's no "save back to ipynb", that's a separate
 <td><code>--check-deps</code></td>
 <td>After capturing dependencies, run <code>uv lock</code> to verify they resolve into a lockfile.</td>
 </tr>
+<tr>
+<td><code>--new-id</code></td>
+<td>For a <a href="#importing-a-snapshot">snapshot</a>: give the copy a notebook id of its own, even when the original's is not in use here.</td>
+</tr>
 </tbody>
 </table>
 <h3 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h3>
@@ -5034,7 +5038,8 @@ fetched bytes are streamed, so they have no such limit.</p>
   every artifact id and lineage edge that embeds it is rewritten. That way two
   copies of one notebook never share an id, which would collide as soon as both
   publish to a shared store. A copy living outside the storage root can't be
-  seen, so it can't be detected.</li>
+  seen, so it can't be detected: <code>strata import --new-id</code> replaces the id whatever
+  is in use, for a copy that will share a store with the original.</li>
 </ul>
 <p>The destination must be absent or empty. The import is built beside it and
 moved into place only once it's complete. A failure partway leaves nothing
