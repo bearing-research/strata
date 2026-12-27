@@ -584,9 +584,10 @@ source and data files, and the bytes another notebook fetched (`.strata/fetch`)
 or mounted (a view in `STRATA_NOTEBOOK_MOUNT_CACHE_DIR`), given the path. The
 mount cache's `views/` and `objects/` directories cannot be listed, and a
 view's name hashes the storage options that reach the store. On a worker, cells run
-as the worker's own user, so a cell can also read the inputs the worker keeps from
-other runs (`STRATA_WORKER_INPUT_CACHE_DIR`; `STRATA_WORKER_INPUT_CACHE_MAX_BYTES=0`
-keeps none). Tenants that must not see
+as the worker's own user. The inputs it keeps from other runs
+(`STRATA_WORKER_INPUT_CACHE_DIR`) are encrypted, each under a key made from its own
+sha256, so a cell can open only one whose sha256 it knows; the inputs of a run in
+progress are not. Tenants that must not see
 each other need separate servers (or containers, each with its own storage),
 or every cell on workers that serve one tenant each.
 

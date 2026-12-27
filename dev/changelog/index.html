@@ -5061,7 +5061,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   <code>~/.strata/worker_inputs/</code>, up to 10 GiB or a tenth of the disk, and give way when the
   disk has less than that free, the longest unused first
   (<code>STRATA_WORKER_INPUT_CACHE_DIR</code>, <code>STRATA_WORKER_INPUT_CACHE_MAX_BYTES</code>; <code>0</code> keeps none).
-  (#1901)</li>
+  They are encrypted, so a cell cannot read what another was sent. (#1901, #1906)</li>
 <li><strong><code>strata.checkpoint</code> works on a remote worker, and a run survives losing its box.</strong> A
   Python cell on a worker with the <code>signed</code> transport, which SSH workers use, can call
   <code>strata.checkpoint</code>, <code>restore</code>, <code>head</code>, <code>checkpoint_files</code> and <code>restore_files</code>. Each

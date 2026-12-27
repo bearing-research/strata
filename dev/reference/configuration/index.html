@@ -6226,7 +6226,7 @@ without a URL or a config, to find the server. The server does not read
 <tr>
 <td><code>STRATA_WORKER_INPUT_CACHE_DIR</code></td>
 <td><code>~/.strata/worker_inputs</code></td>
-<td>Where a worker on the <code>signed</code> transport keeps the inputs it downloaded, by their sha256, so another run that is sent the same bytes does not download them. The copies stay after the run, readable by the worker's user alone, which its cells run as. It must be this user's own directory, and is closed to others. Safe to delete while the worker is stopped.</td>
+<td>Where a worker on the <code>signed</code> transport keeps the inputs it downloaded, by their sha256, so another run that is sent the same bytes does not download them. The copies stay after the run, encrypted. A key comes from the input's own sha256, which is not kept, so a cell, which runs as the worker's user, can open only an input whose sha256 it knows. It must be this user's own directory, and is closed to others. Safe to delete while the worker is stopped.</td>
 </tr>
 <tr>
 <td><code>STRATA_WORKER_INPUT_CACHE_MAX_BYTES</code></td>
