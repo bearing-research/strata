@@ -3545,14 +3545,17 @@ class NotebookSession:
         except Exception as exc:
             logger.debug("R runtime clear skipped: %s", exc)
 
-    def refresh_environment_runtime(self) -> None:
+    def refresh_environment_runtime(self, *, sync_missing: bool = True) -> None:
         """Refresh runtime metadata from an existing notebook venv without ``uv sync``.
 
         ``uv add`` / ``uv remove`` already synced the venv, so this only re-probes. If
-        the venv is missing it falls back to ``ensure_venv_synced()``.
+        the venv is missing it falls back to ``ensure_venv_synced()``, or without
+        *sync_missing* does nothing.
         """
         venv_python = self.backend.python_executable()
         if not venv_python.exists():
+            if not sync_missing:
+                return
             if self.has_active_environment_mutation():
                 self.mark_environment_pending()
                 return
@@ -4103,8 +4106,7 @@ class SessionManager:
         try:
             if for_reading:
                 # What the last sync left, read only where there is one.
-                if session.backend.python_executable().exists():
-                    session.refresh_environment_runtime()
+                session.refresh_environment_runtime(sync_missing=False)
             elif defer_initial_venv_sync:
                 session.mark_environment_pending()
             elif skip_initial_venv_sync:
