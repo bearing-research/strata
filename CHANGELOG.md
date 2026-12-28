@@ -31,6 +31,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A fetch can name the dataset it reads.** `# @fetch zones <url> doi=10.5061/dryad.8515`
   records the DOI with the result, so its lineage, publication page and RO-Crate lead to
   the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)
+- **A page opened during a run shows how long the cell has run.** It counted from when the
+  page was opened, so a cell four hours in said "running · 3s". Cell payloads carry
+  `running_for_ms`. Lineage links a fetched file to the dataset its cell names. (#PRNUM)
 - **A worker can install from a private package index.** `STRATA_WORKER_PACKAGE_LOGINS`
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)

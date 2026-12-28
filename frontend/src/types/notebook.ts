@@ -243,6 +243,8 @@ export interface Cell {
   createdBy?: string | null
   updatedBy?: string | null
   status: CellStatus
+  /** When the run under way started, on this browser's clock (epoch ms). */
+  runningSinceMs?: number
   /** Why the cell is stale (only present when status === 'stale') */
   stalenessReasons?: StalenessReason[]
   // Ready, but files its result read without declaring them changed since.

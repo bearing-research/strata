@@ -760,6 +760,8 @@ class CellView(CellState, WsPayload):
     last_got: LastGotModel | None = None
     # What the last run took, or the last hit loaded in.
     last_duration_ms: int | None = None
+    # How long a running cell has been running, as of this payload.
+    running_for_ms: int | None = None
 
 
 class EnvironmentStateModel(WsPayload):

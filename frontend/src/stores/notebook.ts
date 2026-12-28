@@ -80,6 +80,7 @@ import {
 } from '../utils/consoleChunk'
 import { nameOf, peopleFromMessage, type PeopleNames } from '../utils/people'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
+import { runningSince } from '../utils/runningSince'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
 import { clearInstalledSuggestions } from '../utils/installSuggestion'
@@ -1013,6 +1014,7 @@ function applyBackendCellState(localCell: Cell, serverCell: any) {
   localCell.createdBy = typeof serverCell.created_by === 'string' ? serverCell.created_by : null
   localCell.updatedBy = typeof serverCell.updated_by === 'string' ? serverCell.updated_by : null
   localCell.status = serverCell.status || 'idle'
+  localCell.runningSinceMs = runningSince(serverCell)
   localCell.worker = serverCell.worker ?? null
   localCell.workerOverride = serverCell.worker_override ?? null
   localCell.timeout = serverCell.timeout ?? null
@@ -1320,6 +1322,7 @@ function parseBackendCellPayload(raw: any): Cell {
     language: raw.language || 'python',
     order: raw.order ?? 0,
     status: (raw.status || 'idle') as CellStatus,
+    runningSinceMs: runningSince(raw),
     worker: raw.worker ?? null,
     workerOverride: raw.worker_override ?? null,
     timeout: raw.timeout ?? null,
@@ -2030,7 +2033,11 @@ const optimisticRuns = new OptimisticRuns<CellStatus>()
 // Shows `running` on a Run click, before the server answers.
 function showRunStarted(cellId: CellId) {
   const cell = cellMap.value.get(cellId)
-  if (cell) optimisticRuns.start(cellId, cell.status)
+  if (cell) {
+    optimisticRuns.start(cellId, cell.status)
+    // The last run's; the server's frame starts this one's.
+    cell.runningSinceMs = undefined
+  }
   setCellStatus(cellId, 'running')
 }
 
@@ -2105,6 +2112,7 @@ function initializeWebSocket() {
         cell.streamBuffer = undefined
         cell.streamAttempt = undefined
         cell.installedPackage = undefined
+        cell.runningSinceMs = Date.now()
         startConsoleRun(cell)
       }
 

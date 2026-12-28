@@ -708,13 +708,14 @@ class NotebookSession:
         # A reload during a run (an agent's edit of another cell) leaves the run's cell
         # running: the fresh cells parse idle.
         executing = next(
-            (cell.id for cell in previous_cells.values() if cell.status == CellStatus.RUNNING),
+            (cell for cell in previous_cells.values() if cell.status == CellStatus.RUNNING),
             None,
         )
-        self.compute_staleness(executing)
+        self.compute_staleness(executing.id if executing is not None else None)
         self._restore_ready_runtime_state(previous_cells, previous_runtime_identities)
-        if executing is not None and (running := self.notebook_state.get_cell(executing)):
+        if executing is not None and (running := self.notebook_state.get_cell(executing.id)):
             running.status = CellStatus.RUNNING
+            running.running_since = executing.running_since
 
     def _analyze_and_build_dag(self) -> None:
         """Analyze all cells, build the DAG, and update each cell's DAG fields."""
@@ -1615,6 +1616,7 @@ class NotebookSession:
         cell = self.notebook_state.get_cell(cell_id)
         if cell is not None:
             cell.status = CellStatus.RUNNING
+            cell.running_since = _time.monotonic()
         self._running_marks[cell_id] = self._running_marks.get(cell_id, 0) + 1
 
     def running_marks(self) -> dict[str, int]:
@@ -2000,6 +2002,9 @@ class NotebookSession:
             data["last_got"] = {"cache_hit": got[0], "ms": got[1]}
             # ``ms`` is what a hit saved; this is what the run took or the hit loaded in.
             data["last_duration_ms"] = int(history[-1].duration_ms or 0)
+        if cell.status == CellStatus.RUNNING and cell.running_since is not None:
+            # An age and not a time: the client's clock may differ from this one.
+            data["running_for_ms"] = int((_time.monotonic() - cell.running_since) * 1000)
         # A viewer joining mid-run gets what the running cell has printed so far;
         # clients cleared the last run's console when this run started.
         live = console_relay.live_console(self.id, cell.id)

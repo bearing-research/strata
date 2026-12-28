@@ -612,8 +612,9 @@ const loopProgressTitle = computed(() => {
 })
 
 // Elapsed time for running cells: plain cells have no progress signal, so
-// without it a 20-minute run looks like one that just started.
-const runStartedAtMs = ref<number | null>(null)
+// without it a 20-minute run looks like one that just started. `seenRunningMs` stands in
+// until the server has said when the run started.
+const seenRunningMs = ref<number | null>(null)
 const nowMs = ref(Date.now())
 let tickHandle: number | null = null
 
@@ -638,12 +639,10 @@ watch(
   () => props.cell.status,
   (status, prev) => {
     if (status === 'running' && prev !== 'running') {
-      // Already running at mount (reload): the real start is unknown, so
-      // count from first observation as a lower bound.
-      runStartedAtMs.value = Date.now()
+      seenRunningMs.value = Date.now()
       startTicker()
     } else if (status !== 'running') {
-      runStartedAtMs.value = null
+      seenRunningMs.value = null
       stopTicker()
     }
   },
@@ -662,8 +661,8 @@ function _formatElapsed(ms: number): string {
 }
 
 const runningElapsedLabel = computed(() => {
-  if (props.cell.status !== 'running' || runStartedAtMs.value === null) return ''
-  return _formatElapsed(nowMs.value - runStartedAtMs.value)
+  if (props.cell.status !== 'running' || seenRunningMs.value === null) return ''
+  return _formatElapsed(nowMs.value - (props.cell.runningSinceMs ?? seenRunningMs.value))
 })
 
 const runningElapsedTitle = computed(() => {

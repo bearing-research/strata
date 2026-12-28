@@ -374,6 +374,8 @@ export interface CellView {
   unsaved_key?: string | null
   /** Runtime-only: what the cell's own cache scheme rested on at its last successful run, for a language that has one */
   last_reopen_identity?: string | null
+  /** Runtime-only monotonic clock reading when the current run started */
+  running_since?: number | null
   /** Runtime-only source hash from the last successful execution */
   last_source_hash?: string | null
   /** Runtime-only environment hash from the last successful execution */
@@ -395,6 +397,7 @@ export interface CellView {
   shadow_warnings?: string[] | null
   last_got?: LastGotModel | null
   last_duration_ms?: number | null
+  running_for_ms?: number | null
 }
 
 export interface ConnectionSpec {

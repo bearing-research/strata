@@ -939,6 +939,11 @@ class CellState(BaseModel):
             "last successful run, for a language that has one"
         ),
     )
+    running_since: float | None = Field(
+        default=None,
+        exclude=True,
+        description="Runtime-only monotonic clock reading when the current run started",
+    )
     last_source_hash: str | None = Field(
         default=None,
         exclude=True,

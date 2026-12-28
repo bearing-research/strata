@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { Database, Hexagon, X } from '@lucide/vue'
+import { Database, Globe, Hexagon, X } from '@lucide/vue'
 import { onBeforeUnmount, onMounted } from 'vue'
 import { useNotebook } from '../stores/notebook'
+import { doiUrl } from '../utils/lineage'
 
 const { lineageOpen, lineageTitle, lineageRows, lineageLoading, lineageError, closeLineage } =
   useNotebook()
@@ -44,9 +45,19 @@ function formatMs(ms: number): string {
           >
             <span class="branch">{{ row.depth === 0 ? '' : '└─' }}</span>
             <span class="ltype" :class="row.type"
-              ><Database v-if="row.type === 'table'" /><Hexagon v-else
+              ><Database v-if="row.type === 'table'" /><Globe
+                v-else-if="row.type === 'fetch'" /><Hexagon v-else
             /></span>
             <span class="llabel">{{ row.label }}</span>
+            <a
+              v-if="row.doi"
+              class="ldoi"
+              :href="doiUrl(row.doi)"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="The dataset this file is from"
+              >doi:{{ row.doi }}</a
+            >
             <span v-if="row.version != null" class="lver">v{{ row.version }}</span>
             <!-- Only when recorded; solo notebooks would show a column of dashes. -->
             <span v-if="row.principal" class="lmeta lwho">{{ row.principal }}</span>
@@ -146,8 +157,18 @@ function formatMs(ms: number): string {
 .ltype.artifact {
   color: var(--accent-primary, #3b82f6);
 }
+.ltype.fetch {
+  color: var(--accent-success, #40a02b);
+}
 .llabel {
   color: var(--text-primary);
+  /* A download address has no spaces to break at. */
+  overflow-wrap: anywhere;
+}
+.ldoi {
+  margin-left: 8px;
+  color: var(--accent-primary, #3b82f6);
+  white-space: nowrap;
 }
 .lver {
   color: var(--text-muted);

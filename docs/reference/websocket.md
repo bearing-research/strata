@@ -118,7 +118,7 @@ A cell's console follows three rules, in this order of frames:
 2. `cell_console` appends `text` to its `stream`; a frame with `chunk_seq: 0` first clears that stream.
 3. `cell_output` and `cell_error` that carry `stdout` / `stderr` strings replace the console with them. A cache hit carries the console of the run behind it. A hit with no such record, such as one pulled from a team store whose publisher sent none, carries the cell's console as `notebook_state` holds it: kept if it came from this same key, otherwise empty.
 
-A cell run as an upstream inside another cell's run may get its console and result without a `running` frame; rule 3 still leaves the right console. In `notebook_state`, a running cell's `console_stdout` / `console_stderr` hold what this run has shown so far (empty until it prints); any other cell's hold its last run's console.
+A cell run as an upstream inside another cell's run may get its console and result without a `running` frame; rule 3 still leaves the right console. In `notebook_state`, a running cell's `console_stdout` / `console_stderr` hold what this run has shown so far (empty until it prints); any other cell's hold its last run's console. Its `running_for_ms` is how long the run had gone on when the payload was made; add it to your own clock, since the server's may differ.
 
 ### Cascade
 
