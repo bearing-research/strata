@@ -1133,7 +1133,10 @@ or `refetch=never` fetch carried under `include=all` runs on the importing side
 without its URL.
 
 `mount_datasets` lists each read-only mount a cell reads that names a dataset, with its
-cell, name and `doi`. It leaves out the address, which is in the notebook's own files.
+cell, name and `doi`. It leaves out the address. That is in the notebook's own files, and in
+`artifacts.json` in each result's `records` (`input_versions`, and the `mounts_read`
+param) and `key_parts`, so a host that shares a snapshot and keeps a bucket's address
+back removes it from all of them.
 
 The same bundle offline: `strata export <path> --to snapshot --out snap.zip
 --include all`.

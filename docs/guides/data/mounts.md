@@ -139,7 +139,8 @@ once its cell runs again.
 of the listing (or the `pin`) and the dataset's DOI. A local folder is named only when
 its line has a `doi=`. On a [publication](../../notebook/publishing.md) the address is
 shown only when the mount was read anonymously (`anon = true`, or `token = "anon"` on
-`gs://`, in its options or its credential). Any other bucket, and a local folder, reads
+`gs://`, in its options or its credential) from the provider's own service, not another
+`endpoint_url`. Any other bucket, and a local folder, reads
 "address not shown", with its DOI if it has one. The cell's source is published as
 written, so an address in a `# @mount` line is visible there: name a private bucket in
 `notebook.toml`, not in the cell.

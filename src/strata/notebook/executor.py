@@ -193,6 +193,7 @@ from strata.notebook.mounts import (
     MountResolver,
     MountWrite,
     ResolvedMount,
+    by_address,
     ensure_writable,
     listing_entries,
     mount_component,
@@ -1112,7 +1113,12 @@ class CellExecutor:
         # Every output this run stages, whatever stages it, carries the tables it read.
         self._table_refs[cell_id] = table_refs
         self._mount_reads[cell_id] = await asyncio.to_thread(
-            self._reads_of, mount_specs, mount_fingerprints
+            self._reads_of,
+            mount_specs,
+            mount_fingerprints,
+            is_http_executor_worker(
+                resolve_worker_spec(self.session.notebook_state, effective_worker)
+            ),
         )
         self.session.get_artifact_manager().record_table_locations(cell_id, table_locations)
         self._fetch_times[cell_id] = fetch_times
@@ -2214,17 +2220,16 @@ class CellExecutor:
         return mount_fingerprints, has_rw_mount
 
     def _reads_of(
-        self, mount_specs: list[MountSpec], components: list[str]
+        self, mount_specs: list[MountSpec], components: list[str], on_worker: bool
     ) -> dict[str, MountRead]:
         """The mounts a run's outputs record, from the key components made for them."""
         read_only = sorted(
             (m for m in mount_specs if m.mode != MountMode.READ_WRITE), key=lambda item: item.name
         )
-        reads = (
-            mount_read(self._mount_resolver, mount, component)
+        return by_address(
+            mount_read(self._mount_resolver, mount, component, on_worker=on_worker)
             for mount, component in zip(read_only, components, strict=True)
         )
-        return {read.uri: read for read in reads if read is not None}
 
     def _credential_resolver(self) -> CredentialResolver:
         """Named credentials as this notebook sees them right now.

@@ -789,8 +789,9 @@ class LineageNode(BaseModel):
     no authenticated identity. For a ``fetch``, ``content_sha256`` is the digest
     of the bytes read, ``created_at``, when recorded, the time they were downloaded, and
     ``doi`` the dataset they are from, when the cell names it. For a ``mount``, ``uri`` is the
-    bucket prefix its files were read from, and ``private`` says that it was not read
-    anonymously, or is a folder of the machine: a publication does not give its address.
+    bucket prefix its files were read from, and ``private`` says that it is not known
+    to be public (:class:`strata.notebook.mounts.MountRead`): a publication does not give
+    its address.
     """
 
     uri: str

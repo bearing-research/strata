@@ -80,12 +80,13 @@ class Lake:
 
     def mount_reads(self) -> list[MountRead]:
         """The mounts the output records as inputs."""
-        from strata.notebook.mounts import mount_read
+        from strata.notebook.mounts import by_address, mount_read
 
         if self.mount_resolver is None:
             return []
-        reads = (mount_read(self.mount_resolver, m, component) for m, component in self.mounts)
-        return [read for read in reads if read is not None]
+        resolver = self.mount_resolver
+        reads = by_address(mount_read(resolver, m, component) for m, component in self.mounts)
+        return list(reads.values())
 
 
 def lake_options(spec: ConnectionSpec) -> tuple[str | None, list[str]]:

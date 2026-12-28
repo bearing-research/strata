@@ -406,6 +406,13 @@ async def execute_sql_cell(
             provenance_hash, f"content={hashlib.sha256(blob).hexdigest()}"
         )
         var_provenance = derive_subkey(provenance_hash, output_name)
+    if moved is not None and lake is not None:
+        # Which listing the rows came from is not known.
+        input_refs |= {
+            read.uri: "unlisted"
+            for read in lake.mount_reads()
+            if read.version.startswith("listing:")
+        }
     artifact = artifact_mgr.store_cell_output(
         cell_id=cell_id,
         variable_name=output_name,

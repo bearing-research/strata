@@ -58,7 +58,7 @@ def _leaf_node(input_uri: str, input_version: str, reader: BuildMetadata) -> Lin
             uri=input_uri,
             type="mount",
             doi=_doi_in(said.get("doi")),
-            private=said.get("private") is True,
+            private=said.get("public") is not True,
         )
     if input_version.startswith("sha256:"):
         return LineageNode(
@@ -96,7 +96,7 @@ class BuildMetadata(NamedTuple):
     fetched_at: dict[str, float] = {}
     # ``{url: doi}`` of the dataset each fetched input is from, where the cell names it.
     fetched_doi: dict[str, str] = {}
-    # ``{uri: {"doi": ..., "private": true}}`` of each mount the run read, where said.
+    # ``{uri: {"doi": ..., "public": true}}`` of each mount the run read, where said.
     mounts_read: dict[str, dict] = {}
     # Recorded by a ``-- @cache snapshot`` SQL cell (``notebook.sql.time_travel``).
     snapshot_at: str | None = None
@@ -202,8 +202,8 @@ def _merge_reader(
     """Add what another step says of an external input already in the graph."""
     if node.type == "mount":
         said = _mount_said(reader, node.uri)
-        # One step not reading it anonymously is enough to keep its address back.
-        node.private = node.private or said.get("private") is True
+        # One step not known to read it in public is enough to keep its address back.
+        node.private = node.private or said.get("public") is not True
         doi = _doi_in(said.get("doi"))
     else:
         doi = _fetch_doi(reader, node.uri)

@@ -14,6 +14,9 @@ export interface MountSpec {
   uri: string
   mode: MountMode
   pin?: string | null
+  options?: Record<string, unknown>
+  credential?: string | null
+  doi?: string | null
 }
 
 /** SQL connection driver. Open-ended: the UI falls back to a generic

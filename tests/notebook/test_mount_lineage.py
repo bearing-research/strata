@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,13 @@ from strata.notebook.artifact_integration import NotebookArtifactManager
 from strata.notebook.credentials import CredentialResolver
 from strata.notebook.executor import CellExecutor
 from strata.notebook.models import CellLanguage, MountMode, MountSpec
-from strata.notebook.mounts import MountResolver, mount_component, mount_read
+from strata.notebook.mounts import (
+    MountRead,
+    MountResolver,
+    by_address,
+    mount_component,
+    mount_read,
+)
 from strata.notebook.parser import parse_notebook
 from strata.notebook.session import NotebookSession
 from strata.notebook.writer import (
@@ -24,7 +31,7 @@ from strata.notebook.writer import (
     update_notebook_mounts,
     write_cell,
 )
-from strata.services.artifact import ArtifactService
+from strata.services.artifact import ArtifactService, BuildMetadata, _leaf_node
 from strata.types import ArtifactLineageResponse
 from tests.notebook.test_mounts import _FakeRemoteFS
 
@@ -88,6 +95,13 @@ def _mounts(lineage: ArtifactLineageResponse) -> list[tuple[str, str | None, boo
 
 
 class TestAnnotation:
+    @pytest.mark.parametrize(
+        ("written", "kept"),
+        [(DOI, DOI), (f"https://doi.org/{DOI}", DOI), (f"doi:{DOI}", DOI), ("", None)],
+    )
+    def test_notebook_toml_takes_the_same_forms(self, written, kept):
+        assert MountSpec(name="raw", uri=BUCKET, doi=written).doi == kept
+
     def test_a_doi_is_kept_bare(self):
         (mount,) = parse_annotations(
             f"# @mount raw {BUCKET} ro doi=https://doi.org/{DOI}\nx = 1", CellLanguage.PYTHON
@@ -112,6 +126,7 @@ class TestARun:
 
         assert result.success, result.error
         lineage = _lineage(session)
+        # Read with whatever identity this machine has, so not known to be public.
         assert _mounts(lineage) == [(BUCKET, DOI, True)]
         (edge,) = [e for e in lineage.edges if e.from_uri == BUCKET]
         assert edge.input_version.startswith("listing:")
@@ -209,9 +224,17 @@ class TestARun:
         assert _mounts(_lineage(session, published=True)) == [("#private-files-1", DOI, True)]
 
 
-class TestWhatIsPrivate:
+class TestWhatIsPublic:
+    @pytest.fixture(autouse=True)
+    def _no_redirects(self, monkeypatch):
+        for name in list(os.environ):
+            if name.startswith(("AWS_ENDPOINT_URL", "STORAGE_EMULATOR_HOST", "AZURE_STORAGE_")):
+                monkeypatch.delenv(name)
+
     @staticmethod
-    def _private(tmp_path: Path, mount: MountSpec, **scheme_defaults: str) -> bool:
+    def _public(
+        tmp_path: Path, mount: MountSpec, *, on_worker: bool = False, **scheme_defaults: str
+    ) -> bool:
         resolver = MountResolver(
             cache_dir=tmp_path,
             credential_resolver=CredentialResolver(
@@ -223,32 +246,67 @@ class TestWhatIsPrivate:
                 scheme_defaults=scheme_defaults,
             ),
         )
-        read = mount_read(resolver, mount, mount_component(mount, "f" * 64))
+        read = mount_read(resolver, mount, mount_component(mount, "f" * 64), on_worker=on_worker)
         assert read is not None and read.version == f"listing:{'f' * 64}"
-        return read.private
+        return read.public
 
     @pytest.mark.parametrize(
-        ("uri", "credential", "options", "private"),
+        ("uri", "credential", "options", "public"),
         [
             # Read with whatever identity the machine has, which may be the lab's own.
-            (BUCKET, None, {}, True),
-            (BUCKET, None, {"anon": True}, False),
-            (BUCKET, "lab", {}, True),
-            (BUCKET, "open", {}, False),
-            ("gs://open/data", "open-gs", {}, False),
-            ("gs://open/data", None, {"token": "anon"}, False),
-            ("gs://open/data", None, {"anon": True}, True),
-            ("az://open/data", None, {"anon": True}, False),
-            (BUCKET, "gone", {}, True),
+            (BUCKET, None, {}, False),
+            (BUCKET, None, {"anon": True}, True),
+            (BUCKET, "lab", {}, False),
+            (BUCKET, "open", {}, True),
+            (BUCKET, "gone", {}, False),
+            # Another store's bucket of that name.
+            (BUCKET, None, {"anon": True, "endpoint_url": "http://minio.lab:9000"}, False),
+            (BUCKET, None, {"anon": True, "client_kwargs": {"endpoint_url": "x"}}, False),
+            ("gs://open/data", "open-gs", {}, True),
+            ("gs://open/data", None, {"token": "anon"}, True),
+            ("gs://open/data", None, {"anon": True}, False),
+            ("az://open/data", None, {"anon": True, "account_name": "open"}, True),
+            # adlfs signs with a key it has, whatever ``anon`` says.
+            ("az://open/data", None, {"anon": True, "account_key": "k"}, False),
         ],
     )
-    def test_a_bucket_not_read_anonymously_is(self, tmp_path, uri, credential, options, private):
+    def test_a_bucket_read_anonymously_from_its_own_service_is(
+        self, tmp_path, uri, credential, options, public
+    ):
         mount = MountSpec(name="raw", uri=uri, credential=credential, options=options)
 
-        assert self._private(tmp_path, mount) is private
+        assert self._public(tmp_path, mount) is public
 
-    def test_one_read_with_the_servers_own_is(self, tmp_path):
-        assert self._private(tmp_path, MountSpec(name="raw", uri=BUCKET), s3="lab") is True
+    @pytest.mark.parametrize(
+        ("uri", "variable"),
+        [
+            (BUCKET, "AWS_ENDPOINT_URL_S3"),
+            ("az://open/data", "AZURE_STORAGE_ACCOUNT_KEY"),
+        ],
+    )
+    def test_the_environment_can_make_it_another_read(self, tmp_path, monkeypatch, uri, variable):
+        mount = MountSpec(name="raw", uri=uri, options={"anon": True})
+        assert self._public(tmp_path, mount) is True
+
+        monkeypatch.setenv(variable, "x")
+
+        assert self._public(tmp_path, mount) is False
+
+    def test_a_worker_has_defaults_of_its_own(self, tmp_path):
+        """The server's default is not what it reads with; a named credential is by name."""
+        plain = MountSpec(name="raw", uri=BUCKET)
+        named = MountSpec(name="raw", uri=BUCKET, credential="open")
+
+        assert self._public(tmp_path, plain, s3="open") is True
+        assert self._public(tmp_path, plain, s3="open", on_worker=True) is False
+        assert self._public(tmp_path, named, on_worker=True) is True
+
+    def test_one_address_mounted_twice_is_one_input(self):
+        first = MountRead(uri=BUCKET, version="listing:1", doi=None, public=True)
+        second = MountRead(uri=BUCKET, version="listing:1", doi=DOI, public=False)
+
+        merged = MountRead(uri=BUCKET, version="listing:1", doi=DOI, public=False)
+        assert by_address([first, None, second]) == {BUCKET: merged}
 
 
 class TestAPublication:
@@ -266,17 +324,19 @@ class TestAPublication:
                 provenance_hash=cell * 32,
                 input_versions=inputs,
                 source="x = 1",
-                extra_params={"mounts_read": json.dumps(said)},
+                extra_params={"mounts_read": json.dumps(said)} if said else {},
             )
 
         first = store(
-            "a1", {BUCKET: "listing:1", self.PRIVATE: "listing:2"}, {BUCKET: {"doi": DOI}}
+            "a1",
+            {BUCKET: "listing:1", self.PRIVATE: "listing:2"},
+            {BUCKET: {"doi": DOI, "public": True}},
         )
         ref = f"{first.id}@v={first.version}"
         figure = store(
             "b2",
             {BUCKET: "listing:1", self.PRIVATE: "listing:2", f"strata://artifact/{ref}": ref},
-            {self.PRIVATE: {"private": True}},
+            {BUCKET: {"public": True}},
         )
         lineage = ArtifactService().build_lineage(
             manager.artifact_store,
@@ -293,6 +353,12 @@ class TestAPublication:
         _, _, lineage = self._lineage(tmp_path, published=False)
 
         assert _mounts(lineage) == [(BUCKET, DOI, False), (self.PRIVATE, None, True)]
+
+    def test_a_record_that_says_nothing_of_a_mount_is_no_licence_to_name_it(self):
+        """A checkpoint's, or one filled in from an older copy."""
+        node = _leaf_node(self.PRIVATE, "listing:1", BuildMetadata())
+
+        assert (node.type, node.private) == ("mount", True)
 
     def test_the_page_and_the_crate_name_the_bucket_and_not_a_private_ones_address(self, tmp_path):
         publication, figure, lineage = self._lineage(tmp_path, published=True)

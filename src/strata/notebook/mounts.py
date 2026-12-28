@@ -25,7 +25,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Coroutine, Generator, Iterable, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.parse import unquote, urlparse
@@ -36,6 +36,7 @@ from vestigo.provenance import derive_subkey
 
 from strata.notebook import nonce
 from strata.notebook.credentials import (
+    NOTEBOOK_MOUNT_OPTIONS,
     CredentialError,
     CredentialResolver,
     credential_identity,
@@ -1371,25 +1372,41 @@ class MountRead:
     """A read-only mount as an input of what a run stores."""
 
     uri: str
-    #: What the run read, as its key took it: ``listing:<fingerprint>``, ``pin:<pin>``, or
-    #: ``unlisted`` when the listing failed.
+    #: ``listing:<fingerprint>`` of the files the run read (as the server listed them, for a
+    #: cell on a worker), ``pin:<pin>``, or ``unlisted`` when that is not known.
     version: str
     doi: str | None
-    #: Its address is not one for a published page: it was not read anonymously, so nothing
-    #: says that anyone else can, or it is a folder of this machine.
-    private: bool
+    #: Anyone can read it at its address, so a published page may give that: it was read
+    #: from the provider's own service with no identity.
+    public: bool
 
     def recorded(self) -> dict[str, str | bool]:
         """What the ``mounts_read`` param keeps of it beside its version."""
         return {
             **({"doi": self.doi} if self.doi else {}),
-            **({"private": True} if self.private else {}),
+            **({"public": True} if self.public else {}),
         }
 
 
 def mounts_param(reads: Iterable[MountRead]) -> dict[str, dict[str, str | bool]]:
-    """The ``mounts_read`` param: ``{uri: {"doi": ..., "private": true}}``, said ones alone."""
+    """The ``mounts_read`` param: ``{uri: {"doi": ..., "public": true}}``, said ones alone."""
     return {read.uri: recorded for read in reads if (recorded := read.recorded())}
+
+
+def by_address(reads: Iterable[MountRead | None]) -> dict[str, MountRead]:
+    """*reads* by URI. A cell may mount one address twice: it is one input, whose dataset
+    either may name, and public only if both read it so."""
+    merged: dict[str, MountRead] = {}
+    for read in reads:
+        if read is None:
+            continue
+        seen = merged.get(read.uri)
+        merged[read.uri] = (
+            read
+            if seen is None
+            else replace(seen, doi=seen.doi or read.doi, public=seen.public and read.public)
+        )
+    return merged
 
 
 def mount_version(mount: MountSpec, fingerprint: str) -> str:
@@ -1399,11 +1416,14 @@ def mount_version(mount: MountSpec, fingerprint: str) -> str:
     return "unlisted" if nonce.is_unresolved(fingerprint) else f"listing:{fingerprint}"
 
 
-def mount_read(resolver: MountResolver, mount: MountSpec, component: str) -> MountRead | None:
+def mount_read(
+    resolver: MountResolver, mount: MountSpec, component: str, *, on_worker: bool = False
+) -> MountRead | None:
     """What a result records of the mount *component* was made for (:func:`mount_component`).
 
     ``None`` for a local folder that names no dataset: its path means nothing elsewhere,
-    and the key holds its content.
+    and the key holds its content. *on_worker* is for a cell an HTTP worker runs, which
+    reads with defaults of its own.
     """
     scheme, _ = parse_mount_uri(mount.uri)
     if scheme == "file" and mount.doi is None:
@@ -1412,22 +1432,49 @@ def mount_read(resolver: MountResolver, mount: MountSpec, component: str) -> Mou
         uri=mount.uri,
         version=mount_version(mount, component.removeprefix(f"{_component_prefix(mount)}:")),
         doi=mount.doi,
-        private=not _reads_anonymously(resolver, mount),
+        public=_reads_in_public(resolver, mount, on_worker),
     )
 
 
-def _reads_anonymously(resolver: MountResolver, mount: MountSpec) -> bool:
-    """Whether *mount* is read with no identity at all. One that says nothing may still be
-    read with the machine's own (an AWS profile, an instance role)."""
+# Settings under which a mount reads some other store, or as someone, whatever it says.
+_REDIRECTING_ENV = {
+    "s3": ("AWS_ENDPOINT_URL",),
+    "gs": ("STORAGE_EMULATOR_HOST",),
+    "az": ("AZURE_STORAGE_",),
+}
+
+
+def _reads_in_public(resolver: MountResolver, mount: MountSpec, on_worker: bool) -> bool:
+    """Whether *mount* is read as anyone could read it at its address.
+
+    Anything not known to be harmless makes it not so: one that says nothing may be read
+    with the machine's identity, adlfs prefers a key it finds to ``anon``, and an endpoint
+    is another store's.
+    """
     scheme, _ = parse_mount_uri(mount.uri)
+    if scheme not in _REDIRECTING_ENV:
+        return False
+    if any(name.startswith(_REDIRECTING_ENV[scheme]) for name in os.environ):
+        return False
     try:
-        options = resolver.storage_options(mount)
+        # A credential named here is the worker's by the same name; a default is not.
+        options = (
+            mount.options
+            if on_worker and mount.credential is None
+            else resolver.storage_options(mount)
+        )
     except CredentialError:
         return False
-    if scheme == "gs":
-        return options.get("token") == "anon"
     # A named credential's fields are text.
-    return scheme in ("s3", "az") and str(options.get("anon")).lower() == "true"
+    anonymous = (
+        options.get("token") == "anon"
+        if scheme == "gs"
+        else str(options.get("anon")).lower() == "true"
+    )
+    harmless = NOTEBOOK_MOUNT_OPTIONS[scheme] | {"gs": {"token"}, "az": {"account_name"}}.get(
+        scheme, set()
+    )
+    return anonymous and options.keys() <= harmless
 
 
 def _component_prefix(mount: MountSpec) -> str:

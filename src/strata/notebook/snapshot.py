@@ -155,8 +155,8 @@ def list_fetches(session: NotebookSession) -> list[dict[str, Any]]:
 def list_mount_datasets(session: NotebookSession) -> list[dict[str, str]]:
     """The published dataset each read-only mount a cell reads names, where one does.
 
-    The address is not repeated: it is in the notebook's own files, where a host that
-    shares the snapshot redacts it.
+    The address is not repeated: a host that shares the snapshot redacts it where it is
+    already, in the notebook's own files and in ``artifacts.json`` (``records``, ``key_parts``).
     """
     from strata.notebook.annotations import parse_annotations
     from strata.notebook.graph import mounts_of

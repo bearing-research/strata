@@ -12,7 +12,6 @@ import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, TypedDict
-from urllib.parse import unquote
 
 from strata.notebook.models import (
     CellLanguage,
@@ -22,6 +21,7 @@ from strata.notebook.models import (
     MountSpec,
     TableSpec,
     TableWriteSpec,
+    bare_doi,
 )
 
 
@@ -546,17 +546,6 @@ def _parse_variant_annotation(value: str) -> VariantAnnotation | None:
     return VariantAnnotation(group=group, name=name)
 
 
-# What people paste in front of a DOI: its resolver's address, or its scheme.
-_DOI_LINK = re.compile(r"^https?://(?:dx\.|www\.)?doi\.org/", re.IGNORECASE)
-_DOI_SCHEME = re.compile(r"^doi:", re.IGNORECASE)
-
-
-def _bare_doi(written: str) -> str:
-    # A link has its reserved characters escaped; the DOI itself has none.
-    link = _DOI_LINK.match(written)
-    return unquote(written[link.end() :]) if link else _DOI_SCHEME.sub("", written)
-
-
 def _parse_fetch_annotation(value: str) -> FetchSpec | None:
     """Parse ``<name> <url> [doi=<doi>] [sha256=<digest>] [refetch=never|stale|always]``."""
     parts = value.split()
@@ -572,7 +561,7 @@ def _parse_fetch_annotation(value: str) -> FetchSpec | None:
         elif key == "refetch" and val in ("never", "stale", "always"):
             refetch = val
         elif key == "doi" and sep:
-            doi = _bare_doi(val)
+            doi = bare_doi(val)
         else:
             return None
     try:
@@ -677,7 +666,9 @@ def _parse_mount_annotation(value: str) -> MountSpec | None:
         elif extra.startswith("credential="):
             credential = extra[len("credential=") :] or None
         elif extra.startswith("doi="):
-            doi = _bare_doi(extra[len("doi=") :])
+            doi = bare_doi(extra[len("doi=") :])
+            if not doi:
+                return None
         else:
             return None
 

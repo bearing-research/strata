@@ -375,6 +375,9 @@ function parseMountSpec(raw: any): MountSpec {
     uri: raw.uri,
     mode: raw.mode || 'ro',
     pin: raw.pin ?? null,
+    options: raw.options ?? {},
+    credential: raw.credential ?? null,
+    doi: raw.doi ?? null,
   }
 }
 
