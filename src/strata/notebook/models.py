@@ -56,6 +56,11 @@ class MountSpec(BaseModel):
             "part of provenance; its values never are."
         ),
     )
+    doi: str | None = Field(
+        default=None,
+        description="DOI of the dataset the files are from, for the lineage to cite",
+        pattern=r"^10\.\d{4,9}/\S+$",
+    )
 
 
 class TableWriteSpec(BaseModel):

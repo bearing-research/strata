@@ -781,20 +781,22 @@ class ExplainMaterializeResponse(BaseModel):
 
 
 class LineageNode(BaseModel):
-    """A node in the artifact lineage graph: an artifact, a table, or a URL fetch.
+    """A node in the artifact lineage graph: an artifact, a table, a URL fetch, or a mount.
 
     The descriptive fields (``principal``, ``build_env``, ``env_hash``, ``source``,
     ``content_sha256``) are best-effort: empty for tables, core transforms and
     older rows. ``principal`` is also empty for local notebook runs, which have
     no authenticated identity. For a ``fetch``, ``content_sha256`` is the digest
     of the bytes read, ``created_at``, when recorded, the time they were downloaded, and
-    ``doi`` the dataset they are from, when the cell names it.
+    ``doi`` the dataset they are from, when the cell names it. For a ``mount``, ``uri`` is the
+    bucket prefix its files were read from, and ``private`` says that it was not read
+    anonymously, or is a folder of the machine: a publication does not give its address.
     """
 
     uri: str
     artifact_id: str | None = None
     version: int | None = None
-    type: str  # "artifact" | "table" | "fetch"
+    type: str  # "artifact" | "table" | "fetch" | "mount"
     transform_ref: str | None = None
     created_at: float | None = None
     principal: str | None = None
@@ -804,6 +806,7 @@ class LineageNode(BaseModel):
     source: str = ""
     content_sha256: str | None = None
     doi: str | None = None
+    private: bool = False
     # A time-travel SQL cell's: the warehouse moment it read, and until when that
     # moment can be queried again (ISO-8601 UTC).
     snapshot_at: str | None = None

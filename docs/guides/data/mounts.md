@@ -127,7 +127,22 @@ cell's entry lists every variant's files, merged per mount, once every variant h
 succeeded; a path two variants wrote keeps the later one's. Loop, SQL and prompt
 cells do not record writes, so a successful run of one drops the entry too.
 
-Format: `# @mount <name> <uri> [ro|rw] [credential=<name>]`. Defaults to `ro` (read-only) if the mode is omitted. `credential=` names a [server-defined credential](../../reference/notebook-toml.md#named-credentials) instead of putting a secret in the cell. On a server that sets `STRATA_NOTEBOOK_CREDENTIAL_WRITERS`, an `rw` mount of `s3://`, `gs://` or `az://` must write through credentials its run's principal is listed for (its `credential=` and the server's default for that scheme, each when set), or the cell fails before it runs; a remote `rw` mount with neither is refused; a credential that `STRATA_NOTEBOOK_CREDENTIAL_PATHS` restricts fails in any notebook outside its directories. The mount name must be a valid Python identifier (it's an injected variable).
+Format: `# @mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`. Defaults to `ro` (read-only) if the mode is omitted. `credential=` names a [server-defined credential](../../reference/notebook-toml.md#named-credentials) instead of putting a secret in the cell. On a server that sets `STRATA_NOTEBOOK_CREDENTIAL_WRITERS`, an `rw` mount of `s3://`, `gs://` or `az://` must write through credentials its run's principal is listed for (its `credential=` and the server's default for that scheme, each when set), or the cell fails before it runs; a remote `rw` mount with neither is refused; a credential that `STRATA_NOTEBOOK_CREDENTIAL_PATHS` restricts fails in any notebook outside its directories. The mount name must be a valid Python identifier (it's an injected variable).
+
+`doi=<doi>` says which published dataset the files are from, such as
+`doi=10.5061/dryad.8515` (a `doi:` or `https://doi.org/` in front is dropped). It is
+recorded, not checked: adding one reruns nothing, and a result stored before has it
+once its cell runs again.
+
+**What a cell reads through a mount is in its results' lineage.** Each result names the
+`s3://`, `gs://` or `az://` address of every `ro` mount its cell read, with a fingerprint
+of the listing (or the `pin`) and the dataset's DOI. A local folder is named only when
+its line has a `doi=`. On a [publication](../../notebook/publishing.md) the address is
+shown only when the mount was read anonymously (`anon = true`, or `token = "anon"` on
+`gs://`, in its options or its credential). Any other bucket, and a local folder, reads
+"address not shown", with its DOI if it has one. The cell's source is published as
+written, so an address in a `# @mount` line is visible there: name a private bucket in
+`notebook.toml`, not in the cell.
 
 The annotation takes nothing else. A mount every cell can name, a `pin` and fsspec
 `options` (such as `anon` or `endpoint_url`) go in `notebook.toml` under

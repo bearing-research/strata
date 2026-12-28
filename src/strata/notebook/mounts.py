@@ -23,7 +23,7 @@ import stat
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Collection, Coroutine, Generator, Mapping
+from collections.abc import Callable, Collection, Coroutine, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1364,6 +1364,70 @@ def weigh_mount_sync(
 def mount_component(mount: MountSpec, fingerprint: str) -> str:
     """A mount's part of a cell's provenance, for the fingerprint of what it lists."""
     return f"{_component_prefix(mount)}:{fingerprint}"
+
+
+@dataclass(frozen=True)
+class MountRead:
+    """A read-only mount as an input of what a run stores."""
+
+    uri: str
+    #: What the run read, as its key took it: ``listing:<fingerprint>``, ``pin:<pin>``, or
+    #: ``unlisted`` when the listing failed.
+    version: str
+    doi: str | None
+    #: Its address is not one for a published page: it was not read anonymously, so nothing
+    #: says that anyone else can, or it is a folder of this machine.
+    private: bool
+
+    def recorded(self) -> dict[str, str | bool]:
+        """What the ``mounts_read`` param keeps of it beside its version."""
+        return {
+            **({"doi": self.doi} if self.doi else {}),
+            **({"private": True} if self.private else {}),
+        }
+
+
+def mounts_param(reads: Iterable[MountRead]) -> dict[str, dict[str, str | bool]]:
+    """The ``mounts_read`` param: ``{uri: {"doi": ..., "private": true}}``, said ones alone."""
+    return {read.uri: recorded for read in reads if (recorded := read.recorded())}
+
+
+def mount_version(mount: MountSpec, fingerprint: str) -> str:
+    """The version an artifact records of a mount it read (:class:`MountRead`)."""
+    if mount.pin is not None:
+        return f"pin:{mount.pin}"
+    return "unlisted" if nonce.is_unresolved(fingerprint) else f"listing:{fingerprint}"
+
+
+def mount_read(resolver: MountResolver, mount: MountSpec, component: str) -> MountRead | None:
+    """What a result records of the mount *component* was made for (:func:`mount_component`).
+
+    ``None`` for a local folder that names no dataset: its path means nothing elsewhere,
+    and the key holds its content.
+    """
+    scheme, _ = parse_mount_uri(mount.uri)
+    if scheme == "file" and mount.doi is None:
+        return None
+    return MountRead(
+        uri=mount.uri,
+        version=mount_version(mount, component.removeprefix(f"{_component_prefix(mount)}:")),
+        doi=mount.doi,
+        private=not _reads_anonymously(resolver, mount),
+    )
+
+
+def _reads_anonymously(resolver: MountResolver, mount: MountSpec) -> bool:
+    """Whether *mount* is read with no identity at all. One that says nothing may still be
+    read with the machine's own (an AWS profile, an instance role)."""
+    scheme, _ = parse_mount_uri(mount.uri)
+    try:
+        options = resolver.storage_options(mount)
+    except CredentialError:
+        return False
+    if scheme == "gs":
+        return options.get("token") == "anon"
+    # A named credential's fields are text.
+    return scheme in ("s3", "az") and str(options.get("anon")).lower() == "true"
 
 
 def _component_prefix(mount: MountSpec) -> str:

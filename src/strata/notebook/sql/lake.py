@@ -36,7 +36,7 @@ from strata.notebook.sql.time_travel import splice_after_tables
 if TYPE_CHECKING:
     from strata.notebook.executor_host import ExecutorHost
     from strata.notebook.models import ConnectionSpec, MountSpec, NotebookState
-    from strata.notebook.mounts import MountResolver
+    from strata.notebook.mounts import MountRead, MountResolver
 
 
 # Artifact transform param a ``-- @cache snapshot`` cell records: the
@@ -77,6 +77,15 @@ class Lake:
     # query (:func:`moved_mount`): it reads the live folder or prefix.
     mounts: list[tuple[MountSpec, str]] = field(default_factory=list)
     mount_resolver: MountResolver | None = None
+
+    def mount_reads(self) -> list[MountRead]:
+        """The mounts the output records as inputs."""
+        from strata.notebook.mounts import mount_read
+
+        if self.mount_resolver is None:
+            return []
+        reads = (mount_read(self.mount_resolver, m, component) for m, component in self.mounts)
+        return [read for read in reads if read is not None]
 
 
 def lake_options(spec: ConnectionSpec) -> tuple[str | None, list[str]]:

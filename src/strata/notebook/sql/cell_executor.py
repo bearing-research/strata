@@ -29,7 +29,7 @@ from strata.notebook.credentials import CredentialError, CredentialResolver, cre
 from strata.notebook.keys import after_run
 from strata.notebook.local_runs import LocalRuns
 from strata.notebook.models import CellLanguage
-from strata.notebook.mounts import DIGESTS_FILE
+from strata.notebook.mounts import DIGESTS_FILE, mounts_param
 from strata.notebook.serializer import (
     _META_SHAPE,
     _SHAPE_SCALAR,
@@ -250,6 +250,7 @@ async def execute_sql_cell(
                 for read in lake.reads
                 if read["snapshot_id"] is not None
             },
+            **{read.uri: read.version for read in lake.mount_reads()},
         }
         artifact_mgr.record_table_locations(cell_id, lake.table_locations)
     try:
@@ -415,7 +416,10 @@ async def execute_sql_cell(
         source=source,
         # Bound variables, so lineage continues past the query.
         input_versions=input_refs,
-        extra_params=_snapshot_params(basis, pin, pinned_lake),
+        extra_params={
+            **(_snapshot_params(basis, pin, pinned_lake) or {}),
+            **(_mount_params(lake) if lake is not None else {}),
+        },
     )
     uri = f"strata://artifact/{artifact.id}@v={artifact.version}"
 
@@ -1612,6 +1616,11 @@ def _snapshot_params(
     if lake is not None:
         return {PARAM_BASIS: basis, PARAM_SNAPSHOT_IDS: json.dumps(snapshot_rows(lake.snapshots))}
     return None
+
+
+def _mount_params(lake: Lake) -> dict[str, str]:
+    said = mounts_param(lake.mount_reads())
+    return {"mounts_read": json.dumps(said, sort_keys=True)} if said else {}
 
 
 def _with_reads(result: dict[str, Any], lake: Lake | None) -> dict[str, Any]:

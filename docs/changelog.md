@@ -33,6 +33,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A fetch can name the dataset it reads.** `# @fetch zones <url> doi=10.5061/dryad.8515`
   records the DOI with the result, so its lineage, publication page and RO-Crate lead to
   the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)
+- **What a cell reads from a bucket is in its results' lineage.** A read-only `@mount` of
+  `s3://`, `gs://` or `az://` is recorded as an input, with a fingerprint of its listing, and
+  `# @mount raw s3://noaa-ghcn-pds/csv doi=10.7289/V5D21VHZ` names the dataset its files are
+  from. A publication shows both; it leaves the address out unless the mount was read
+  anonymously. Results stored before gain it when their cell runs again. (#PRNUM)
 - **A worker can install from a private package index.** `STRATA_WORKER_PACKAGE_LOGINS`
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)

@@ -1912,3 +1912,25 @@ async def test_a_lake_run_probes_its_file_before_its_key(tmp_path, monkeypatch):
     assert result.success, result.error
     # Then the check after the query, and the staleness pass's probe of the file.
     assert opened == ["file", "lake", "lake", "file"]
+
+
+@pytest.mark.asyncio
+async def test_a_query_records_the_mount_it_read_and_its_dataset(tmp_path):
+    _write_parquet(tmp_path / "raw" / "a.parquet", [1, 2])
+    nb_dir = _notebook(
+        tmp_path,
+        {"c1": "-- @sql connection=lake\nSELECT count(*) AS n FROM raw\n"},
+        'driver = "duckdb"\npath = ":memory:"\nmounts = ["raw"]',
+    )
+    raw = (tmp_path / "raw").as_uri()
+    update_notebook_mounts(nb_dir, [MountSpec(name="raw", uri=raw, doi="10.5061/dryad.8515")])
+    session = NotebookSession(parse_notebook(nb_dir), nb_dir)
+
+    result = await _run(nb_dir, session, "c1")
+
+    assert result.success, result.error
+    art_id, version = result.artifact_uri.removeprefix("strata://artifact/").rsplit("@v=", 1)
+    stored = session.get_artifact_manager().artifact_store.get_artifact(art_id, int(version))
+    assert json.loads(stored.input_versions)[raw].startswith("listing:")
+    said = json.loads(json.loads(stored.transform_spec)["params"]["mounts_read"])
+    assert said == {raw: {"doi": "10.5061/dryad.8515", "private": True}}

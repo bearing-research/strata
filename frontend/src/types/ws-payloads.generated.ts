@@ -601,6 +601,8 @@ export interface MountSpec {
   options: Record<string, unknown>
   /** Name of a server-defined credential whose fields become fsspec storage options, so no secret lives in notebook.toml. The name is part of provenance; its values never are. */
   credential?: string | null
+  /** DOI of the dataset the files are from, for the lineage to cite */
+  doi?: string | null
 }
 
 export interface MutationWarning {

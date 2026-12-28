@@ -302,7 +302,7 @@ def read_publication_record(token: str, store: ReadStore):
         version=publication.version,
         tenant_filter=None,
         max_depth=PUBLICATION_MAX_DEPTH,
-        values=True,
+        published=True,
     )
     record = build_record(
         publication=publication,
@@ -326,7 +326,7 @@ def publication_page(token: str, store: ReadStore, http_request: Request):
         version=publication.version,
         tenant_filter=None,
         max_depth=PUBLICATION_MAX_DEPTH,
-        values=True,
+        published=True,
     )
     content_type = content_type_of(artifact)
 
@@ -707,7 +707,7 @@ def publication_ro_crate(token: str, store: ReadStore, http_request: Request):
         version=publication.version,
         tenant_filter=None,
         max_depth=PUBLICATION_MAX_DEPTH,
-        values=True,
+        published=True,
     )
     base = _public_base(http_request)
     return JSONResponse(

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from vestigo.provenance import parse_transform_spec
 
+from strata.artifact.graph import is_mount_version
 from strata.types import (
     ArtifactDependentsResponse,
     ArtifactLineageResponse,
@@ -48,8 +49,17 @@ def _leaf_node(input_uri: str, input_version: str, reader: BuildMetadata) -> Lin
 
     A notebook records a fetched URL against the digest of the bytes it read
     (``sha256:<hex>``), and when *reader*, the run that read it, recorded the download's
-    time or the dataset's DOI, those; anything else is a table, versioned by its snapshot.
+    time or the dataset's DOI, those; a mount against its listing; anything else is a table,
+    versioned by its snapshot.
     """
+    if is_mount_version(input_version):
+        said = _mount_said(reader, input_uri)
+        return LineageNode(
+            uri=input_uri,
+            type="mount",
+            doi=_doi_in(said.get("doi")),
+            private=said.get("private") is True,
+        )
     if input_version.startswith("sha256:"):
         return LineageNode(
             uri=input_uri,
@@ -86,6 +96,8 @@ class BuildMetadata(NamedTuple):
     fetched_at: dict[str, float] = {}
     # ``{url: doi}`` of the dataset each fetched input is from, where the cell names it.
     fetched_doi: dict[str, str] = {}
+    # ``{uri: {"doi": ..., "private": true}}`` of each mount the run read, where said.
+    mounts_read: dict[str, dict] = {}
     # Recorded by a ``-- @cache snapshot`` SQL cell (``notebook.sql.time_travel``).
     snapshot_at: str | None = None
     snapshot_valid_until: str | None = None
@@ -94,7 +106,7 @@ class BuildMetadata(NamedTuple):
 
 
 def _by_url(recorded: str | None) -> dict:
-    """A ``{url: value}`` param of a fetch, or ``{}`` if absent/malformed."""
+    """A ``{url: value}`` param of a fetch or a mount, or ``{}`` if absent/malformed."""
     try:
         values = json.loads(recorded or "{}")
     except (json.JSONDecodeError, TypeError):
@@ -119,6 +131,7 @@ def _build_metadata(transform_spec: str | None) -> BuildMetadata:
         source=str(params.get("source") or ""),
         fetched_at=_by_url(params.get("fetched_at")),
         fetched_doi=_by_url(params.get("fetched_doi")),
+        mounts_read=_by_url(params.get("mounts_read")),
         snapshot_at=params.get("sql_snapshot_at") or None,
         snapshot_valid_until=params.get("sql_snapshot_valid_until") or None,
         content_type=str(params.get("content_type") or ""),
@@ -171,8 +184,51 @@ def _fetch_time(meta: BuildMetadata, url: str) -> float | None:
 
 def _fetch_doi(meta: BuildMetadata, url: str) -> str | None:
     """The DOI the reader named for *url*'s dataset, if any."""
-    value = meta.fetched_doi.get(url)
+    return _doi_in(meta.fetched_doi.get(url))
+
+
+def _doi_in(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def _mount_said(meta: BuildMetadata, uri: str) -> dict:
+    said = meta.mounts_read.get(uri)
+    return said if isinstance(said, dict) else {}
+
+
+def _merge_reader(
+    node: LineageNode, seen_version: str, input_version: str, reader: BuildMetadata
+) -> None:
+    """Add what another step says of an external input already in the graph."""
+    if node.type == "mount":
+        said = _mount_said(reader, node.uri)
+        # One step not reading it anonymously is enough to keep its address back.
+        node.private = node.private or said.get("private") is True
+        doi = _doi_in(said.get("doi"))
+    else:
+        doi = _fetch_doi(reader, node.uri)
+    # Another step's word on the dataset holds for the same bytes only.
+    if node.doi is None and input_version == seen_version:
+        node.doi = doi
+
+
+def _without_private_addresses(lineage: ArtifactLineageResponse) -> ArtifactLineageResponse:
+    """*lineage* with each private mount's address replaced by ``#private-files-<n>``."""
+    private = [node.uri for node in lineage.nodes if node.private]
+    shown = {uri: f"#private-files-{n}" for n, uri in enumerate(private, start=1)}
+    return lineage.model_copy(
+        update={
+            "nodes": [
+                node.model_copy(update={"uri": shown.get(node.uri, node.uri)})
+                for node in lineage.nodes
+            ],
+            "edges": [
+                edge.model_copy(update={"from_uri": shown.get(edge.from_uri, edge.from_uri)})
+                for edge in lineage.edges
+            ],
+            "direct_inputs": [shown.get(uri, uri) for uri in lineage.direct_inputs],
+        }
+    )
 
 
 def _load_input_versions(input_versions: str | None) -> dict[str, str]:
@@ -197,18 +253,20 @@ class ArtifactService:
         version: int,
         tenant_filter: str | None,
         max_depth: int,
-        values: bool = False,
+        published: bool = False,
     ) -> ArtifactLineageResponse:
         """Build the input-dependency graph for an already-validated artifact.
 
-        BFS over ``input_versions`` bounded by ``max_depth``; table inputs become leaf
-        nodes. The caller has already checked tenant access and readiness. With
-        *values*, each input that is a small JSON value carries it (``value_json``).
+        BFS over ``input_versions`` bounded by ``max_depth``; external inputs become leaf
+        nodes. The caller has already checked tenant access and readiness. *published* is
+        for what a stranger reads: each input that is a small JSON value carries it
+        (``value_json``), and a private mount's address is left out.
         """
         artifact_uri = f"strata://artifact/{artifact_id}@v={version}"
         nodes: dict[str, LineageNode] = {}
         edges: list[LineageEdge] = []
         visited: set[str] = set()
+        read_at: dict[str, str] = {}  # each external input's version, as first met
         queue: list[tuple[str, str, int, int]] = []  # (uri, artifact_id, version, depth)
 
         root_meta = _build_metadata(artifact.transform_spec)
@@ -248,6 +306,7 @@ class ArtifactService:
                 queue.append((resolved_uri, inp_artifact_id, inp_version, 1))
             elif input_uri not in visited:
                 visited.add(input_uri)
+                read_at[input_uri] = input_version
                 nodes[input_uri] = _leaf_node(input_uri, input_version, root_meta)
 
         # BFS over transitive dependencies.
@@ -301,7 +360,7 @@ class ArtifactService:
                 content_sha256=input_artifact.content_sha256,
                 snapshot_at=input_meta.snapshot_at,
                 snapshot_valid_until=input_meta.snapshot_valid_until,
-                value_json=_small_value(store, input_artifact, input_meta) if values else None,
+                value_json=_small_value(store, input_artifact, input_meta) if published else None,
             )
 
             for inp_uri, inp_version in _load_input_versions(input_artifact.input_versions).items():
@@ -320,14 +379,12 @@ class ArtifactService:
                     queue.append((resolved_uri, nested_id, nested_ver, depth + 1))
                 elif inp_uri not in visited:
                     visited.add(inp_uri)
+                    read_at[inp_uri] = inp_version
                     nodes[inp_uri] = _leaf_node(inp_uri, inp_version, input_meta)
-                elif inp_version == f"sha256:{nodes[inp_uri].content_sha256}" and not (
-                    nodes[inp_uri].doi
-                ):
-                    # Another step read the same bytes, without naming their dataset.
-                    nodes[inp_uri].doi = _fetch_doi(input_meta, inp_uri)
+                elif inp_uri in read_at:
+                    _merge_reader(nodes[inp_uri], read_at[inp_uri], inp_version, input_meta)
 
-        return ArtifactLineageResponse(
+        lineage = ArtifactLineageResponse(
             artifact_uri=artifact_uri,
             artifact_id=artifact_id,
             version=version,
@@ -336,6 +393,7 @@ class ArtifactService:
             depth=max_depth_reached,
             direct_inputs=direct_inputs,
         )
+        return _without_private_addresses(lineage) if published else lineage
 
     def build_dependents(
         self,

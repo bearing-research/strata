@@ -660,7 +660,7 @@ def _parse_write_table_annotation(value: str) -> TableWriteSpec | None:
 
 
 def _parse_mount_annotation(value: str) -> MountSpec | None:
-    """Parse ``<name> <uri> [ro|rw] [credential=<name>]``; mode defaults to ``ro``."""
+    """Parse ``<name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]``; mode defaults to ``ro``."""
     parts = value.split()
     if len(parts) < 2:
         return None
@@ -669,16 +669,22 @@ def _parse_mount_annotation(value: str) -> MountSpec | None:
     uri = parts[1]
     mode = MountMode.READ_ONLY
     credential: str | None = None
+    doi: str | None = None
 
     for extra in parts[2:]:
         if extra in ("ro", "rw"):
             mode = MountMode(extra)
         elif extra.startswith("credential="):
             credential = extra[len("credential=") :] or None
+        elif extra.startswith("doi="):
+            doi = _bare_doi(extra[len("doi=") :])
         else:
             return None
 
     if not name.isidentifier():
         return None
 
-    return MountSpec(name=name, uri=uri, mode=mode, credential=credential)
+    try:
+        return MountSpec(name=name, uri=uri, mode=mode, credential=credential, doi=doi)
+    except ValueError:
+        return None

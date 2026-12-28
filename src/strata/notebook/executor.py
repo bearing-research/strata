@@ -189,6 +189,7 @@ from strata.notebook.mounts import (
     STALENESS_READ_BYTES,
     HashProgress,
     MountCredentials,
+    MountRead,
     MountResolver,
     MountWrite,
     ResolvedMount,
@@ -196,6 +197,9 @@ from strata.notebook.mounts import (
     listing_entries,
     mount_component,
     mount_progress_frame,
+    mount_read,
+    mount_version,
+    mounts_param,
     on_loop,
     parse_mount_uri,
     resolve_cell_mounts,
@@ -512,6 +516,8 @@ class CellExecutor:
         self._fetch_refs: dict[str, dict[str, str]] = {}
         # Each table a cell's last preparation read, by URI, to the snapshot it resolved.
         self._table_refs: dict[str, dict[str, str]] = {}
+        # Each read-only mount a cell's run reads, by URI.
+        self._mount_reads: dict[str, dict[str, MountRead]] = {}
         # When each of those bytes was downloaded, ``{url: unix time}``, for the record.
         self._fetch_times: dict[str, dict[str, float]] = {}
         self._fetch_dois: dict[str, dict[str, str]] = {}
@@ -1105,6 +1111,9 @@ class CellExecutor:
         self._fetch_refs[cell_id] = fetch_refs
         # Every output this run stages, whatever stages it, carries the tables it read.
         self._table_refs[cell_id] = table_refs
+        self._mount_reads[cell_id] = await asyncio.to_thread(
+            self._reads_of, mount_specs, mount_fingerprints
+        )
         self.session.get_artifact_manager().record_table_locations(cell_id, table_locations)
         self._fetch_times[cell_id] = fetch_times
         self._fetch_dois[cell_id] = {f.url: f.doi for f in annotations.fetches if f.doi}
@@ -2204,6 +2213,19 @@ class CellExecutor:
                 mount_fingerprints.append(fingerprint)
         return mount_fingerprints, has_rw_mount
 
+    def _reads_of(
+        self, mount_specs: list[MountSpec], components: list[str]
+    ) -> dict[str, MountRead]:
+        """The mounts a run's outputs record, from the key components made for them."""
+        read_only = sorted(
+            (m for m in mount_specs if m.mode != MountMode.READ_WRITE), key=lambda item: item.name
+        )
+        reads = (
+            mount_read(self._mount_resolver, mount, component)
+            for mount, component in zip(read_only, components, strict=True)
+        )
+        return {read.uri: read for read in reads if read is not None}
+
     def _credential_resolver(self) -> CredentialResolver:
         """Named credentials as this notebook sees them right now.
 
@@ -2258,6 +2280,13 @@ class CellExecutor:
         self._mount_resolver.mount_cache = MountCache.from_config(self._lake_config())
         resolved = await self._mount_resolver.prepare_mounts(mount_specs, only=only)
         if cell_id is not None:
+            reads = self._mount_reads.get(cell_id, {})
+            for mount in resolved.values():
+                # The bucket may have changed since the key was made: record what is read.
+                if mount.fingerprint is not None and (read := reads.get(mount.spec.uri)):
+                    reads[read.uri] = replace(
+                        read, version=mount_version(mount.spec, mount.fingerprint)
+                    )
             moved = self._mounts_moved.setdefault(cell_id, {})
             for name, mount in resolved.items():
                 if mount.bytes_moved is not None:
@@ -2331,10 +2360,12 @@ class CellExecutor:
         return fingerprints, fetched, refs, times, error, error_code
 
     def _fetch_params(self, cell_id: str) -> dict[str, str]:
-        """Transform params saying when each fetched input was downloaded, and its dataset's DOI."""
+        """Transform params saying when each fetched input was downloaded, its dataset's DOI,
+        and what the cell says of the mounts it read."""
         recorded = {
             "fetched_at": self._fetch_times.get(cell_id),
             "fetched_doi": self._fetch_dois.get(cell_id),
+            "mounts_read": mounts_param(self._mount_reads.get(cell_id, {}).values()),
         }
         return {key: json.dumps(v, sort_keys=True) for key, v in recorded.items() if v}
 
@@ -2402,7 +2433,8 @@ class CellExecutor:
 
     def _input_refs(self, cell_id: str, variant: str | None = None) -> dict[str, str]:
         """Inputs an artifact of *cell_id* records: upstreams, fetch digests, dataset
-        versions, and each table read with the snapshot it resolved.
+        versions, each table read with the snapshot it resolved, and each mount read with
+        its listing's fingerprint.
 
         With ``variant`` set, a chained ``# @per_variant`` cell records only the
         upstream instance it zipped to.
@@ -2412,6 +2444,7 @@ class CellExecutor:
             **self._fetch_refs.get(cell_id, {}),
             **self._dataset_refs.get(cell_id, {}),
             **self._table_refs.get(cell_id, {}),
+            **{uri: read.version for uri, read in self._mount_reads.get(cell_id, {}).items()},
         }
 
     async def _weigh_tables(
@@ -4388,7 +4421,7 @@ class CellExecutor:
                     source_hash=source_hash,
                     source=source,
                     env_hash=env_hash,
-                    extra_params={"mount_uri": write.uri},
+                    extra_params={**self._fetch_params(cell_id), "mount_uri": write.uri},
                 )
             except Exception:
                 # The files are already written and synced; losing the record is not a
@@ -4795,6 +4828,7 @@ class CellExecutor:
                 run_harness=self._run_harness,
                 pool=self.pool if self.pool is not None else self.session.warm_pool,
                 input_refs=self._input_refs,
+                fetch_params=self._fetch_params,
                 write_cell_tables=self._write_cell_tables,
                 store_display_outputs=self._store_display_outputs,
                 store_console_outputs=self._store_console_outputs,
