@@ -16,7 +16,7 @@
 
 # Digest-pinned for reproducible builds (Scorecard Pinned-Dependencies).
 # Bump tag + digest together via `docker buildx imagetools inspect`.
-FROM python:3.14-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 # The worker must be the same release as the server that dispatches to it.
 # Plain pip, not a uv venv: the uv-runtime guard gates strata-notebook but
