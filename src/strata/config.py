@@ -519,6 +519,10 @@ class StrataConfig(BaseSettings):
     # On, a secret typed into the notebook's environment serves every member's runs.
     notebook_shared_sessions: bool = False
 
+    # Let a cell run to its end after the last browser on its notebook has gone. Off, the
+    # run it left is cancelled a minute later, so closing the tab stops it.
+    notebook_runs_outlive_browser: bool = False
+
     # Open notebook sessions. Each open notebook keeps this many pre-spawned
     # Python (and R) processes; 0 turns the pools off. A session nobody has
     # edited, run or focused for the TTL is closed, with a tab connected or

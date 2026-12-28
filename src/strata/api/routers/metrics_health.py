@@ -7,12 +7,15 @@ leaf; those helpers stay in ``server.py`` because the shutdown path also uses th
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import os
+import time
+from typing import Annotated
 
 import anyio.to_thread
 import pyarrow as pa
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from vestigo.blob_store import get_object_store_errors
 
 from strata.api.dependencies import require_scope
@@ -53,12 +56,26 @@ async def health():
 
 
 @router.get("/health/busy")
-async def health_busy():
-    """Whether the server has work besides this request: another request or socket open,
-    or a notebook run, build or warm job in flight. Asked before replacing the server."""
+async def health_busy(request: Request, wait_seconds: Annotated[float, Query(ge=0, le=60)] = 0):
+    """Whether the server has work: a request or socket open besides these probes, or a
+    notebook run, build or warm job in flight (``working``). Asked before replacing the
+    server.
+
+    With *wait_seconds*, answers once nothing is ``working``, or after that long: a host
+    that suspends a server nobody is connected to is kept from it by asking again. That
+    needs a credential where the server asks for one, unlike the answer at once.
+    """
     from strata import server
 
-    return {"busy": server._activity.open > 1 or server._work_in_flight(server._state)}
+    deadline = time.monotonic() + wait_seconds
+    while (
+        (working := server._work_in_flight(server._state))
+        and time.monotonic() < deadline
+        and not server.stopping.is_set()
+        and not await request.is_disconnected()
+    ):
+        await asyncio.sleep(min(0.5, wait_seconds))
+    return {"busy": server._activity.open > 0 or working, "working": working}
 
 
 @router.get("/health/dependencies")

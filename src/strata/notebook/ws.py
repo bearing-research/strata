@@ -812,12 +812,17 @@ async def _tear_down_notebook_state(
 
     *departed_task* is the run that was active when the last socket left; a run
     another surface (REST, CLI, MCP) started since is left alone, and so is one that
-    goes on without its caller (``unwatched_task``).
+    goes on without its caller (``unwatched_task``), or any with
+    ``notebook_runs_outlive_browser`` set.
     """
+    from strata.serving import server_config
+
     execution_state = _notebook_execution_state.get(notebook_id)
     if execution_state is not None:
         task = execution_state.active_task()
-        if task is not None and task is execution_state.unwatched_task:
+        if (task is not None and task is execution_state.unwatched_task) or getattr(
+            server_config(), "notebook_runs_outlive_browser", False
+        ):
             departed_task = None
         if task is not None and task is departed_task:
             task.cancel()

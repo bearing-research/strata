@@ -392,6 +392,12 @@ def _is_signed_data_plane_request(request: Request) -> bool:
     ) or _is_signed_build_request(request)
 
 
+def _is_busy_probe(request: Request) -> bool:
+    """Return True for ``/health/busy`` answered at once, a probe as ``/health`` is. One that
+    waits holds a connection, so it needs the credential any request does."""
+    return _route_path(request) == "/health/busy" and not request.query_params
+
+
 def _is_public_publication_request(request: Request) -> bool:
     """Return True for the read routes of an explicitly published artifact.
 
@@ -861,6 +867,8 @@ class _Activity:
 
 
 _activity = _Activity()
+# Set as the server stops, so a request that waits does not hold it up.
+stopping = threading.Event()
 
 
 class ActivityMiddleware:
@@ -872,6 +880,10 @@ class ActivityMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and _route_path(Request(scope)) == "/health/busy":
+            # Asking whether the server is in use is not using it.
             await self.app(scope, receive, send)
             return
         _activity.begin()
@@ -1594,6 +1606,7 @@ async def tenant_context_middleware(request: Request, call_next):
         )
         or _is_signed_data_plane_request(request)
         or _is_public_publication_request(request)
+        or _is_busy_probe(request)
     ):
         return await call_next(request)
 
@@ -1675,6 +1688,7 @@ async def auth_middleware(request: Request, call_next):
         )
         or _is_signed_data_plane_request(request)
         or _is_public_publication_request(request)
+        or _is_busy_probe(request)
     ):
         return await call_next(request)
 
@@ -2321,6 +2335,7 @@ class _ShutdownAnnouncingServer(uvicorn.Server):
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         from strata.notebook.ws import announce_shutdown
 
+        stopping.set()
         await announce_shutdown()
         await super().shutdown(sockets)
 
