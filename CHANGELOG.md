@@ -15,6 +15,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A published folder can be archived without its files.** `GET /p/<token>/archive.zip?files=listed`
+  holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
+  for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
+  digest is no longer builds the archive. (#1923)
 - **A cell can keep running after its browser closes.** With
   `STRATA_NOTEBOOK_RUNS_OUTLIVE_BROWSER=true` a run goes on to its end; by default it is
   still cancelled a minute after the last tab leaves. `GET /health/busy` takes

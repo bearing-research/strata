@@ -45,11 +45,13 @@ def write_bundle(
     publication: Publication,
     max_depth: int = 10,
     tenant: str | None = None,
+    with_files: bool = True,
 ) -> list[str]:
     """Write the bundle into *dest*, and return its filenames in reading order.
 
     *dest* must already exist and is not emptied; the caller decides whether an
-    occupied directory is a mistake.
+    occupied directory is a mistake. Without *with_files*, a ``# @output_dir`` folder
+    is archived as its manifest alone, for one whose files are kept somewhere else.
 
     Raises:
         ValueError: If the artifact is not ready/superseded or has no stored bytes
@@ -141,7 +143,7 @@ def write_bundle(
         if parquet_name is not None
         else []
     )
-    folder_files = _write_folder_files(store, artifact, content_type, dest)
+    folder_files = _write_folder_files(store, artifact, content_type, dest, with_files)
     companions += folder_files
     _name_bundle_files(dest, filename, companions)
     # RO-Crate turns the chain into data a repository such as Zenodo can index.
@@ -168,7 +170,7 @@ def write_bundle(
             filename,
             digest,
             parquet_name,
-            bool(folder_files),
+            _folder_line(content_type, with_files, bool(folder_files), filename),
             html_hosts if html_src is not None else None,
         ),
         encoding="utf-8",
@@ -218,6 +220,7 @@ def bundle_zip(
     publication: Publication,
     max_depth: int = 10,
     tenant: str | None = None,
+    with_files: bool = True,
 ) -> str:
     """Write the bundle to *out* as one zip, byte for byte the same each time it is built.
 
@@ -230,7 +233,13 @@ def bundle_zip(
     with tempfile.TemporaryDirectory() as workdir:
         dest = Path(workdir)
         written = write_bundle(
-            store, artifact, dest, publication=publication, max_depth=max_depth, tenant=tenant
+            store,
+            artifact,
+            dest,
+            publication=publication,
+            max_depth=max_depth,
+            tenant=tenant,
+            with_files=with_files,
         )
         with (
             open(out, "wb") as handle,
@@ -253,7 +262,11 @@ def bundle_zip(
 
 
 def cached_bundle_zip(
-    store: ArtifactStore, artifact: ArtifactVersion, *, publication: Publication
+    store: ArtifactStore,
+    artifact: ArtifactVersion,
+    *,
+    publication: Publication,
+    with_files: bool = True,
 ) -> tuple[Path, str]:
     """The zip :func:`bundle_zip` builds for *publication*, built once and kept on disk.
 
@@ -267,7 +280,8 @@ def cached_bundle_zip(
     record["bundle_format"] = BUNDLE_FORMAT
     key = hashlib.sha256(json.dumps(record, sort_keys=True, default=str).encode()).hexdigest()
     cache_dir = _archive_cache_dir(store, publication.id)
-    prefix = f"{key[:32]}-"
+    kind = "" if with_files else "listed-"
+    prefix = f"{kind}{key[:32]}-"
     cached = next(cache_dir.glob(f"{prefix}*.zip"), None)
     if cached is not None:
         return cached, cached.stem.removeprefix(prefix)
@@ -276,16 +290,21 @@ def cached_bundle_zip(
     partial = cache_dir / f"{prefix}{uuid.uuid4().hex}.partial"
     try:
         digest = bundle_zip(
-            store, artifact, partial, publication=publication, max_depth=PUBLICATION_MAX_DEPTH
+            store,
+            artifact,
+            partial,
+            publication=publication,
+            max_depth=PUBLICATION_MAX_DEPTH,
+            with_files=with_files,
         )
     except BaseException:
         partial.unlink(missing_ok=True)
         raise
     final = cache_dir / f"{prefix}{digest}.zip"
     os.replace(partial, final)
-    # An archive of an earlier record of this publication is never served again.
+    # An archive of an earlier record of this publication, of the same kind, is never served again.
     for stale in cache_dir.glob("*.zip"):
-        if stale != final:
+        if stale != final and stale.name.startswith("listed-") != with_files:
             stale.unlink(missing_ok=True)
     return final, digest
 
@@ -350,11 +369,16 @@ def _write_parquet_companion(
 
 
 def _write_folder_files(
-    store: ArtifactStore, artifact: ArtifactVersion, content_type: str, dest: Path
+    store: ArtifactStore,
+    artifact: ArtifactVersion,
+    content_type: str,
+    dest: Path,
+    with_files: bool = True,
 ) -> list[dict[str, str]]:
     """Write a ``# @output_dir`` folder's files under ``folder/``; return them as companions.
 
     The published bytes are only the folder's manifest; these are what it describes.
+    Without *with_files* the manifest is checked and none is written.
 
     Raises:
         ValueError: If the manifest cannot be read, or a file it names is missing or not
@@ -376,9 +400,11 @@ def _write_folder_files(
     output_dirs.file_refs(artifact.id, manifest)
     described = json.loads(manifest)
     cell_id, files = described["cell_id"], described["files"]
+    names = {rel: f"folder/{output_dirs.checked_path(rel)}" for rel in sorted(files)}
+    if not with_files:
+        return []
     written = []
-    for rel in sorted(files):
-        name = f"folder/{output_dirs.checked_path(rel)}"
+    for rel, name in names.items():
         file_id, version = output_dirs.file_ref(artifact.id, cell_id, files[rel])
         held = output_dirs.held_file(store, artifact.tenant, file_id, version)
         reader_cm = None if held is None else store.open_blob_reader(file_id, version)
@@ -416,11 +442,54 @@ def _name_bundle_files(dest: Path, filename: str, companions: list[dict[str, str
     manifest_path.write_text(json.dumps(record, indent=2), encoding="utf-8")
 
 
+def folder_file(store: ArtifactStore, artifact: ArtifactVersion, sha256: str) -> str | None:
+    """``folder/<path>`` of the file a folder's manifest lists with this digest, or ``None``.
+
+    Reads that one file again and packs nothing.
+
+    Raises:
+        ValueError: If the manifest cannot be read, or the file is missing or altered.
+    """
+    from strata.notebook import output_dirs
+
+    manifest = store.read_blob(artifact.id, artifact.version)
+    if manifest is None:
+        raise ValueError(f"{artifact.id}@v={artifact.version} has no stored bytes")
+    output_dirs.file_refs(artifact.id, manifest)
+    described = json.loads(manifest)
+    for rel, entry in sorted(described["files"].items()):
+        if entry["sha256"] == sha256:
+            file_id, version = output_dirs.file_ref(artifact.id, described["cell_id"], entry)
+            if output_dirs.held_file(store, artifact.tenant, file_id, version) is None:
+                raise ValueError(f"the folder's file {rel} is missing from the store")
+            if store.blob_digest(file_id, version) != sha256:
+                raise ValueError(f"the folder's file {rel} is not the bytes its manifest names")
+            return f"folder/{rel}"
+    return None
+
+
 def companion_digests(archive: Path) -> dict[str, str]:
     """``{sha256: filename}`` for the companion files listed in a built archive's manifest."""
     with zipfile.ZipFile(archive) as bundle:
         record = json.loads(bundle.read("manifest.json"))
     return {entry["sha256"]: entry["file"] for entry in record.get("additional_files", [])}
+
+
+def _folder_line(content_type: str, with_files: bool, written: bool, filename: str) -> str:
+    """What the README says of a ``# @output_dir`` folder's files; empty for anything else."""
+    from strata.notebook import output_dirs
+
+    if written:
+        return (
+            "\n- `folder/`: the files of the folder those bytes list, each with its own"
+            " digest in `manifest.json`."
+        )
+    if content_type == output_dirs.CONTENT_TYPE and not with_files:
+        return (
+            "\n- The files of that folder are not in this archive:"
+            f" `{filename}` lists each one's path, size and SHA-256."
+        )
+    return ""
 
 
 def _bundle_readme(
@@ -429,7 +498,7 @@ def _bundle_readme(
     filename: str,
     digest: str,
     parquet_name: str | None = None,
-    folder: bool = False,
+    folder_line: str = "",
     html_hosts: list[str] | None = None,
 ) -> str:
     title = publication.title or f"{artifact.id}@v={artifact.version}"
@@ -442,12 +511,6 @@ def _bundle_readme(
         f" `{parquet_name}` is a rendering of the same rows and has its own"
         " digest in `manifest.json`."
         if parquet_name
-        else ""
-    )
-    folder_line = (
-        "\n- `folder/`: the files of the folder those bytes list, each with its own"
-        " digest in `manifest.json`."
-        if folder
         else ""
     )
     requests = (

@@ -315,6 +315,52 @@ class TestPublish:
         ).json()
         assert (verified["matches"], verified["file"]) == (True, "folder/final.txt")
 
+    def test_an_archive_can_list_the_files_and_not_hold_them(self, team, tmp_path, capsys):
+        base, team_dir = team
+        _, folder = _folder(tmp_path / "alice", FILES)
+        assert _publish(tmp_path / "alice", base, folder.id) == 0
+        token = json.loads(capsys.readouterr().out)["token"]
+
+        def archive(**params) -> tuple[bytes, str]:
+            r = httpx.get(f"{base}/p/{token}/archive.zip", params=params, timeout=30)
+            assert r.status_code == 200, r.text
+            return r.content, r.headers["content-digest"]
+
+        def members(data: bytes) -> list[str]:
+            with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+                return [n for n in bundle.namelist() if n.startswith("folder/")]
+
+        final = hashlib.sha256(FILES["final.txt"]).hexdigest()
+        verified = httpx.get(f"{base}/p/{token}/verify", params={"sha256": final}, timeout=30)
+        assert verified.json()["file"] == "folder/final.txt"
+        cached = team_dir / "publication-archives"
+        assert not cached.exists()  # which file it is needs no archive
+
+        listed = archive(files="listed")
+        with zipfile.ZipFile(io.BytesIO(listed[0])) as bundle:
+            files = json.loads(bundle.read("artifact.bin"))["files"]
+            assert "additional_files" not in json.loads(bundle.read("manifest.json"))
+            assert "are not in this archive" in bundle.read("README.md").decode()
+        assert members(listed[0]) == []
+        assert files["final.txt"]["sha256"] == final
+
+        whole = archive()
+        assert len(members(whole[0])) == len(FILES)
+        assert archive(files="listed") == listed and archive() == whole
+        assert len(list(cached.rglob("*.zip"))) == 2  # neither replaced the other
+        r = httpx.get(f"{base}/p/{token}/archive.zip", params={"files": "none"}, timeout=30)
+        assert r.status_code == 422
+
+    def test_anything_but_a_folder_has_one_archive(self, team):
+        base, team_dir = team
+        store = ArtifactStore(team_dir)
+        plain = _stored(store, "nb_x_cell_w_var_n", b"{}", content_type="json/object")
+        token = store.publish_artifact(plain.id, plain.version).token
+        for files in ("included", "listed"):
+            r = httpx.get(f"{base}/p/{token}/archive.zip", params={"files": files}, timeout=30)
+            assert r.status_code == 200
+        assert len(list((team_dir / "publication-archives").rglob("*.zip"))) == 1
+
     def test_a_folder_missing_a_file_is_refused_with_a_message(self, team, tmp_path, capsys):
         base, team_dir = team
         manager, folder = _folder(tmp_path / "alice", FILES)
@@ -344,12 +390,26 @@ class TestPublish:
             store, "nb_x_cell_w_var_junk", b"[1]", content_type=output_dirs.CONTENT_TYPE
         )
 
-        def archive_status(record) -> int:
-            token = store.publish_artifact(record.id, record.version).token
-            return httpx.get(f"{base}/p/{token}/archive.zip", timeout=30).status_code
+        each_output = _stored(store, "nb_x_cell_w_var_each", b"{}", content_type="each/manifest")
 
-        assert archive_status(lost_file) == 404
-        assert archive_status(unreadable) == 404
+        # Only the call that publishes a version answers its token.
+        tokens = {
+            r.id: store.publish_artifact(r.id, r.version).token
+            for r in (lost_file, unreadable, each_output)
+        }
+
+        def status(record, route="archive.zip", **params) -> int:
+            url = f"{base}/p/{tokens[record.id]}/{route}"
+            return httpx.get(url, params=params, timeout=30).status_code
+
+        assert status(lost_file) == 404
+        assert status(unreadable) == 404
+        # Without its files too, and asked which file it is.
+        assert status(lost_file, files="listed") == 200
+        assert status(unreadable, files="listed") == 404
+        assert status(each_output, files="listed") == 404
+        assert status(lost_file, "verify", sha256="0" * 64) == 404
+        assert status(unreadable, "verify", sha256="0" * 64) == 404
 
     def test_a_folder_another_tenant_holds_lands_as_this_tenants_copy(self, central, tmp_path):
         """Remapped, each file lands under a fresh id, and the manifest names it there."""
