@@ -1175,6 +1175,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A training cell is not refused over a number beside its loop.** A cell that reassigned a
+  constant (`epoch = 0` before `for epoch in ...`) could share neither its functions and classes
+  nor a plain `noise = 0.2`: once a cell below read one, it ran to its end and then failed. The
+  number is stored as a value, and code that uses a reassigned constant has the value the cell
+  ended with. Run All also shares a function over a value of its own cell (`def predict(x):
+  return model(x)`), as a single run does, and a cell whose code cannot be shared is refused
+  before it runs, not after.
+- **`import strata` in a cell says that the client is already there.** It failed with an offer
+  to install PyPI's `strata`, which is another project's package.
 - **A running cell can no longer be deleted.** It is refused until the cell is cancelled, as
   over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up

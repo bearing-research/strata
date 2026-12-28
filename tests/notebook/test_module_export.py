@@ -5,7 +5,7 @@ downstream cells can import them, and blocks export when the slice is not
 self-contained.
 """
 
-from strata.notebook.module_export import build_module_export_plan
+from strata.notebook.module_export import build_module_export_plan, runtime_binding_names
 
 # Pure module cells: no drops, exactly the pre-slicing behavior.
 
@@ -303,6 +303,40 @@ def is_outlier(x):
     )
     assert plan.is_exportable is False
     assert "diverge" in plan.format_error()
+
+
+def test_a_rebound_constant_is_hydrated_where_the_caller_can() -> None:
+    source = """
+best, start = None, 0
+start = resume()
+
+class Net:
+    pass
+
+def is_done(epoch):
+    return epoch > start
+""".strip()
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert plan.is_exportable, plan.format_error()
+    assert plan.injected_inputs == {"start"}
+    assert "start = " not in plan.module_source
+    assert set(plan.exported_symbols) == {"Net", "is_done"}
+
+
+def test_a_rebound_constant_hides_no_later_binding() -> None:
+    """The slice's ``x = 5`` is not what the cell ended with."""
+    source = "x = 5\nx, y = 0, 0\ny = f()\ndef g():\n    return x"
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert plan.injected_inputs == {"x"}
+    assert "x = 5" not in plan.module_source
+
+
+def test_a_default_over_a_rebound_constant_blocks_export() -> None:
+    """The default was read before the constant was reassigned."""
+    source = "n = 1\ndef f(x=n):\n    return x\nn = g()"
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert "f" in plan.blocking_symbols
+    assert "reassigns: n" in plan.format_error()
 
 
 def test_augmented_assignment_to_kept_name_blocks_export() -> None:

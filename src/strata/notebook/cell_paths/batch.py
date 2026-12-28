@@ -1369,7 +1369,7 @@ async def batch_service_persist(
             executed_source,
             cell_output_dir,
             provenance_hash,
-            {},  # outputs dict; module export reads from AST, not this
+            dict(payload.get("outputs") or {}),
         )
     except Exception as exc:
         return {"ok": False, "error": f"module export raised: {exc}"}

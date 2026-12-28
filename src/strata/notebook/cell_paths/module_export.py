@@ -5,13 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from vestigo.provenance import derive_subkey
 
 from strata.notebook.cell_traceback import cell_filename
 from strata.notebook.harness_user import read_run_file, write_run_file
-from strata.notebook.module_export import build_module_export_plan, runtime_binding_names
+from strata.notebook.module_export import (
+    ModuleExportPlan,
+    build_module_export_plan,
+    runtime_binding_names,
+)
 from strata.notebook.provenance import compute_source_hash, safe_filename_stem
 
 if TYPE_CHECKING:
@@ -39,6 +43,98 @@ def unshared_code(source: str) -> set[str]:
     }
 
 
+class _Shared(NamedTuple):
+    """What of a cell's code others read, or why it cannot be shared."""
+
+    plan: ModuleExportPlan
+    # The defs, classes and constants to export; empty when nothing is read.
+    names: list[str]
+    # Unread code a scratchpad keeps.
+    kept_code: list[str]
+    error: str | None = None
+
+
+def _shared_code(host: ExecutorHost, cell_id: str, source: str) -> _Shared | None:
+    """What of *source* is exported for the cells that read it, told from the code alone;
+    ``None`` when nothing is."""
+    if host.dag is None:
+        return None
+
+    consumed_vars = host.dag.consumed_variables.get(cell_id, set())
+    kept = kept_unread(host, cell_id)
+    if not consumed_vars and not kept:
+        return None
+
+    # Upstream-produced names can be hydrated into the synthetic module at load time
+    # instead of blocking a def/class that closes over them.
+    producer = host.dag.variable_producer
+    this_cell = host.notebook_state.get_cell(cell_id)
+    cross_cell = frozenset(
+        v
+        for v in ([*this_cell.references, *this_cell.builtin_references] if this_cell else [])
+        if isinstance(producer.get(v), str) and producer[v] != cell_id
+    )
+    # Same-cell runtime values (a loaded model, a cwd-derived path) can be hydrated too.
+    injectable = cross_cell | runtime_binding_names(source)
+
+    plan = build_module_export_plan(source, injectable=injectable)
+    exportable_vars = sorted(set(plan.exported_symbols) & set(consumed_vars))
+    blocked_vars = sorted(plan.blocking_symbols & set(consumed_vars))
+    # Unread code is kept as its export where it can be. Where it cannot, it is left for
+    # its first reader to rerun: then refused, or in a scratchpad, pickled by value.
+    kept_code = sorted(
+        name
+        for name in kept & set(plan.exported_symbols)
+        if plan.exported_symbols[name].kind in _CODE_KINDS
+    )
+    # Constants alone don't trigger module-export (``x = 1`` stays a plain int). They
+    # ride the module only when the cell also exports a def/class something reads.
+    if not blocked_vars and not any(
+        plan.exported_symbols[name].kind in _CODE_KINDS for name in exportable_vars
+    ):
+        exportable_vars = []
+    if not exportable_vars and not blocked_vars and not kept_code:
+        return None
+
+    if not plan.is_exportable:
+        if not exportable_vars and not blocked_vars:
+            return None
+        if host.notebook_state.scratchpad:
+            # Pickled by value instead (the harness wrote it): a copy of the code and of
+            # what it uses as of this run, as every scratchpad value is.
+            return None
+        joined_vars = ", ".join(sorted(set(exportable_vars) | set(blocked_vars)))
+        return _Shared(
+            plan,
+            exportable_vars,
+            kept_code,
+            "This cell defines reusable code used downstream "
+            f"({joined_vars}), but it cannot be shared across cells yet: "
+            f"{plan.format_error()}",
+        )
+    return _Shared(plan, exportable_vars, kept_code)
+
+
+def export_refusal(host: ExecutorHost, cell_id: str, source: str) -> str | None:
+    """Why a run of *source* would be refused for the code it shares, known without
+    running it: a long run is not lost to it."""
+    shared = _shared_code(host, cell_id, source)
+    return shared.error if shared is not None else None
+
+
+def closed_over(host: ExecutorHost, cell_id: str, source: str) -> set[str]:
+    """The cell's own runtime values its exported code uses, stored with that code."""
+    shared = _shared_code(host, cell_id, source)
+    if shared is None or shared.error is not None or host.dag is None:
+        return set()
+    producer = host.dag.variable_producer
+    return {
+        name
+        for name in shared.plan.injected_inputs
+        if not (isinstance(producer.get(name), str) and producer[name] != cell_id)
+    }
+
+
 def write_module_export_outputs(
     host: ExecutorHost,
     cell_id: str,
@@ -52,64 +148,15 @@ def write_module_export_outputs(
     Returns an error string when a downstream-consumed definition cannot be
     exported safely.
     """
-    if host.dag is None:
+    shared = _shared_code(host, cell_id, source)
+    if shared is None:
         return None
-
-    consumed_vars = host.dag.consumed_variables.get(cell_id, set())
-    kept = kept_unread(host, cell_id)
-    if not consumed_vars and not kept:
-        return None
-
-    # Upstream-produced names can be hydrated into the synthetic module at load time
-    # instead of blocking a def/class that closes over them.
-    producer = host.dag.variable_producer
+    if shared.error is not None:
+        return shared.error
+    export_plan, exportable_vars, kept_code, _ = shared
+    code_exports = bool(exportable_vars)
+    producer = host.dag.variable_producer if host.dag is not None else {}
     cells_by_id = {c.id: c for c in host.notebook_state.cells}
-    this_cell = cells_by_id.get(cell_id)
-    cross_cell = frozenset(
-        v
-        for v in ([*this_cell.references, *this_cell.builtin_references] if this_cell else [])
-        if isinstance(producer.get(v), str) and producer[v] != cell_id
-    )
-    # Same-cell runtime values (a loaded model, a cwd-derived path) can be hydrated too.
-    same_cell_runtime = runtime_binding_names(source)
-    injectable = cross_cell | same_cell_runtime
-
-    export_plan = build_module_export_plan(source, injectable=injectable)
-    exportable_vars = sorted(set(export_plan.exported_symbols) & set(consumed_vars))
-    blocked_vars = sorted(export_plan.blocking_symbols & set(consumed_vars))
-    # Unread code is kept as its export where it can be. Where it cannot, it is left for
-    # its first reader to rerun: then refused, or in a scratchpad, pickled by value.
-    kept_code = sorted(
-        name
-        for name in kept & set(export_plan.exported_symbols)
-        if export_plan.exported_symbols[name].kind in _CODE_KINDS
-    )
-    if not exportable_vars and not blocked_vars and not kept_code:
-        return None
-
-    if not export_plan.is_exportable:
-        if not exportable_vars and not blocked_vars:
-            return None
-        if host.notebook_state.scratchpad:
-            # Pickled by value instead (the harness wrote it): a copy of the code and of
-            # what it uses as of this run, as every scratchpad value is.
-            return None
-        joined_vars = ", ".join(sorted(set(exportable_vars) | set(blocked_vars)))
-        return (
-            "This cell defines reusable code used downstream "
-            f"({joined_vars}), but it cannot be shared across cells yet: "
-            f"{export_plan.format_error()}"
-        )
-
-    # Constants alone don't trigger module-export (``x = 1`` stays a plain int). They
-    # ride the module only when the cell also exports a def/class something reads.
-    code_exports = [
-        name for name in exportable_vars if export_plan.exported_symbols[name].kind in _CODE_KINDS
-    ]
-    if not code_exports:
-        if not kept_code:
-            return None
-        exportable_vars = []
 
     # Pin each injected name to the upstream variable's versioned artifact URI. If one
     # can't be pinned, block rather than ship a module that NameErrors at call time.
@@ -131,7 +178,7 @@ def write_module_export_outputs(
                 return None
             return (
                 "This cell defines reusable code used downstream "
-                f"({', '.join(sorted(set(exportable_vars) | set(blocked_vars)))}), "
+                f"({', '.join(exportable_vars)}), "
                 f"but a value it closes over (`{name}`) isn't available to "
                 "share yet."
             )

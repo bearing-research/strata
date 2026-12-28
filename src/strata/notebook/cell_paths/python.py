@@ -36,7 +36,10 @@ from strata.notebook.cell_paths.context import (
     refused_run,
 )
 from strata.notebook.cell_paths.context import no_interpreter_message as _no_interpreter_message
-from strata.notebook.cell_paths.module_export import write_module_export_outputs
+from strata.notebook.cell_paths.module_export import (
+    export_refusal,
+    write_module_export_outputs,
+)
 from strata.notebook.code_keys import code_key
 from strata.notebook.env import moved_input
 from strata.notebook.execution_result import CellExecutionResult, hit_console
@@ -634,7 +637,7 @@ async def run_python_cell(
 
         # ④ Cache miss: execute the cell, keyed as it stands (its reads complete the key).
         provenance_hash = lookup_hash
-        refusal = context.table_write_refusal(source)
+        refusal = context.table_write_refusal(source) or export_refusal(host, cell_id, source)
         if refusal is not None:
             return refused_run(
                 host,

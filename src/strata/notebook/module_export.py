@@ -160,6 +160,26 @@ def build_module_export_plan(
     for node in drop_nodes:
         dropped_bindings.update(_module_bindings_in(node))
     divergent = kept_bindings & dropped_bindings
+    # A constant the cell reassigns (``epoch = 0`` before its loop) has its value as of the
+    # run's end, like any runtime value: hydrated rather than kept in the slice.
+    rebound: set[str] = set()
+    constants = [
+        (node, set(_target_names_for_assignment(node)))
+        for node in keep_nodes
+        if _is_literal_constant_assignment(node)
+    ]
+    while moved := [
+        (node, names)
+        for node, names in constants
+        if node in keep_nodes and names & (divergent | rebound) and names <= injectable
+    ]:
+        for node, names in moved:
+            rebound |= names
+            keep_nodes.remove(node)
+            drop_nodes.append(node)
+    if rebound:
+        divergent -= rebound
+        slice_source = _emit_slice_source(keep_nodes, original=source)
     if divergent:
         for name in divergent:
             unsupported_symbols.add(name)
@@ -215,6 +235,13 @@ def build_module_export_plan(
             unsupported_reasons.append(
                 "top-level expressions reference names not defined or imported in "
                 f"this cell: {', '.join(sorted(module_load_hard))}"
+            )
+        # A default or a decorator read the constant before it was reassigned.
+        if early := module_load_unresolved & rebound:
+            module_load_hard |= early
+            unsupported_reasons.append(
+                "top-level expressions reference names this cell reassigns: "
+                f"{', '.join(sorted(early))}"
             )
 
         for child in module_table.get_children():
@@ -288,6 +315,14 @@ def runtime_binding_names(source: str) -> frozenset[str]:
         if isinstance(node, kept) or _is_literal_constant_assignment(node):
             continue
         names |= _module_bindings_in(node)
+    # ``best, patience = 0, 5``: with one of them reassigned, neither is in the slice.
+    constants = [
+        set(_target_names_for_assignment(node))
+        for node in tree.body
+        if _is_literal_constant_assignment(node)
+    ]
+    while more := [bound for bound in constants if bound & names and not bound <= names]:
+        names.update(*more)
     return frozenset(names)
 
 

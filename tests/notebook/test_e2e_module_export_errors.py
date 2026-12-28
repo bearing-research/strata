@@ -83,3 +83,20 @@ def add(y):
                 c2 = next(cell for cell in state["payload"]["cells"] if cell["id"] == "c2")
                 assert c1["status"] == "error"
                 assert c2["status"] == "idle"
+
+    def test_a_cell_that_cannot_share_its_code_is_refused_before_it_runs(self, setup):
+        """Its code alone says so: hours of training are not lost to it."""
+        client, tmp = setup
+        ran = tmp / "ran"
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c1", f"open({str(ran)!r}, 'w').close()\nadd = lambda y: y + 1")
+            .add_cell("c2", "result = add(2)", after="c1")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                result = execute_cell_and_wait(ws, "c1")
+
+        assert "cannot be shared across cells yet" in result["payload"]["error"]
+        assert not ran.exists()
