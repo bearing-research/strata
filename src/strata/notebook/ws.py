@@ -127,6 +127,8 @@ class NotebookExecutionState:
     read_confirms: dict[str, _PendingReads] = field(default_factory=dict)
     # WS runs resolve to None; REST/MCP exclusive runs to a CellExecutionResult.
     execution_task: asyncio.Task[Any] | None = None
+    # A run whose caller may leave it going, so the last browser leaving does not stop it.
+    unwatched_task: asyncio.Task[Any] | None = None
     control_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # The widget whose update holds the notebook: a newer value for it waits in
     # ``widget_pending`` and is applied when the update (and its live cascade) ends.
@@ -162,6 +164,7 @@ class NotebookExecutionState:
     def reset_execution(self) -> None:
         """Clear all fields tracking the in-flight execution and cascade."""
         self.execution_task = None
+        self.unwatched_task = None
         self.requested_cell = None
         self.running_cell = None
         self.cascade_plan = None
@@ -808,11 +811,14 @@ async def _tear_down_notebook_state(
     """Cancel *departed_task* if still running and drop inspect/exec state. Idempotent.
 
     *departed_task* is the run that was active when the last socket left; a run
-    another surface (REST, CLI, MCP) started since is left alone.
+    another surface (REST, CLI, MCP) started since is left alone, and so is one that
+    goes on without its caller (``unwatched_task``).
     """
     execution_state = _notebook_execution_state.get(notebook_id)
     if execution_state is not None:
         task = execution_state.active_task()
+        if task is not None and task is execution_state.unwatched_task:
+            departed_task = None
         if task is not None and task is departed_task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -2444,6 +2450,35 @@ class NotebookBusyError(RuntimeError):
         )
 
 
+class RunGoesOn(Exception):
+    """A run outlasted the wait its caller asked for, and is still going."""
+
+    def __init__(self, cell_id: str) -> None:
+        super().__init__(f"Cell {cell_id} is still running")
+        self.cell_id = cell_id
+
+
+def _release_execution(execution_state: NotebookExecutionState, done: asyncio.Task[Any]) -> None:
+    if execution_state.execution_task is done:
+        execution_state.reset_execution()
+
+
+async def wait_for_cell(notebook_id: str, cell_id: str, wait_seconds: float) -> None:
+    """Return once *cell_id* is neither running nor requested, or after *wait_seconds*."""
+    state = _notebook_execution_state.get(notebook_id)
+    if state is None:
+        return
+    deadline = time.monotonic() + wait_seconds
+    while (left := deadline - time.monotonic()) > 0:
+        async with state.control_lock:
+            task = state.active_task()
+            under_run = state.executing() | {state.requested_cell}
+        if task is None or cell_id not in under_run:
+            return
+        # In steps: in a Run All the task goes on to other cells.
+        await asyncio.wait({task}, timeout=min(left, 0.5))
+
+
 async def execute_cell_exclusive(
     session: NotebookSession,
     cell_id: str,
@@ -2452,6 +2487,7 @@ async def execute_cell_exclusive(
     operation: Callable[[NotebookExecutionState], Coroutine[Any, Any, CellExecutionResult | None]]
     | None = None,
     init: str | None = None,
+    wait_seconds: float | None = None,
 ) -> CellExecutionResult | None:
     """Reserve, execute and release for the non-WS drivers (REST, MCP).
 
@@ -2459,7 +2495,8 @@ async def execute_cell_exclusive(
     execution task, so an agent run and a browser run cannot execute concurrently
     and ``cell_cancel`` and grace teardown can reach it. Raises
     :class:`NotebookBusyError` when a run is already active. A cancelled run
-    returns a failed result with ``error_code`` ``cancelled``.
+    returns a failed result with ``error_code`` ``cancelled``. After *wait_seconds*,
+    raises :class:`RunGoesOn` and leaves the run to finish on its own.
     """
     execution_state = _ensure_execution_state(notebook_id)
     busy_cell = await _reserve_execution_request(execution_state, cell_id)
@@ -2478,7 +2515,19 @@ async def execute_cell_exclusive(
     )
     async with execution_state.control_lock:
         execution_state.execution_task = task
+        if wait_seconds is not None:
+            execution_state.unwatched_task = task
+    # Not the caller's to do: it may be gone before the run has ended.
+    task.add_done_callback(lambda done: _release_execution(execution_state, done))
     try:
+        if wait_seconds is not None:
+            try:
+                await asyncio.wait({task}, timeout=wait_seconds)
+            except asyncio.CancelledError:
+                task.cancel()  # As awaiting it does.
+                raise
+            if not task.done():
+                raise RunGoesOn(cell_id)
         return await task
     except asyncio.CancelledError:
         if task.cancelled():
@@ -2489,13 +2538,8 @@ async def execute_cell_exclusive(
                 error="Cancelled before it finished",
                 error_code="cancelled",
             )
-        # The caller was cancelled: the run continues for spectators, like a
-        # WS run outliving its socket.
+        # The caller was cancelled, and its run with it.
         raise
-    finally:
-        async with execution_state.control_lock:
-            if execution_state.execution_task is task and task.done():
-                execution_state.reset_execution()
 
 
 async def execute_cell_and_broadcast(

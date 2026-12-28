@@ -9,16 +9,19 @@ and the notebook runs again afterwards.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import anyio
 import httpx
 import pytest
 
 from strata.cli import main
+from strata.notebook.provenance import compute_source_hash
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX")
@@ -188,5 +191,104 @@ async def test_mcp_cancel_cell_stops_a_run_cell(tmp_path):
         assert (await _run_cell(sm, session.id, "fast"))["status"] == "ok"
         done = await _cancel_cell(sm, session.id, "fast")
         assert done == {"cell_id": "fast", "cancelled": False, "status": "ready"}
+    finally:
+        await asyncio.gather(*sm.close_session(session.id))
+
+
+@pytest.mark.asyncio
+async def test_a_run_whose_caller_gave_up_leaves_the_cell_free(tmp_path):
+    """An MCP client past its own timeout cancels the call: an anyio scope, which cancels
+    again on every tick, so the run's build was left leased and refused the next run."""
+    from strata.notebook.mcp_server import _run_cell
+    from strata.notebook.session import SessionManager
+    from strata.notebook.ws import cells_under_run
+
+    nb, marker = _notebook(tmp_path)
+    sm = SessionManager()
+    session = sm.open_notebook(nb)
+    try:
+        for wait_seconds in (None, 600, None):
+            run = functools.partial(_run_cell, wait_seconds=wait_seconds)
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(run, sm, session.id, "slow")
+                pgid = await asyncio.to_thread(_started_pgid, marker)
+                tg.cancel_scope.cancel()
+            await asyncio.to_thread(
+                _wait_for, lambda p=pgid: _group_gone(p), "the process group to exit"
+            )
+            marker.unlink()
+            async with asyncio.timeout(_BOUND_SECONDS):
+                while await cells_under_run(session.id) != (set(), set()):
+                    await asyncio.sleep(0.05)
+    finally:
+        await asyncio.gather(*sm.close_session(session.id))
+
+
+@pytest.mark.asyncio
+async def test_a_run_outlasts_its_callers_wait(tmp_path):
+    from strata.notebook import console_relay
+    from strata.notebook.mcp_server import _cancel_cell, _get_cell, _remove_cell, _run_cell
+    from strata.notebook.ops import NotebookOpsError
+    from strata.notebook.session import SessionManager
+    from strata.notebook.ws import (
+        _notebook_execution_state,
+        _tear_down_notebook_state,
+        cells_under_run,
+        wait_for_cell,
+    )
+
+    nb, _ = _notebook(tmp_path)
+    go = tmp_path / "go"
+    write_cell(
+        nb,
+        "fast",
+        "import time\nfrom pathlib import Path\n"
+        f"while not Path({str(go)!r}).exists():\n    time.sleep(0.05)\ny = 1\n",
+    )
+    sm = SessionManager()
+    session = sm.open_notebook(nb)
+    try:
+        run = await _run_cell(sm, session.id, "fast", wait_seconds=0.2)
+        assert run["status"] == "running" and "get_cell" in run["next"]
+        await wait_for_cell(session.id, "fast", 0.2)
+        view = _get_cell(sm, session.id, "fast")
+        assert view["status"] == "running" and view["console_stdout"] == ""
+        # A worker's chunks, as its log route delivers them.
+        console_relay.register("b1", session.id, "fast")
+        await console_relay.deliver("b1", "stdout", 0, "x" * 20_000 + "epoch 1\n")
+        # Its end, and nothing of the run before.
+        cell = session.notebook_state.get_cell("fast")
+        cell.error = cell.error_full = "the last run's"
+        cell.error_source_hash = compute_source_hash(cell.source)
+        view = _get_cell(sm, session.id, "fast")
+        assert view["console_stdout"].endswith("xepoch 1\n") and view["error"] is None
+        console_relay.unregister("b1")
+        cell.error = cell.error_full = cell.error_source_hash = None
+
+        with pytest.raises(NotebookOpsError, match="cancel_cell"):
+            await _remove_cell(sm, session.id, "fast")
+        # The last browser leaves, and it goes on.
+        task = _notebook_execution_state[session.id].execution_task
+        await _tear_down_notebook_state(session.id, task)
+        assert _get_cell(sm, session.id, "fast")["status"] == "running" and not task.done()
+
+        go.touch()
+        await asyncio.wait_for(wait_for_cell(session.id, "fast", 600), _BOUND_SECONDS)
+        assert _get_cell(sm, session.id, "fast")["status"] == "ready"
+
+        # It frees the notebook on its own, asked about or not: an edit is not refused.
+        go.unlink()
+        await _run_cell(sm, session.id, "fast", "rerun", wait_seconds=0.2)
+        assert await cells_under_run(session.id) == ({"fast"}, {"fast"})
+        go.touch()
+        async with asyncio.timeout(_BOUND_SECONDS):
+            while await cells_under_run(session.id) != (set(), set()):
+                await asyncio.sleep(0.05)
+
+        # A run nobody waits for can be cancelled.
+        again = await _run_cell(sm, session.id, "slow", wait_seconds=0.2)
+        assert again["status"] == "running"
+        assert (await _cancel_cell(sm, session.id, "slow"))["cancelled"]
+        assert (await _run_cell(sm, session.id, "fast", wait_seconds=60))["status"] == "ok"
     finally:
         await asyncio.gather(*sm.close_session(session.id))

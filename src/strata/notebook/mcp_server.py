@@ -18,6 +18,9 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
+import anyio
+import anyio.to_thread
+
 from strata.auth.principal import get_principal, principal_context
 from strata.notebook.models import StalenessReason
 from strata.notebook.ops import LocalNotebookOps, NotebookOpsError, RunResult
@@ -34,6 +37,10 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+# How long an agent's tool call waits for a cell: under the 60 s that several MCP clients
+# give a call before they cancel it.
+RUN_WAIT_SECONDS = 50.0
 
 
 def _resolve_ops(session_manager: SessionManager, session_id: str) -> LocalNotebookOps:
@@ -222,16 +229,19 @@ async def _run_cell(
     *,
     confirm_reads: bool = False,
     approve_reads: bool = False,
+    wait_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Execute a cell in the warm session, broadcasting live frames to spectators.
 
     Goes through ``execute_cell_and_broadcast`` (not the silent
     ``LocalNotebookOps.run_cell``) so an attached browser or TUI sees the run live.
     Returns the agent-facing ``RunResult`` view, or with *confirm_reads* the large
-    reads that stopped it (as the REST route's 409).
+    reads that stopped it (as the REST route's 409). A run still going after
+    *wait_seconds* is left to finish, with status ``running``.
     """
     from strata.notebook.ws import (
         NotebookBusyError,
+        RunGoesOn,
         large_read_message,
         reads_to_confirm,
         run_cells,
@@ -267,7 +277,21 @@ async def _run_cell(
             session.approve_reads(read.cell_id, read.machine, read.fingerprint)
 
     try:
-        run = await _execute(session, session_id, cell_id, mode)  # type: ignore[arg-type]
+        run = await _execute(
+            session,
+            session_id,
+            cell_id,
+            mode,  # type: ignore[arg-type]
+            wait_seconds=wait_seconds,
+        )
+    except RunGoesOn:
+        await _agent_note(session_id, "mcp", f"started cell {cell_id}")
+        return {
+            "cell_id": cell_id,
+            "status": "running",
+            "next": "the run goes on; call get_cell with wait_seconds until its status is not "
+            "running, or cancel_cell to stop it",
+        }
     except NotebookBusyError as exc:
         raise NotebookOpsError(f"{exc} Retry after the current run finishes.")
     return run.model_dump(mode="json")
@@ -279,18 +303,20 @@ async def _execute(
     cell_id: str,
     mode: Literal["normal", "rerun", "force"],
     operation: Callable[[Any], Coroutine[Any, Any, Any]] | None = None,
+    wait_seconds: float | None = None,
 ) -> RunResult:
     """Run a cell and narrate it, under the WS handlers' reservation so an agent run
     can't race a browser's. *operation*, if given, runs the cell itself, inside it.
 
     Raises ``NotebookBusyError`` while another run holds the notebook, and
-    ``NotebookOpsError`` when the executor itself failed (the server log has why).
+    ``NotebookOpsError`` when the executor itself failed (the server log has why), and
+    ``RunGoesOn`` when the run outlasts *wait_seconds*.
     """
     from strata.notebook.ops import _run_result_from_wire
     from strata.notebook.ws import execute_cell_exclusive
 
     result = await execute_cell_exclusive(
-        session, cell_id, session_id, mode=mode, operation=operation
+        session, cell_id, session_id, mode=mode, operation=operation, wait_seconds=wait_seconds
     )
     if result is None:
         raise NotebookOpsError(f"cell {cell_id!r} could not be executed")
@@ -479,13 +505,16 @@ async def _run_snippet(
     after: str | None = None,
     language: str = "python",
     author: str | None = None,
+    wait_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Add a cell and run it immediately (the one-call scratchpad primitive).
 
     Returns the new cell view with the run result under ``run``.
     """
     view = await _add_cell(session_manager, session_id, source, after, language, author)
-    run = await _run_cell(session_manager, session_id, view["id"], "normal")
+    run = await _run_cell(
+        session_manager, session_id, view["id"], "normal", wait_seconds=wait_seconds
+    )
     # The _add_cell view is pre-run; re-fetch to include rendered outputs.
     view = _get_cell(session_manager, session_id, view["id"])
     view["run"] = run
@@ -523,8 +552,16 @@ async def _edit_cell(
 async def _remove_cell(
     session_manager: SessionManager, session_id: str, cell_id: str
 ) -> dict[str, Any]:
-    """Delete a cell (and its source / test files), then sync + broadcast."""
+    """Delete a cell (and its source / test files), then sync + broadcast.
+
+    Refused while the cell is running or requested: gone, its run could not be cancelled.
+    """
+    from strata.notebook.ws import cells_under_run
+
     session = _live_session(session_manager, session_id)
+    _, busy = await cells_under_run(session_id)
+    if cell_id in busy:
+        raise NotebookOpsError(f"Cell {cell_id} is running; cancel_cell stops it")
     LocalNotebookOps.from_session(session).remove_cell(cell_id)
     await _sync_and_broadcast(session_id, session)
     await _agent_note(session_id, "mcp", f"removed cell {cell_id}")
@@ -1502,12 +1539,20 @@ def build_mcp_app(
         return _get_notebook(session_manager, session_id)
 
     @mcp.tool()
-    def get_cell(session_id: str, cell_id: str) -> dict[str, Any]:
+    async def get_cell(session_id: str, cell_id: str, wait_seconds: float = 0) -> dict[str, Any]:
         """Return one cell's full curated view: source, status, and outputs.
 
-        Errors if the notebook session or the cell id does not exist.
+        For a cell that is running, waits up to ``wait_seconds`` for it to finish. One
+        still running after that has status ``running``, and on a worker that streams
+        its console, what it has printed so far. Errors if the notebook session or the
+        cell id does not exist.
         """
-        return _get_cell(session_manager, session_id, cell_id)
+        if wait_seconds > 0:
+            from strata.notebook.ws import wait_for_cell
+
+            _live_session(session_manager, session_id)
+            await wait_for_cell(session_id, cell_id, wait_seconds)
+        return await anyio.to_thread.run_sync(_get_cell, session_manager, session_id, cell_id)
 
     @mcp.tool()
     def save_cell_output(session_id: str, cell_id: str, index: int = -1) -> dict[str, Any]:
@@ -1581,6 +1626,7 @@ def build_mcp_app(
         mode: str = "normal",
         confirm_reads: bool = False,
         approve_reads: bool = False,
+        wait_seconds: float = RUN_WAIT_SECONDS,
     ) -> dict[str, Any]:
         """Execute a cell in a warm session and return the run outcome.
 
@@ -1591,6 +1637,11 @@ def build_mcp_app(
         viewer attached to the session watches it happen. Returns status
         (ok / error), cache hit, duration, and captured stdout / stderr; call
         get_cell afterwards for the rendered outputs.
+
+        A run that takes longer than ``wait_seconds`` returns status ``running`` and
+        goes on without you: call get_cell with ``wait_seconds`` until it is done.
+        Wait longer only if your client lets a tool call take that long: one it gives
+        up on is cancelled, and the run with it.
 
         With ``confirm_reads``, a run whose inputs would move more data than the
         server's threshold does not start: it returns error_code ``large_read`` with
@@ -1605,6 +1656,7 @@ def build_mcp_app(
             mode,
             confirm_reads=confirm_reads,
             approve_reads=approve_reads,
+            wait_seconds=wait_seconds,
         )
 
     @mcp.tool()
@@ -1669,6 +1721,7 @@ def build_mcp_app(
         after: str | None = None,
         language: str = "python",
         author: str | None = None,
+        wait_seconds: float = RUN_WAIT_SECONDS,
     ) -> dict[str, Any]:
         """Add a cell and run it in one call: the scratchpad primitive.
 
@@ -1677,14 +1730,17 @@ def build_mcp_app(
         unchanged), and returns the new cell view with the run outcome (status,
         cache_hit, stdout, stderr) nested under ``run``. The run appears live in
         any attached viewer. Use ``add_cell`` without a run only when you want to
-        stage a cell without executing it.
+        stage a cell without executing it. As with run_cell, a run longer than
+        ``wait_seconds`` goes on by itself: its ``run`` has status ``running``.
 
         ``author`` names you on the cell, so a person opening the notebook can
         tell which cells an agent wrote. Send the same value on every call:
         your own name or id. On a server that authenticates its callers the
         authenticated identity is used instead and this is ignored.
         """
-        return await _run_snippet(session_manager, session_id, source, after, language, author)
+        return await _run_snippet(
+            session_manager, session_id, source, after, language, author, wait_seconds
+        )
 
     @mcp.tool()
     async def edit_cell(

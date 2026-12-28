@@ -44,6 +44,7 @@ from strata.notebook.artifact_integration import caller_principal_id
 from strata.notebook.harness_user import open_tree_file
 from strata.notebook.process_tree import terminate_subprocess_tree
 from strata.notebook.run_channel import CHECKPOINTS_DIR, FILES_PART
+from strata.notebook.run_scope import in_thread
 
 if TYPE_CHECKING:
     from strata.notebook.artifact_integration import NotebookArtifactManager
@@ -598,7 +599,9 @@ class LocalRuns:
             await renewal
         if run.finalized:
             return
-        await anyio.to_thread.run_sync(self._end_without_final, run)
+        # To its end whatever cancels it again: a lease left live refuses the next run
+        # for a minute, and an anyio scope cancels again on every tick.
+        await in_thread(self._end_without_final, run)
 
     def _end_without_final(self, run: LocalRun) -> None:
         # Under the hold lock: a hold in flight may be opening the attempt to name.

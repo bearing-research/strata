@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field, JsonValue, field_validator
 
-from strata.notebook.models import CellLanguage
+from strata.notebook.console_relay import live_console
+from strata.notebook.models import CellLanguage, CellStatus
 
 if TYPE_CHECKING:
     import httpx
@@ -485,7 +486,14 @@ class LocalNotebookOps:
         cell = self._session.notebook_state.get_cell(cell_id)
         if cell is None:
             raise NotebookOpsError(f"no cell with id {cell_id!r}")
-        return _cell_view(cell)
+        view = _cell_view(cell)
+        if cell.status == CellStatus.RUNNING:
+            # This run's, not the last one's: the end of what it has printed.
+            live = live_console(self._session.id, cell_id)
+            view.console_stdout = live.get("stdout", "")[-MAX_AGENT_CONSOLE_CHARS:]
+            view.console_stderr = live.get("stderr", "")[-MAX_AGENT_CONSOLE_CHARS:]
+            view.outputs, view.error, view.error_full = [], None, None
+        return view
 
     def save_output(self, cell_id: str, dest: Path, *, index: int = -1) -> SavedOutput:
         """Write a display output to *dest* (see :meth:`NotebookOps.save_output`)."""
