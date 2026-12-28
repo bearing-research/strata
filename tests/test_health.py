@@ -308,7 +308,8 @@ class TestHealthEndpointIntegration:
         monkeypatch.setattr(server_module, "_work_in_flight", lambda state: ws.runs_in_flight())
         run = asyncio.create_task(asyncio.sleep(0.8))
         state = ws.NotebookExecutionState(execution_task=run)
-        monkeypatch.setitem(ws._notebook_execution_state, "nb", state)
+        # Alone: a test that drives a batch step itself leaves its cell marked running.
+        monkeypatch.setattr(ws, "_notebook_execution_state", {"nb": state})
         async with AsyncClient(
             transport=ASGITransport(app=server_module.app), base_url="http://127.0.0.1"
         ) as client:
