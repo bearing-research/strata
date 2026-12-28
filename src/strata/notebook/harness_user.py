@@ -150,19 +150,21 @@ def _home(user: HarnessUser, notebook_dir: Path) -> str:
     if os.path.isdir(user.home):
         return user.home
     home = notebook_dir / ".strata" / "home"
-    home.parent.mkdir(exist_ok=True)
-    _make_directory(home, 0o700)
-    if user.uid != os.geteuid():
-        os.chown(home, user.uid, user.gid, follow_symlinks=False)
+    try:
+        # A checkout or an earlier, unisolated run may have left a link for either, and
+        # root would give away what it names.
+        for path, mode in ((home.parent, 0o777), (home, 0o700)):
+            with contextlib.suppress(FileExistsError):
+                path.mkdir(mode)
+            if not stat.S_ISDIR(os.lstat(path).st_mode):
+                logger.warning("Cells in %s have no home: %s is no directory", notebook_dir, path)
+                return user.home
+        if user.uid != os.geteuid():
+            os.chown(home, user.uid, user.gid, follow_symlinks=False)
+    except OSError as exc:
+        logger.warning("Cells in %s have no home: %s", notebook_dir, exc)
+        return user.home
     return str(home)
-
-
-def _make_directory(path: Path, mode: int = 0o777) -> None:
-    """Make *path* if it is missing. One an earlier, unisolated run left may be a link."""
-    with contextlib.suppress(FileExistsError):
-        path.mkdir(mode)
-    if not stat.S_ISDIR(os.lstat(path).st_mode):
-        raise UnsafeRunFile(f"{path} is not a directory, so cells cannot use it")
 
 
 def leftover_processes(
@@ -365,14 +367,18 @@ def _hand_over_entry(name: str | Path, user: HarnessUser, dir_fd: int | None) ->
 def prepare_work_dir(notebook_dir: Path, user: HarnessUser | None) -> Path:
     """The notebook's ``work/``, made if missing and owned by the user cells run as.
 
-    One left by an earlier, unisolated run may be a cell's own directory: only the
-    directory changes owner, never what is in it.
+    One left by an earlier, unisolated run may be a link or a cell's own directory:
+    a link is refused, and only the directory changes owner, never what is in it.
     The notebook's directory stays the server's, so a cell cannot swap ``work/``.
     """
     from strata.notebook.layout import WORK_DIR
 
     work = notebook_dir / WORK_DIR
-    _make_directory(work)
+    with contextlib.suppress(FileExistsError):
+        work.mkdir()
+    mode = os.lstat(work).st_mode
+    if not stat.S_ISDIR(mode):
+        raise UnsafeRunFile(f"{work} is not a directory, so cells cannot run in it")
     if user is not None and user.uid != os.geteuid():
         sweep_leftovers(user)
         os.chown(work, user.uid, user.gid, follow_symlinks=False)

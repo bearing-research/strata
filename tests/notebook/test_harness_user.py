@@ -21,7 +21,6 @@ from strata.notebook.harness_user import (
     REFUSAL,
     HarnessUser,
     LocalExecutionRefused,
-    UnsafeRunFile,
     _process_table,
     hand_over,
     identity_env,
@@ -120,6 +119,7 @@ class TestSpawnArguments:
         HOME fails every cache write under ``~``."""
         user = HarnessUser(name="cells", uid=1234, gid=1234, home=str(tmp_path))
 
+        (tmp_path / "nb").mkdir()
         env = identity_env({"HOME": "/root", "USER": "root", "KEEP": "1"}, user, tmp_path / "nb")
 
         assert env == {"HOME": str(tmp_path), "USER": "cells", "LOGNAME": "cells", "KEEP": "1"}
@@ -143,12 +143,26 @@ class TestSpawnArguments:
         assert all(stat.S_IMODE(home.stat().st_mode) == 0o700 for home in homes)
         assert (homes[0], user.uid, 4242, False) in owned
 
-    def test_a_home_that_is_a_link_is_refused(self, tmp_path):
-        (tmp_path / ".strata").mkdir()
-        (tmp_path / ".strata/home").symlink_to("/etc")
+    @pytest.mark.parametrize("link", [".strata", ".strata/home"])
+    def test_nothing_a_link_names_becomes_a_home(self, tmp_path, monkeypatch, caplog, link):
+        owned: list[Path] = []
+        monkeypatch.setattr(os, "chown", lambda p, *a, **k: owned.append(p))
+        (tmp_path / "host/home").mkdir(parents=True)
+        (tmp_path / "nb" / link).parent.mkdir(parents=True)
+        (tmp_path / "nb" / link).symlink_to(tmp_path / "host")
+        user = HarnessUser("cells", os.geteuid() + 1, 1234, "/missing")
 
-        with pytest.raises(UnsafeRunFile):
-            identity_env({}, HarnessUser("cells", 1234, 1234, "/missing"), tmp_path)
+        env = identity_env({}, user, tmp_path / "nb")
+
+        assert env is not None and env["HOME"] == "/missing"
+        assert owned == [] and "is no directory" in caplog.text
+
+    def test_a_notebook_nothing_can_be_made_in_still_runs(self, tmp_path):
+        user = HarnessUser("cells", os.geteuid(), 1234, "/missing")
+
+        env = identity_env({}, user, tmp_path / "gone")
+
+        assert env is not None and env["HOME"] == "/missing"
 
     def test_supplementary_groups_are_only_cleared_by_root(self):
         user = HarnessUser(name="cells", uid=1234, gid=1234, home="/home/cells")
@@ -372,6 +386,7 @@ class TestEveryPlaceCellCodeStarts:
 
         assert f"HOME={pwd.getpwnam(_me()).pw_dir}" in result.stdout
 
+    @posix_only
     def test_a_cell_keeps_settings_in_its_notebooks_own_home(self, tmp_path, monkeypatch):
         import pwd
 
