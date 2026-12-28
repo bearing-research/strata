@@ -149,22 +149,26 @@ def _home(user: HarnessUser, notebook_dir: Path) -> str:
     """
     if os.path.isdir(user.home):
         return user.home
-    home = notebook_dir / ".strata" / "home"
+    root = os.path.realpath(notebook_dir)
+    strata = os.path.realpath(os.path.join(root, ".strata"))
+    home = os.path.join(strata, "home")
+    # A checkout or an earlier, unisolated run may have left a link for either, or a file
+    # with another hard link, and root would give away what it names.
+    if not strata.startswith(os.path.join(root, ".strata")) or (
+        os.path.lexists(home) and not stat.S_ISDIR(os.lstat(home).st_mode)
+    ):
+        logger.warning("Cells in %s have no home: .strata/home is no directory", notebook_dir)
+        return user.home
     try:
-        # A checkout or an earlier, unisolated run may have left a link for either, and
-        # root would give away what it names.
-        for path, mode in ((home.parent, 0o777), (home, 0o700)):
+        for path, mode in ((strata, 0o777), (home, 0o700)):
             with contextlib.suppress(FileExistsError):
-                path.mkdir(mode)
-            if not stat.S_ISDIR(os.lstat(path).st_mode):
-                logger.warning("Cells in %s have no home: %s is no directory", notebook_dir, path)
-                return user.home
+                os.mkdir(path, mode)
         if user.uid != os.geteuid():
             os.chown(home, user.uid, user.gid, follow_symlinks=False)
     except OSError as exc:
         logger.warning("Cells in %s have no home: %s", notebook_dir, exc)
         return user.home
-    return str(home)
+    return home
 
 
 def leftover_processes(

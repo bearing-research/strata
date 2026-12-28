@@ -125,7 +125,7 @@ class TestSpawnArguments:
         assert env == {"HOME": str(tmp_path), "USER": "cells", "LOGNAME": "cells", "KEEP": "1"}
 
     def test_a_user_with_no_home_gets_one_in_each_notebook(self, tmp_path, monkeypatch):
-        owned: list[tuple[Path, int, int, bool]] = []
+        owned: list[tuple[str, int, int, bool]] = []
         monkeypatch.setattr(
             os,
             "chown",
@@ -139,9 +139,9 @@ class TestSpawnArguments:
             assert env == identity_env({}, user, tmp_path / name)  # kept from run to run
             homes.append(Path(env["HOME"]))
 
-        assert homes == [tmp_path / "a/.strata/home", tmp_path / "b/.strata/home"]
+        assert homes == [tmp_path.resolve() / name / ".strata/home" for name in ("a", "b")]
         assert all(stat.S_IMODE(home.stat().st_mode) == 0o700 for home in homes)
-        assert (homes[0], user.uid, 4242, False) in owned
+        assert (str(homes[0]), user.uid, 4242, False) in owned
 
     @pytest.mark.parametrize("link", [".strata", ".strata/home"])
     def test_nothing_a_link_names_becomes_a_home(self, tmp_path, monkeypatch, caplog, link):
@@ -156,6 +156,17 @@ class TestSpawnArguments:
 
         assert env is not None and env["HOME"] == "/missing"
         assert owned == [] and "is no directory" in caplog.text
+
+    def test_a_file_is_no_home(self, tmp_path, monkeypatch):
+        owned: list[Path] = []
+        monkeypatch.setattr(os, "chown", lambda p, *a, **k: owned.append(p))
+        (tmp_path / ".strata").mkdir()
+        (tmp_path / "secret").touch()
+        os.link(tmp_path / "secret", tmp_path / ".strata/home")
+
+        env = identity_env({}, HarnessUser("cells", os.geteuid() + 1, 1, "/missing"), tmp_path)
+
+        assert env is not None and env["HOME"] == "/missing" and owned == []
 
     def test_a_notebook_nothing_can_be_made_in_still_runs(self, tmp_path):
         user = HarnessUser("cells", os.geteuid(), 1234, "/missing")
