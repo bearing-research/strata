@@ -464,6 +464,7 @@ function edgePath(points: { x: number; y: number }[]): string {
           <!-- Stacked-card hint: the group has other variants -->
           <template v-if="n.variantSiblings > 0">
             <rect
+              class="dag-node-card"
               :x="n.x - n.width / 2 + 6"
               :y="n.y - nodeHeight / 2 + 6"
               :width="n.width"
@@ -475,6 +476,7 @@ function edgePath(points: { x: number; y: number }[]): string {
               opacity="0.35"
             />
             <rect
+              class="dag-node-card"
               :x="n.x - n.width / 2 + 3"
               :y="n.y - nodeHeight / 2 + 3"
               :width="n.width"
@@ -622,10 +624,10 @@ function edgePath(points: { x: number; y: number }[]): string {
   cursor: pointer;
 }
 /* As in the cells: a node in color is working or needs you. */
-.state-idle .dag-node-box,
-.state-queued .dag-node-box,
-.state-ready .dag-node-box,
-.state-cached .dag-node-box {
+.state-idle :is(.dag-node-box, .dag-node-card),
+.state-queued :is(.dag-node-box, .dag-node-card),
+.state-ready :is(.dag-node-box, .dag-node-card),
+.state-cached :is(.dag-node-box, .dag-node-card) {
   fill: var(--bg-base);
   stroke: var(--border-strong);
 }

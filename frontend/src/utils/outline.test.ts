@@ -45,9 +45,20 @@ test('a cell is named by its annotation, then what it defines, then its code', (
     cell({ annotations: { name: 'Load' } as Input['annotations'], defines: ['df'] }),
     cell({ defines: ['df', 'n'] }),
     cell({ source: '# a comment\n\nprint(1)' }),
-    cell({ source: '' }),
+    cell({ source: '-- @sql connection=db\nSELECT 1', language: 'sql' }),
+    cell({ source: '# @model x\n# Summarize {{ df }}', language: 'prompt' }),
+    cell({ source: '\n# df = load()' }),
+    cell({ source: '\n' }),
   ]).map((row) => row.label)
-  assert.deepEqual(labels, ['Load', 'df, n', 'print(1)', 'Empty cell'])
+  assert.deepEqual(labels, [
+    'Load',
+    'df, n',
+    'print(1)',
+    'SELECT 1',
+    '# Summarize {{ df }}',
+    '# df = load()',
+    'Empty cell',
+  ])
 })
 
 test('markdown is named by its heading and takes no time', () => {

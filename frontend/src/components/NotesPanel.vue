@@ -95,7 +95,7 @@ const collapsed = ref(false)
 }
 .notes-panel-count {
   background: var(--bg-pressed);
-  color: var(--text-muted);
+  color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 8px;
   font-size: 11px;

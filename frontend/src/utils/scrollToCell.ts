@@ -6,8 +6,9 @@ export function scrollToCell(cellId: CellId): void {
   const el = document.querySelector(`[data-testid="notebook-cell"][data-cell-id="${cellId}"]`)
   if (!el) return
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  // A cell taller than the window shows its top: that is where its name and code are.
-  const block = el.clientHeight > window.innerHeight * 0.6 ? 'start' : 'center'
+  // Centered, a cell taller than its panel would lose its top, where its name and code are.
+  const panel = el.closest('.cells-panel') ?? document.documentElement
+  const block = el.clientHeight > panel.clientHeight * 0.8 ? 'start' : 'center'
   el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block })
   el.classList.add('dag-jump-highlight')
   setTimeout(() => el.classList.remove('dag-jump-highlight'), 1500)

@@ -1428,6 +1428,12 @@ leaves it or only changes the view is plain until pointed at. */
 :deep(.dag-jump-highlight) {
   animation: dag-jump-flash 1.5s ease-out;
 }
+@media (prefers-reduced-motion: reduce) {
+  :deep(.dag-jump-highlight) {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--tint-primary-strong);
+  }
+}
 @keyframes dag-jump-flash {
   0% {
     box-shadow: 0 0 0 3px var(--tint-primary-strong);

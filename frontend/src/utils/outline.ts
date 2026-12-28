@@ -1,5 +1,5 @@
 // The outline beside the cells: a core through the notebook, one layer per cell that runs.
-import type { Cell, CellId } from '../types/notebook'
+import type { Cell, CellId, CellLanguage } from '../types/notebook'
 import { cellState, type CellState } from './cellState.ts'
 import { noteHeading, notePreview } from './notePreview.ts'
 
@@ -21,6 +21,16 @@ export interface OutlineRow {
   height: number
 }
 
+/** What a line that isn't the cell's content starts with. A prompt's `#` may be its text. */
+const COMMENT: Record<CellLanguage, RegExp> = {
+  python: /^\s*#/,
+  r: /^\s*#/,
+  widget: /^\s*#/,
+  sql: /^\s*--/,
+  prompt: /^\s*#\s*@/,
+  markdown: /^$/,
+}
+
 type OutlineCell = Pick<
   Cell,
   'id' | 'language' | 'source' | 'status' | 'defines' | 'durationMs' | 'output' | 'annotations'
@@ -33,8 +43,11 @@ function label(cell: OutlineCell): string {
     return noteHeading(cell.source) || notePreview(cell.source) || 'Empty note'
   }
   if (cell.defines.length) return cell.defines.join(', ')
-  const line = cell.source.split('\n').find((text) => text.trim() && !/^\s*(#|--)/.test(text))
-  return line?.trim() || 'Empty cell'
+  const lines = cell.source.split('\n').filter((text) => text.trim())
+  // Its first line of code, or the comment when it has nothing else.
+  return (
+    (lines.find((text) => !COMMENT[cell.language].test(text)) ?? lines[0])?.trim() || 'Empty cell'
+  )
 }
 
 function runMs(cell: OutlineCell): number | null {

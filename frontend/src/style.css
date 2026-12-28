@@ -223,8 +223,8 @@
   --bg-elevated: #ffffff;
   --bg-float: #ffffff;
   --bg-input: #ffffff;
-  --bg-hover: var(--cat-base);
-  --bg-pressed: var(--cat-mantle);
+  --bg-hover: var(--cat-mantle);
+  --bg-pressed: var(--cat-crust);
 
   --text-primary: var(--cat-text);
   --text-secondary: var(--cat-subtext1);

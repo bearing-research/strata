@@ -35,6 +35,10 @@ const pythonSelectionFixed = ref(true)
 const showNewForm = ref(false)
 const showOpenForm = ref(false)
 const showSampleForm = ref(false)
+const openedAForm = ref(false)
+watch([showNewForm, showOpenForm, showSampleForm], () => {
+  openedAForm.value = true
+})
 const samples = ref<NotebookSample[]>([])
 const samplesError = ref<string | null>(null)
 const openingSample = ref(false)
@@ -120,18 +124,13 @@ onMounted(async () => {
   } finally {
     runtimeConfigLoaded.value = true
   }
-  void loadDiscoveredNotebooks().then(() => {
-    // Nothing of their own to come back to yet, so the samples are the page.
-    if (
-      !discoveryError.value &&
-      !discoveredNotebooks.value.length &&
-      !recentNotebooks.value.length
-    ) {
-      showSampleForm.value = true
-    }
-  })
-  // Last, so a slow best-effort check doesn't gate the page.
-  await pruneStaleRecents()
+  // Last, so a slow scan or best-effort check doesn't gate the page.
+  await Promise.all([loadDiscoveredNotebooks(), pruneStaleRecents()])
+  // Nothing of their own to come back to yet, so the samples are the page, unless they have
+  // started on something else meanwhile.
+  const busy = openedAForm.value || loading.value || importing.value || importResult.value
+  const nothingYet = !discoveredNotebooks.value.length && !recentNotebooks.value.length
+  if (nothingYet && !busy && !discoveryError.value) showSampleForm.value = true
 })
 
 async function createNotebook() {
