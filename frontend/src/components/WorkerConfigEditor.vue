@@ -155,8 +155,6 @@ function sourceLabel(option: WorkerCatalogEntry) {
 .worker-editor-title {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-secondary);
 }
 
@@ -170,7 +168,7 @@ function sourceLabel(option: WorkerCatalogEntry) {
   min-width: 0;
   padding: 6px 8px;
   background: var(--bg-base);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text-primary);
   font-size: 12px;

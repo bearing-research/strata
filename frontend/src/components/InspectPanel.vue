@@ -254,11 +254,11 @@ function close() {
 }
 .inspect-title code {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .inspect-loading {
   color: var(--accent-warning);
-  font-size: 10px;
+  font-size: 11px;
   animation: pulse 1s infinite;
 }
 @keyframes pulse {
@@ -284,7 +284,7 @@ function close() {
   flex: 1;
   overflow-y: auto;
   padding: 8px 12px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   min-height: 60px;
   max-height: 260px;
@@ -323,7 +323,7 @@ function close() {
 }
 .inspect-type {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
   display: block;
   margin-bottom: 1px;
 }
@@ -350,7 +350,7 @@ function close() {
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   padding: 4px 8px;
   outline: none;
@@ -402,11 +402,11 @@ function close() {
 }
 .iteration-picker-title code {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .iteration-picker-loading {
   color: var(--accent-warning);
-  font-size: 10px;
+  font-size: 11px;
 }
 .iteration-picker-error {
   color: var(--accent-danger);
@@ -428,7 +428,7 @@ function close() {
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   padding: 3px 6px;
   outline: none;
@@ -454,7 +454,7 @@ function close() {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 10px;
+  font-size: 11px;
 }
 .iteration-picker-pill {
   background: var(--bg-base);
@@ -465,8 +465,8 @@ function close() {
 }
 .iteration-picker-uri {
   color: var(--text-muted);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-  font-size: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
   word-break: break-all;
 }
 </style>

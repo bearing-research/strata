@@ -181,7 +181,7 @@ function onCheckbox(d: WidgetDescriptor, e: Event) {
   font-size: 13px;
 }
 .widget-empty code {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   background: var(--bg-input);
   padding: 1px 5px;
   border-radius: 4px;
@@ -197,7 +197,7 @@ function onCheckbox(d: WidgetDescriptor, e: Event) {
   gap: 12px;
 }
 .widget-label {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   color: var(--accent-primary);
   text-align: right;
@@ -219,7 +219,7 @@ function onCheckbox(d: WidgetDescriptor, e: Event) {
   font: inherit;
 }
 .widget-value {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   color: var(--text-primary);
   min-width: 48px;

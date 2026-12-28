@@ -49,7 +49,7 @@ const newLabel = computed(() => labelFor(pendingInspectRequest.value?.newCellId)
   padding: 18px 20px;
   min-width: 340px;
   max-width: 480px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-modal);
 }
 .swap-title {
   color: var(--text-primary);
@@ -65,7 +65,7 @@ const newLabel = computed(() => labelFor(pendingInspectRequest.value?.newCellId)
 }
 .swap-body code {
   color: var(--accent-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .swap-actions {
   display: flex;

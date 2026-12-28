@@ -223,15 +223,18 @@ function tagList(tags: Record<string, string>): string {
   display: inline-block;
   padding: 0 6px;
   border-radius: 10px;
-  background: var(--cat-surface1, var(--border-subtle));
+  background: var(--bg-pressed);
   font-size: 11px;
 }
 .chip.champ {
-  background: var(--tint-success, #e6f4ea);
-  color: var(--accent-success, #1e7e34);
+  background: var(--tint-kept);
+  color: var(--text-primary);
+}
+.chip.champ .lucide {
+  color: var(--accent-kept);
 }
 .tags {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
 }
 .spacer {
@@ -261,7 +264,7 @@ function tagList(tags: Record<string, string>): string {
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--shadow-float);
   display: flex;
   flex-direction: column;
   min-width: 140px;

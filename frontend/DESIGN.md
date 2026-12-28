@@ -1,3 +1,22 @@
+# The web UI's design
+
+Tokens live in `src/style.css`. A component uses those that say what they are for (`--text-muted`,
+`--accent-primary`), never the palette under them (`--cat-*`) or a hex value.
+
+- **Quiet until it matters.** A healthy cell has a neutral border, and its state is a dot. A colored
+  border means a cell is working or needs you: running, dispatching, stale, error, blocked. Blue is
+  for actions, links and focus.
+- **`--accent-kept` is for what is kept for good**: a champion, a published result. It is amber, as
+  in Amber, and never a warning. Stale has its own yellow, icon and word.
+- **Type.** Geologica (`--font-ui`) for everything but code, which is JetBrains Mono (`--font-mono`).
+  Both ship with the app, so an offline machine draws the same page. Page titles are 26px, section
+  headings 15px, both at 600; body text is 14px and nothing is under 11px. Sentence case, and no
+  uppercase labels.
+- **Shape.** Controls have 6px corners and panels 10px. Borders separate; only what floats over the
+  page, such as a menu or a dialog, has a shadow.
+- **Code colors** (`--syntax-*`) are read at 4.4:1 or better on every ground an editor sits on, in
+  both themes. `editorThemes.test.ts` checks it.
+
 # Runtime states
 
 How each state a cell can be in looks, everywhere it is shown. The state comes from one place in
@@ -33,13 +52,13 @@ server keeps it `ready` so that nothing waits on it.
 
 ## Tokens
 
-Each state has a pair: `--state-<name>` for the icon, border and DAG node stroke, and
-`--state-<name>-tint` for the badge and DAG node fill. They live in `src/style.css` and alias the
+Each state has a pair: `--state-<name>` for the icon, and for the border and DAG
+node stroke of a state that needs you, and `--state-<name>-tint` for the badge and that node's fill. They live in `src/style.css` and alias the
 existing `--accent-*` and `--tint-*` tokens, which alias `--cat-*` per theme:
 
 | State        | Alias                                | Dark      | Light     |
 | ------------ | ------------------------------------ | --------- | --------- |
-| idle, queued | `--text-muted`, `--tint-muted`       | `#6c7086` | `#8c8fa1` |
+| idle, queued | `--text-muted`, `--tint-muted`       | `#888ea8` | `#676a80` |
 | running      | `--accent-primary`, `--tint-primary` | `#89b4fa` | `#1e66f5` |
 | dispatching  | `--accent-info`, `--tint-info`       | `#89dceb` | `#04a5e5` |
 | ready        | `--accent-success`, `--tint-success` | `#a6e3a1` | `#40a02b` |
@@ -55,11 +74,18 @@ ancestor sets which state it shows.
 
 ## Where each part shows
 
-| Surface            | Icon             | Color                   | Label                                                                                                                          |
-| ------------------ | ---------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Cell header        | The gutter dot   | Dot, border, badge tint | A badge, except `idle` and `ready`, whose label is on the dot's tooltip and accessible name, with the run's duration beside it |
-| DAG node           | Left of the name | Stroke, fill, icon      | The node's tooltip and accessible name; there is no room in the box                                                            |
-| Terminal cell list | The first column | The glyph               | The second column, except `idle` and `ready`, which show the run's duration                                                    |
-| Terminal DAG       | Left of the name | None                    | None: the glyph is the state                                                                                                   |
+| Surface            | Icon             | Color                  | Label                                                                                                                          |
+| ------------------ | ---------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Cell header        | The gutter dot   | Dot, border\*, badge   | A badge, except `idle` and `ready`, whose label is on the dot's tooltip and accessible name, with the run's duration beside it |
+| DAG node           | Left of the name | Icon, stroke\*, fill\* | The node's tooltip and accessible name; there is no room in the box                                                            |
+| Outline row        | The right end    | Its layer, icon        | The row's tooltip and accessible name. No icon for `idle` or `ready`, as with the badge                                        |
+| Terminal cell list | The first column | The glyph              | The second column, except `idle` and `ready`, which show the run's duration                                                    |
+| Terminal DAG       | Left of the name | None                   | None: the glyph is the state                                                                                                   |
+
+\* Only for `running`, `dispatching`, `stale`, `error` and `blocked`.
+
+In the outline a layer's height is its share of the run time (`src/utils/outline.ts`), so its fill
+carries the state in pattern as well: hollow for `idle` and `queued`, hatched for `stale`, pulsing for
+a run in flight.
 
 Any new surface that shows a state uses this table rather than picking from the palette.

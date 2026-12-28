@@ -85,7 +85,7 @@ function onConfirm() {
   padding: 18px 20px;
   min-width: 360px;
   max-width: 480px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-modal);
 }
 .pyver-title {
   color: var(--text-primary);
@@ -123,7 +123,7 @@ function onConfirm() {
   color: var(--accent-danger);
   font-size: 12px;
   margin-bottom: 12px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .pyver-actions {
   display: flex;

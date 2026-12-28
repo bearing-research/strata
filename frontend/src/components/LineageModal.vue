@@ -76,13 +76,13 @@ function formatMs(ms: number): string {
   font-weight: 500;
 }
 .lenv {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 .lcost {
   opacity: 0.55;
 }
 .lenvhash {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   opacity: 0.5;
 }
 .lineage-overlay {
@@ -103,7 +103,7 @@ function formatMs(ms: number): string {
   max-height: 70vh;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--shadow-modal);
 }
 .lineage-header {
   display: flex;
@@ -128,7 +128,7 @@ function formatMs(ms: number): string {
   overflow: auto;
 }
 .lineage-tree {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 .lineage-row {

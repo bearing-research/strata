@@ -252,8 +252,9 @@ function outputRows(output: CellOutput): unknown[][] {
   color: var(--accent-primary);
 }
 .app-header h1 {
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 .edit-link {
@@ -281,19 +282,59 @@ function outputRows(output: CellOutput): unknown[][] {
   color: var(--text-primary);
   margin-bottom: 10px;
 }
+/* On a page of its own, not inside a cell, a table is its own panel. */
+.app-output :deep(.data-table) {
+  padding: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.app-output :deep(.data-table table) {
+  min-width: 100%;
+}
+.app-output :deep(.data-table-toolbar),
+.app-output :deep(.filter-form),
+.app-output :deep(.filter-chips) {
+  padding-inline: 12px;
+}
 .app-image {
   max-width: 100%;
   display: block;
 }
 .app-scalar {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   color: var(--text-primary);
   white-space: pre-wrap;
 }
 .app-markdown {
+  max-width: 72ch;
   color: var(--text-primary);
+  font-size: 15px;
   line-height: 1.6;
+}
+.app-markdown :deep(:is(h1, h2, h3, h4, h5, h6)) {
+  margin: 1em 0 0.3em;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.app-markdown :deep(> :first-child) {
+  margin-top: 0;
+}
+.app-markdown :deep(:is(p, ul, ol, blockquote, pre, table)) {
+  margin: 0.5em 0;
+}
+.app-markdown :deep(:is(ul, ol)) {
+  padding-inline-start: 1.6em;
+}
+.app-markdown :deep(h1) {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+.app-markdown :deep(h2) {
+  font-size: 20px;
+}
+.app-markdown :deep(h3) {
+  font-size: 16px;
 }
 .app-stale {
   margin: 0 0 6px;
@@ -320,17 +361,17 @@ function outputRows(output: CellOutput): unknown[][] {
   cursor: pointer;
   min-width: 220px;
   max-width: 360px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-float);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
 .toast.success {
   background: var(--tint-success, #e6f4ea);
-  color: var(--accent-success, #1e7e34);
+  color: var(--text-primary);
 }
 .toast.error {
   background: var(--tint-danger, #fdecea);
-  color: var(--accent-danger, #c0392b);
+  color: var(--text-primary);
 }
 .toast.info {
   background: var(--tint-primary, #e8f0fe);

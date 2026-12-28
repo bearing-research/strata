@@ -72,7 +72,7 @@ const messageIsLink = computed(() => /^https?:\/\/\S+$/.test(message.value ?? ''
   max-width: 560px;
   max-height: 80vh;
   overflow-y: auto;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-modal);
 }
 .read-title {
   color: var(--text-primary);
@@ -100,7 +100,7 @@ const messageIsLink = computed(() => /^https?:\/\/\S+$/.test(message.value ?? ''
 }
 .read-cell code {
   color: var(--accent-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .read-message {
   color: var(--text-secondary);

@@ -186,9 +186,9 @@ onMounted(() => {
           notebookName || 'notebook'
         }}</span>
         <span class="crumb">/</span>
-        <span class="page-name">artifacts</span>
+        <span class="page-name">Artifacts</span>
       </template>
-      <span v-else class="page-name" data-testid="artifacts-scope">server store</span>
+      <span v-else class="page-name" data-testid="artifacts-scope">Server store</span>
       <template #actions>
         <router-link to="/logs" class="nav-link" data-testid="nav-logs">Logs</router-link>
       </template>
@@ -206,35 +206,39 @@ onMounted(() => {
     </p>
 
     <div v-if="stats" class="stat-strip" data-testid="artifact-stats">
-      <div class="stat-card">
+      <div class="stat">
         <span class="stat-value">{{ stats.total_versions.toLocaleString() }}</span>
         <span class="stat-label">versions</span>
       </div>
-      <div class="stat-card">
+      <div class="stat">
         <span class="stat-value">{{ stats.name_count.toLocaleString() }}</span>
         <span class="stat-label">names</span>
       </div>
-      <div class="stat-card">
-        <span class="stat-value ready">{{ stats.ready_versions.toLocaleString() }}</span>
+      <div class="stat">
+        <span class="stat-value">{{ stats.ready_versions.toLocaleString() }}</span>
         <span class="stat-label">ready</span>
       </div>
-      <div class="stat-card">
-        <span class="stat-value building">{{ stats.building_versions.toLocaleString() }}</span>
+      <div class="stat">
+        <span class="stat-value" :class="{ building: stats.building_versions > 0 }">{{
+          stats.building_versions.toLocaleString()
+        }}</span>
         <span class="stat-label">building</span>
       </div>
-      <div class="stat-card">
+      <div class="stat">
         <span class="stat-value">{{ stats.superseded_versions.toLocaleString() }}</span>
         <span class="stat-label">superseded</span>
       </div>
-      <div class="stat-card">
-        <span class="stat-value failed">{{ stats.failed_versions.toLocaleString() }}</span>
+      <div class="stat">
+        <span class="stat-value" :class="{ failed: stats.failed_versions > 0 }">{{
+          stats.failed_versions.toLocaleString()
+        }}</span>
         <span class="stat-label">failed</span>
       </div>
-      <div class="stat-card">
+      <div class="stat">
         <span class="stat-value">{{ formatBytes(stats.total_bytes) }}</span>
         <span class="stat-label">total size</span>
       </div>
-      <div class="stat-card">
+      <div class="stat">
         <span class="stat-value">{{ stats.total_rows.toLocaleString() }}</span>
         <span class="stat-label">total rows</span>
       </div>
@@ -359,29 +363,20 @@ onMounted(() => {
 
 .stat-strip {
   display: flex;
-  gap: 12px;
   flex-wrap: wrap;
+  gap: 12px 32px;
+  padding: 4px 0;
 }
-
-.stat-card {
+.stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  min-width: 90px;
 }
-
 .stat-value {
-  font-size: 20px;
-  font-weight: 700;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--text-primary);
-}
-
-.stat-value.ready {
-  color: var(--accent-primary);
 }
 
 .stat-value.building {
@@ -393,9 +388,7 @@ onMounted(() => {
 }
 
 .stat-label {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -464,7 +457,7 @@ onMounted(() => {
 .banner-error {
   background: var(--tint-danger);
   border: 1px solid var(--accent-danger);
-  color: var(--accent-danger);
+  color: var(--text-primary);
 }
 
 .table-wrap {
@@ -488,8 +481,6 @@ onMounted(() => {
   text-align: left;
   padding: 8px 12px;
   font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
@@ -506,7 +497,7 @@ onMounted(() => {
 
 .sort-ind {
   color: var(--accent-primary);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .artifact-table td {
@@ -525,7 +516,7 @@ onMounted(() => {
 }
 
 .mono {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   color: var(--text-secondary);
 }
 
@@ -549,18 +540,18 @@ onMounted(() => {
 }
 
 .state-ready {
-  background: var(--tint-primary);
-  color: var(--accent-primary);
+  background: var(--tint-success);
+  color: var(--text-primary);
 }
 
 .state-building {
-  background: var(--tint-warning, var(--bg-input));
-  color: var(--accent-warning);
+  background: var(--tint-warning);
+  color: var(--text-primary);
 }
 
 .state-failed {
   background: var(--tint-danger);
-  color: var(--accent-danger);
+  color: var(--text-primary);
 }
 
 /* A duplicate build that reads another version's bytes: usable, not notable. */

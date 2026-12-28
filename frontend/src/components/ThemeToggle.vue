@@ -40,27 +40,20 @@ const nextLabel = computed(() => {
 <style scoped>
 .theme-toggle {
   background: none;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: none;
+  border-radius: var(--radius-control);
   color: var(--text-secondary);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 6px 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition:
-    color 120ms ease,
-    border-color 120ms ease;
 }
 .theme-toggle:hover {
   color: var(--text-primary);
-  border-color: var(--accent-primary);
-}
-.theme-toggle:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--ring-focus);
+  background: var(--bg-hover);
 }
 .theme-toggle-icon {
   font-size: 14px;

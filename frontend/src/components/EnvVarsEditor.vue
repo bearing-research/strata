@@ -144,8 +144,6 @@ function save() {
 .env-editor-title {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-secondary);
 }
 
@@ -195,14 +193,12 @@ function save() {
 .env-source-badge {
   align-self: flex-start;
   background: var(--tint-success);
-  color: var(--accent-success);
+  color: var(--text-primary);
   border: 1px solid var(--tint-success);
   padding: 0 6px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
   border-radius: 3px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
   cursor: help;
 }
 
@@ -216,7 +212,7 @@ function save() {
   min-width: 0;
   padding: 6px 8px;
   background: var(--bg-base);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text-primary);
   font-size: 12px;

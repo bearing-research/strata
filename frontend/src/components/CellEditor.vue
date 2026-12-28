@@ -34,7 +34,7 @@ import CellArtifactStrip from './CellArtifactStrip.vue'
 import DataTable from './DataTable.vue'
 import HtmlOutput from './HtmlOutput.vue'
 import WidgetCell from './WidgetCell.vue'
-import type { Cell, CellOutput, StalenessReason } from '../types/notebook'
+import type { Cell, CellLanguage, CellOutput, StalenessReason } from '../types/notebook'
 import {
   remoteDispatchBadge,
   resolveEffectiveWorkerEntry,
@@ -744,6 +744,26 @@ const authorBadge = computed(() => authorBadgeLabel(createdByName.value, updated
 // Who else on the session is on this cell, and who holds it if this tab's last
 // edit was refused.
 const othersHere = computed(() => othersOnCell(props.cell.id))
+
+const LANGUAGE_LABELS: Record<CellLanguage, string> = {
+  python: 'Python',
+  sql: 'SQL',
+  r: 'R',
+  prompt: 'Prompt',
+  widget: 'Widget',
+  markdown: 'Markdown',
+}
+// A rendered markdown cell. "Markdown" over a paragraph tells its reader nothing, so its header
+// shows only for what isn't plain from the text: a name, who wrote it, who is on it, a problem.
+const isProse = computed(
+  () => props.cell.language === 'markdown' && isMarkdownPreviewing.value && !folded.value,
+)
+const showsHeader = computed(
+  () =>
+    !isProse.value ||
+    Boolean(props.cell.annotations?.name || authorBadge.value || diagnosticsLabel.value) ||
+    othersHere.value.length > 0,
+)
 const lockedBy = computed(() => cellLocks.value[props.cell.id] ?? null)
 const authorTooltip = computed(() => authorTitle(createdByName.value, updatedByName.value))
 const effectiveWorkerEntry = computed(() =>
@@ -996,8 +1016,7 @@ function outputKey(output: CellOutput, index: number): string {
     :class="[
       `state-${state}`,
       {
-        'cell-prompt': cell.language === 'prompt',
-        'cell-markdown': cell.language === 'markdown',
+        'cell-prose': isProse,
         selected,
       },
     ]"
@@ -1116,20 +1135,16 @@ function outputKey(output: CellOutput, index: number): string {
           </button>
         </template>
       </div>
-      <div class="cell-meta">
+      <div v-if="showsHeader" class="cell-meta">
         <!-- One row for a typical cell: identity (name, defines, reads), then runtime. -->
         <div class="cell-meta-row">
           <div class="cell-meta-main">
-            <span class="cell-lang">{{ cell.language }}</span>
-            <span
-              v-if="cell.annotations?.name"
-              class="name-badge"
-              :title="`Cell name: ${cell.annotations.name}`"
-            >
+            <span v-if="cell.annotations?.name" class="cell-name">
               {{ cell.annotations.name }}
             </span>
+            <span class="cell-lang">{{ LANGUAGE_LABELS[cell.language] }}</span>
             <span v-if="cell.defines.length" class="cell-vars">
-              defines: <code>{{ cell.defines.join(', ') }}</code>
+              defines <code>{{ cell.defines.join(', ') }}</code>
             </span>
             <span
               v-if="cell.shadowWarnings && cell.shadowWarnings.length"
@@ -1139,7 +1154,7 @@ function outputKey(output: CellOutput, index: number): string {
               shadows
             </span>
             <span v-if="reads.length" class="cell-vars">
-              reads: <code>{{ reads.join(', ') }}</code>
+              reads <code>{{ reads.join(', ') }}</code>
             </span>
             <!-- Runtime: worker, mounts, timeout, env, annotations, cache. -->
             <div class="cell-meta-runtime">
@@ -1730,9 +1745,9 @@ function outputKey(output: CellOutput, index: number): string {
 .cell {
   position: relative;
   display: flex;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  margin-bottom: 12px;
   background: var(--bg-elevated);
   transition: border-color 0.2s;
 }
@@ -1746,14 +1761,14 @@ function outputKey(output: CellOutput, index: number): string {
   outline-offset: 1px;
 }
 .cell:hover {
-  border-color: var(--accent-lavender);
+  border-color: var(--border-strong);
   /* Its actions can reach over the cells below. */
   z-index: 1;
 }
+/* A border in color means the cell is working or needs you. A current one keeps the plain border,
+so those stand out in a page of cells. */
 .cell.state-running,
 .cell.state-dispatching,
-.cell.state-ready,
-.cell.state-cached,
 .cell.state-stale,
 .cell.state-error,
 .cell.state-blocked {
@@ -1768,7 +1783,6 @@ function outputKey(output: CellOutput, index: number): string {
   padding: 8px 4px;
   gap: 8px;
   min-width: 36px;
-  border-right: 1px solid var(--border-subtle);
 }
 .status-dot {
   font-size: 12px;
@@ -1816,7 +1830,7 @@ function outputKey(output: CellOutput, index: number): string {
   cursor: pointer;
   font-size: 14px;
   padding: 2px 4px;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 /* The height gutterActions.ts counts on. */
 .cell-actions > button {
@@ -1842,7 +1856,7 @@ function outputKey(output: CellOutput, index: number): string {
   cursor: pointer;
   color: var(--text-muted);
   font-size: 12px;
-  font-family: monospace;
+  font-family: var(--font-mono);
   background: var(--bg-base);
   border-radius: 4px;
 }
@@ -1862,38 +1876,27 @@ function outputKey(output: CellOutput, index: number): string {
 
 .folded-lines {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--border-strong);
 }
 
-.cell-prompt {
-  border-color: var(--tint-primary-strong);
+/* Prose reads as the page the cells sit on; pointing at it, or editing it, shows the cell. */
+.cell-prose {
+  background: transparent;
+  border-color: transparent;
 }
-
-.cell-prompt .cell-lang {
-  background: var(--tint-primary-strong);
-  color: var(--accent-primary);
-}
-
-.cell-markdown {
-  border-color: var(--border-subtle);
-}
-
-.cell-markdown .cell-lang {
-  background: var(--bg-input);
-  color: var(--text-secondary);
+.cell-prose .cell-actions {
+  background: var(--bg-base);
 }
 
 .markdown-preview {
-  padding: 12px 16px;
+  padding: 8px 16px 8px 12px;
+  max-width: 72ch;
   cursor: text;
   color: var(--text-primary);
-  border-radius: 4px;
+  font-size: 15px;
+  line-height: 1.6;
   min-height: 32px;
-}
-
-.markdown-preview:hover {
-  background: var(--bg-elevated);
 }
 
 .markdown-preview.empty {
@@ -1911,18 +1914,24 @@ function outputKey(output: CellOutput, index: number): string {
 .markdown-preview :deep(h4),
 .markdown-preview :deep(h5),
 .markdown-preview :deep(h6) {
-  margin: 0.6em 0 0.3em;
+  margin: 0.8em 0 0.3em;
   font-weight: 600;
+  line-height: 1.3;
+}
+.markdown-preview :deep(> :first-child) {
+  margin-top: 0;
 }
 
 .markdown-preview :deep(h1) {
-  font-size: 1.6em;
+  font-size: 26px;
+  letter-spacing: -0.02em;
 }
 .markdown-preview :deep(h2) {
-  font-size: 1.35em;
+  font-size: 20px;
+  letter-spacing: -0.01em;
 }
 .markdown-preview :deep(h3) {
-  font-size: 1.15em;
+  font-size: 16px;
 }
 .markdown-preview :deep(p),
 .markdown-preview :deep(ul),
@@ -1948,9 +1957,9 @@ function outputKey(output: CellOutput, index: number): string {
 .markdown-preview :deep(code) {
   background: var(--bg-input);
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: 4px;
   font-size: 0.9em;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 
 .markdown-preview :deep(pre) {
@@ -1987,10 +1996,10 @@ function outputKey(output: CellOutput, index: number): string {
 }
 
 .shadow-badge {
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 6px;
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
   border-radius: 4px;
   cursor: help;
 }
@@ -2010,7 +2019,7 @@ function outputKey(output: CellOutput, index: number): string {
 .variant-tab {
   padding: 3px 10px;
   font-size: 11px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   border: 1px solid var(--border-subtle);
   border-bottom: none;
   border-radius: 4px 4px 0 0;
@@ -2040,16 +2049,12 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .variant-group-label {
   margin-left: auto;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
 .variant-sweep-badge {
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 11px;
   padding: 1px 5px;
   border-radius: 8px;
   background: var(--tint-primary);
@@ -2057,22 +2062,21 @@ function outputKey(output: CellOutput, index: number): string {
 }
 
 .variant-group-rollup {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
 .variant-run-all {
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 6px;
 }
 
 .cell-meta {
   display: flex;
   flex-direction: column;
-  padding: 4px 12px;
-  font-size: 11px;
+  padding: 7px 12px 5px;
+  font-size: 12px;
   color: var(--text-muted);
-  border-bottom: 1px solid var(--border-subtle);
   min-width: 0;
   gap: 2px;
 }
@@ -2100,54 +2104,49 @@ function outputKey(output: CellOutput, index: number): string {
   margin-left: auto;
   flex-shrink: 0;
 }
-.cell-lang {
-  text-transform: uppercase;
-  font-weight: 600;
-}
-.name-badge {
-  background: var(--tint-primary);
-  color: var(--accent-primary);
-  padding: 1px 6px;
-  border-radius: 3px;
+.cell-name {
+  color: var(--text-primary);
+  font-size: 14px;
   font-weight: 600;
 }
 .cell-vars code {
-  color: var(--accent-primary);
+  margin-left: 2px;
+  color: var(--text-secondary);
 }
 .loop-progress-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   background: var(--tint-primary);
-  color: var(--accent-primary);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   font-weight: 600;
 }
 .loop-progress-badge.running {
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
   border: 1px solid var(--tint-warning);
 }
 .loop-progress-badge.done {
   background: var(--tint-success);
-  color: var(--accent-success);
+  color: var(--text-primary);
 }
 .variant-progress-chip {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   background: var(--tint-success);
-  color: var(--accent-success);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   font-weight: 600;
 }
 .variant-progress-chip.failed {
   background: var(--tint-danger);
-  color: var(--accent-danger);
+  color: var(--text-primary);
 }
 .loop-spinner {
   display: inline-block;
@@ -2181,30 +2180,30 @@ function outputKey(output: CellOutput, index: number): string {
   color: var(--accent-warning);
 }
 .cell-actions .cancel-btn:hover {
-  color: var(--accent-warning);
+  color: var(--text-primary);
   background: var(--tint-warning);
 }
 
 .mount-badge {
   background: var(--tint-teal);
-  color: var(--accent-teal);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 .worker-badge {
   background: var(--tint-mauve);
-  color: var(--accent-mauve);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 .presence-badge {
   background: var(--tint-mauve);
-  color: var(--accent-mauve);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   max-width: 24ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2218,7 +2217,7 @@ function outputKey(output: CellOutput, index: number): string {
   padding: 4px 8px;
   font-size: 12px;
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
 }
 .cell-lock-banner span {
   flex: 1;
@@ -2226,10 +2225,10 @@ function outputKey(output: CellOutput, index: number): string {
 
 .author-badge {
   background: var(--tint-teal);
-  color: var(--accent-teal);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   max-width: 24ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2240,10 +2239,10 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .inputs-badge {
   background: var(--tint-info);
-  color: var(--accent-info);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 @keyframes dispatch-pulse {
   0%,
@@ -2256,35 +2255,35 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .worker-transport-badge {
   background: var(--tint-info);
-  color: var(--accent-info);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 .worker-health-badge {
   background: var(--tint-primary);
   color: var(--accent-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 .worker-health-badge.warning {
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
 }
 .timeout-badge {
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 .env-badge {
   background: var(--tint-peach);
-  color: var(--accent-peach);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 .duration {
   white-space: nowrap;
@@ -2313,8 +2312,6 @@ function outputKey(output: CellOutput, index: number): string {
 .remote-execution-label {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-secondary);
 }
 .remote-execution-detail {
@@ -2340,25 +2337,25 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .annotation-badge {
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   font-weight: 600;
 }
 .annotation-summary-chip {
   background: var(--tint-peach);
-  color: var(--accent-peach);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 .annotation-diagnostic-badge {
   background: var(--tint-danger);
-  color: var(--accent-danger);
+  color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   font-weight: 600;
   cursor: help;
 }
@@ -2366,11 +2363,11 @@ function outputKey(output: CellOutput, index: number): string {
 /* A run's findings warn; they never block a run. */
 .annotation-diagnostic-badge.run-only {
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
 }
 .annotation-diagnostic-badge.run-notes {
   background: var(--tint-info);
-  color: var(--accent-info);
+  color: var(--text-primary);
 }
 
 /* Module-cell marker */
@@ -2378,8 +2375,8 @@ function outputKey(output: CellOutput, index: number): string {
   background: var(--tint-primary);
   color: var(--accent-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   font-weight: 600;
   cursor: help;
   letter-spacing: 0.02em;
@@ -2388,11 +2385,11 @@ function outputKey(output: CellOutput, index: number): string {
 /* Causality inspector */
 .causality-btn {
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
   border: 1px solid var(--tint-warning);
   padding: 1px 8px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   cursor: pointer;
   font-weight: 600;
 }
@@ -2402,10 +2399,10 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .changed-reads-badge {
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
   padding: 1px 8px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   font-weight: 600;
   cursor: help;
 }
@@ -2437,7 +2434,7 @@ function outputKey(output: CellOutput, index: number): string {
 .causality-reason {
   background: var(--tint-warning);
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 .causality-details {
   list-style: none;
@@ -2469,21 +2466,21 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .cell-stream pre {
   margin: 0;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   color: var(--text-secondary);
   white-space: pre-wrap;
 }
 .stream-retry-badge {
   display: inline-block;
   margin-bottom: 4px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 .stream-ticker {
   display: inline-block;
   margin-bottom: 4px;
-  font-size: 10px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 11px;
+  font-family: var(--font-mono);
   color: var(--text-muted);
 }
 .stream-tail {
@@ -2499,7 +2496,7 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .cell-console pre {
   margin: 0;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   color: var(--text-secondary);
   white-space: pre-wrap;
 }
@@ -2527,7 +2524,7 @@ function outputKey(output: CellOutput, index: number): string {
 
 .cell-output {
   border-top: 1px solid var(--border-subtle);
-  padding: 8px 12px;
+  padding: 10px 12px 12px;
   font-size: 13px;
 }
 .previous-run {
@@ -2552,7 +2549,7 @@ function outputKey(output: CellOutput, index: number): string {
 }
 .output-error-detail {
   margin: 0;
-  font-family: monospace;
+  font-family: var(--font-mono);
   white-space: pre-wrap;
 }
 .output-error-full {
@@ -2585,7 +2582,7 @@ function outputKey(output: CellOutput, index: number): string {
   gap: 8px;
   margin-bottom: 8px;
   color: var(--accent-warning);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-ui);
   font-size: 13px;
 }
 .remote-error-label,
@@ -2606,7 +2603,7 @@ function outputKey(output: CellOutput, index: number): string {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-ui);
   font-size: 13px;
   color: var(--text-primary);
 }
@@ -2646,8 +2643,8 @@ function outputKey(output: CellOutput, index: number): string {
   background: var(--tint-success);
   border: 1px solid var(--tint-success);
   border-radius: 6px;
-  color: var(--accent-success);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
   font-size: 13px;
 }
 .install-complete-hint code {
@@ -2660,13 +2657,13 @@ function outputKey(output: CellOutput, index: number): string {
   display: block;
   max-width: 100%;
   height: auto;
-  border: 1px solid var(--bg-input);
-  border-radius: 6px;
-  background: var(--bg-base);
+  border-radius: var(--radius-control);
 }
 .output-markdown {
+  max-width: 72ch;
+  font-size: 15px;
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-ui);
   line-height: 1.6;
 }
 .output-markdown :deep(h1),
@@ -2676,7 +2673,7 @@ function outputKey(output: CellOutput, index: number): string {
 .output-markdown :deep(h5),
 .output-markdown :deep(h6) {
   margin: 0 0 8px;
-  color: var(--cat-rosewater);
+  color: var(--text-primary);
 }
 .output-markdown :deep(p),
 .output-markdown :deep(blockquote),
@@ -2698,7 +2695,7 @@ function outputKey(output: CellOutput, index: number): string {
   margin: 0.15em 0;
 }
 .output-markdown :deep(code) {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   background: var(--bg-base);
   color: var(--accent-warning);
@@ -2708,7 +2705,7 @@ function outputKey(output: CellOutput, index: number): string {
 .output-markdown :deep(pre) {
   overflow-x: auto;
   padding: 10px 12px;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-base);
 }
@@ -2719,7 +2716,7 @@ function outputKey(output: CellOutput, index: number): string {
 .output-markdown :deep(blockquote) {
   padding-left: 12px;
   border-left: 3px solid var(--accent-primary);
-  color: var(--cat-subtext1);
+  color: var(--text-secondary);
 }
 .output-markdown :deep(a) {
   color: var(--accent-primary);
@@ -2731,7 +2728,7 @@ function outputKey(output: CellOutput, index: number): string {
 .output-markdown :deep(th),
 .output-markdown :deep(td) {
   padding: 6px 10px;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   text-align: left;
 }
 .output-markdown :deep(th) {
@@ -2741,7 +2738,7 @@ function outputKey(output: CellOutput, index: number): string {
 
 .output-scalar pre {
   margin: 0;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   color: var(--text-primary);
   white-space: pre-wrap;
@@ -2770,7 +2767,7 @@ function outputKey(output: CellOutput, index: number): string {
   margin-top: 4px;
   padding: 2px 8px;
   background: none;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--text-muted);
   font-size: 11px;
@@ -2788,22 +2785,22 @@ function outputKey(output: CellOutput, index: number): string {
 .tests-badge {
   padding: 1px 6px;
   border: none;
-  border-radius: 3px;
+  border-radius: 4px;
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 .tests-badge--pass {
   background: var(--tint-success, rgba(60, 180, 90, 0.18));
-  color: var(--accent-success);
+  color: var(--text-primary);
 }
 .tests-badge--fail {
   background: var(--tint-danger, rgba(220, 70, 70, 0.18));
-  color: var(--accent-danger);
+  color: var(--text-primary);
 }
 .tests-badge--error {
   background: var(--tint-warning, rgba(220, 160, 50, 0.2));
-  color: var(--accent-warning);
+  color: var(--text-primary);
 }
 .tests-badge--stale {
   background: var(--bg-elevated);

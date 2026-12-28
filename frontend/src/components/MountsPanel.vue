@@ -56,8 +56,6 @@ const mountCount = computed(() => notebook.mounts.length)
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   cursor: pointer;
   padding: 4px 0;
 }
@@ -67,8 +65,8 @@ const mountCount = computed(() => notebook.mounts.length)
 }
 
 .mount-count {
-  background: var(--bg-input);
-  color: var(--accent-primary);
+  background: var(--bg-pressed);
+  color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 8px;
   font-size: 11px;
@@ -77,7 +75,7 @@ const mountCount = computed(() => notebook.mounts.length)
 
 .toggle-icon {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .mounts-content {

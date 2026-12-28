@@ -213,7 +213,7 @@ async function main() {
           return {
             overlaps,
             offPage: rects.some((r) => r.left < 0 || r.right > innerWidth),
-            // "strata" under its diamond, a two-line page name.
+            // "strata" under its mark, a two-line page name.
             broken: [...header.querySelectorAll('.home-link, .nav-link, .page-name')].some(
               (el) => el.getClientRects().length > 1,
             ),

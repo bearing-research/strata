@@ -1096,8 +1096,6 @@ function downloadRequirements() {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   cursor: pointer;
   padding: 4px 0;
 }
@@ -1107,8 +1105,8 @@ function downloadRequirements() {
 }
 
 .dep-count {
-  background: var(--bg-input);
-  color: var(--accent-primary);
+  background: var(--bg-pressed);
+  color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 8px;
   font-size: 11px;
@@ -1117,7 +1115,7 @@ function downloadRequirements() {
 
 .toggle-icon {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .env-content {
@@ -1156,8 +1154,6 @@ function downloadRequirements() {
 .env-section-label {
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--text-primary);
 }
 
@@ -1249,7 +1245,7 @@ function downloadRequirements() {
 
 .env-stat {
   background: var(--tint-primary);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px;
 }
@@ -1257,9 +1253,7 @@ function downloadRequirements() {
 .env-stat-label {
   display: block;
   color: var(--text-muted);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
+  font-size: 11px;
   margin-bottom: 3px;
 }
 
@@ -1304,7 +1298,7 @@ function downloadRequirements() {
   margin-top: 6px;
   padding: 6px 8px;
   font-size: 11px;
-  color: var(--accent-danger);
+  color: var(--text-primary);
   background: var(--tint-danger);
   border-radius: 3px;
 }
@@ -1324,7 +1318,7 @@ function downloadRequirements() {
   display: inline-block;
   margin-left: 4px;
   padding: 1px 5px;
-  font-size: 10px;
+  font-size: 11px;
   background: var(--bg-input);
   border-radius: 2px;
 }
@@ -1357,7 +1351,7 @@ function downloadRequirements() {
 
 .env-r-package-version {
   color: var(--text-secondary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 
 .env-r-empty {
@@ -1385,12 +1379,12 @@ function downloadRequirements() {
   font-size: 11px;
   font-weight: 500;
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 
 .env-r-bootstrap-explainer code {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-  font-size: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
   color: var(--accent-primary);
 }
 
@@ -1420,7 +1414,7 @@ function downloadRequirements() {
 
 .env-r-live-command {
   font-size: 11px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   color: var(--text-secondary);
   word-break: break-all;
 }
@@ -1434,14 +1428,14 @@ function downloadRequirements() {
 
 .env-r-live-hint code {
   color: var(--accent-primary);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .env-r-live-tail {
   margin: 0;
   padding: 6px 8px;
-  font-size: 10px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 11px;
+  font-family: var(--font-mono);
   color: var(--text-secondary);
   background: var(--bg-input);
   border-radius: 4px;
@@ -1466,7 +1460,7 @@ function downloadRequirements() {
   flex: 1;
   min-width: 0;
   background: var(--tint-primary);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 10px;
   color: var(--text-primary);
@@ -1514,7 +1508,7 @@ function downloadRequirements() {
   margin-bottom: 8px;
   padding: 8px;
   background: var(--tint-primary);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 
@@ -1529,10 +1523,8 @@ function downloadRequirements() {
 .env-operation-status {
   border-radius: 999px;
   padding: 2px 8px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
 }
 
 .operation-running {
@@ -1595,7 +1587,7 @@ function downloadRequirements() {
   white-space: pre-wrap;
   word-break: break-word;
   border-radius: 6px;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   background: var(--tint-primary);
   color: var(--text-primary);
 }
@@ -1611,7 +1603,7 @@ function downloadRequirements() {
   margin-bottom: 8px;
   padding: 8px;
   background: var(--tint-primary);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 
@@ -1688,7 +1680,7 @@ function downloadRequirements() {
 .requirements-editor {
   margin-bottom: 10px;
   padding: 8px;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--tint-primary);
 }
@@ -1763,7 +1755,7 @@ function downloadRequirements() {
 .import-preview {
   margin-bottom: 8px;
   padding: 8px;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   background: var(--tint-primary);
   border-radius: 8px;
 }
@@ -1819,7 +1811,7 @@ function downloadRequirements() {
 }
 
 .package-view-tab {
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text-secondary);
   border-radius: 999px;
@@ -1837,7 +1829,7 @@ function downloadRequirements() {
 .package-filter {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   background: var(--tint-primary);
   color: var(--text-primary);
   border-radius: 6px;
@@ -1855,7 +1847,7 @@ function downloadRequirements() {
   flex: 1;
   min-width: 0;
   background: var(--tint-primary);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px 10px;
   color: var(--text-primary);
@@ -1903,7 +1895,7 @@ function downloadRequirements() {
   justify-content: space-between;
   gap: 8px;
   padding: 8px;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--tint-primary);
 }

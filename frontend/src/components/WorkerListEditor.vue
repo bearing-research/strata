@@ -318,8 +318,6 @@ function cancelEdit(index: number) {
 .worker-list-title {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-secondary);
 }
 
@@ -380,7 +378,7 @@ function cancelEdit(index: number) {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-surface);
 }
@@ -409,9 +407,9 @@ function cancelEdit(index: number) {
   gap: 6px;
   padding: 6px 8px;
   border-radius: 6px;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   background: var(--bg-surface);
-  color: var(--cat-subtext1);
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
@@ -424,7 +422,7 @@ function cancelEdit(index: number) {
   min-width: 0;
   padding: 6px 8px;
   background: var(--bg-base);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text-primary);
   font-size: 12px;

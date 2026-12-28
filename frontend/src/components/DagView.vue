@@ -6,6 +6,7 @@ import { useNotebook } from '../stores/notebook'
 import { CELL_STATES, cellState, type CellState } from '../utils/cellState'
 import { LABEL_HEIGHT, labelAnchor, placeEdgeLabels } from '../utils/dagLabels'
 import { dagLineage, edgeOnLineage } from '../utils/dagLineage'
+import { scrollToCell } from '../utils/scrollToCell'
 import { DOCK_MIN_FIT_SCALE, panToCenter, viewBox as dagViewBox } from '../utils/dagViewport'
 import type { CellId } from '../types/notebook'
 
@@ -343,15 +344,6 @@ function clearSelection() {
   if (!panned.value) selected.value = null
 }
 
-function scrollToCell(cellId: CellId) {
-  const el = document.querySelector(`[data-testid="notebook-cell"][data-cell-id="${cellId}"]`)
-  if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    el.classList.add('dag-jump-highlight')
-    setTimeout(() => el.classList.remove('dag-jump-highlight'), 1500)
-  }
-}
-
 /** Build a smooth path through dagre's edge points */
 function edgePath(points: { x: number; y: number }[]): string {
   if (points.length < 2) return ''
@@ -419,7 +411,7 @@ function edgePath(points: { x: number; y: number }[]): string {
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--text-muted)" />
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--border-strong)" />
           </marker>
         </defs>
 
@@ -430,7 +422,7 @@ function edgePath(points: { x: number; y: number }[]): string {
           :class="{ 'dag-dimmed': edgeDimmed(e) }"
           :d="edgePath(e.points)"
           fill="none"
-          stroke="var(--text-muted)"
+          stroke="var(--border-strong)"
           stroke-width="1.5"
           marker-end="url(#arrow)"
         >
@@ -444,9 +436,9 @@ function edgePath(points: { x: number; y: number }[]): string {
             :class="{ 'dag-dimmed': edgeDimmed(e) }"
             :x="e.label.x"
             :y="e.label.y + LABEL_HEIGHT - 2"
-            fill="var(--cat-surface2)"
+            fill="var(--text-muted)"
             font-size="9"
-            font-family="JetBrains Mono, Fira Code, monospace"
+            font-family="var(--font-mono)"
           >
             {{ e.variable }}
           </text>
@@ -547,7 +539,7 @@ function edgePath(points: { x: number; y: number }[]): string {
               text-anchor="middle"
               fill="white"
               font-size="9"
-              font-family="JetBrains Mono, Fira Code, monospace"
+              font-family="var(--font-mono)"
               font-weight="600"
             >
               {{ n.variantName }}
@@ -573,17 +565,17 @@ function edgePath(points: { x: number; y: number }[]): string {
   display: flex;
   flex-direction: column;
 }
-/* Matches ProfilingPanel's .profiling-header (sibling panes). */
+/* The same as .profiling-header and .notes-panel-header, its sibling panes'. */
 .dag-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  font-size: 12px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  color: var(--text-secondary);
   border-bottom: 1px solid var(--border-subtle);
 }
 .dag-actions {
@@ -597,15 +589,13 @@ function edgePath(points: { x: number; y: number }[]): string {
   font-size: 12px;
 }
 .dag-reset {
-  font-size: 10px;
+  font-size: 11px;
   padding: 2px 6px;
   background: none;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--text-muted);
   cursor: pointer;
-  text-transform: none;
-  letter-spacing: 0;
 }
 .dag-reset:hover {
   border-color: var(--accent-primary);
@@ -631,8 +621,17 @@ function edgePath(points: { x: number; y: number }[]): string {
 .dag-node {
   cursor: pointer;
 }
-.dag-node:hover rect {
-  filter: brightness(1.3);
+/* As in the cells: a node in color is working or needs you. */
+.state-idle .dag-node-box,
+.state-queued .dag-node-box,
+.state-ready .dag-node-box,
+.state-cached .dag-node-box {
+  fill: var(--bg-base);
+  stroke: var(--border-strong);
+}
+.dag-node:hover .dag-node-box,
+.dag-selected .dag-node-box {
+  stroke: var(--accent-primary);
 }
 .dag-node:focus-visible {
   outline: none;

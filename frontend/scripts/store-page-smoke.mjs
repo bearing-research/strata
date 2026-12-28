@@ -187,7 +187,7 @@ async function main() {
     await go('/artifacts')
     await settled()
     const back = await shown()
-    if (back.scope !== 'server store') {
+    if (back.scope !== 'Server store') {
       failures.push(`back to the server store: scope is ${JSON.stringify(back.scope)}`)
     }
   } finally {

@@ -1,0 +1,14 @@
+import type { CellId } from '../types/notebook'
+
+/** Bring a cell into view and flash it, from a panel beside the cells. */
+export function scrollToCell(cellId: CellId): void {
+  // Queried directly: the editor list is a sibling tree of whatever calls this.
+  const el = document.querySelector(`[data-testid="notebook-cell"][data-cell-id="${cellId}"]`)
+  if (!el) return
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  // A cell taller than the window shows its top: that is where its name and code are.
+  const block = el.clientHeight > window.innerHeight * 0.6 ? 'start' : 'center'
+  el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block })
+  el.classList.add('dag-jump-highlight')
+  setTimeout(() => el.classList.remove('dag-jump-highlight'), 1500)
+}

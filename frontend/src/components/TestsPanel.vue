@@ -169,11 +169,11 @@ function handleKeydown(e: KeyboardEvent) {
 }
 .tests-title code {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .tests-running {
   color: var(--accent-warning);
-  font-size: 10px;
+  font-size: 11px;
   animation: pulse 1s infinite;
 }
 @keyframes pulse {
@@ -208,7 +208,7 @@ function handleKeydown(e: KeyboardEvent) {
   border: none;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
   padding: 8px 12px;
@@ -225,7 +225,7 @@ function handleKeydown(e: KeyboardEvent) {
 }
 .tests-hint {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 .tests-run-btn {
   margin-left: auto;
@@ -264,7 +264,7 @@ function handleKeydown(e: KeyboardEvent) {
   line-height: 1.5;
 }
 .tests-callout code {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   color: var(--text-primary);
 }
 .tests-summary-row {
@@ -291,12 +291,12 @@ function handleKeydown(e: KeyboardEvent) {
   border: 1px solid var(--border-subtle);
   border-radius: 3px;
   padding: 0 6px;
-  font-size: 10px;
+  font-size: 11px;
 }
 .tests-ran-at {
   margin-left: auto;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 .tests-list {
   list-style: none;
@@ -311,7 +311,7 @@ function handleKeydown(e: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .tests-mark {
   width: 14px;
@@ -339,7 +339,7 @@ function handleKeydown(e: KeyboardEvent) {
   background: var(--bg-elevated);
   border-radius: 4px;
   color: var(--accent-danger);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   white-space: pre-wrap;
   word-break: break-word;

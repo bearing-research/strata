@@ -389,33 +389,31 @@ onMounted(() => {
 
 <style scoped>
 .data-table {
-  border: 1px solid var(--border);
-  border-radius: 6px;
   overflow: hidden;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-  font-size: 12px;
+  background: var(--bg-elevated);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .data-table-toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+  font-size: 12px;
 }
 .search-input {
-  flex: 1;
+  flex: 0 1 220px;
   min-width: 0;
-  background: var(--bg-input);
+  background: transparent;
   color: var(--text-primary);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   padding: 3px 8px;
   font: inherit;
 }
 .toolbar-actions {
   display: flex;
-  gap: 6px;
+  gap: 2px;
 }
 .toolbar-more {
   display: none;
@@ -425,6 +423,9 @@ onMounted(() => {
 @media (max-width: 600px) {
   .data-table-toolbar {
     flex-wrap: wrap;
+  }
+  .search-input {
+    flex-grow: 1;
   }
   .toolbar-more {
     display: inline-flex;
@@ -439,10 +440,10 @@ onMounted(() => {
   }
 }
 .tool-btn {
-  background: var(--bg-input);
+  background: transparent;
   color: var(--text-secondary);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   padding: 3px 8px;
   cursor: pointer;
   text-decoration: none;
@@ -460,9 +461,8 @@ onMounted(() => {
 .filter-form {
   display: flex;
   gap: 6px;
-  padding: 6px 8px;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+  font-size: 12px;
   flex-wrap: wrap;
 }
 .filter-form select,
@@ -478,9 +478,8 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 8px;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+  font-size: 12px;
 }
 .chip {
   display: inline-flex;
@@ -498,7 +497,7 @@ onMounted(() => {
   color: var(--text-muted);
   cursor: pointer;
   padding: 0 2px;
-  font-size: 10px;
+  font-size: 11px;
 }
 .chip-x:hover {
   color: var(--accent-danger);
@@ -509,7 +508,8 @@ onMounted(() => {
 }
 .data-table table {
   border-collapse: collapse;
-  width: 100%;
+  /* As wide as its columns need: stretched, a short table puts a number far from its row's name. */
+  min-width: min(100%, 36rem);
 }
 .data-table th,
 .data-table td {
@@ -545,7 +545,7 @@ onMounted(() => {
   position: sticky;
   top: 0;
   background: var(--bg-elevated);
-  color: var(--accent-primary);
+  color: var(--text-secondary);
   font-weight: 600;
   user-select: none;
 }
@@ -556,10 +556,10 @@ onMounted(() => {
   background: var(--bg-hover);
 }
 .data-table th.active {
-  color: var(--accent-primary-hover);
+  color: var(--accent-primary);
 }
 .sort-caret {
-  font-size: 10px;
+  font-size: 11px;
   margin-left: 3px;
 }
 .stats-row th {
@@ -583,17 +583,15 @@ onMounted(() => {
   cursor: default;
 }
 .data-table tbody tr:hover td {
-  background: var(--bg-input);
+  background: var(--bg-hover);
 }
 .data-table-footer {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 6px 12px;
-  background: var(--bg-surface);
-  border-top: 1px solid var(--border);
+  padding: 6px 12px 0;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .data-table-footer .range {
   flex: 1;

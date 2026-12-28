@@ -9,7 +9,7 @@ theme:
   custom_dir: docs_overrides
   favicon: assets/favicon.svg
   font:
-    text: Inter
+    text: Geologica
     code: JetBrains Mono
   palette:
     - media: "(prefers-color-scheme: light)"
@@ -34,7 +34,7 @@ theme:
     - search.highlight
     - search.suggest
   icon:
-    logo: strata/diamond
+    logo: strata/mark
     repo: fontawesome/brands/github
 
 extra_css:

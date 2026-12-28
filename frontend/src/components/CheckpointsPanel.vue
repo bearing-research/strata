@@ -217,11 +217,11 @@ function originLabel(run: CheckpointRunInfo): string {
 }
 .checkpoints-panel code {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .checkpoints-loading {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 .checkpoints-icon-btn {
   display: inline-flex;
@@ -316,7 +316,7 @@ function originLabel(run: CheckpointRunInfo): string {
 .checkpoints-seq {
   min-width: 28px;
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-weight: 600;
 }
 .checkpoints-time,
@@ -332,7 +332,7 @@ function originLabel(run: CheckpointRunInfo): string {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
 }
 .checkpoints-chip {
@@ -341,7 +341,7 @@ function originLabel(run: CheckpointRunInfo): string {
   border: 1px solid var(--border-subtle);
   border-radius: 3px;
   padding: 0 6px;
-  font-size: 10px;
+  font-size: 11px;
   white-space: nowrap;
 }
 .checkpoints-chip--head {
