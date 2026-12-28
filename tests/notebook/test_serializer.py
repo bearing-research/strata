@@ -6,6 +6,7 @@ import collections
 import contextlib
 import datetime
 import fractions
+import io
 import json
 import linecache
 import logging
@@ -2232,8 +2233,6 @@ class TestReadTableSummary:
 
 class TestWriteTableExport:
     def test_csv_export_roundtrips_and_respects_filter(self):
-        import io
-
         from strata.notebook.serializer import write_table_export
 
         df = pd.DataFrame({"id": [1, 2, 3], "v": [10, 200, 30]})
@@ -2246,8 +2245,6 @@ class TestWriteTableExport:
         assert out["id"].tolist() == [2]
 
     def test_parquet_export_roundtrips(self):
-        import io
-
         from strata.notebook.serializer import write_table_export
 
         df = pd.DataFrame({"id": [1, 2], "v": [10, 20]})
@@ -2289,14 +2286,14 @@ class TestPandasIndexDisplay:
         meta = self._preview(pa.table({"x": [1.5, math.nan, math.inf, -math.inf, None]}))
         assert meta["preview"] == [[1.5], ["NaN"], ["inf"], ["-inf"], [None]]
 
-    def test_an_unnamed_index_is_hidden_from_the_preview(self):
+    def test_the_positions_a_filter_left_are_hidden_from_the_preview(self):
         meta = self._preview(self._filtered())
         assert meta["columns"] == ["a", "b"]
         # Positional: consumers zip preview rows with columns.
         assert meta["preview"] == [[1, "w"], [2, "x"], [4, "z"]]
         assert meta["rows"] == 3
 
-    def test_an_unnamed_index_is_hidden_from_the_viewer(self):
+    def test_the_positions_a_filter_left_are_hidden_from_the_viewer(self):
         blob = _arrow_blob(self._filtered())
         page = read_table_page(blob)
         assert page["columns"] == ["a", "b"]
@@ -2322,9 +2319,76 @@ class TestPandasIndexDisplay:
     def test_a_multiindex_keeps_its_named_levels_in_order(self):
         df = pd.DataFrame({"x": ["a", "b"], "y": ["c", "d"], "v": [1, 2]}).set_index(["x", "y"])
         assert self._preview(df)["columns"] == ["x", "y", "v"]
-        # A level with no name is hidden on its own.
+        # A level with no name takes its position, as reset_index names it, and
+        # is hidden on its own when it only counts.
         df.index = df.index.set_names(["x", None])
+        assert self._preview(df)["columns"] == ["x", "level_1", "v"]
+        df.index = pd.MultiIndex.from_tuples([("a", 4), ("b", 9)], names=["x", None])
         assert self._preview(df)["columns"] == ["x", "v"]
+
+    def test_an_unnamed_index_of_labels_leads(self):
+        """What describe() gives is unreadable without it."""
+        summary = pd.DataFrame({"a": [1.0, 3.0]}).describe()
+        meta = self._preview(summary)
+        assert meta["columns"] == ["index", "a"]
+        assert meta["preview"][:2] == [["count", 2.0], ["mean", 2.0]]
+        blob = _arrow_blob(summary)
+        assert read_table_page(blob)["rows"][1] == ["mean", 2.0]
+        assert read_table_summary(blob)["columns"][0]["name"] == "index"
+        assert write_table_export(blob, "csv").decode().splitlines()[1:3] == [
+            '"count",2',
+            '"mean",2',
+        ]
+        hours = pd.Series([0.1, 0.2, 0.9], index=[0.0, 0.5, 2.0], name="od")
+        assert self._preview(hours)["columns"] == ["index", "od"]
+
+    def test_the_labels_of_an_index_are_searched_sorted_and_filtered(self):
+        blob = _arrow_blob(pd.DataFrame({"a": [1, 2, 3]}, index=["y", "z", "x"]))
+        assert read_table_page(blob, search="z")["rows"] == [["z", 2]]
+        assert [r[0] for r in read_table_page(blob, sort_by="index")["rows"]] == ["x", "y", "z"]
+        only_x = [{"col": "index", "op": "eq", "value": "x"}]
+        assert read_table_page(blob, filters=only_x)["rows"] == [["x", 3]]
+        # Parquet keeps the name pandas restores the index from.
+        kept = pd.read_parquet(io.BytesIO(write_table_export(blob, "parquet", filters=only_x)))
+        pd.testing.assert_frame_equal(kept, pd.DataFrame({"a": [3]}, index=["x"]))
+
+    @pytest.mark.parametrize(
+        "index",
+        [
+            pd.CategoricalIndex(["b", "a"]),
+            pd.period_range("2020-01", periods=2, freq="M"),
+            pd.interval_range(0, 2),
+            pd.to_timedelta([1, 2], "h"),
+        ],
+        ids=["category", "period", "interval", "duration"],
+    )
+    def test_an_unnamed_index_arrow_cannot_work_with_is_hidden(self, index):
+        blob = _arrow_blob(pd.DataFrame({"a": [1, 2]}, index=index))
+        assert read_table_page(blob, sort_by="index")["columns"] == ["a"]
+        assert [c["name"] for c in read_table_summary(blob)["columns"]] == ["a"]
+        assert write_table_export(blob, "csv").decode() == '"a"\n1\n2\n'
+
+    @pytest.mark.parametrize("day", [pd.Timestamp("2020-01-05"), datetime.date(2020, 1, 5)])
+    def test_dates_are_labels(self, day):
+        blob = _arrow_blob(pd.DataFrame({"a": [1]}, index=[day]))
+        page = read_table_page(blob, sort_by="index")
+        assert page["columns"] == ["index", "a"] and "2020-01-05" in page["rows"][0][0]
+        assert read_table_summary(blob)["columns"][0]["distinct"] == 1
+
+    def test_a_table_with_two_columns_of_one_name_is_shown(self):
+        table = pa.table([pa.array([1]), pa.array([2])], names=["a", "a"])
+        meta = self._preview(table)
+        assert (meta["content_type"], meta["preview"]) == ("arrow/ipc", [[1, 2]])
+
+    def test_a_filter_on_what_is_no_name_is_skipped(self):
+        blob = _arrow_blob(pd.DataFrame({"a": [1]}))
+        assert read_table_page(blob, filters=[{"col": ["a"], "op": "eq", "value": 9}])["total"] == 1
+        assert read_table_page(blob, filters=[{"op": "eq", "value": 9}])["total"] == 1
+
+    def test_an_index_is_not_shown_under_a_columns_name(self):
+        df = pd.DataFrame({"index": [1, 2], "level_0": [3, 4]}, index=["p", "q"])
+        assert self._preview(df)["columns"] == ["level_0_", "index", "level_0"]
+        assert self._preview(df)["preview"][0] == ["p", 1, 3]
 
     def test_a_default_index_has_nothing_to_hide(self):
         df = pd.DataFrame({"a": [1, 2]})
