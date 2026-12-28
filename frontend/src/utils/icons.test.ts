@@ -65,13 +65,12 @@ test('a button with only an icon has a name', () => {
   assert.deepEqual(found, [])
 })
 
-test('the tab icon is linked, and is the same diamond as the logo', () => {
+test('the tab icon is linked, and is the same mark as the logo', () => {
   const frontend = new URL('../../', import.meta.url).pathname
   assert.match(readFileSync(join(frontend, 'index.html'), 'utf8'), /rel="icon"[^>]*\/favicon\.svg/)
-  const diamond = readFileSync(
-    join(frontend, 'node_modules/@lucide/vue/dist/esm/icons/diamond.mjs'),
-    'utf8',
-  ).match(/d: "([^"]+)"/)?.[1]
-  assert.ok(diamond)
-  assert.ok(readFileSync(join(frontend, 'public/favicon.svg'), 'utf8').includes(diamond))
+  const paths = (file: string) =>
+    [...readFileSync(join(frontend, file), 'utf8').matchAll(/\sd="([^"]+)"/g)].map((m) => m[1])
+  const mark = paths('src/components/StrataMark.vue')
+  assert.equal(mark.length, 2)
+  assert.deepEqual(paths('public/favicon.svg'), mark)
 })

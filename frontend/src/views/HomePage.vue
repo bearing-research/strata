@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Diamond, FolderOpen, GraduationCap, Notebook, Plus, RotateCw, X } from '@lucide/vue'
+import { FolderOpen, GraduationCap, Notebook, Plus, RotateCw, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -14,6 +14,7 @@ import { primePrefetchedNotebookSession } from '../utils/notebookSessionPrefetch
 import { clearNotebookPerfMarks, markNotebookPerf, measureNotebookPerf } from '../utils/perf'
 import { storedNotInRecents } from '../utils/storedNotebooks'
 import ImportReportModal from '../components/ImportReportModal.vue'
+import StrataMark from '../components/StrataMark.vue'
 import ThemeToggle from '../components/ThemeToggle.vue'
 import { useTheme } from '../composables/useTheme'
 
@@ -34,6 +35,10 @@ const pythonSelectionFixed = ref(true)
 const showNewForm = ref(false)
 const showOpenForm = ref(false)
 const showSampleForm = ref(false)
+const openedAForm = ref(false)
+watch([showNewForm, showOpenForm, showSampleForm], () => {
+  openedAForm.value = true
+})
 const samples = ref<NotebookSample[]>([])
 const samplesError = ref<string | null>(null)
 const openingSample = ref(false)
@@ -119,9 +124,13 @@ onMounted(async () => {
   } finally {
     runtimeConfigLoaded.value = true
   }
-  void loadDiscoveredNotebooks()
-  // Last, so a slow best-effort check doesn't gate the page.
-  await pruneStaleRecents()
+  // Last, so a slow scan or best-effort check doesn't gate the page.
+  await Promise.all([loadDiscoveredNotebooks(), pruneStaleRecents()])
+  // Nothing of their own to come back to yet, so the samples are the page, unless they have
+  // started on something else meanwhile.
+  const busy = openedAForm.value || loading.value || importing.value || importResult.value
+  const nothingYet = !discoveredNotebooks.value.length && !recentNotebooks.value.length
+  if (nothingYet && !busy && !discoveryError.value) showSampleForm.value = true
 })
 
 async function createNotebook() {
@@ -409,24 +418,71 @@ function formatTime(ts: number): string {
 
 <template>
   <div class="home" data-testid="home-page">
-    <div class="home-theme-slot">
-      <router-link
-        to="/artifacts"
-        class="nav-link"
-        data-testid="nav-artifacts"
-        title="What the server has stored. Each notebook keeps its own results."
-      >
-        Server store
-      </router-link>
-      <router-link to="/logs" class="nav-link" data-testid="nav-logs" title="Server logs">
-        Logs
-      </router-link>
-      <ThemeToggle />
-    </div>
-    <div class="home-container">
-      <div class="home-header">
-        <span class="logo"><Diamond fill="currentColor" /> strata</span>
-        <span class="subtitle">notebook</span>
+    <header class="home-bar">
+      <span class="home-brand"><StrataMark /> strata</span>
+      <nav class="home-nav">
+        <router-link
+          to="/artifacts"
+          class="nav-link"
+          data-testid="nav-artifacts"
+          title="What the server has stored. Each notebook keeps its own results."
+        >
+          Server store
+        </router-link>
+        <router-link to="/logs" class="nav-link" data-testid="nav-logs" title="Server logs">
+          Logs
+        </router-link>
+        <ThemeToggle />
+      </nav>
+    </header>
+    <main class="home-container">
+      <!-- Actions -->
+      <div class="home-head">
+        <h1>Notebooks</h1>
+        <div class="actions">
+          <button
+            type="button"
+            class="btn"
+            data-testid="action-new-notebook"
+            @click="showNewForm = true"
+            @mouseenter="void preloadNotebookRoute()"
+            @focusin="void preloadNotebookRoute()"
+          >
+            <Plus /> New notebook
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            data-testid="action-open-notebook"
+            @click="showOpenForm = true"
+            @mouseenter="void preloadNotebookRoute()"
+            @focusin="void preloadNotebookRoute()"
+          >
+            <FolderOpen /> Open existing
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            data-testid="action-import-notebook"
+            title="Or drop a .ipynb file anywhere on this page"
+            :disabled="importing"
+            @click="triggerImportPicker"
+            @mouseenter="void preloadNotebookRoute()"
+            @focusin="void preloadNotebookRoute()"
+          >
+            <Notebook /> {{ importing ? 'Importing…' : 'Import from Jupyter' }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            data-testid="action-open-sample"
+            @click="showSampleForm = true"
+            @mouseenter="void preloadNotebookRoute()"
+            @focusin="void preloadNotebookRoute()"
+          >
+            <GraduationCap /> Open a sample
+          </button>
+        </div>
       </div>
 
       <!-- Error banner -->
@@ -446,55 +502,6 @@ function formatTime(ts: number): string {
           </button>
         </div>
         <button class="btn-dismiss" aria-label="Dismiss" @click="dismissError"><X /></button>
-      </div>
-
-      <!-- Actions -->
-      <div class="actions">
-        <div
-          class="action-card"
-          data-testid="action-new-notebook"
-          @click="showNewForm = true"
-          @mouseenter="void preloadNotebookRoute()"
-          @focusin="void preloadNotebookRoute()"
-        >
-          <div class="action-icon"><Plus /></div>
-          <div class="action-label">New Notebook</div>
-        </div>
-        <div
-          class="action-card"
-          data-testid="action-open-notebook"
-          @click="showOpenForm = true"
-          @mouseenter="void preloadNotebookRoute()"
-          @focusin="void preloadNotebookRoute()"
-        >
-          <div class="action-icon"><FolderOpen /></div>
-          <div class="action-label">Open Existing</div>
-        </div>
-        <div
-          class="action-card"
-          data-testid="action-import-notebook"
-          :class="{ 'action-card-disabled': importing }"
-          :aria-disabled="importing || undefined"
-          @click="!importing && triggerImportPicker()"
-          @mouseenter="void preloadNotebookRoute()"
-          @focusin="void preloadNotebookRoute()"
-        >
-          <div class="action-icon"><Notebook /></div>
-          <div class="action-label">
-            {{ importing ? 'Importing…' : 'Import from Jupyter' }}
-          </div>
-          <div class="action-hint" v-if="!importing">or drop a .ipynb anywhere</div>
-        </div>
-        <div
-          class="action-card"
-          data-testid="action-open-sample"
-          @click="showSampleForm = true"
-          @mouseenter="void preloadNotebookRoute()"
-          @focusin="void preloadNotebookRoute()"
-        >
-          <div class="action-icon"><GraduationCap /></div>
-          <div class="action-label">Open a sample</div>
-        </div>
       </div>
 
       <input
@@ -520,7 +527,7 @@ function formatTime(ts: number): string {
 
       <!-- New notebook form -->
       <div v-if="showNewForm" class="form-card" data-testid="new-notebook-form">
-        <h3>New Notebook</h3>
+        <h2>New notebook</h2>
         <label class="form-label">
           Name
           <input
@@ -579,7 +586,7 @@ function formatTime(ts: number): string {
 
       <!-- Open notebook form -->
       <div v-if="showOpenForm" class="form-card" data-testid="open-notebook-form">
-        <h3>Open Notebook</h3>
+        <h2>Open a notebook</h2>
         <div class="discovery-root">
           Scanning <code>{{ discoveryRoot || '(storage root unknown)' }}</code>
           <button
@@ -614,13 +621,13 @@ function formatTime(ts: number): string {
           </li>
         </ul>
         <div class="form-actions">
-          <button class="btn btn-secondary" @click="showOpenForm = false">Cancel</button>
+          <button class="btn btn-secondary" @click="showOpenForm = false">Close</button>
         </div>
       </div>
 
       <!-- Sample form -->
       <div v-if="showSampleForm" class="form-card" data-testid="open-sample-form">
-        <h3>Open a sample</h3>
+        <h2>Open a sample</h2>
         <p class="form-help sample-help">Opens a copy, so you can edit it freely.</p>
         <div v-if="samplesError" class="discovery-error">{{ samplesError }}</div>
         <div v-else class="sample-grid" data-testid="open-sample-list">
@@ -649,14 +656,14 @@ function formatTime(ts: number): string {
           </button>
         </div>
         <div class="form-actions">
-          <button class="btn btn-secondary" @click="showSampleForm = false">Cancel</button>
+          <button class="btn btn-secondary" @click="showSampleForm = false">Close</button>
         </div>
       </div>
 
       <!-- Recent notebooks -->
       <div v-if="recentNotebooks.length > 0" class="recent-section">
         <div class="recent-header">
-          <h3 class="section-title">Recent Notebooks</h3>
+          <h2 class="section-title">Recent</h2>
           <button
             type="button"
             class="recent-clear"
@@ -676,7 +683,8 @@ function formatTime(ts: number): string {
             @click="openNotebook(entry.path)"
           >
             <div class="recent-info">
-              <span class="recent-name">{{ entry.name }}</span>
+              <!-- The row takes the click; the button is what a keyboard reaches. -->
+              <button type="button" class="recent-name">{{ entry.name }}</button>
               <span class="recent-path">{{ entry.path }}</span>
             </div>
             <div class="recent-meta">
@@ -699,7 +707,7 @@ function formatTime(ts: number): string {
       <!-- Notebooks in the storage directory -->
       <div v-if="otherStoredNotebooks.length > 0" class="recent-section stored-section">
         <div class="recent-header">
-          <h3 class="section-title">In the storage directory</h3>
+          <h2 class="section-title">In the storage directory</h2>
         </div>
         <div class="recent-list" data-testid="stored-notebook-list">
           <div
@@ -710,7 +718,9 @@ function formatTime(ts: number): string {
             @click="openNotebook(nb.path)"
           >
             <div class="recent-info">
-              <span class="recent-name">{{ nb.name || nb.path.split('/').pop() }}</span>
+              <button type="button" class="recent-name">
+                {{ nb.name || nb.path.split('/').pop() }}
+              </button>
               <span class="recent-path">{{ nb.path }}</span>
             </div>
           </div>
@@ -721,12 +731,10 @@ function formatTime(ts: number): string {
       <div v-if="loading" class="loading-overlay" data-testid="home-loading">
         <div class="spinner"></div>
         <span>{{
-          openingSample
-            ? 'Copying the sample and preparing its environment…'
-            : 'Loading notebook...'
+          openingSample ? 'Copying the sample and preparing its environment…' : 'Loading notebook…'
         }}</span>
       </div>
-    </div>
+    </main>
 
     <!-- Drag-and-drop overlay for Jupyter import -->
     <div v-if="isDragHovering" class="drag-overlay" data-testid="drag-overlay" aria-hidden="true">
@@ -756,30 +764,33 @@ function formatTime(ts: number): string {
 
 <style scoped>
 .home {
-  display: flex;
-  justify-content: center;
-  padding: 80px 24px 40px;
   min-height: 100vh;
 }
 
-.home-container {
-  width: 100%;
-  max-width: 800px;
-}
-
-.home-header {
-  text-align: center;
-  margin-bottom: 48px;
-}
-
-.home-theme-slot {
-  position: fixed;
-  top: 16px;
-  right: 16px;
-  z-index: 10;
+/* The notebook's own bar, so opening one doesn't move the name. */
+.home-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 16px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.home-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.home-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .nav-link {
@@ -787,34 +798,53 @@ function formatTime(ts: number): string {
   color: var(--text-secondary);
   text-decoration: none;
   padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
 }
 
 .nav-link:hover {
   color: var(--text-primary);
-  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
-.logo {
-  font-weight: 700;
-  font-size: 28px;
-  color: var(--accent-primary);
-  letter-spacing: -0.5px;
+.home-container {
+  max-width: 928px;
+  margin: 0 auto;
+  padding: 48px 24px;
 }
 
-.subtitle {
-  font-size: 28px;
-  color: var(--text-muted);
-  margin-left: 8px;
-  font-weight: 300;
+.home-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 32px;
+}
+
+.home-head h1 {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
 }
 
 .error-banner {
   background: var(--tint-danger);
   border: 1px solid var(--accent-danger);
   border-radius: 8px;
-  color: var(--accent-danger);
+  color: var(--text-primary);
   padding: 10px 16px;
   font-size: 13px;
   display: flex;
@@ -854,56 +884,6 @@ function formatTime(ts: number): string {
   text-decoration: underline;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-bottom: 32px;
-}
-
-.action-card {
-  /* Wide enough for its longest line, so a narrower page wraps cards, not their labels. */
-  flex: 1 1 180px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 24px;
-  text-align: center;
-  cursor: pointer;
-  transition:
-    border-color 0.15s,
-    background 0.15s;
-}
-
-.action-card:hover {
-  border-color: var(--accent-primary);
-  background: var(--bg-elevated);
-}
-
-.action-icon {
-  font-size: 28px;
-  margin-bottom: 8px;
-}
-
-.action-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-}
-
-.action-hint {
-  font-size: 11px;
-  color: var(--text-secondary);
-  margin-top: 4px;
-  white-space: nowrap;
-}
-
-.action-card-disabled {
-  pointer-events: none;
-  opacity: 0.6;
-}
-
 /* ---- Jupyter import: drag overlay, error banner ---- */
 
 .drag-overlay {
@@ -924,7 +904,7 @@ function formatTime(ts: number): string {
   border-radius: 16px;
   padding: 2.5rem 3rem;
   text-align: center;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-modal);
 }
 
 .drag-overlay-icon {
@@ -972,13 +952,14 @@ function formatTime(ts: number): string {
 .form-card {
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   padding: 24px;
   margin-bottom: 24px;
 }
 
-.form-card h3 {
-  font-size: 16px;
+.form-card h2 {
+  font-size: 15px;
+  font-weight: 600;
   color: var(--text-primary);
   margin-bottom: 16px;
 }
@@ -1012,7 +993,7 @@ function formatTime(ts: number): string {
 }
 .discovery-root code {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
 }
 .discovery-refresh {
   margin-left: auto;
@@ -1133,12 +1114,12 @@ function formatTime(ts: number): string {
   margin: -8px 0 12px;
 }
 .stored-section {
-  margin-top: 24px;
+  margin-top: 32px;
 }
 .discovery-path {
   color: var(--text-muted);
   font-size: 11px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   margin-top: 2px;
 }
 
@@ -1163,22 +1144,16 @@ function formatTime(ts: number): string {
 }
 
 .section-title {
-  font-size: 13px;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .recent-header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.recent-header .section-title {
-  margin-bottom: 0;
+  margin-bottom: 8px;
 }
 
 .recent-clear {
@@ -1197,9 +1172,10 @@ function formatTime(ts: number): string {
 }
 
 .recent-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
 }
 
 .recent-item {
@@ -1207,35 +1183,39 @@ function formatTime(ts: number): string {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 16px;
-  background: var(--bg-surface);
-  border: 1px solid transparent;
-  border-radius: 8px;
+  padding: 10px 16px;
   cursor: pointer;
-  transition:
-    border-color 0.15s,
-    background 0.15s;
+}
+
+.recent-item + .recent-item {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .recent-item:hover {
-  border-color: var(--border);
-  background: var(--bg-elevated);
+  background: var(--bg-hover);
 }
 
 .recent-info {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 2px;
   min-width: 0;
 }
 
 .recent-name {
+  padding: 0;
+  border: none;
+  background: none;
   font-size: 14px;
   font-weight: 500;
+  text-align: left;
   color: var(--text-primary);
+  cursor: pointer;
 }
 
 .recent-path {
+  max-width: 100%;
   font-size: 12px;
   color: var(--text-muted);
   overflow: hidden;
@@ -1258,22 +1238,17 @@ function formatTime(ts: number): string {
 
 .recent-remove {
   background: none;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  color: var(--text-secondary);
+  border: none;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
   cursor: pointer;
   font-size: 12px;
-  padding: 4px 10px;
-  transition:
-    border-color 0.15s,
-    color 0.15s,
-    background 0.15s;
+  padding: 4px 8px;
 }
 
 .recent-remove:hover {
-  background: var(--bg-elevated);
-  border-color: var(--accent-danger);
-  color: var(--accent-danger);
+  background: var(--tint-danger);
+  color: var(--text-primary);
 }
 
 .loading-overlay {

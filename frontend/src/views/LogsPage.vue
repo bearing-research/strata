@@ -164,7 +164,7 @@ onBeforeUnmount(() => {
   <div class="logs" data-testid="logs-page">
     <PageHeader @back="goBack">
       <span class="crumb">/</span>
-      <span class="page-name">logs</span>
+      <span class="page-name">Logs</span>
       <template #actions>
         <router-link to="/artifacts" class="nav-link" data-testid="nav-artifacts"
           >Server store</router-link
@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
 .banner-error {
   background: var(--tint-danger);
   border: 1px solid var(--accent-danger);
-  color: var(--accent-danger);
+  color: var(--text-primary);
 }
 
 .log-list {
@@ -338,7 +338,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-surface);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
@@ -394,10 +394,7 @@ onBeforeUnmount(() => {
   color: var(--accent-warning);
 }
 
-.lvl-info .col-level {
-  color: var(--accent-primary);
-}
-
+.lvl-info .col-level,
 .lvl-debug .col-level {
   color: var(--text-muted);
 }

@@ -1,40 +1,63 @@
 import type { Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { oneDark } from '@codemirror/theme-one-dark'
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
 
-// Dark: oneDark, which brings its own syntax colors, plus a gutter tweak for
-// the Mocha base. Light: a minimal hand-rolled Catppuccin Latte theme, to avoid
-// another dependency, with `defaultHighlightStyle` for syntax colors. Each
-// theme owns its highlighter: a light palette left active in dark mode outranks
-// oneDark's and paints keywords dark purple on a dark background.
+// Every color is a token from style.css, so the editor sits on its cell and follows the theme.
+// CodeMirror still has to be told which kind of theme it is in, for its own defaults.
 
-const darkTheme = [
-  oneDark,
-  EditorView.theme({
-    '.cm-gutters': { backgroundColor: '#1e1e2e', border: 'none' },
-  }),
-]
+const syntax = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: 'var(--syntax-keyword)' },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: 'var(--syntax-string)' },
+  {
+    tag: [tags.number, tags.bool, tags.null, tags.atom, tags.escape, tags.meta],
+    color: 'var(--syntax-number)',
+  },
+  {
+    tag: [
+      tags.function(tags.definition(tags.variableName)),
+      tags.definition(tags.className),
+      tags.typeName,
+      tags.className,
+    ],
+    color: 'var(--syntax-definition)',
+  },
+  { tag: [tags.comment, tags.quote], color: 'var(--text-muted)' },
+  { tag: [tags.operator, tags.punctuation, tags.bracket], color: 'var(--text-secondary)' },
+  { tag: tags.heading, fontWeight: '600' },
+  { tag: tags.strong, fontWeight: '600' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: [tags.link, tags.url], color: 'var(--accent-primary)' },
+  { tag: tags.invalid, color: 'var(--accent-danger)' },
+])
 
-const lightTheme = [
-  EditorView.theme(
-    {
-      '&': { color: '#4c4f69', backgroundColor: '#ffffff' },
-      '.cm-content': { caretColor: '#1e66f5' },
-      '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#1e66f5' },
-      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, ::selection': {
-        backgroundColor: '#bcc0cc',
-      },
-      '.cm-gutters': { backgroundColor: '#e6e9ef', color: '#6c6f85', border: 'none' },
-      '.cm-activeLineGutter': { backgroundColor: '#dce0e8' },
-      '.cm-activeLine': { backgroundColor: '#e6e9ef' },
-    },
-    { dark: false },
-  ),
-  syntaxHighlighting(defaultHighlightStyle),
-]
+const colors = {
+  '&': { color: 'var(--text-primary)', backgroundColor: 'transparent' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-content': { caretColor: 'var(--accent-primary)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent-primary)' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection':
+    { backgroundColor: 'var(--selection)' },
+  '.cm-gutters': {
+    backgroundColor: 'transparent',
+    color: 'var(--text-muted)',
+    border: 'none',
+  },
+  // Only where the cursor is: every cell has an active line, and one page has many cells.
+  '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'transparent' },
+  '&.cm-focused .cm-activeLine, &.cm-focused .cm-activeLineGutter': {
+    backgroundColor: 'var(--bg-hover)',
+  },
+  '&.cm-focused .cm-activeLineGutter': { color: 'var(--text-primary)' },
+}
+
+const themes = {
+  light: [EditorView.theme(colors, { dark: false }), syntaxHighlighting(syntax)],
+  dark: [EditorView.theme(colors, { dark: true }), syntaxHighlighting(syntax)],
+}
 
 /** The cell editor's theme and syntax colors for *mode*. */
 export function editorTheme(mode: 'light' | 'dark'): Extension {
-  return mode === 'light' ? lightTheme : darkTheme
+  return themes[mode]
 }

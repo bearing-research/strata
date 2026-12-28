@@ -92,7 +92,7 @@ mode is the default (single-user, writes enabled), so a local run needs no confi
 
 ## 2. Create a notebook
 
-Click **New Notebook** on the home page at
+Click **New notebook** on the home page at
 [http://localhost:8765](http://localhost:8765). Pick a name, a parent
 directory under the notebook storage root, and a Python version.
 Strata creates a directory containing `notebook.toml`, a per-notebook
@@ -219,6 +219,10 @@ virginica                6.59              2.97               5.55              
 Strata reads this cell's AST, sees it references `df` and `feature_names`
 from the loader, and wires an edge. The DAG view in the bottom
 drawer (click **expand**) shows the dependency.
+
+The outline on the left has a layer for each cell. Its height is the cell's
+share of the run time and its fill is the cell's state; click one to go to the
+cell.
 
 ### Plot
 

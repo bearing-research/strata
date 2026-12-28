@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronUp, Diamond, Play, RotateCw } from '@lucide/vue'
+import { ChevronDown, ChevronUp, Play, RotateCw, SlidersHorizontal } from '@lucide/vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useNotebook } from '../stores/notebook'
 import { useRecentNotebooks } from '../stores/recentNotebooks'
 import AddCellMenu from '../components/AddCellMenu.vue'
 import CellEditor from '../components/CellEditor.vue'
+import CellOutline from '../components/CellOutline.vue'
 import ExportMenu from '../components/ExportMenu.vue'
 import KeyboardShortcutsModal from '../components/KeyboardShortcutsModal.vue'
 import OverflowMenu from '../components/OverflowMenu.vue'
+import StrataMark from '../components/StrataMark.vue'
 import ThemeToggle from '../components/ThemeToggle.vue'
 import { useStrata } from '../composables/useStrata'
 import { editCell, neighborCell, selectCell } from '../utils/cellFocus'
@@ -127,6 +129,8 @@ const renderedCells = computed(() => {
     return true
   })
 })
+const cellsPanel = ref<HTMLElement | null>(null)
+
 // Deliberately fewer than AddCellMenu offers: get to a first cell, not a choice.
 const emptyStateKinds = [
   { language: 'python', label: 'Python', description: 'Code cell (the default)' },
@@ -727,7 +731,7 @@ function goHome() {
     >
       <div v-if="chrome.brand" class="header-left">
         <span class="logo" role="button" tabindex="0" title="Home" @click="goHome"
-          ><Diamond fill="currentColor" /> strata</span
+          ><StrataMark /> strata</span
         >
         <span
           v-if="!editingName"
@@ -960,8 +964,14 @@ function goHome() {
       }"
     >
       <div class="main">
+        <CellOutline
+          v-if="renderedCells.length > 1"
+          :cells="renderedCells"
+          :scroller="cellsPanel"
+        />
+
         <!-- Cells -->
-        <div class="cells-panel" data-testid="notebook-cells-panel">
+        <div ref="cellsPanel" class="cells-panel" data-testid="notebook-cells-panel">
           <CellEditor
             v-for="(cell, index) in renderedCells"
             :key="cell.id"
@@ -1043,9 +1053,11 @@ function goHome() {
             class="settings-toggle"
             data-testid="notebook-settings-toggle"
             :aria-expanded="settingsOpen"
+            :title="sidebarRail ? 'Notebook settings' : undefined"
             @click="settingsOpen = !settingsOpen"
           >
-            Notebook settings
+            <SlidersHorizontal class="rail-icon" />
+            <span class="settings-label">Notebook settings</span>
             <span class="toggle-icon"><ChevronUp v-if="settingsOpen" /><ChevronDown v-else /></span>
           </button>
           <div
@@ -1202,31 +1214,41 @@ function goHome() {
 /* Shared by the <a> links and the Embed <button>; the resets keep them identical. */
 .header-logs-link {
   font-family: inherit;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.4;
   color: var(--text-secondary);
   text-decoration: none;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-control);
   background: transparent;
   cursor: pointer;
 }
 
-.header-logs-link:hover {
+/* The header's own hierarchy: Run All is filled, what edits the notebook is outlined, and what
+leaves it or only changes the view is plain until pointed at. */
+.header-right :deep(.export-trigger),
+.header-right :deep(.overflow-trigger),
+.header-right .btn-shortcuts {
+  background: transparent;
+  border-color: transparent;
+}
+.header-logs-link:hover,
+.header-right :deep(.export-trigger:hover:not(:disabled)),
+.header-right :deep(.export-trigger.is-open),
+.header-right :deep(.overflow-trigger:hover),
+.header-right :deep(.overflow-trigger.is-open),
+.header-right .btn-shortcuts:hover {
+  background: var(--bg-hover);
   color: var(--text-primary);
-  border-color: var(--border-strong);
 }
 
 .mode-badge {
   padding: 3px 10px;
   border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-primary);
-  background: var(--bg-input);
+  background: var(--bg-pressed);
 }
 
 .mode-badge.service {
@@ -1236,7 +1258,7 @@ function goHome() {
 
 .mode-badge.personal {
   background: var(--tint-success);
-  color: var(--accent-success);
+  color: var(--text-primary);
 }
 
 .sidebar {
@@ -1257,12 +1279,14 @@ function goHome() {
   padding: 4px 0;
   background: none;
   border: none;
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-primary);
+  font-size: 15px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   cursor: pointer;
+}
+
+.rail-icon {
+  display: none;
 }
 
 .settings-toggle:hover {
@@ -1271,7 +1295,7 @@ function goHome() {
 
 .settings-toggle .toggle-icon {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .panel-grouped {
@@ -1341,14 +1365,26 @@ function goHome() {
   }
 
   .sidebar-rail .settings-toggle {
+    justify-content: center;
     margin-top: 0;
-    gap: 8px;
-    white-space: nowrap;
-    writing-mode: vertical-rl;
   }
 
-  .sidebar-rail .settings-toggle .toggle-icon {
+  .sidebar-rail .settings-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .sidebar-rail .toggle-icon {
     display: none;
+  }
+
+  .sidebar-rail .rail-icon {
+    display: inline;
+    font-size: 16px;
   }
 }
 
@@ -1392,6 +1428,12 @@ function goHome() {
 :deep(.dag-jump-highlight) {
   animation: dag-jump-flash 1.5s ease-out;
 }
+@media (prefers-reduced-motion: reduce) {
+  :deep(.dag-jump-highlight) {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--tint-primary-strong);
+  }
+}
 @keyframes dag-jump-flash {
   0% {
     box-shadow: 0 0 0 3px var(--tint-primary-strong);
@@ -1421,7 +1463,7 @@ function goHome() {
 }
 .drawer-tab.active {
   color: var(--text-primary);
-  border-bottom-color: var(--accent-primary, #3b82f6);
+  border-bottom-color: var(--accent-primary);
 }
 
 /* Registry feedback toasts */
@@ -1441,17 +1483,17 @@ function goHome() {
   cursor: pointer;
   min-width: 220px;
   max-width: 360px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-float);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
 .toast.success {
   background: var(--tint-success, #e6f4ea);
-  color: var(--accent-success, #1e7e34);
+  color: var(--text-primary);
 }
 .toast.error {
   background: var(--tint-danger, #fdecea);
-  color: var(--accent-danger, #c0392b);
+  color: var(--text-primary);
 }
 .toast.info {
   background: var(--tint-primary, #e8f0fe);

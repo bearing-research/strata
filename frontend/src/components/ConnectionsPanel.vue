@@ -74,8 +74,6 @@ async function save(connections: typeof notebook.connections) {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   cursor: pointer;
   padding: 4px 0;
 }
@@ -85,8 +83,8 @@ async function save(connections: typeof notebook.connections) {
 }
 
 .connection-count {
-  background: var(--bg-input);
-  color: var(--accent-primary);
+  background: var(--bg-pressed);
+  color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 8px;
   font-size: 11px;
@@ -95,7 +93,7 @@ async function save(connections: typeof notebook.connections) {
 
 .toggle-icon {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .connections-content {
@@ -120,7 +118,7 @@ async function save(connections: typeof notebook.connections) {
   margin-top: 8px;
   padding: 6px 8px;
   background: var(--tint-danger);
-  color: var(--accent-danger);
+  color: var(--text-primary);
   border-radius: 4px;
   font-size: 12px;
 }

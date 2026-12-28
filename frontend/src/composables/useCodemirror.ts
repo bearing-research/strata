@@ -78,7 +78,7 @@ export function useCodemirror(
         EditorView.theme({
           '&': { fontSize: '13px' },
           '.cm-content': {
-            fontFamily: '"JetBrains Mono", "Fira Code", monospace',
+            fontFamily: 'var(--font-mono)',
             padding: '8px 0',
           },
           '.cm-scroller': { overflow: 'auto' },

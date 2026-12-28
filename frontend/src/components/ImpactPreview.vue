@@ -83,12 +83,12 @@ function runAnyway() {
 }
 .impact-dialog {
   background: var(--bg-surface);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 20px;
   min-width: 400px;
   max-width: 500px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-modal);
 }
 .impact-title {
   font-size: 16px;
@@ -113,7 +113,7 @@ function runAnyway() {
   gap: 8px;
   padding: 4px 8px;
   font-size: 12px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--font-mono);
   background: var(--bg-elevated);
   border-radius: 4px;
   margin-bottom: 3px;
@@ -125,12 +125,12 @@ function runAnyway() {
 .impact-reason {
   padding: 1px 6px;
   border-radius: 3px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
 }
 .reason-stale {
   background: var(--tint-warning);
-  color: var(--accent-warning);
+  color: var(--text-primary);
 }
 .reason-missing {
   background: var(--tint-muted);

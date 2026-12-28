@@ -166,8 +166,6 @@ async function save() {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   cursor: pointer;
   padding: 4px 0;
 }
@@ -177,8 +175,8 @@ async function save() {
 }
 
 .catalog-count {
-  background: var(--bg-input);
-  color: var(--accent-primary);
+  background: var(--bg-pressed);
+  color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 8px;
   font-size: 11px;
@@ -187,7 +185,7 @@ async function save() {
 
 .toggle-icon {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .catalogs-content {
@@ -243,7 +241,7 @@ async function save() {
   min-width: 0;
   padding: 4px 8px;
   font-size: 12px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   background: var(--bg-input);

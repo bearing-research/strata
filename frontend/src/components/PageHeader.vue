@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ArrowLeft, Diamond } from '@lucide/vue'
+import { ArrowLeft } from '@lucide/vue'
+import StrataMark from './StrataMark.vue'
 import ThemeToggle from './ThemeToggle.vue'
 
 defineEmits<{ back: [] }>()
@@ -19,7 +20,7 @@ slot, as `.crumb` separators and `.page-name` parts) and its links (`actions` sl
         <ArrowLeft /> Back
       </button>
       <router-link to="/" class="home-link" title="Back to notebooks"
-        ><Diamond fill="currentColor" /> strata</router-link
+        ><StrataMark /> strata</router-link
       >
       <span class="crumbs"><slot /></span>
     </div>
@@ -41,7 +42,7 @@ slot, as `.crumb` separators and `.page-name` parts) and its links (`actions` sl
 .page-title,
 .crumbs {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
@@ -63,9 +64,13 @@ links keep their width. */
 }
 
 .home-link {
-  font-weight: 700;
-  font-size: 20px;
-  color: var(--accent-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+  font-size: 16px;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
   text-decoration: none;
 }
 
@@ -74,9 +79,8 @@ links keep their width. */
 }
 
 .crumbs :slotted(.page-name) {
-  font-size: 20px;
-  font-weight: 300;
-  color: var(--text-muted);
+  font-size: 16px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -89,21 +93,21 @@ links keep their width. */
   color: var(--text-secondary);
   text-decoration: none;
   padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
 }
 /* .nav-link on a <button> (Back): reset the browser's default chrome. */
 .back-btn {
   font-family: inherit;
   line-height: 1.4;
   background: transparent;
+  border: 1px solid var(--border);
   cursor: pointer;
 }
 
 .nav-link:hover,
 .page-actions :slotted(.nav-link:hover) {
   color: var(--text-primary);
-  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 
 /* A phone: Back, home and the links on the first row, the breadcrumb on its own row below. */

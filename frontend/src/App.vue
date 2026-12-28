@@ -34,19 +34,20 @@
 }
 
 .logo {
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
   font-size: 16px;
-  color: var(--accent-primary);
-  letter-spacing: -0.5px;
+  color: var(--text-primary);
+  letter-spacing: -0.025em;
   white-space: nowrap;
   cursor: pointer;
 }
-.logo:hover {
-  color: var(--accent-primary-hover);
-}
 .notebook-name {
-  font-size: 14px;
-  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 4px;
@@ -86,7 +87,7 @@
 .error-banner {
   background: var(--tint-danger);
   border-bottom: 1px solid var(--accent-danger);
-  color: var(--accent-danger);
+  color: var(--text-primary);
   padding: 8px 16px;
   font-size: 13px;
   display: flex;
@@ -96,9 +97,9 @@
 .btn {
   background: var(--accent-primary);
   color: var(--text-on-accent);
-  border: none;
-  padding: 6px 14px;
-  border-radius: 6px;
+  border: 1px solid transparent;
+  padding: 5px 12px;
+  border-radius: var(--radius-control);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -112,10 +113,13 @@
 }
 .btn-secondary {
   background: var(--bg-input);
+  border-color: var(--border);
   color: var(--text-primary);
+  font-weight: 500;
 }
 .btn-secondary:hover {
-  background: var(--bg-pressed);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
 }
 
 .workspace {
@@ -176,8 +180,6 @@
   padding: 6px 16px;
   font-size: 11px;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   font-weight: 600;
   cursor: pointer;
   user-select: none;
@@ -191,7 +193,7 @@
 }
 .dag-drawer-hint {
   font-weight: 500;
-  font-size: 10px;
+  font-size: 11px;
   text-transform: none;
   letter-spacing: 0;
   color: var(--text-muted);
@@ -206,7 +208,7 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  padding: 8px 8px 12px 16px;
+  padding: 0 0 12px;
   display: flex;
   flex-direction: column;
 }
@@ -227,7 +229,6 @@
   flex-shrink: 0;
   border-left: 1px solid var(--border-subtle);
   overflow-y: auto;
-  padding: 12px 16px;
 }
 .sidebar-resizer {
   width: 12px;
@@ -342,6 +343,15 @@ body.resizing-sidebar {
 
   .cells-panel {
     padding-bottom: 8px;
+  }
+
+  /* The graph keeps a readable width; its neighbours are a scroll away. */
+  .dag-drawer-body {
+    overflow-x: auto;
+  }
+  .dag-drawer-graph {
+    min-width: min(100%, 420px);
+    flex-shrink: 0;
   }
 
   .sidebar-resizer {

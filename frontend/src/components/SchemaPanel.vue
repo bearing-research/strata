@@ -188,8 +188,6 @@ function nullabilityLabel(col: SchemaColumn): string {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   cursor: pointer;
   padding: 4px 0;
 }
@@ -199,8 +197,8 @@ function nullabilityLabel(col: SchemaColumn): string {
 }
 
 .schema-count {
-  background: var(--bg-input);
-  color: var(--accent-primary);
+  background: var(--bg-pressed);
+  color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 8px;
   font-size: 11px;
@@ -209,7 +207,7 @@ function nullabilityLabel(col: SchemaColumn): string {
 
 .toggle-icon {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .schema-content {
@@ -259,7 +257,7 @@ function nullabilityLabel(col: SchemaColumn): string {
   margin-left: auto;
   font-size: 11px;
   color: var(--text-muted);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 
 .conn-refresh {
@@ -281,7 +279,7 @@ function nullabilityLabel(col: SchemaColumn): string {
 }
 
 .caret {
-  font-size: 10px;
+  font-size: 11px;
   width: 10px;
   display: inline-block;
 }
@@ -293,7 +291,7 @@ function nullabilityLabel(col: SchemaColumn): string {
 }
 
 .schema-error {
-  color: var(--accent-danger);
+  color: var(--text-primary);
   background: var(--tint-danger);
   border-radius: 4px;
 }
@@ -329,7 +327,7 @@ function nullabilityLabel(col: SchemaColumn): string {
 }
 
 .table-name {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 
 .table-qualifier {
@@ -354,7 +352,7 @@ function nullabilityLabel(col: SchemaColumn): string {
   gap: 8px;
   padding: 1px 8px;
   font-size: 12px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 
 .column-name {

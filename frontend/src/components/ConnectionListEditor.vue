@@ -752,7 +752,7 @@ function preservedExtraSummary(d: DraftConnection): string {
 .conn-field input {
   padding: 4px 8px;
   font-size: 12px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   background: var(--bg-input);

@@ -101,10 +101,6 @@ function refresh() {
 
 <style scoped>
 .profiling-panel {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  margin-top: 8px;
   min-width: 180px;
   overflow: auto;
 }
@@ -112,12 +108,12 @@ function refresh() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  font-size: 12px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  color: var(--text-secondary);
   border-bottom: 1px solid var(--border-subtle);
 }
 .refresh-btn {
@@ -143,21 +139,21 @@ function refresh() {
   display: flex;
   justify-content: space-between;
   padding: 2px 4px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .stat-label {
   color: var(--text-muted);
 }
 .stat-value {
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-variant-numeric: tabular-nums;
 }
 .cache-savings {
   color: var(--accent-success);
 }
 .stat-detail {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .cell-profiles {
@@ -169,8 +165,8 @@ function refresh() {
   align-items: center;
   gap: 6px;
   padding: 2px 4px;
-  font-size: 11px;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .cp-name {
   flex: 1;
@@ -180,7 +176,7 @@ function refresh() {
   white-space: nowrap;
 }
 .cp-status {
-  font-size: 10px;
+  font-size: 11px;
 }
 .cp-ready {
   color: var(--accent-success);

@@ -44,30 +44,42 @@
   --cat-rosewater: #f5e0dc;
 
   /* Typography */
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-ui:
+    'Geologica Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Fira Code', monospace;
 
-  /* Semantic: backgrounds */
+  /* Shape: borders separate, and only what floats (a menu, a dialog) casts a shadow. */
+  --radius-control: 6px;
+  --radius-panel: 10px;
+
+  /* The middle layer of the logo, the same in both themes. */
+  --brand: #1e66f5;
+
+  /* Semantic: backgrounds. Everything on the page is one step above it; float is a step above
+     that, for what opens over the page. */
   --bg-base: var(--cat-crust);
   --bg-surface: var(--cat-mantle);
-  --bg-elevated: var(--cat-base);
-  --bg-input: var(--cat-surface0);
-  --bg-hover: var(--cat-surface0);
-  --bg-pressed: var(--cat-surface1);
+  --bg-elevated: var(--cat-mantle);
+  --bg-float: var(--cat-base);
+  --bg-input: var(--cat-base);
+  --bg-hover: #262637;
+  --bg-pressed: var(--cat-surface0);
 
   /* Semantic: text */
   --text-primary: var(--cat-text);
   --text-secondary: var(--cat-subtext0);
-  --text-muted: var(--cat-overlay0);
+  --text-muted: #888ea8;
   --text-on-accent: var(--cat-base);
+  --text-link: var(--cat-blue);
 
   /* Semantic: borders */
-  --border-subtle: #2a2a3c;
+  --border-subtle: #262637;
   --border: var(--cat-surface0);
   --border-strong: var(--cat-surface1);
 
   /* Semantic: accents */
   --accent-primary: var(--cat-blue);
-  --accent-primary-hover: var(--cat-sapphire);
+  --accent-primary-hover: #a6c8fb;
   --accent-success: var(--cat-green);
   --accent-warning: var(--cat-yellow);
   --accent-danger: var(--cat-red);
@@ -76,6 +88,8 @@
   --accent-mauve: var(--cat-mauve);
   --accent-peach: var(--cat-peach);
   --accent-lavender: var(--cat-lavender);
+  /* Kept for good: a promoted or published result, here and in Amber. Never a warning. */
+  --accent-kept: #f59e0b;
 
   /* Tints: soft, translucent-feeling pill backgrounds */
   --tint-primary: #89b4fa22;
@@ -88,11 +102,20 @@
   --tint-mauve: #cba6f722;
   --tint-peach: #fab38722;
   --tint-muted: #6c708622;
+  --tint-kept: #f59e0b22;
+
+  /* Code */
+  --syntax-keyword: var(--cat-mauve);
+  --syntax-string: var(--cat-green);
+  --syntax-number: var(--cat-peach);
+  --syntax-definition: var(--cat-teal);
+  --selection: var(--cat-surface1);
 
   /* Misc */
   --ring-focus: rgba(137, 180, 250, 0.2);
   --overlay-scrim: rgba(0, 0, 0, 0.5);
   --shadow-modal: 0 10px 30px rgba(0, 0, 0, 0.5);
+  --shadow-float: 0 6px 20px rgba(0, 0, 0, 0.4);
 }
 
 /* Runtime states, as frontend/DESIGN.md defines them. The accents and tints these alias are set
@@ -160,8 +183,8 @@
   background: var(--state-tint);
   color: var(--text-primary);
   padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 4px;
+  font-size: 11px;
   font-weight: 600;
 }
 .state-badge .lucide {
@@ -195,26 +218,28 @@
   --cat-pink: #ea76cb;
   --cat-rosewater: #dc8a78;
 
-  /* Backgrounds invert: base becomes the lightest; surface/elevated
-   * step up in darkness so elevated UI reads as "ahead of" surface. */
+  /* White panels on a pale ground. */
   --bg-base: var(--cat-base);
-  --bg-surface: var(--cat-mantle);
+  --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
+  --bg-float: #ffffff;
   --bg-input: #ffffff;
   --bg-hover: var(--cat-mantle);
-  --bg-pressed: var(--cat-surface0);
+  --bg-pressed: var(--cat-crust);
 
   --text-primary: var(--cat-text);
   --text-secondary: var(--cat-subtext1);
-  --text-muted: var(--cat-overlay1);
+  --text-muted: #676a80;
   --text-on-accent: #ffffff;
+  /* The accent is 4.3:1 on the page. */
+  --text-link: #1a56cf;
 
-  --border-subtle: var(--cat-surface0);
-  --border: var(--cat-surface1);
-  --border-strong: var(--cat-overlay0);
+  --border-subtle: var(--cat-crust);
+  --border: var(--cat-surface0);
+  --border-strong: var(--cat-surface2);
 
   --accent-primary: var(--cat-blue);
-  --accent-primary-hover: var(--cat-sapphire);
+  --accent-primary-hover: #1a56cf;
   --accent-success: var(--cat-green);
   --accent-warning: var(--cat-yellow);
   --accent-danger: var(--cat-red);
@@ -223,6 +248,7 @@
   --accent-mauve: var(--cat-mauve);
   --accent-peach: var(--cat-peach);
   --accent-lavender: var(--cat-lavender);
+  --accent-kept: #b45309;
 
   /* Latte tints are slightly stronger so pills read on a light bg. */
   --tint-primary: #1e66f522;
@@ -235,15 +261,24 @@
   --tint-mauve: #8839ef22;
   --tint-peach: #fe640b22;
   --tint-muted: #9ca0b022;
+  --tint-kept: #b4530918;
+
+  /* Latte's own green, peach and teal are too pale for text on white. */
+  --syntax-keyword: var(--cat-mauve);
+  --syntax-string: #2d7a1f;
+  --syntax-number: #b8450a;
+  --syntax-definition: #117178;
+  --selection: #c9d8fb;
 
   --ring-focus: rgba(30, 102, 245, 0.25);
   --overlay-scrim: rgba(76, 79, 105, 0.35);
   --shadow-modal: 0 10px 30px rgba(30, 30, 46, 0.15);
+  --shadow-float: 0 6px 20px rgba(30, 30, 46, 0.12);
 }
 
-html,
-body {
+html {
   color-scheme: dark;
+  accent-color: var(--accent-primary);
 }
 [data-theme='light'] {
   color-scheme: light;
@@ -260,8 +295,37 @@ body {
 body {
   background: var(--bg-base);
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-ui);
+  font-size: 14px;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Browsers give these their own font, whatever the page's is. */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* A link in prose; the ones in a bar or a list set their own. */
+a {
+  color: var(--text-link);
 }
 
 /* Icons take the size and color of the text they sit in. */

@@ -267,8 +267,6 @@ async function disconnectSecretManager() {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   cursor: pointer;
   padding: 4px 0;
 }
@@ -278,8 +276,8 @@ async function disconnectSecretManager() {
 }
 
 .runtime-label {
-  background: var(--bg-input);
-  color: var(--accent-warning);
+  background: var(--bg-pressed);
+  color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 8px;
   font-size: 11px;
@@ -288,7 +286,7 @@ async function disconnectSecretManager() {
 
 .toggle-icon {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .runtime-content {
@@ -305,7 +303,7 @@ async function disconnectSecretManager() {
 }
 
 .secrets-panel {
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px 10px;
   display: flex;
@@ -331,13 +329,13 @@ async function disconnectSecretManager() {
   color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   text-transform: lowercase;
 }
 .secrets-refresh {
   background: none;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--text-secondary);
   font-size: 11px;
@@ -378,11 +376,9 @@ async function disconnectSecretManager() {
   min-width: 0;
 }
 .secrets-field-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .secrets-row {
   display: flex;
@@ -391,7 +387,7 @@ async function disconnectSecretManager() {
 .secrets-input,
 .secrets-select {
   background: var(--bg-base);
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text-primary);
   font-size: 12px;
@@ -413,7 +409,7 @@ async function disconnectSecretManager() {
   background: var(--bg-base);
   padding: 0 4px;
   border-radius: 3px;
-  font-size: 10px;
+  font-size: 11px;
 }
 .secrets-actions {
   display: flex;
@@ -423,7 +419,7 @@ async function disconnectSecretManager() {
 .secrets-save,
 .secrets-disconnect {
   background: none;
-  border: 1px solid var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 4px;
   color: var(--text-secondary);
   font-size: 11px;

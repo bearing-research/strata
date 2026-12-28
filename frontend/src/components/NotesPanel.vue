@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { useNotebook } from '../stores/notebook'
 import type { Cell, CellId } from '../types/notebook'
 import { noteHeading, notePreview } from '../utils/notePreview'
+import { scrollToCell } from '../utils/scrollToCell'
 
 const { orderedCells } = useNotebook()
 
@@ -27,16 +28,6 @@ const noteCards = computed<NoteCard[]>(() =>
 )
 
 const collapsed = ref(false)
-
-function scrollToCell(cellId: CellId) {
-  // Queried directly, like DagView: the editor list is a sibling tree.
-  const el = document.querySelector(`[data-testid="notebook-cell"][data-cell-id="${cellId}"]`)
-  if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    el.classList.add('dag-jump-highlight')
-    setTimeout(() => el.classList.remove('dag-jump-highlight'), 1500)
-  }
-}
 </script>
 
 <template>
@@ -70,7 +61,6 @@ function scrollToCell(cellId: CellId) {
   width: 240px;
   flex-shrink: 0;
   border-left: 1px solid var(--border-subtle);
-  background: var(--bg-hover);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -83,15 +73,15 @@ function scrollToCell(cellId: CellId) {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 12px;
   cursor: pointer;
   user-select: none;
   border-bottom: 1px solid var(--border-subtle);
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-size: 11px;
-  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 .notes-panel-header:hover {
   color: var(--text-primary);
@@ -104,17 +94,15 @@ function scrollToCell(cellId: CellId) {
   display: none;
 }
 .notes-panel-count {
-  background: var(--cat-surface1, var(--border-subtle));
-  color: var(--text-muted);
+  background: var(--bg-pressed);
+  color: var(--text-secondary);
   padding: 1px 6px;
   border-radius: 8px;
-  font-size: 10px;
-  letter-spacing: 0;
-  text-transform: none;
+  font-size: 11px;
 }
 .notes-panel-chevron {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 .notes-panel-body {
   flex: 1;

@@ -164,7 +164,7 @@ onBeforeUnmount(() => {
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-float);
   z-index: 50;
   padding: 0.25rem 0;
   display: flex;
