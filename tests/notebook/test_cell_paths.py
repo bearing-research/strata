@@ -1628,6 +1628,7 @@ class TestFanout:
             "store_console_outputs": lambda *_args, **_kwargs: None,
             "prepare_mounts": nothing,
             "input_refs": lambda _cell_id: {"in": "strata://artifact/in@v=1"},
+            "fetch_params": lambda _cell_id: {"fetched_doi": '{"u": "10.5061/x"}'},
             "write_cell_tables": lambda *_args: None,
             "variant_writes": {},
             "each_items": {},
@@ -1849,6 +1850,7 @@ class TestFanout:
         assert stage["provenance_hash"] == derive_subkey("prov", "out")
         assert stage["computation_key"] == "prov"
         assert stage["input_versions"] == {"in": "strata://artifact/in@v=1"}
+        assert stage["extra_params"] == {"fetched_doi": '{"u": "10.5061/x"}'}
         assert calls.cell.artifact_uris == {"out": "strata://artifact/m@v=1"}
 
     def test_an_item_without_the_output_stores_no_manifest(self):
