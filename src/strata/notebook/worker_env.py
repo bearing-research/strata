@@ -41,6 +41,7 @@ import filelock
 from strata._uv_runtime import resolve_uv
 from strata.notebook.env import renv_lock_key, uv_lock_key
 from strata.notebook.env_registry import COMPLETE_MARKER, EnvRegistryError, fetch
+from strata.notebook.worker_packages import LOGINS_VAR, IndexAccess, private_packages
 
 ENV_ROOT_VAR = "STRATA_WORKER_ENV_ROOT"
 REGISTRY_VAR = "STRATA_WORKER_ENV_REGISTRY_URL"
@@ -127,41 +128,55 @@ def _install(spec: dict[str, str], interpreter: Path, env_dir: Path) -> None:
     """``uv sync`` the lock into *env_dir*, made relocatable first.
 
     The directory then works wherever it is moved or copied: the venv ``uv sync``
-    makes itself writes this path into every console script.
+    makes itself writes this path into every console script. Packages on an index the
+    worker has a login for reach uv through the worker (``worker_packages``).
     """
+    from strata.notebook.remote_executor import worker_secret
+
     # What a failed build or a bad archive left, which uv would refuse.
     shutil.rmtree(env_dir, ignore_errors=True)
     project = env_dir.with_name(env_dir.name + ".project")
     project.mkdir(parents=True, exist_ok=True)
-    (project / "pyproject.toml").write_text(spec["pyproject"])
-    (project / "uv.lock").write_text(spec["lockfile"])
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    env["UV_PROJECT_ENVIRONMENT"] = str(env_dir)
     python = ["--python", str(interpreter)]
     steps = [
         ["venv", "--relocatable", *python, str(env_dir)],
         ["sync", "--frozen", "--no-install-project", *python],
     ]
-    for step in steps:
-        try:
-            subprocess.run(
-                [resolve_uv() or "uv", *step],
-                cwd=project,
-                env={
-                    **{k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"},
-                    "UV_PROJECT_ENVIRONMENT": str(env_dir),
-                },
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=INSTALL_TIMEOUT_SECONDS,
-            )
-        except subprocess.CalledProcessError as exc:
-            raise WorkerEnvironmentError(
-                f"uv {step[0]} failed on this worker: {exc.stderr.strip()}"
-            ) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise WorkerEnvironmentError(
-                f"uv {step[0]} on this worker timed out after {exc.timeout:g}s"
-            ) from exc
+    try:
+        access = private_packages(worker_secret(LOGINS_VAR), spec["lockfile"])
+        with access as index:
+            (project / "pyproject.toml").write_text(spec["pyproject"])
+            (project / "uv.lock").write_text(index.to_local(spec["lockfile"]))
+            if index.local:
+                for name in ("NO_PROXY", "no_proxy"):
+                    env[name] = ",".join(filter(None, [env.get(name), "127.0.0.1"]))
+            for step in steps:
+                _uv(step, project, env, index)
+    except ValueError as exc:
+        raise WorkerEnvironmentError(str(exc)) from exc
+
+
+def _uv(step: list[str], project: Path, env: dict[str, str], index: IndexAccess) -> None:
+    try:
+        subprocess.run(
+            [resolve_uv() or "uv", *step],
+            cwd=project,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=INSTALL_TIMEOUT_SECONDS,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise WorkerEnvironmentError(
+            f"uv {step[0]} failed on this worker: {index.to_index(exc.stderr.strip())}"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise WorkerEnvironmentError(
+            f"uv {step[0]} on this worker timed out after {exc.timeout:g}s"
+        ) from exc
 
 
 def _fetch(url: str, env_dir: Path) -> bool:

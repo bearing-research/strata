@@ -617,6 +617,7 @@ _WORKER_SECRETS = (
     "STRATA_NOTEBOOK_MOUNT_CREDENTIALS",
     "STRATA_PROXY_TOKEN",
     "STRATA_NOTEBOOK_REMOTE_STORE_HEADERS",
+    "STRATA_WORKER_PACKAGE_LOGINS",
 )
 
 
@@ -2142,7 +2143,11 @@ def main(argv: list[str] | None = None) -> int:
     # Before any cell can spawn: a harness under this uid can read
     # /proc/<ppid>/environ, so secrets move from the environment into memory.
     capture_worker_secrets()
-    for variable in ("STRATA_WORKER_TOKEN", "STRATA_WORKER_CONNECT_TOKEN"):
+    for variable in (
+        "STRATA_WORKER_TOKEN",
+        "STRATA_WORKER_CONNECT_TOKEN",
+        "STRATA_WORKER_PACKAGE_LOGINS",
+    ):
         if parent_still_holds_secret(variable):
             logger.warning(
                 "strata-worker's parent process (pid %d) still holds %s in "

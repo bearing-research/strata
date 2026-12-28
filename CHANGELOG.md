@@ -15,6 +15,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A worker can install from a private package index.** `STRATA_WORKER_PACKAGE_LOGINS`
+  holds the index's address with its login, and the worker fetches the packages a notebook's
+  lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)
 - **Members of a service-mode server can work in one notebook session.** With
   `STRATA_NOTEBOOK_SHARED_SESSIONS=true`, everyone in a tenant who opens a notebook gets the
   session already open on it, so each sees the others' edits and runs, and the cell lock
