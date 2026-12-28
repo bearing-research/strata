@@ -7459,7 +7459,8 @@ edges. <a href="#import-snapshot">Importing</a> the bundle needs all three. Cell
 artifacts were only described open idle rather than stale. They ran and their
 result is current; it just isn't here.</p>
 <p><code>fetches</code> lists every <code>@fetch</code> with its cell, name, URL, <code>refetch</code> policy and
-<code>pinned</code>. <code>sha256</code> is the pin, or else the digest last read. An unpinned fetch
+<code>pinned</code>. <code>sha256</code> is the pin, or else the digest last read, and <code>doi</code> the dataset
+the cell says the bytes are from. An unpinned fetch
 is the input a snapshot cannot vouch for, since its bytes are whatever the URL
 serves at the next run, so a preflight can flag them from this list. A pinned
 or <code>refetch=never</code> fetch carried under <code>include=all</code> runs on the importing side

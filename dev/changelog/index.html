@@ -5036,6 +5036,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   <code>run_snippet</code> answer <code>status: running</code> after <code>wait_seconds</code> (50) and the run goes on;
   <code>get_cell</code> takes <code>wait_seconds</code> too, and shows what a running cell has printed. Many
   clients give up on a tool call after 60 seconds, which stopped the cell. (#1917)</li>
+<li><strong>A fetch can name the dataset it reads.</strong> <code># @fetch zones &lt;url&gt; doi=10.5061/dryad.8515</code>
+  records the DOI with the result, so its lineage, publication page and RO-Crate lead to
+  the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)</li>
 <li><strong>A worker can install from a private package index.</strong> <code>STRATA_WORKER_PACKAGE_LOGINS</code>
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)</li>
