@@ -1719,23 +1719,60 @@ def deserialize_value(
     return handler.deserialize(Path(file_path))
 
 
-def _display_table(table: Any) -> Any:
-    """*table* as a viewer shows it, by its ``pandas`` schema metadata.
+def _is_label(arrow_type: Any) -> bool:
+    import pyarrow as pa
 
-    An unnamed index is hidden and a named one leads, as pandas prints them. Only for
-    showing: the stored table keeps every column, which the reader rebuilds the index from.
+    is_a = pa.types
+    return (
+        is_a.is_string(arrow_type)
+        or is_a.is_large_string(arrow_type)
+        or is_a.is_floating(arrow_type)
+        or is_a.is_timestamp(arrow_type)
+        or is_a.is_date(arrow_type)
+    )
+
+
+def _shown_columns(table: Any) -> dict[str, str]:
+    """The columns of *table* a viewer shows, in order, by its ``pandas`` schema metadata:
+    each one's name in the table, and the name it is shown under.
+
+    An index leads, as pandas prints it. One with no name gets the name ``reset_index``
+    would give it when it is of text, floats or times. Of integers it is hidden, since those
+    are mostly positions a filter left behind; so is one of a type (category, period,
+    interval) that Arrow cannot sort, count or write to CSV.
     """
-    metadata = table.schema.pandas_metadata
-    if not metadata:
-        return table
-    # A RangeIndex is stored as a dict, with no column to hide.
-    index_columns = [name for name in metadata.get("index_columns", []) if isinstance(name, str)]
-    if not index_columns:
-        return table
+    metadata = table.schema.pandas_metadata or {}
+    # A RangeIndex is stored as a dict, with no column to show.
+    levels = [
+        (level, name)
+        for level, name in enumerate(metadata.get("index_columns", []))
+        if isinstance(name, str) and name in table.column_names
+    ]
     labels = {entry.get("field_name"): entry.get("name") for entry in metadata.get("columns", [])}
-    named = [name for name in index_columns if labels.get(name) is not None]
-    others = [name for name in table.column_names if name not in index_columns]
-    return table.select([name for name in named if name in table.column_names] + others)
+    stored = {name for _, name in levels}
+    others = [name for name in table.column_names if name not in stored]
+    taken = {*others, *(name for name in stored if labels.get(name) is not None)}
+    shown: dict[str, str] = {}
+    for level, name in levels:
+        if labels.get(name) is not None:
+            shown[name] = name
+        elif _is_label(table.schema.field(name).type):
+            label = "index" if len(levels) == 1 and "index" not in taken else f"level_{level}"
+            while label in taken:
+                label += "_"
+            taken.add(label)
+            shown[name] = label
+    return shown | {name: name for name in others}
+
+
+def _display_table(table: Any) -> Any:
+    """*table* with the columns a viewer shows. Only for showing: the stored table keeps
+    every column under its own name, which the reader rebuilds the index from.
+    """
+    if len(set(table.column_names)) < table.num_columns:
+        return table  # Arrow cannot select one of two columns of a name
+    shown = _shown_columns(table)
+    return table.select(list(shown)).rename_columns(list(shown.values()))
 
 
 def _load_arrow_table(blob: bytes) -> Any | None:
@@ -1871,7 +1908,7 @@ def _apply_search(table: Any, search: str | None) -> Any:
 
     mask = None
     # What the viewer shows: a hidden index must not explain why a row matched.
-    for col in _display_table(table).column_names:
+    for col in _shown_columns(table):
         try:
             as_str = pc.cast(table[col], pa.string())
         except (pa.ArrowInvalid, pa.ArrowNotImplementedError):
@@ -1892,7 +1929,16 @@ def _filter_search_sort(
     sort_by: str | None,
     sort_dir: str,
 ) -> Any:
-    """Apply filters, then global search, then a global sort, in that order."""
+    """Apply filters, then global search, then a global sort, in that order.
+
+    A column is named as the viewer shows it.
+    """
+    stored = {shown: name for name, shown in _shown_columns(table).items()}
+    filters = [
+        {**f, "col": stored.get(f["col"], f["col"])} if isinstance(f.get("col"), str) else f
+        for f in filters or []
+    ]
+    sort_by = stored.get(sort_by or "", sort_by)
     table = _apply_filters(table, filters)
     table = _apply_search(table, search)
     if sort_by and sort_by in table.column_names:

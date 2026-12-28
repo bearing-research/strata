@@ -1159,6 +1159,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A table shows the labels its rows have.** What `describe()`, `corr()` or a frame indexed
+  by dates or names gives was shown without its unnamed index, so its rows could not be told
+  apart. Such an index now leads as `index`, the name `reset_index` gives it, and can be
+  searched, sorted and filtered. The positions a filter leaves behind stay hidden. (#1916)
 - **Cells that run as a separate user have a home folder.** With
   `STRATA_NOTEBOOK_HARNESS_USER` naming a user whose home does not exist, `HOME` named a
   folder no cell could make, so matplotlib warned under every figure and a library that
