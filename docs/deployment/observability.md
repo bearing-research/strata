@@ -280,7 +280,7 @@ checks:
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Liveness. Returns `{"status":"ok","pid":...}` if the server is running, `pid` naming its process. Used by Docker / Fly / k8s. |
-| `GET /health/busy` | Whether the server has work besides this request: another request or socket open, or a notebook run, build or warm job in flight. Asked before replacing the server. |
+| `GET /health/busy` | Whether the server has work: a request or socket open besides these probes, or a notebook run, build or warm job in flight (`working`). Asked before replacing the server. With `?wait_seconds=` (at most 60) it answers once nothing is `working`, or after that long: a host that suspends a server nobody is connected to can be kept from it by asking again while it works. Waiting needs a credential where the server asks for one; the answer at once does not. |
 | `GET /health/ready` | Readiness. `503` while draining, when both QoS tiers have been saturated for over 30s, or when the Parquet metadata cache (SQLite under `STRATA_CACHE_DIR`) or the artifact store's database (SQLite, or Postgres through `STRATA_ARTIFACT_METADATA_DSN`) does not answer a query within 5 seconds. The blob backend is not probed. |
 | `GET /health/dependencies` | Per-check report (disk cache, metadata store, Arrow memory, thread pools, rate limiter, eviction pressure); `503` if any check is unhealthy. |
 | `GET /metrics/prometheus` | Scrape target. Returns Prometheus textfile. |

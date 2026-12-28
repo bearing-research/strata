@@ -1883,6 +1883,24 @@ async def test_last_websocket_disconnect_cancels_running_execution(notebook_sess
     assert _notebook_execution_state[session.id].execution_task is None
 
 
+@pytest.mark.asyncio
+async def test_a_run_outlives_the_browser_where_the_server_says_so(notebook_session, monkeypatch):
+    from strata.notebook.ws import _ensure_execution_state, _tear_down_notebook_state
+
+    _, session = notebook_session
+    config = SimpleNamespace(notebook_runs_outlive_browser=True)
+    monkeypatch.setattr("strata.serving.server_config", lambda: config)
+    state = _ensure_execution_state(session.id)
+    ends = asyncio.Event()
+    state.execution_task = task = asyncio.create_task(ends.wait())
+
+    await _tear_down_notebook_state(session.id, task)
+
+    assert state.active_task() is task
+    ends.set()
+    assert await task
+
+
 # --- Source update / cancel ---
 
 

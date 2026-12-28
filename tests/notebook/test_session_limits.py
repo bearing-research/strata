@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import shutil
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -661,8 +662,10 @@ class TestServerShutdown:
     ):
         import uvicorn
 
-        from strata.server import _ShutdownAnnouncingServer
+        from strata import server
 
+        stopping = threading.Event()
+        monkeypatch.setattr(server, "stopping", stopping)
         first, second = (manager.open_notebook(_notebook(tmp_path, n)) for n in ("one", "two"))
         connected = [await _connect(first), await _connect(second)]
         sockets = [socket for socket, _ in connected]
@@ -674,8 +677,9 @@ class TestServerShutdown:
             )
 
         monkeypatch.setattr(uvicorn.Server, "shutdown", uvicorn_shutdown)
-        await _ShutdownAnnouncingServer(uvicorn.Config("strata.server:app")).shutdown()
+        await server._ShutdownAnnouncingServer(uvicorn.Config("strata.server:app")).shutdown()
 
+        assert stopping.is_set(), "a request that waits is let go"
         assert reasons_when_uvicorn_shut_down == [["shutdown"], ["shutdown"]]
         for socket, task in connected:
             await _until(task.done)
