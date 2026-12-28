@@ -43,19 +43,20 @@ def _input_version_to_artifact_ref(
     return (f"strata://artifact/{artifact_id}@v={version}", artifact_id, version)
 
 
-def _leaf_node(input_uri: str, input_version: str, fetched_at: float | None) -> LineageNode:
+def _leaf_node(input_uri: str, input_version: str, reader: BuildMetadata) -> LineageNode:
     """An input that is not an artifact in this store.
 
     A notebook records a fetched URL against the digest of the bytes it read
-    (``sha256:<hex>``), and when the reader recorded the download, that time;
-    anything else is a table, versioned by its snapshot.
+    (``sha256:<hex>``), and when *reader*, the run that read it, recorded the download's
+    time or the dataset's DOI, those; anything else is a table, versioned by its snapshot.
     """
     if input_version.startswith("sha256:"):
         return LineageNode(
             uri=input_uri,
             type="fetch",
             content_sha256=input_version.removeprefix("sha256:"),
-            created_at=fetched_at,
+            created_at=_fetch_time(reader, input_uri),
+            doi=_fetch_doi(reader, input_uri),
         )
     return LineageNode(uri=input_uri, type="table")
 
@@ -83,11 +84,22 @@ class BuildMetadata(NamedTuple):
     source: str = ""
     # ``{url: unix time}`` each fetched input was downloaded.
     fetched_at: dict[str, float] = {}
+    # ``{url: doi}`` of the dataset each fetched input is from, where the cell names it.
+    fetched_doi: dict[str, str] = {}
     # Recorded by a ``-- @cache snapshot`` SQL cell (``notebook.sql.time_travel``).
     snapshot_at: str | None = None
     snapshot_valid_until: str | None = None
     content_type: str = ""
     widget: bool = False
+
+
+def _by_url(recorded: str | None) -> dict:
+    """A ``{url: value}`` param of a fetch, or ``{}`` if absent/malformed."""
+    try:
+        values = json.loads(recorded or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    return values if isinstance(values, dict) else {}
 
 
 def _build_metadata(transform_spec: str | None) -> BuildMetadata:
@@ -100,16 +112,13 @@ def _build_metadata(transform_spec: str | None) -> BuildMetadata:
         duration = int(params.get("build_duration_ms") or 0)
     except (TypeError, ValueError):
         duration = 0
-    try:
-        fetched_at = json.loads(params.get("fetched_at") or "{}")
-    except (json.JSONDecodeError, TypeError):
-        fetched_at = {}
     return BuildMetadata(
         build_env=str(params.get("build_env") or ""),
         build_duration_ms=duration,
         env_hash=str(params.get("env_hash") or ""),
         source=str(params.get("source") or ""),
-        fetched_at=fetched_at if isinstance(fetched_at, dict) else {},
+        fetched_at=_by_url(params.get("fetched_at")),
+        fetched_doi=_by_url(params.get("fetched_doi")),
         snapshot_at=params.get("sql_snapshot_at") or None,
         snapshot_valid_until=params.get("sql_snapshot_valid_until") or None,
         content_type=str(params.get("content_type") or ""),
@@ -158,6 +167,12 @@ def _fetch_time(meta: BuildMetadata, url: str) -> float | None:
     """When the reader downloaded *url*, or ``None`` if it recorded no usable time."""
     value = meta.fetched_at.get(url)
     return float(value) if isinstance(value, int | float) else None
+
+
+def _fetch_doi(meta: BuildMetadata, url: str) -> str | None:
+    """The DOI the reader named for *url*'s dataset, if any."""
+    value = meta.fetched_doi.get(url)
+    return value if isinstance(value, str) and value else None
 
 
 def _load_input_versions(input_versions: str | None) -> dict[str, str]:
@@ -233,9 +248,7 @@ class ArtifactService:
                 queue.append((resolved_uri, inp_artifact_id, inp_version, 1))
             elif input_uri not in visited:
                 visited.add(input_uri)
-                nodes[input_uri] = _leaf_node(
-                    input_uri, input_version, _fetch_time(root_meta, input_uri)
-                )
+                nodes[input_uri] = _leaf_node(input_uri, input_version, root_meta)
 
         # BFS over transitive dependencies.
         max_depth_reached = 0
@@ -307,9 +320,12 @@ class ArtifactService:
                     queue.append((resolved_uri, nested_id, nested_ver, depth + 1))
                 elif inp_uri not in visited:
                     visited.add(inp_uri)
-                    nodes[inp_uri] = _leaf_node(
-                        inp_uri, inp_version, _fetch_time(input_meta, inp_uri)
-                    )
+                    nodes[inp_uri] = _leaf_node(inp_uri, inp_version, input_meta)
+                elif inp_version == f"sha256:{nodes[inp_uri].content_sha256}" and not (
+                    nodes[inp_uri].doi
+                ):
+                    # Another step read the same bytes, without naming their dataset.
+                    nodes[inp_uri].doi = _fetch_doi(input_meta, inp_uri)
 
         return ArtifactLineageResponse(
             artifact_uri=artifact_uri,

@@ -217,7 +217,7 @@
           "fetch_unreadable",
           "error",
           1,
-          "`@fetch f` could not be read (expected `@fetch <name> <url> [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
+          "`@fetch f` could not be read (expected `@fetch <name> <url> [doi=<doi>] [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
         ]
       ],
       "p": []
@@ -1168,7 +1168,7 @@
           "fetch_unreadable",
           "error",
           1,
-          "`@fetch f` could not be read (expected `@fetch <name> <url> [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
+          "`@fetch f` could not be read (expected `@fetch <name> <url> [doi=<doi>] [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
         ]
       ],
       "p": []
@@ -2216,7 +2216,7 @@
           "fetch_unreadable",
           "error",
           1,
-          "`@fetch f` could not be read (expected `@fetch <name> <url> [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
+          "`@fetch f` could not be read (expected `@fetch <name> <url> [doi=<doi>] [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
         ]
       ],
       "p": []
@@ -3316,7 +3316,7 @@
           "fetch_unreadable",
           "error",
           1,
-          "`@fetch f` could not be read (expected `@fetch <name> <url> [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
+          "`@fetch f` could not be read (expected `@fetch <name> <url> [doi=<doi>] [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
         ],
         [
           "sql_connection_missing",
@@ -4567,7 +4567,7 @@
           "fetch_unreadable",
           "error",
           1,
-          "`@fetch f` could not be read (expected `@fetch <name> <url> [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
+          "`@fetch f` could not be read (expected `@fetch <name> <url> [doi=<doi>] [sha256=<hex>] [refetch=never|stale|always]`), so the cell does not run."
         ]
       ],
       "p": []

@@ -36,6 +36,7 @@ _RECORDED_ONLY = frozenset(
         "build_duration_ms",
         "hardware",
         "fetched_at",
+        "fetched_doi",
         "loop_run",
         "sql_write_session",
         "sql_write_state",

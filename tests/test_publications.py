@@ -1733,7 +1733,9 @@ class TestExternalInputs:
     # 2026-01-02 03:04 UTC, well before the step that read the bytes.
     RETRIEVED = 1767323040.0
 
-    def _published(self, tmp_path, url: str, *, fetched_at: float | None = None):
+    def _published(
+        self, tmp_path, url: str, *, fetched_at: float | None = None, doi: str | None = None
+    ):
         import json
 
         from strata.notebook.artifact_integration import NotebookArtifactManager
@@ -1748,9 +1750,11 @@ class TestExternalInputs:
             provenance_hash="a" * 64,
             input_versions={url: f"sha256:{self.DIGEST}"},
             source="plt.plot(pd.read_csv(zones))",
-            extra_params=(
-                {"fetched_at": json.dumps({url: fetched_at})} if fetched_at is not None else None
-            ),
+            extra_params={
+                name: json.dumps({url: value})
+                for name, value in (("fetched_at", fetched_at), ("fetched_doi", doi))
+                if value is not None
+            },
         )
         publication = manager.artifact_store.publish_artifact(figure.id, figure.version)
         lineage = ArtifactService().build_lineage(
@@ -1798,6 +1802,84 @@ class TestExternalInputs:
 
         assert "Retrieved" in external
         assert "2026-01-02 03:04 UTC" in external
+
+    def _crate_entities(self, tmp_path, url: str, doi: str) -> dict:
+        from strata.api.provenance_ld import build_crate
+
+        publication, figure, lineage = self._published(tmp_path, url, doi=doi)
+        crate = build_crate(
+            publication=publication,
+            artifact=figure,
+            lineage=lineage,
+            content_type="image/png",
+            payload_id="artifact.png",
+            include_descriptor=True,
+        )
+        ids = [e["@id"] for e in crate["@graph"]]
+        assert len(ids) == len(set(ids))
+        return {e["@id"]: e for e in crate["@graph"]}
+
+    def test_the_page_and_the_crate_name_the_dataset(self, tmp_path):
+        url = "https://example.org/taxi_zones.csv"
+        entities = self._crate_entities(tmp_path, url, "10.5061/dryad.8515")
+
+        dataset = "https://doi.org/10.5061/dryad.8515"
+        assert entities[url]["isPartOf"] == {"@id": dataset}
+        assert entities[dataset]["@type"] == "Dataset"
+        page = self._page(*self._published(tmp_path / "page", url, doi="10.5061/dryad.8515"))
+        assert "<code>10.5061/dryad.8515</code>" in page
+
+    def test_a_dois_reserved_characters_are_escaped_in_the_crate(self, tmp_path):
+        url = "https://example.org/a.csv"
+        entities = self._crate_entities(tmp_path, url, "10.1002/(SICI)1<1661::A>3.0#b")
+
+        assert entities[url]["isPartOf"] == {
+            "@id": "https://doi.org/10.1002/(SICI)1%3C1661::A%3E3.0%23b"
+        }
+
+    def test_a_url_that_is_the_dois_own_is_one_entity(self, tmp_path):
+        url = "https://doi.org/10.5061/dryad.8515"
+        entity = self._crate_entities(tmp_path, url, "10.5061/dryad.8515")[url]
+
+        assert (entity["@type"], entity["identifier"]) == ("File", url)
+        assert "isPartOf" not in entity
+
+    @pytest.mark.parametrize("same_bytes", [True, False])
+    def test_a_dataset_another_reader_names_is_of_the_bytes_it_read(self, tmp_path, same_bytes):
+        from strata.notebook.artifact_integration import NotebookArtifactManager
+        from strata.services.artifact import ArtifactService
+
+        url = "https://example.org/taxi_zones.csv"
+        manager = NotebookArtifactManager("nb", artifact_dir=tmp_path / "fetched")
+
+        def store(cell, inputs, **params):
+            return manager.store_cell_output(
+                cell_id=cell,
+                variable_name="x",
+                blob_data=b"1",
+                content_type="json/object",
+                provenance_hash=cell * 32,
+                input_versions=inputs,
+                source="x = 1",
+                extra_params=params,
+            )
+
+        upstream = self.DIGEST if same_bytes else "0" * 64
+        doi = "10.5061/dryad.8515"
+        named = store("a1", {url: f"sha256:{upstream}"}, fetched_doi=json.dumps({url: doi}))
+        ref = f"{named.id}@v={named.version}"
+        figure = store("b2", {url: f"sha256:{self.DIGEST}", f"strata://artifact/{ref}": ref})
+        lineage = ArtifactService().build_lineage(
+            manager.artifact_store,
+            artifact=figure,
+            artifact_id=figure.id,
+            version=figure.version,
+            tenant_filter=None,
+            max_depth=5,
+        )
+
+        (node,) = [n for n in lineage.nodes if n.type == "fetch"]
+        assert node.doi == (doi if same_bytes else None)
 
     def test_a_step_with_no_recorded_retrieval_claims_none(self, tmp_path):
         url = "https://example.org/taxi_zones.csv"

@@ -47,6 +47,21 @@ def _prune(entity: dict) -> dict:
     return {k: v for k, v in entity.items() if v not in (None, "", [], {})}
 
 
+def _doi_url(doi: str) -> str:
+    """The DOI as an IRI: a suffix may hold characters one does not (``<``, ``#``)."""
+    from urllib.parse import quote
+
+    return f"https://doi.org/{quote(doi, safe='/:;()')}"
+
+
+def _dataset_of(node) -> dict:
+    """The dataset a fetched file is from: what holds it, or what the URL itself is."""
+    if not node.doi:
+        return {}
+    dataset = _doi_url(node.doi)
+    return {"identifier": dataset} if node.uri == dataset else {"isPartOf": {"@id": dataset}}
+
+
 def _fragment(value: str) -> str:
     """Percent-encode a value for use in a fragment identifier.
 
@@ -203,6 +218,11 @@ def build_crate(
     # Table inputs and unresolved leaves are referenced by ``_inputs_for``, so
     # they need nodes or the @id dangles. Datasets, not Files: a table lives in
     # a lake, not in this crate.
+    # A URL that is its own dataset's DOI is one entity: the file.
+    datasets = dict.fromkeys(_doi_url(n.doi) for n in lineage.nodes if n.doi)
+    for node in lineage.nodes:
+        datasets.pop(node.uri, None)
+    graph.extend({"@id": doi, "@type": "Dataset", "identifier": doi} for doi in datasets)
     for node in lineage.nodes:
         if node.type == "fetch":
             # A web data entity is a File whose @id is its URL (RO-Crate 1.1
@@ -218,6 +238,7 @@ def build_crate(
                         "description": "Bytes read from this URL when the step ran.",
                         # RO-Crate's term for when a web data entity was retrieved.
                         "sdDatePublished": _iso(node.created_at),
+                        **_dataset_of(node),
                     }
                 )
             )

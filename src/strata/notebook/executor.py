@@ -514,6 +514,7 @@ class CellExecutor:
         self._table_refs: dict[str, dict[str, str]] = {}
         # When each of those bytes was downloaded, ``{url: unix time}``, for the record.
         self._fetch_times: dict[str, dict[str, float]] = {}
+        self._fetch_dois: dict[str, dict[str, str]] = {}
         # Same for ``@dataset``: ``{strata://name/<reference>: <id>@v=<n>}``.
         self._dataset_refs: dict[str, dict[str, str]] = {}
         # Bytes each read-only remote mount downloaded on this server during a cell's run,
@@ -1106,6 +1107,7 @@ class CellExecutor:
         self._table_refs[cell_id] = table_refs
         self.session.get_artifact_manager().record_table_locations(cell_id, table_locations)
         self._fetch_times[cell_id] = fetch_times
+        self._fetch_dois[cell_id] = {f.url: f.doi for f in annotations.fetches if f.doi}
         dataset_fingerprints, datasets, dataset_error = await self._resolve_datasets(
             annotations.datasets
         )
@@ -1670,6 +1672,7 @@ class CellExecutor:
             store_console_outputs=self._store_console_outputs,
             prepare_mounts=self._prepare_mounts,
             input_refs=self._input_refs,
+            fetch_params=self._fetch_params,
             write_cell_tables=self._write_cell_tables,
             variant_writes=self._variant_writes,
             each_items=self._each_items,
@@ -2328,9 +2331,12 @@ class CellExecutor:
         return fingerprints, fetched, refs, times, error, error_code
 
     def _fetch_params(self, cell_id: str) -> dict[str, str]:
-        """Transform params recording when each fetched input was downloaded, if any."""
-        times = self._fetch_times.get(cell_id)
-        return {"fetched_at": json.dumps(times, sort_keys=True)} if times else {}
+        """Transform params saying when each fetched input was downloaded, and its dataset's DOI."""
+        recorded = {
+            "fetched_at": self._fetch_times.get(cell_id),
+            "fetched_doi": self._fetch_dois.get(cell_id),
+        }
+        return {key: json.dumps(v, sort_keys=True) for key, v in recorded.items() if v}
 
     async def _resolve_datasets(
         self, dataset_specs: list[DatasetSpec]
@@ -2723,6 +2729,7 @@ class CellExecutor:
                 env_hash=env_hash,
                 input_versions=input_versions,
                 variant=variant,
+                extra_params=self._fetch_params(cell_id),
             )
         finally:
             await store.aclose()
@@ -4044,6 +4051,7 @@ class CellExecutor:
             source=source,
             env_hash=env_hash,
             variant=variant,
+            extra_params=self._fetch_params(cell_id),
             computation_key=computation_key,
         )
 

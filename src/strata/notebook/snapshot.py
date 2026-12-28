@@ -146,6 +146,7 @@ def list_fetches(session: NotebookSession) -> list[dict[str, Any]]:
                     "pinned": spec.sha256 is not None,
                     "sha256": spec.sha256 or (recorded.sha256 if recorded else None),
                     "refetch": spec.refetch,
+                    "doi": spec.doi,
                 }
             )
     return fetches

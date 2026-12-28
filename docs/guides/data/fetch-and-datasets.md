@@ -21,8 +21,17 @@ variable it lives only in the declaring cell. In an R cell it is the path as a
 string. A `@loop` cell cannot declare a fetch, because each iteration is a
 separate run; fetch in an upstream cell instead.
 
-Format: `# @fetch <name> <url> [sha256=<digest>] [refetch=never|stale|always]`.
+Format:
+`# @fetch <name> <url> [doi=<doi>] [sha256=<digest>] [refetch=never|stale|always]`.
 
+- **`doi=<doi>` says which published dataset the bytes are from**, such as
+  `doi=10.5061/dryad.8515` (a `doi:` or `https://doi.org/` in front is dropped).
+  A download address often does not name its dataset, and the DOI is what a paper
+  cites. The lineage carries it, a [publication](../../notebook/publishing.md) page
+  shows it beside the URL, and the RO-Crate links the file to the dataset. It
+  changes nothing about the run, so adding one leaves the cell's result current; a
+  result stored before is without it until you rerun the cell (`↻`), since a normal run
+  finds that result and keeps it.
 - **`sha256=<digest>` pins the bytes.** The digest is the fingerprint, checked
   without the network while the cached copy matches. If the URL serves anything
   else, the cell fails with both digests and the error code
