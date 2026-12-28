@@ -5,6 +5,8 @@ downstream cells can import them, and blocks export when the slice is not
 self-contained.
 """
 
+import pytest
+
 from strata.notebook.module_export import build_module_export_plan, runtime_binding_names
 
 # Pure module cells: no drops, exactly the pre-slicing behavior.
@@ -331,12 +333,29 @@ def test_a_rebound_constant_hides_no_later_binding() -> None:
     assert "x = 5" not in plan.module_source
 
 
-def test_a_default_over_a_rebound_constant_blocks_export() -> None:
-    """The default was read before the constant was reassigned."""
-    source = "n = 1\ndef f(x=n):\n    return x\nn = g()"
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f(x=n):\n    return x",
+        "class f:\n    rate = n",
+        "class f:\n    def m(self, x=n):\n        return x",
+        "class f:\n    class Inner:\n        rate = n",
+    ],
+)
+def test_code_that_read_a_constant_before_it_was_rebound_blocks_export(code) -> None:
+    source = f"n = 1\n{code}\nn = g()"
     plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
     assert "f" in plan.blocking_symbols
     assert "reassigns: n" in plan.format_error()
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["f = None\ndef f():\n    return 1\nf = wrap(f)", "f = None\nimport f\nf = wrap(f)"],
+)
+def test_a_def_or_import_rebound_after_a_constant_still_blocks_export(source) -> None:
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert "diverge" in plan.format_error()
 
 
 def test_augmented_assignment_to_kept_name_blocks_export() -> None:

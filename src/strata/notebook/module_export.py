@@ -161,8 +161,10 @@ def build_module_export_plan(
         dropped_bindings.update(_module_bindings_in(node))
     divergent = kept_bindings & dropped_bindings
     # A constant the cell reassigns (``epoch = 0`` before its loop) has its value as of the
-    # run's end, like any runtime value: hydrated rather than kept in the slice.
+    # run's end, like any runtime value: hydrated rather than kept in the slice. Not one a
+    # kept def, class or import binds too.
     rebound: set[str] = set()
+    code = _kept_bindings([n for n in keep_nodes if not _is_literal_constant_assignment(n)])
     constants = [
         (node, set(_target_names_for_assignment(node)))
         for node in keep_nodes
@@ -171,7 +173,7 @@ def build_module_export_plan(
     while moved := [
         (node, names)
         for node, names in constants
-        if node in keep_nodes and names & (divergent | rebound) and names <= injectable
+        if node in keep_nodes and names & (divergent | rebound) and names <= injectable - code
     ]:
         for node, names in moved:
             rebound |= names
@@ -236,8 +238,11 @@ def build_module_export_plan(
                 "top-level expressions reference names not defined or imported in "
                 f"this cell: {', '.join(sorted(module_load_hard))}"
             )
-        # A default or a decorator read the constant before it was reassigned.
-        if early := module_load_unresolved & rebound:
+        # A default, a decorator or a class body read the constant before it was reassigned.
+        read_at_load = module_load_unresolved.union(
+            *(_class_body_reads(child) for child in module_table.get_children())
+        )
+        if early := read_at_load & rebound:
             module_load_hard |= early
             unsupported_reasons.append(
                 "top-level expressions reference names this cell reassigns: "
@@ -366,6 +371,15 @@ def _scope_unresolved(scope: symtable.SymbolTable, module_locals: set[str]) -> s
         if inner.get_type() in ("function", "class"):
             missing.update(_scope_unresolved(inner, module_locals))
     return missing
+
+
+def _class_body_reads(scope: symtable.SymbolTable) -> set[str]:
+    """Module globals a class statement reads as it runs: in its body, a method's default,
+    a nested class. Empty for any other scope."""
+    if scope.get_type() != "class":
+        return set()
+    reads = {s.get_name() for s in scope.get_symbols() if s.is_referenced() and s.is_global()}
+    return reads.union(*(_class_body_reads(inner) for inner in scope.get_children()))
 
 
 def _is_literal_constant_assignment(node: ast.AST) -> bool:
