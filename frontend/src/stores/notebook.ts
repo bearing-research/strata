@@ -75,6 +75,7 @@ import {
   appendConsole,
   replaceConsole,
   startConsoleRun,
+  runningSince,
   startsRun,
   syncConsole,
 } from '../utils/consoleChunk'
@@ -1012,6 +1013,7 @@ function applyBackendCellState(localCell: Cell, serverCell: any) {
   localCell.isLeaf = serverCell.is_leaf || false
   localCell.createdBy = typeof serverCell.created_by === 'string' ? serverCell.created_by : null
   localCell.updatedBy = typeof serverCell.updated_by === 'string' ? serverCell.updated_by : null
+  localCell.runningSinceMs = runningSince(serverCell, Date.now())
   localCell.status = serverCell.status || 'idle'
   localCell.worker = serverCell.worker ?? null
   localCell.workerOverride = serverCell.worker_override ?? null
@@ -1320,6 +1322,7 @@ function parseBackendCellPayload(raw: any): Cell {
     language: raw.language || 'python',
     order: raw.order ?? 0,
     status: (raw.status || 'idle') as CellStatus,
+    runningSinceMs: runningSince(raw, Date.now()),
     worker: raw.worker ?? null,
     workerOverride: raw.worker_override ?? null,
     timeout: raw.timeout ?? null,
@@ -2105,6 +2108,12 @@ function initializeWebSocket() {
         cell.streamBuffer = undefined
         cell.streamAttempt = undefined
         cell.installedPackage = undefined
+        cell.runningSinceMs = undefined
+        // Its last failure is not this run's: what it prints now shows in its place.
+        if (cell.output?.error) {
+          cell.displayOutputs = []
+          cell.output = undefined
+        }
         startConsoleRun(cell)
       }
 
@@ -3058,6 +3067,7 @@ async function addDependencyAction(pkg: string) {
       syncCellsFromBackend(data.cells)
     }
   } catch (err: any) {
+    dependencyLoading.value = false
     dependencyError.value = err.message || 'Failed to add dependency'
     syncEnvironmentPayloadFromBackend(err?.payload)
     finishEnvironmentOperation(
@@ -3145,6 +3155,7 @@ async function removeDependencyAction(pkg: string) {
       syncCellsFromBackend(data.cells)
     }
   } catch (err: any) {
+    dependencyLoading.value = false
     dependencyError.value = err.message || 'Failed to remove dependency'
     syncEnvironmentPayloadFromBackend(err?.payload)
     finishEnvironmentOperation(

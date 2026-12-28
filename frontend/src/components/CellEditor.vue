@@ -638,9 +638,7 @@ watch(
   () => props.cell.status,
   (status, prev) => {
     if (status === 'running' && prev !== 'running') {
-      // Already running at mount (reload): the real start is unknown, so
-      // count from first observation as a lower bound.
-      runStartedAtMs.value = Date.now()
+      runStartedAtMs.value = props.cell.runningSinceMs ?? Date.now()
       startTicker()
     } else if (status !== 'running') {
       runStartedAtMs.value = null

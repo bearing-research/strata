@@ -8,7 +8,7 @@ export interface CellConsole {
   consoleStderr?: string
 }
 
-// A cell's console after one `cell_console` frame. Chunk 0 of a remote run's
+// A cell's console after one `cell_console` frame. Chunk 0 of a run's
 // stream starts it afresh, so the last run's text does not stay above the new
 // run's; every other frame appends.
 export function applyConsoleChunk(
@@ -34,6 +34,13 @@ export function appendConsole(cell: CellConsole, payload: Record<string, unknown
 // `remote_build_state` only moves a remote cell's badge mid-run.
 export function startsRun(payload: Record<string, unknown>): boolean {
   return payload.status === 'running' && payload.remote_build_state === undefined
+}
+
+// When a running cell's run began on this browser's clock, from the server's `running_ms`.
+export function runningSince(cell: Record<string, unknown>, now: number): number | undefined {
+  return cell.status === 'running' && typeof cell.running_ms === 'number'
+    ? now - cell.running_ms
+    : undefined
 }
 
 // `cell_status: running`: the run starts with an empty console.

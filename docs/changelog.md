@@ -17,6 +17,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A cell on this machine shows what it prints while it runs.** Its output came only with
+  its result, so a long cell looked stuck, and one that was killed or timed out showed
+  nothing of it. Loop and R cells, and the instances of an `@each` or `@per_variant` cell,
+  still show theirs at the end. (#PRN)
 - **A published folder can be archived without its files.** `GET /p/<token>/archive.zip?files=listed`
   holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
   for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
@@ -1177,6 +1181,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A running cell's clock survives a reload.** It started again from zero for whoever
+  opened the notebook mid-run, and a cell that had failed kept its old traceback under the
+  new run. (#PRN)
+- **A package name that is refused no longer locks the package box.** It stayed disabled
+  until the page was reloaded. (#PRN)
 - **A running cell can no longer be deleted.** It is refused until the cell is cancelled, as
   over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up

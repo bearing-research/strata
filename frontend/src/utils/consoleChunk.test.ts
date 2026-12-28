@@ -6,6 +6,7 @@ import {
   applyConsoleChunk,
   type CellConsole,
   replaceConsole,
+  runningSince,
   startConsoleRun,
   startsRun,
   syncConsole,
@@ -13,6 +14,12 @@ import {
 
 test("a run's first chunk replaces the last run's console", () => {
   assert.equal(applyConsoleChunk('epoch 9 of the last run\n', 'epoch 1\n', 0), 'epoch 1\n')
+})
+
+test("a run this page did not see start began the server's running_ms ago", () => {
+  assert.equal(runningSince({ status: 'running', running_ms: 90_000 }, 100_000), 10_000)
+  assert.equal(runningSince({ status: 'running' }, 100_000), undefined)
+  assert.equal(runningSince({ status: 'ready', running_ms: 90_000 }, 100_000), undefined)
 })
 
 test('later chunks append', () => {

@@ -13,8 +13,8 @@ import shutil
 import sys
 import time
 import uuid
-from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,7 +23,7 @@ import anyio.to_thread
 from vestigo import checkpoint_files
 from vestigo.provenance import derive_subkey
 
-from strata.notebook import runs
+from strata.notebook import console_relay, runs
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
@@ -72,7 +72,13 @@ from strata.notebook.process_tree import ended_early_message, is_a_deadline
 from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.quiesce import NotebookQuiesced
 from strata.notebook.read_audit import UNDECLARED_IMPORT, UNDECLARED_LISTING, UNDECLARED_READ
-from strata.notebook.run_channel import CHECKPOINTS_DIR, EVENTS_FD_ENV, RESTORE_DIR
+from strata.notebook.run_channel import (
+    CHECKPOINTS_DIR,
+    CONSOLE_EVENT,
+    EVENT_KEY,
+    EVENTS_FD_ENV,
+    RESTORE_DIR,
+)
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import RunScope, in_thread
 from strata.notebook.runtime_state import persist_cell_unsaved
@@ -284,6 +290,7 @@ async def run_python_cell(
     """
     remote_metadata: dict[str, str] = {}
     exec_result: CellExecutionResult | None = None
+    local_run: LocalRun | None = None
     # Unset in the frame that dispatches a fan-out: each instance keeps what its worker
     # uploaded under its own key, so that frame has nothing to keep.
     provenance_hash: str | None = None
@@ -737,7 +744,6 @@ async def run_python_cell(
             # A run here or on an HTTP worker is an execution of the notebook's ledger: a
             # build with an attempt whose lease this process renews, open until its outputs
             # are stored. A remote one's transport build is another row, in the server's store.
-            local_run: LocalRun | None = None
             on_this_machine = (
                 worker_spec is not None and worker_spec.backend == WorkerBackendType.LOCAL
             )
@@ -1113,9 +1119,12 @@ async def run_python_cell(
                 cell_id, source, None, provenance_hash, env_hash, variant=fanout_variant
             )
         if isinstance(e, TimeoutError) and is_a_deadline(e):
+            shown = local_run.console if local_run is not None else {}
             timeout_result = CellExecutionResult(
                 cell_id=cell_id,
                 success=False,
+                stdout=shown.get("stdout", ""),
+                stderr=shown.get("stderr", ""),
                 duration_ms=duration_ms,
                 error=context.timeout_message(cell_id, timeout_seconds),
             ).apply_remote_metadata(**remote_metadata)
@@ -1142,6 +1151,21 @@ async def run_python_cell(
                 await runs.mint_after(host.path, cell_id)
 
 
+@asynccontextmanager
+async def _showing(
+    host: ExecutorHost, cell_id: str, local_run: LocalRun | None
+) -> AsyncGenerator[None]:
+    """Show what the run prints while its harness runs, and keep the end of it on the run."""
+    if local_run is None:
+        yield
+        return
+    async with console_relay.relaying(local_run.build_id, host.id, cell_id) as shown:
+        try:
+            yield
+        finally:
+            local_run.console = shown.received()
+
+
 async def dispatch_local(
     host: ExecutorHost,
     context: LocalDispatchContext,
@@ -1165,9 +1189,19 @@ async def dispatch_local(
     execution_method = "cold"
     if resolved_mounts is None:
         resolved_mounts = await context.prepare_mounts(mount_specs, cell_id)
-    on_event = (
-        context.local_runs().event_handler(local_run, output_dir) if local_run is not None else None
-    )
+    # An instance's console is a part of its cell's, which says whose each part is.
+    live_run = local_run if local_run is not None and local_run.variant is None else None
+    on_event = None
+    if local_run is not None:
+        publish = context.local_runs().event_handler(local_run, output_dir)
+        build_id = local_run.build_id
+
+        async def on_event(event: dict[str, Any]) -> None:
+            if event.get(EVENT_KEY) == CONSOLE_EVENT:
+                await console_relay.deliver_next(build_id, event["stream"], event["text"])
+            else:
+                await publish(event)
+
     with context.run_token(timeout_seconds) as run_token:
         manifest_path = await in_thread(
             functools.partial(
@@ -1184,6 +1218,7 @@ async def dispatch_local(
                 run_token=run_token,
                 restore=restore,
                 events=on_event is not None,
+                live_console=live_run is not None,
             )
         )
 
@@ -1195,14 +1230,15 @@ async def dispatch_local(
             from strata.notebook.pool import PooledCellExecutor
 
             try:
-                pool_result = await PooledCellExecutor.execute_with_pool(
-                    context.pool,
-                    manifest_path,
-                    host.path,
-                    timeout_seconds,
-                    run_token=run_token,
-                    on_event=on_event,
-                )
+                async with _showing(host, cell_id or "", live_run):
+                    pool_result = await PooledCellExecutor.execute_with_pool(
+                        context.pool,
+                        manifest_path,
+                        host.path,
+                        timeout_seconds,
+                        run_token=run_token,
+                        on_event=on_event,
+                    )
             except RunFenced as exc:
                 return _fenced_result(exc), output_dir, "warm", resolved_mounts
             if pool_result is not None:
@@ -1217,14 +1253,19 @@ async def dispatch_local(
         # A token of its own: a warm process that died late in the cell spent the first
         # one's time, and anything it left running keeps no live token.
         with context.run_token(timeout_seconds) as run_token:
-            result = await context.run_harness(
-                manifest_path,
-                venv_path,
-                timeout_seconds,
-                run_token=run_token,
-                on_event=on_event,
-            )
+            async with _showing(host, cell_id or "", live_run):
+                result = await context.run_harness(
+                    manifest_path,
+                    venv_path,
+                    timeout_seconds,
+                    run_token=run_token,
+                    on_event=on_event,
+                )
 
+    if not result.get("success") and live_run is not None:
+        # A harness that was killed reported no console.
+        for stream, text in live_run.console.items():
+            result[stream] = result.get(stream) or text
     return result, output_dir, execution_method, resolved_mounts
 
 

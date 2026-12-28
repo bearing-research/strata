@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 import anyio
 
 from strata.auth.run_tokens import extend_run_token
-from strata.notebook import runs
+from strata.notebook import console_relay, runs
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
     STORE_FAILED,
@@ -205,6 +205,13 @@ def _refused_batch(cell_specs: list[dict[str, Any]], error: str) -> BatchExecuti
     )
 
 
+def _shown(watchdog_state: dict[str, Any]) -> tuple[str, str]:
+    """The active cell's stdout and stderr as far as they were shown."""
+    console = watchdog_state["console"]
+    shown = console.received() if console is not None else {}
+    return shown.get("stdout", ""), shown.get("stderr", "")
+
+
 async def _served_with_an_error(
     proc: Any,
     exc: Exception,
@@ -232,7 +239,10 @@ async def _served_with_an_error(
         # Between cells, or after the cell's result was recorded (its outputs may be
         # stored): the batch ends as a harness that died.
         return "subprocess_died", None
-    failed = BatchCellResult(cell_id=cell_id, status="cell_error", error=error)
+    stdout, stderr = _shown(watchdog_state)
+    failed = BatchCellResult(
+        cell_id=cell_id, status="cell_error", error=error, stdout=stdout, stderr=stderr
+    )
     cell_results[cell_id] = failed
     if on_cell_event is not None:
         try:
@@ -254,10 +264,7 @@ async def run_batch(
     on_cell_event: Callable[[BatchCellResult], Awaitable[None]] | None = None,
     on_cell_start: Callable[[str], Awaitable[None]] | None = None,
 ) -> BatchExecutionResult:
-    """Run a sequence of cells in one harness subprocess (see ``execute_batch``).
-
-    Per-cell stdout/stderr attribution is not implemented.
-    """
+    """Run a sequence of cells in one harness subprocess (see ``execute_batch``)."""
     # As in single-cell: no interpreter, no run.
     venv_python = host.venv_python
     if venv_python is None:
@@ -417,6 +424,8 @@ async def run_batch(
                     "active_timeout": cell_timeout_seconds,
                     "timed_out": False,
                     "timeout_cell_id": None,
+                    # What the active cell printed so far: all there is if it is killed.
+                    "console": None,
                     "proc": proc,
                 }
 
@@ -488,10 +497,13 @@ async def run_batch(
                 # details so the dispatcher sees which cell hung.
                 if watchdog_state["timed_out"] and watchdog_state["timeout_cell_id"]:
                     timed_out_id = watchdog_state["timeout_cell_id"]
+                    stdout, stderr = _shown(watchdog_state)
                     timed_out_result = BatchCellResult(
                         cell_id=timed_out_id,
                         status="cell_error",
                         error=cell_timeout_message(watchdog_state["active_timeout"]),
+                        stdout=stdout,
+                        stderr=stderr,
                     )
                     cell_results[timed_out_id] = timed_out_result
                     if on_cell_event is not None:
@@ -590,6 +602,8 @@ async def batch_service_loop(
     dag = host.dag
     # Stopped: the settles left are not offered to the team (a push may be slow).
     stopping = False
+    # One harness runs one cell at a time, so its console has one address.
+    relay_id = f"batch-{uuid.uuid4().hex}"
 
     async def _settle(
         cell_id: str,
@@ -745,6 +759,8 @@ async def batch_service_loop(
 
             if ftype == "cell_start":
                 active_cell_id = payload.get("cell_id")
+                if watchdog_state is not None:
+                    watchdog_state["console"] = None
                 # Before the watchdog window opens: the announcement is the parent's time.
                 if on_cell_start is not None and active_cell_id:
                     await on_cell_start(active_cell_id)
@@ -772,6 +788,9 @@ async def batch_service_loop(
                     await _serviced(runs.mint(host.path, cell_id_check))
                     running.add(cell_id_check)
                     inputs.ran.add(cell_id_check)
+                    console = console_relay.register(relay_id, host.id, cell_id_check)
+                    if watchdog_state is not None:
+                        watchdog_state["console"] = console
                 # Parent-side only: the harness has no use for it and it isn't JSON.
                 team_pull = response.pop("team_pull", None)
                 if team_pull is not None:
@@ -788,6 +807,12 @@ async def batch_service_loop(
                     host, context, payload.get("cell_id", "")
                 )
                 send_response(response)
+            elif ftype == "console":
+                # One the cell printed last may follow its result, which has it all.
+                if payload["cell_id"] in running:
+                    await _serviced(
+                        console_relay.deliver_next(relay_id, payload["stream"], payload["text"])
+                    )
             elif ftype == "persist":
                 finals: list[PendingFinal] = []
                 try:
@@ -905,6 +930,7 @@ async def batch_service_loop(
                 await terminate_subprocess_tree(watchdog_state["proc"])
         raise
     finally:
+        console_relay.unregister(relay_id)
         # A cell whose harness died, timed out or was stopped mid-run ended too.
         with anyio.CancelScope(shield=True):
             for cell_id in sorted(running):

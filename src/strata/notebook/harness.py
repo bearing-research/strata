@@ -229,13 +229,14 @@ def read_run_token(manifest: dict) -> None:
         manifest["strata_run_token"] = sys.stdin.readline().strip()
 
 
-def inject_client(manifest: dict, namespace: dict) -> Any:
+def inject_client(manifest: dict, namespace: dict, events: Any = None) -> Any:
     """Inject an ambient ``strata`` client bound to the server URL.
 
     Returns the client so the caller can close it, or ``None`` when no
     ``strata_url`` is set. On a worker that carries the run's checkpoint channel
     (``events``), the client has that and no server. Call before the namespace is
     snapshotted, so ``strata`` counts as an injected input rather than a cell output.
+    *events* is the executor's pipe, when it opened one.
     """
     url = manifest.get("strata_url")
     unserved = manifest.get("strata_unserved") or None
@@ -261,9 +262,9 @@ def inject_client(manifest: dict, namespace: dict) -> Any:
         promote_url=manifest.get("strata_promote_url") or None,
         inputs=input_uris,
         unserved=unserved,
-        # The executor's pipe, when it opened one: ``strata.checkpoint`` publishes over it.
-        channel=_channel.from_pipe(
-            manifest, serialize=_ser.serialize_value, deserialize=_ser.deserialize_value
+        # ``strata.checkpoint`` publishes over it.
+        channel=_channel.over_pipe(
+            manifest, events, serialize=_ser.serialize_value, deserialize=_ser.deserialize_value
         ),
     )
     namespace["strata"] = client
@@ -516,6 +517,7 @@ def _run_one_batched_cell(
     # Kept: the functions it defines read it as their globals.
     views.append(view)
     ambient_client = None
+    console: Any = None
 
     try:
         with apply_env_overrides({"env": cell_env}):
@@ -601,8 +603,12 @@ def _run_one_batched_cell(
 
             display_capture = _display.DisplayCapture()
             display_capture.install(view)
-            stdout_capture = io.StringIO()
-            stderr_capture = io.StringIO()
+            console = _channel.LiveConsole(
+                lambda stream, text: _send_frame(
+                    frame_out, "console", {"cell_id": cell_id, "stream": stream, "text": text}
+                )
+            )
+            stdout_capture, stderr_capture = console.stdout, console.stderr
             old_stdout, old_stderr = sys.stdout, sys.stderr
             sys.stdout = stdout_capture
             sys.stderr = stderr_capture
@@ -753,6 +759,8 @@ def _run_one_batched_cell(
                     published[var_name] = (meta["content_type"], cell_output_dir / meta["file"])
             return ("ok", None)
     finally:
+        if console is not None:
+            console.close()
         # The batch process is reused across cells, so close the client: no leaked sockets.
         close_client(ambient_client)
         # Nor figures: after the outputs are stored, so a stored one comes back open.
@@ -776,6 +784,7 @@ def execute_batch(
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    frame_out = _channel.LineWriter(frame_out)
 
     namespace: dict[str, Any] = {}
     stored_globals = _StoredGlobals()
@@ -896,6 +905,7 @@ def main():
     stdout_buffer: io.StringIO = io.StringIO()
     stderr_buffer: io.StringIO = io.StringIO()
     ambient_client: Any = None
+    console: Any = None
     # Should the handler below fail too, the finally block still has a result to write.
     fallback: dict[str, Any] = {
         "success": False,
@@ -911,9 +921,13 @@ def main():
         manifest = load_manifest(manifest_path)
         read_run_token(manifest)
         _traceback.without_a_terminal()
+        events = _channel.open_pipe()
         if manifest.get("stream_console"):
             stdout_buffer = _Tee(sys.stdout)
             stderr_buffer = _Tee(sys.stderr)
+        elif manifest.get("live_console") and events is not None:
+            console = _channel.live_console(events)
+            stdout_buffer, stderr_buffer = console.stdout, console.stderr
         source = manifest.get("source", "")
         output_dir = Path(manifest.get("output_dir", "/tmp/strata_output"))
         # A scratchpad's base image, as its warm worker loads it before any manifest: one
@@ -944,7 +958,7 @@ def main():
                     inputs = deserialize_inputs(manifest)
                 inject_mounts(manifest, inputs)
                 inject_tables(manifest, inputs)
-                ambient_client = inject_client(manifest, inputs)
+                ambient_client = inject_client(manifest, inputs, events)
                 loop_config = manifest.get("loop") or {}
                 loop_until_expr = (
                     loop_config.get("until_expr") if isinstance(loop_config, dict) else None
@@ -1051,6 +1065,9 @@ def main():
 
     finally:
         try:
+            # Before the client, which closes the pipe.
+            if console is not None:
+                console.close()
             close_client(ambient_client)
         finally:
             # Written whatever the close raised (an interrupt): the parent reads this file.

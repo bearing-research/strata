@@ -11,7 +11,7 @@ import pytest
 
 from strata.notebook import run_channel, serializer
 from strata.notebook.notebook_client import StrataClient
-from strata.notebook.run_channel import RunChannel, from_pipe, is_event_line
+from strata.notebook.run_channel import RunChannel, is_event_line, open_pipe, over_pipe
 
 
 def _channel(run_dir: Path, lines: list[str], restore: dict | None = None) -> RunChannel:
@@ -171,8 +171,9 @@ def test_the_client_delegates_to_the_channel_or_says_there_is_none(tmp_path: Pat
 def test_the_pipe_channel_writes_lines_the_executor_reads(tmp_path: Path, monkeypatch):
     read_fd, write_fd = os.pipe()
     monkeypatch.setenv(run_channel.EVENTS_FD_ENV, str(write_fd))
-    channel = from_pipe(
+    channel = over_pipe(
         {"output_dir": str(tmp_path)},
+        open_pipe(),
         serialize=serializer.serialize_value,
         deserialize=serializer.deserialize_value,
     )
@@ -185,8 +186,9 @@ def test_the_pipe_channel_writes_lines_the_executor_reads(tmp_path: Path, monkey
 
     monkeypatch.delenv(run_channel.EVENTS_FD_ENV)
     assert (
-        from_pipe(
+        over_pipe(
             {"output_dir": str(tmp_path)},
+            open_pipe(),
             serialize=serializer.serialize_value,
             deserialize=serializer.deserialize_value,
         )

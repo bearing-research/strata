@@ -230,7 +230,7 @@ _INTERRUPTED_LINE = (
 
 
 def _close_client(client: Any) -> None:
-    """Close an injected ambient client, swallowing teardown errors."""
+    """Close an injected ambient client, or the live console, swallowing teardown errors."""
     if client is None:
         return
     try:
@@ -252,8 +252,10 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
     display_capture = _display.DisplayCapture()
 
     old_stdout, old_stderr = sys.stdout, sys.stderr
-    stdout_buf = io.StringIO()
-    stderr_buf = io.StringIO()
+    protocol = old_stdout if protocol is None else protocol
+    console = _channel.live_console(protocol) if manifest.get("live_console") else None
+    stdout_buf = io.StringIO() if console is None else console.stdout
+    stderr_buf = io.StringIO() if console is None else console.stderr
 
     _skip = {"__builtins__", "__name__", "__doc__", "__package__"}
     ambient_client: Any = None
@@ -322,9 +324,7 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
 
                 _inject_mounts(manifest, namespace)
                 _inject_tables(manifest, namespace)
-                ambient_client = _inject_client(
-                    manifest, namespace, old_stdout if protocol is None else protocol
-                )
+                ambient_client = _inject_client(manifest, namespace, protocol)
                 display_capture.install(namespace)
 
                 namespace_before = set(namespace.keys())
@@ -450,6 +450,7 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
                 "mutation_warnings": [],
             }
     finally:
+        _close_client(console)
         _close_client(ambient_client)
 
 
@@ -473,7 +474,7 @@ def _protocol_stream() -> Any:
 
 def main() -> None:
     _lifeline.watch_lifeline()
-    out = _protocol_stream()
+    out = _channel.LineWriter(_protocol_stream())
     try:
         if len(sys.argv) > 3 and sys.argv[2] == "--warm":
             # A scratchpad's base image, the one its cold runs import too.
@@ -482,7 +483,7 @@ def main() -> None:
             imports = parse_common_imports()
         warm_imports(imports)
 
-        print("ready", file=out, flush=True)
+        out.write("ready\n")
 
         line = sys.stdin.readline()
         if not line:
@@ -504,7 +505,6 @@ def main() -> None:
             # On a line of its own, after any event line an interrupt tore; the pool
             # skips the blank and the torn.
             out.write("\n" + _dumps_result(result) + "\n")
-            out.flush()
         except BaseException as e:
             # Any, an interrupt included: with no result line the pool runs the cell
             # again cold, its side effects twice. One that ends the worker even so is
@@ -518,7 +518,6 @@ def main() -> None:
                 # A second interrupt while the line was made: one made in advance.
                 line = _INTERRUPTED_LINE
             out.write("\n" + line)
-            out.flush()
 
     except Exception as e:
         print(f"fatal: {e}", file=sys.stderr, flush=True)

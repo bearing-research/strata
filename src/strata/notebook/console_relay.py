@@ -1,4 +1,4 @@
-"""Route console chunks from a running remote build to the notebook watching it.
+"""Route console chunks from a running build to the notebook watching it.
 
 The worker posts numbered chunks to a signed log URL; the dispatching executor
 registers which session and cell a build belongs to, and the log route asks here.
@@ -6,6 +6,9 @@ The session's sockets live on the node that dispatched the build, so a chunk tha
 lands on another node goes through the shared build store, which the dispatching
 node polls (multi-node only). A chunk for a build no node is running is dropped:
 the bundle stays the record, and a wrong cell's console is worse than none.
+
+A cell run by this server sends its chunks over the harness's own pipe, in order
+(:func:`deliver_next`).
 """
 
 from __future__ import annotations
@@ -77,6 +80,8 @@ _streamed: dict[tuple[str, str], dict[str, int]] = {}
 def register(build_id: str, notebook_id: str, cell_id: str) -> _Run:
     """Say where a build's console output should be delivered (*notebook_id* is the session id)."""
     run = _runs[build_id] = _Run(notebook_id, cell_id)
+    # What a run before it showed, one stopped or lost, is no part of this one's.
+    clear_streamed(notebook_id, cell_id)
     return run
 
 
@@ -162,6 +167,15 @@ async def deliver(build_id: str, stream: str, seq: int, text: str) -> bool:
             ),
         )
     return True
+
+
+async def deliver_next(build_id: str, stream: str, text: str) -> bool:
+    """:func:`deliver` for chunks that arrive in order and unnumbered, off one pipe."""
+    run = _runs.get(build_id)
+    if run is None:
+        return False
+    shown = run.streams.get(stream)
+    return await deliver(build_id, stream, shown.next_seq if shown is not None else 0, text)
 
 
 async def deliver_shared(build_id: str, store: BuildStore) -> None:
