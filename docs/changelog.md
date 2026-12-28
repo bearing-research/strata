@@ -35,7 +35,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)
 - **A page opened during a run shows how long the cell has run.** It counted from when the
   page was opened, so a cell four hours in said "running · 3s". Cell payloads carry
-  `running_for_ms`. Lineage links a fetched file to the dataset its cell names. (#PRNUM)
+  `running_for_ms`. Lineage links a fetched file to the dataset its cell names. (#1927)
 - **A worker can install from a private package index.** `STRATA_WORKER_PACKAGE_LOGINS`
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)

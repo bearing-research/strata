@@ -2035,8 +2035,9 @@ function showRunStarted(cellId: CellId) {
   const cell = cellMap.value.get(cellId)
   if (cell) {
     optimisticRuns.start(cellId, cell.status)
-    // The last run's; the server's frame starts this one's.
-    cell.runningSinceMs = undefined
+    // The last run's; the server's frame starts this one's. A cell already running keeps
+    // its own: the server refuses the second run and sends no frame.
+    if (cell.status !== 'running') cell.runningSinceMs = undefined
   }
   setCellStatus(cellId, 'running')
 }
