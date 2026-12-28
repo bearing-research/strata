@@ -151,12 +151,13 @@ def _home(user: HarnessUser, notebook_dir: Path) -> str:
         return user.home
     root = os.path.realpath(notebook_dir)
     strata = os.path.realpath(os.path.join(root, ".strata"))
-    home = os.path.join(strata, "home")
     # A checkout or an earlier, unisolated run may have left a link for either, or a file
     # with another hard link, and root would give away what it names.
-    if not strata.startswith(os.path.join(root, ".strata")) or (
-        os.path.lexists(home) and not stat.S_ISDIR(os.lstat(home).st_mode)
-    ):
+    if not strata.startswith(os.path.join(root, ".strata")):
+        logger.warning("Cells in %s have no home: .strata is a link", notebook_dir)
+        return user.home
+    home = os.path.join(strata, "home")
+    if os.path.lexists(home) and not stat.S_ISDIR(os.lstat(home).st_mode):
         logger.warning("Cells in %s have no home: .strata/home is no directory", notebook_dir)
         return user.home
     try:

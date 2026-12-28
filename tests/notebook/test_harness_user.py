@@ -155,7 +155,7 @@ class TestSpawnArguments:
         env = identity_env({}, user, tmp_path / "nb")
 
         assert env is not None and env["HOME"] == "/missing"
-        assert owned == [] and "is no directory" in caplog.text
+        assert owned == [] and "have no home" in caplog.text
 
     def test_a_file_is_no_home(self, tmp_path, monkeypatch):
         owned: list[Path] = []
