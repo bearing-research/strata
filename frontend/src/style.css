@@ -70,6 +70,7 @@
   --text-secondary: var(--cat-subtext0);
   --text-muted: #888ea8;
   --text-on-accent: var(--cat-base);
+  --text-link: var(--cat-blue);
 
   /* Semantic: borders */
   --border-subtle: #262637;
@@ -230,6 +231,8 @@
   --text-secondary: var(--cat-subtext1);
   --text-muted: #676a80;
   --text-on-accent: #ffffff;
+  /* The accent is 4.3:1 on the page. */
+  --text-link: #1a56cf;
 
   --border-subtle: var(--cat-crust);
   --border: var(--cat-surface0);
@@ -318,6 +321,11 @@ textarea {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* A link in prose; the ones in a bar or a list set their own. */
+a {
+  color: var(--text-link);
 }
 
 /* Icons take the size and color of the text they sit in. */
