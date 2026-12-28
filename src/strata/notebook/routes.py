@@ -53,6 +53,7 @@ from strata.notebook.quiesce import NotebookQuiesced
 from strata.notebook.samples import SAMPLES, THEMES, copy_sample, get_sample, thumbnail_path
 from strata.notebook.scopes import (
     NOTEBOOK_SCOPE_READ,
+    NOTEBOOK_SCOPE_WRITE,
     required_scope_for_route,
     session_visible_to_caller,
 )
@@ -101,21 +102,26 @@ def _require_notebook_scope(request: Request) -> None:
     what the socket forbids. Keyed on the route's path template, so a new route is
     covered without a per-route decorator. No principal auth means nothing to check.
     """
+    route = request.scope.get("route")
+    path = getattr(route, "path", request.url.path)
+    required = required_scope_for_route(request.method, path)
+    if not _caller_holds(required):
+        raise HTTPException(status_code=403, detail=f"This route requires the {required} scope")
+
+
+def _caller_holds(scope: str) -> bool:
+    """Whether the caller holds *scope*; anyone does without principal auth."""
     from strata.auth.principal import get_principal
     from strata.server import get_state
 
     try:
         config = get_state().config
     except RuntimeError:
-        return
+        return True
     if not getattr(config, "principal_auth_enabled", False):
-        return
-    route = request.scope.get("route")
-    path = getattr(route, "path", request.url.path)
-    required = required_scope_for_route(request.method, path)
+        return True
     principal = get_principal()
-    if principal is None or not principal.has_scope(required):
-        raise HTTPException(status_code=403, detail=f"This route requires the {required} scope")
+    return principal is not None and principal.has_scope(scope)
 
 
 router = APIRouter(
@@ -341,6 +347,11 @@ def validate_package_name(package: str) -> str:
     try:
         Requirement(package)
     except InvalidRequirement as exc:
+        words = package.replace(",", " ").split()
+        if len(words) > 1 and all(re.fullmatch(r"[A-Za-z0-9._-]+", word) for word in words):
+            raise ValueError(
+                f"Not a single package requirement: {package!r} is several; add them one at a time"
+            ) from exc
         raise ValueError(f"Not a single package requirement: {exc}") from exc
     return package
 
@@ -491,6 +502,9 @@ def _serialize_notebook_runtime_config(request: Request | None = None) -> dict:
         "team_store_configured": team_store_configured,
         # "hidden" when the host offers its own machine choice in place of the Workers panel.
         "workers_panel": workers_panel,
+        # The caller may read this server's notebooks and not change them: the editor
+        # offers no edit or run it would be refused.
+        "read_only": not _caller_holds(NOTEBOOK_SCOPE_WRITE),
     }
 
 
@@ -909,6 +923,21 @@ async def _open_with_synced_environment(
     return session
 
 
+def _open_for_reading(notebook_path: Path, timing: NotebookTimingRecorder) -> NotebookSession:
+    """Open a session for a caller who may only read: a sync runs packages' build scripts,
+    and secrets are a writer's to fetch."""
+    reuse_existing, opened_by = _reuse_open_session_by_path()
+    with timing.phase("session_open"):
+        return _session_manager.open_notebook(
+            notebook_path,
+            reuse_existing=reuse_existing,
+            opened_by=opened_by,
+            share_in_tenant=_sessions_shared_in_tenant(),
+            for_reading=True,
+            timing=timing,
+        )
+
+
 @router.post("/open")
 async def open_notebook(req: OpenNotebookRequest, request: Request) -> JSONResponse:
     """Open a notebook directory and return its state, session ID and DAG.
@@ -923,7 +952,10 @@ async def open_notebook(req: OpenNotebookRequest, request: Request) -> JSONRespo
             if not notebook_path.exists():
                 raise HTTPException(status_code=404, detail="Notebook directory not found")
 
-        session = await _open_with_synced_environment(notebook_path, timing)
+        if _caller_holds(NOTEBOOK_SCOPE_WRITE):
+            session = await _open_with_synced_environment(notebook_path, timing)
+        else:
+            session = _open_for_reading(notebook_path, timing)
 
         with timing.phase("serialize"):
             data = session.serialize_notebook_state()

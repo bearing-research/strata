@@ -647,12 +647,11 @@ class TestCloseRoute:
         assert manager.list_sessions() == []
         assert (notebook_dir / "notebook.toml").is_file()
 
-    def test_close_needs_the_scope_open_needs(self):
+    def test_a_reader_cannot_close_a_session(self):
         from strata.notebook.scopes import NOTEBOOK_SCOPE_WRITE, required_scope_for_route
 
         close = required_scope_for_route("POST", "/v1/notebooks/{notebook_id}/close")
 
-        assert close == required_scope_for_route("POST", "/v1/notebooks/open")
         assert close == NOTEBOOK_SCOPE_WRITE
 
 

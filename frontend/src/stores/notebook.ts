@@ -43,7 +43,7 @@ import {
 } from '../utils/cacheBadge'
 import { type AiSettingsRequest, parseAiSettings } from '../utils/aiDraft'
 import { parseCatalogs } from '../utils/catalogDraft'
-import { storedErrorOutput } from '../utils/storedError'
+import { storedErrorOutput, storedInstallOffer } from '../utils/storedError'
 import { lastGotOf } from '../utils/provenanceLine'
 import { applyMountProgress } from '../utils/mountProgress'
 import { useStrata } from '../composables/useStrata'
@@ -78,6 +78,7 @@ import {
   startsRun,
   syncConsole,
 } from '../utils/consoleChunk'
+import { nameOf, peopleFromMessage, type PeopleNames } from '../utils/people'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
@@ -1053,6 +1054,8 @@ function applyBackendCellState(localCell: Cell, serverCell: any) {
     typeof serverCell.artifact_uri === 'string' ? serverCell.artifact_uri : null,
   )
   localCell.output = storedErrorOutput(serverCell) ?? localCell.output
+  // Not once the package is in: the stored error still names it.
+  if (!localCell.installedPackage) Object.assign(localCell, storedInstallOffer(serverCell))
   localCell.lastGot = parseLastGot(serverCell.last_got) ?? localCell.lastGot
   const restored = restoredTimes(serverCell)
   localCell.durationMs ??= restored.runMs
@@ -1358,6 +1361,7 @@ function parseBackendCellPayload(raw: any): Cell {
   )
 
   cell.output = storedErrorOutput(raw) ?? cell.output
+  Object.assign(cell, storedInstallOffer(raw))
   applySerializedExecutionMetadata(cell, raw)
 
   // Console lives on the Cell, not in the output, so @output_schema cells
@@ -1384,6 +1388,7 @@ function loadNotebookStateFromBackend(data: any) {
   teamStoreConfigured.value = data?.team_store_configured === true
   workersPanelShown.value = data?.workers_panel !== 'hidden'
   serviceMode.value = data?.deployment_mode !== 'personal'
+  readOnly.value = data?.read_only === true
   scheduleRegistryRefresh()
   applyEnvSources(data)
   notebook.workers = Array.isArray(data.workers) ? data.workers.map(parseWorkerSpec) : []
@@ -1722,6 +1727,8 @@ const registryEnabled = ref(false)
 const teamStoreConfigured = ref(false)
 // A host that offers its own machine choice hides the Workers panel.
 const workersPanelShown = ref(true)
+// The caller may read this notebook and not change or run it.
+const readOnly = ref(false)
 const workerHealthLoading = ref(false)
 const workerHealthCheckedAt = ref<number | null>(null)
 
@@ -2034,10 +2041,21 @@ function setViewerMode(on: boolean) {
   viewerMode.value = on
 }
 
-// Editor framed by a platform (`?framed=1`): the focused cell is posted to its page.
+// Editor framed by a platform (`?framed=1`): the focused cell is posted to its page,
+// which can answer with what the people here are called.
+const peopleNames = ref<PeopleNames>({})
 const framed = ref(false)
 
 function setFramed(on: boolean) {
+  if (on && !framed.value && window.parent !== window) {
+    window.addEventListener('message', (e) => {
+      if (e.source !== window.parent) return
+      const people = peopleFromMessage(e.data)
+      if (people) peopleNames.value = people
+    })
+    // The page cannot tell when the frame listens. Nothing here is secret, as with focus.
+    window.parent.postMessage({ type: 'strata:frame:ready' }, '*')
+  }
   framed.value = on
 }
 
@@ -3783,6 +3801,7 @@ export function useNotebook() {
     promoteToTeamAction,
     teamStoreConfigured,
     workersPanelShown,
+    readOnly,
     approvePendingAction,
     rejectPendingAction,
     fetchLineageAction,
@@ -3804,6 +3823,7 @@ export function useNotebook() {
     flushCellSource,
     takeOverCell,
     useTheirCell,
+    personName: (identity: string) => nameOf(peopleNames.value, identity),
     focusCellPresence,
     othersOnCell,
     cellLocks,

@@ -18,3 +18,15 @@ export function storedErrorOutput(cell: {
     tracebackFull: typeof cell.error_full === 'string' ? cell.error_full : undefined,
   }
 }
+
+/** The install offer that failure came with. */
+export function storedInstallOffer(cell: {
+  status?: unknown
+  suggest_install?: unknown
+  suggest_install_language?: unknown
+}): { suggestInstall?: string; suggestInstallLanguage?: 'python' | 'r' } {
+  const language = cell.suggest_install_language
+  if (cell.status !== 'error' || typeof cell.suggest_install !== 'string') return {}
+  if (language !== 'python' && language !== 'r') return {}
+  return { suggestInstall: cell.suggest_install, suggestInstallLanguage: language }
+}

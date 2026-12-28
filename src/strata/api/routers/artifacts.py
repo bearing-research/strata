@@ -663,6 +663,49 @@ async def _import_artifact(
     )
 
 
+def _same_folder(ours: bytes | None, theirs: bytes) -> bool:
+    """Whether two folder manifests hold the same files, whatever ids each store gave them."""
+
+    def digests(manifest: bytes) -> dict[str, str]:
+        return {rel: entry["sha256"] for rel, entry in json.loads(manifest)["files"].items()}
+
+    try:
+        return ours is not None and digests(ours) == digests(theirs)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _retire_sourceless_copy(store: ArtifactStore, record: ArtifactVersion, blob: Path) -> None:
+    """Let *record* take its key over from a cache publish of the same result.
+
+    A cache publish carries no source, so an import resolving onto one would leave a
+    promoted or published result with no code to show. Only for the same bytes, or a
+    folder of the same files: a write must not change what a shared key answers.
+
+    Its own transaction, before the import's. An import that then fails leaves the key
+    unanswered until a retry or the next run: a recomputation, never a wrong answer.
+    """
+    from strata.notebook import output_dirs
+
+    if record.state != "ready" or not record.params.get("source"):
+        return
+    held = store.find_by_provenance(record.provenance_hash, tenant=record.tenant)
+    if (
+        held is None
+        or held.params.get("source")
+        # Here already, so the import writes no row that could answer in its place.
+        or store.get_artifact(record.id, record.version) is not None
+    ):
+        return
+    if held.params.get("content_type") == output_dirs.CONTENT_TYPE:
+        same = _same_folder(store.read_blob(held.id, held.version), blob.read_bytes())
+    else:
+        same = bool(held.content_sha256) and held.content_sha256 == record.content_sha256
+    if not same:
+        return
+    store.retire_ready(held.id, held.version, tenant=record.tenant)
+
+
 def _land_import(
     store: ArtifactStore,
     record: ArtifactVersion,
@@ -719,6 +762,8 @@ def _land_import(
                 headers={NOTHING_STAGED_HEADER: "1"},
             )
 
+    if blob is not None:
+        _retire_sourceless_copy(store, record, blob)
     try:
         landed = store.import_artifact(
             record, blob, requires=requirements(record.id, record.params.get("content_type"), blob)

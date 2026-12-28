@@ -84,6 +84,7 @@ const {
   flushCellSource,
   takeOverCell,
   useTheirCell,
+  personName,
   focusCellPresence,
   othersOnCell,
   cellLocks,
@@ -100,6 +101,7 @@ const {
   variantDisplayCellId,
   addVariant,
   cancelCellWebSocket,
+  readOnly,
 } = useNotebook()
 
 const reads = computed(() => cellReads(props.cell.id, props.cell.references, dagEdges.value))
@@ -122,6 +124,8 @@ const variantSelectedCellId = computed(() =>
 
 function onVariantTabClick(member: { cellId: string; name: string }): void {
   if (!variantGroup.value) return
+  // Choosing the active variant is an edit; choosing which one a sweep shows is not.
+  if (readOnly.value && !isSweepVariant.value) return
   if (isSweepVariant.value) {
     selectVariantDisplay(variantGroup.value.group, member.cellId)
   } else {
@@ -215,11 +219,23 @@ interface GutterAction {
   testid?: string
 }
 
+function foldAction(): GutterAction {
+  return {
+    key: 'fold',
+    label: folded.value ? 'Expand cell' : 'Collapse cell',
+    title: folded.value ? 'Expand cell' : 'Collapse cell',
+    icon: folded.value ? ChevronRight : ChevronDown,
+    active: folded.value,
+    run: () => (folded.value = !folded.value),
+  }
+}
+
 // In order of use: what a short cell has no room for goes in its "more" menu.
 const gutterActions = computed<GutterAction[]>(() => {
   const id = props.cell.id
   const blocked = !connected.value || environmentMutationActive.value
   const actions: GutterAction[] = []
+  if (readOnly.value) return [foldAction()]
   if (props.cell.language !== 'markdown' && props.cell.status !== 'running') {
     actions.push(
       {
@@ -283,14 +299,7 @@ const gutterActions = computed<GutterAction[]>(() => {
       icon: Copy,
       run: () => emit('duplicate', id),
     },
-    {
-      key: 'fold',
-      label: folded.value ? 'Expand cell' : 'Collapse cell',
-      title: folded.value ? 'Expand cell' : 'Collapse cell',
-      icon: folded.value ? ChevronRight : ChevronDown,
-      active: folded.value,
-      run: () => (folded.value = !folded.value),
-    },
+    foldAction(),
     {
       key: 'inspect',
       label: 'Inspect inputs',
@@ -356,7 +365,7 @@ const renderedMarkdownSource = computed(() => {
 })
 
 function enterMarkdownEdit() {
-  if (props.cell.language !== 'markdown') return
+  if (props.cell.language !== 'markdown' || readOnly.value) return
   isMarkdownPreviewing.value = false
   // Next tick, or the click races CodeMirror's mount/show transition.
   setTimeout(() => view.value?.focus(), 0)
@@ -371,6 +380,7 @@ function exitMarkdownEditOnBlur() {
 }
 
 const { view, setDoc } = useCodemirror(editorEl, {
+  readOnly: () => readOnly.value,
   initialDoc: props.cell.source,
   language: props.cell.language,
   onUpdate: (doc) => updateSource(props.cell.id, doc),
@@ -728,12 +738,14 @@ const effectiveWorkerLabel = computed(
   () => props.cell.annotations?.worker || props.cell.worker || 'local',
 )
 
-const authorBadge = computed(() => authorBadgeLabel(props.cell.createdBy, props.cell.updatedBy))
+const createdByName = computed(() => props.cell.createdBy && personName(props.cell.createdBy))
+const updatedByName = computed(() => props.cell.updatedBy && personName(props.cell.updatedBy))
+const authorBadge = computed(() => authorBadgeLabel(createdByName.value, updatedByName.value))
 // Who else on the session is on this cell, and who holds it if this tab's last
 // edit was refused.
 const othersHere = computed(() => othersOnCell(props.cell.id))
 const lockedBy = computed(() => cellLocks.value[props.cell.id] ?? null)
-const authorTooltip = computed(() => authorTitle(props.cell.createdBy, props.cell.updatedBy))
+const authorTooltip = computed(() => authorTitle(createdByName.value, updatedByName.value))
 const effectiveWorkerEntry = computed(() =>
   resolveEffectiveWorkerEntry(availableWorkers.value, effectiveWorkerLabel.value),
 )
@@ -1060,11 +1072,13 @@ function outputKey(output: CellOutput, index: number): string {
                 : `Switch to ${member.name}`
           "
           :data-variant-name="member.name"
+          :disabled="readOnly && !isSweepVariant"
           @click="onVariantTabClick(member)"
         >
           {{ member.name }}
         </button>
         <button
+          v-if="!readOnly"
           class="variant-tab variant-tab-add"
           title="Add a new variant (clones the active one)"
           data-testid="variant-tab-add"
@@ -1091,6 +1105,7 @@ function outputKey(output: CellOutput, index: number): string {
             {{ variantGroupReadyCount }}/{{ variantGroup.members.length }} ready
           </span>
           <button
+            v-if="!readOnly"
             class="variant-tab variant-run-all"
             data-testid="variant-run-all"
             title="Run all variants in this group"
@@ -1143,9 +1158,9 @@ function outputKey(output: CellOutput, index: number): string {
                 :key="who"
                 class="presence-badge"
                 data-testid="presence-badge"
-                :title="`${who} is on this cell`"
+                :title="`${personName(who)} is on this cell`"
               >
-                {{ who }}
+                {{ personName(who) }}
               </span>
               <span
                 v-if="dispatchBadge"
@@ -1289,7 +1304,7 @@ function outputKey(output: CellOutput, index: number): string {
                 <component :is="stateInfo.icon" /> {{ stateInfo.label }}
               </span>
               <button
-                v-if="testBadge"
+                v-if="testBadge && !readOnly"
                 class="tests-badge"
                 :class="`tests-badge--${testBadge.cls}`"
                 :title="testBadge.title"
@@ -1409,21 +1424,25 @@ function outputKey(output: CellOutput, index: number): string {
         v-if="!folded && cell.language === 'markdown' && isMarkdownPreviewing"
         class="markdown-preview"
         :class="{ empty: !renderedMarkdownSource }"
-        title="Click to edit"
+        :title="readOnly ? undefined : 'Click to edit'"
         @click="enterMarkdownEdit"
         v-html="renderedMarkdownSource || '<p class=\'placeholder\'>(empty markdown cell)</p>'"
       ></div>
 
-      <div v-if="!folded && cell.language === 'widget'" class="widget-source-toggle">
+      <div v-if="!folded && cell.language === 'widget' && !readOnly" class="widget-source-toggle">
         <button type="button" @click="widgetShowSource = !widgetShowSource">
           <template v-if="widgetShowSource"><Check /> Done editing controls</template>
           <template v-else><Pencil /> Edit controls</template>
         </button>
       </div>
-      <WidgetCell v-if="!folded && cell.language === 'widget' && !widgetShowSource" :cell="cell" />
+      <WidgetCell
+        v-if="!folded && cell.language === 'widget' && !widgetShowSource"
+        :cell="cell"
+        :locked="readOnly"
+      />
 
       <div v-if="lockedBy" class="cell-lock-banner" data-testid="cell-lock-banner">
-        <span>{{ lockedBy }} changed this cell too; your edit is not saved yet.</span>
+        <span>{{ personName(lockedBy) }} changed this cell too; your edit is not saved yet.</span>
         <button type="button" @click="takeOverCell(cell.id)">Take over</button>
         <button type="button" @click="useTheirCell(cell.id)">Use theirs</button>
       </div>
@@ -1525,7 +1544,7 @@ function outputKey(output: CellOutput, index: number): string {
           </details>
           <!-- A cell has no terminal for pdb: inspect its inputs instead (#1873). -->
           <button
-            v-if="!isInspecting"
+            v-if="!isInspecting && !readOnly"
             class="output-error-inspect"
             data-testid="error-inspect-inputs"
             title="Evaluate expressions against this cell's inputs"
@@ -1536,7 +1555,7 @@ function outputKey(output: CellOutput, index: number): string {
           <!-- R install needs a lockfile: without one, ``renv::install``
                writes into the system library, so show a read-only hint. -->
           <div
-            v-if="cell.suggestInstall && cell.suggestInstallLanguage === 'python'"
+            v-if="cell.suggestInstall && cell.suggestInstallLanguage === 'python' && !readOnly"
             class="suggest-install"
           >
             <span
@@ -1558,6 +1577,7 @@ function outputKey(output: CellOutput, index: number): string {
             v-else-if="
               cell.suggestInstall &&
               cell.suggestInstallLanguage === 'r' &&
+              !readOnly &&
               notebook.rEnvironment.hasLockfile
             "
             class="suggest-install"
@@ -1578,7 +1598,7 @@ function outputKey(output: CellOutput, index: number): string {
             </button>
           </div>
           <div
-            v-else-if="cell.suggestInstall && cell.suggestInstallLanguage === 'r'"
+            v-else-if="cell.suggestInstall && cell.suggestInstallLanguage === 'r' && !readOnly"
             class="suggest-install suggest-install-readonly"
           >
             <span

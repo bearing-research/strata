@@ -19,6 +19,7 @@ const {
   rejectPendingAction,
   openLineageAction,
   pushToast,
+  readOnly,
 } = useNotebook()
 
 const auditOpen = ref(false)
@@ -114,7 +115,7 @@ function tagList(tags: Record<string, string>): string {
         <span class="pending-target"
           >{{ p.name }} <span class="chip alias">@{{ p.alias }}</span> → v{{ p.version }}</span
         >
-        <span class="pending-actions">
+        <span v-if="!readOnly" class="pending-actions">
           <button
             class="btn approve"
             :disabled="busy === `pending:${p.name}:${p.alias}`"
@@ -179,6 +180,7 @@ function tagList(tags: Record<string, string>): string {
             <td class="promote">
               <div class="promote-wrap">
                 <button
+                  v-if="!readOnly"
                   class="btn promote-btn"
                   :disabled="busy?.startsWith(`${n.name}:`)"
                   @click="openMenu = openMenu === n.name ? null : n.name"

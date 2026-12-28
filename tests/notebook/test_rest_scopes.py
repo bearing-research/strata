@@ -11,6 +11,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 
 from strata.notebook.scopes import required_scope_for_route
+from strata.notebook.writer import create_notebook
 
 
 @pytest.fixture
@@ -64,6 +65,30 @@ class TestUnderPrincipalAuth:
         response = self._client().get(SESSIONS, headers=_headers("notebook:read"))
 
         assert response.status_code == 200
+
+    def test_read_scope_opens_a_notebook_and_is_told_it_is_read_only(
+        self, server, tmp_path, monkeypatch
+    ):
+        """A notebook is read through its session, so a viewer who could not open one could
+        read nothing."""
+        server.notebook_storage_dir = tmp_path
+        notebook = create_notebook(tmp_path, "nb", initialize_environment=False)
+        client = self._client()
+
+        def opened(scopes: str) -> dict:
+            response = client.post(
+                "/v1/notebooks/open", json={"path": str(notebook)}, headers=_headers(scopes)
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        with monkeypatch.context() as patched:
+            patched.setattr(
+                "strata.notebook.routes._open_with_synced_environment",
+                lambda *_: pytest.fail("a reader's open prepared the notebook to run"),
+            )
+            assert opened("notebook:read")["read_only"] is True
+        assert opened("notebook:read notebook:write")["read_only"] is False
 
     def test_write_scope_edits_but_does_not_execute(self):
         client = self._client()

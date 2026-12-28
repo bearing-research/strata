@@ -57,8 +57,8 @@ Under `trusted_proxy`, **every** `/v1/*` endpoint requires `X-Strata-Principal` 
 
 | Endpoint | Required scope |
 | --- | --- |
-| Every `GET` and `HEAD`, plus the two `environment/*/preview` posts | `notebook:read` |
-| Content and configuration changes that run nothing: `/open`, `/create`, `/samples/{name}/open`, `/import`, `/import-snapshot`, `/recents/validate`, session close, notebook delete, cell add/edit/reorder/delete, a cell's test source, mounts, connections, workers (except provisioning an SSH worker), env, secret manager, name, timeout, variants, quiesce/release, promote | `notebook:write` |
+| Every `GET` and `HEAD`, `/open`, plus the two `environment/*/preview` posts | `notebook:read` |
+| Content and configuration changes that run nothing: `/create`, `/samples/{name}/open`, `/import`, `/import-snapshot`, `/recents/validate`, session close, notebook delete, cell add/edit/reorder/delete, a cell's test source, mounts, connections, workers (except provisioning an SSH worker), env, secret manager, name, timeout, variants, quiesce/release, promote | `notebook:write` |
 | Anything that runs code - execute, cancelling a run, running tests, dependency and Python-version changes (uv runs build scripts), provisioning an SSH worker - **and any route nobody has classified** | `notebook:execute` |
 | `POST /v1/cache/clear` | `admin:cache` |
 | `GET /v1/logs`, `GET /v1/logs/stream` (the ring buffer holds every tenant's records) | `admin:*` |
@@ -74,6 +74,8 @@ Under `trusted_proxy`, **every** `/v1/*` endpoint requires `X-Strata-Principal` 
 | Quiesce and release (`POST /v1/notebooks/{id}/quiesce` / `release`, `POST /v1/projects/{path}/quiesce` / `release`) | `admin:notebooks` |
 | A `POST /v1/artifacts/gc` sweep of the whole store, another tenant, or the tenantless rows (`include_tenantless=true`), and another tenant's `GET /v1/artifacts/usage` / `stats` | `admin:*` |
 | `GET /metrics/tables`, `GET /metrics/tables/{table_id}` (every tenant's table names), and `/v1/debug/*` other than cache inspection | `admin:*` |
+
+A caller without `notebook:write` changes nothing by opening a notebook: no environment sync, secret fetch, warm process or migration of an older layout. The next open by someone who may write does those.
 
 `notebook:execute` is the default on purpose: an operation nobody classified is treated as the most dangerous kind. The per-route table is `src/strata/notebook/scopes.py`, and the same table checks WebSocket frames - a principal that cannot run a cell over the socket cannot run it over REST either.
 
@@ -209,7 +211,8 @@ POST /v1/notebooks/{session_id}/close
 Closes the session and stops its warm processes, leaving the notebook and its
 results on disk; open it again by path to continue. Connected clients get a
 `session_closed` frame with `reason: "closed"`. `409` while a cell runs or an
-environment job is in progress. Needs `notebook:write`, the scope `open` needs.
+environment job is in progress. Needs `notebook:write`: a reader
+cannot end others' sessions.
 
 ```json
 {"closed": true, "session_id": "…", "path": "/path/to/notebook"}
@@ -1139,8 +1142,8 @@ GET /v1/notebooks/config
 
 Returns deployment mode, available Python versions, and default paths for the
 server as a whole. Not notebook-scoped. `workers_panel` is `shown` or `hidden`
-(`STRATA_NOTEBOOK_WORKERS_PANEL`); the open and create responses carry the same
-keys.
+(`STRATA_NOTEBOOK_WORKERS_PANEL`); `read_only` is whether the caller lacks
+`notebook:write`. The open and create responses carry the same keys.
 
 ### Update notebook default timeout
 

@@ -361,6 +361,15 @@ async function fetchStream(streamId: string): Promise<ArrayBuffer> {
   return resp.arrayBuffer()
 }
 
+/** What FastAPI's 422 says is wrong with the request, without pydantic's own prefix. */
+export function validationMessage(detail: unknown[]): string {
+  return detail
+    .map((entry) => (isUnknownObject(entry) && typeof entry.msg === 'string' ? entry.msg : ''))
+    .filter(Boolean)
+    .map((msg) => msg.replace(/^Value error, /, ''))
+    .join('; ')
+}
+
 async function throwApiError(resp: Response, fallback: string): Promise<never> {
   let payload: unknown = null
   let detail = ''
@@ -369,7 +378,9 @@ async function throwApiError(resp: Response, fallback: string): Promise<never> {
     if (isUnknownObject(payload)) {
       const apiPayload = payload as ApiErrorPayload
       const rawDetail = apiPayload.detail ?? apiPayload.error
-      if (rawDetail && typeof rawDetail === 'object') {
+      if (Array.isArray(rawDetail)) {
+        detail = validationMessage(rawDetail)
+      } else if (rawDetail && typeof rawDetail === 'object') {
         detail = String(
           (rawDetail as ApiErrorDetail).message || (rawDetail as ApiErrorDetail).error || '',
         )

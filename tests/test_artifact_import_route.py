@@ -11,6 +11,7 @@ import json
 
 import httpx
 import pytest
+from vestigo.store import ArtifactStore
 
 
 def _metadata(artifact_id: str, version: int, provenance: str, **extra) -> dict:
@@ -122,6 +123,90 @@ class TestIdempotencyByCompleteness:
 
         store = ArtifactStore(served_dir)
         assert store.get_artifact("rows", 1).input_versions == original
+
+
+def _cache_publish(client: str, provenance: str, blob: bytes, **metadata) -> str:
+    """What the team cache's own upload of a result leaves: its key and bytes, no source."""
+    files = {
+        "metadata": ("metadata.json", json.dumps(metadata), "application/json"),
+        "data": ("data.bin", blob, "application/octet-stream"),
+    }
+    url = f"{client}/v1/artifacts/by-provenance/{provenance}"
+    return httpx.put(url, files=files, timeout=10).json()["artifact_uri"]
+
+
+def _recipe(content_type: str, source: str = "plt.plot(x)") -> str:
+    params = {"content_type": content_type, "source": source}
+    return json.dumps({"executor": "notebook/cell@v1", "params": params, "inputs": []})
+
+
+def _folder(prefix: str, sha256: str) -> bytes:
+    entry = {"id": f"{prefix}_file", "version": 1, "sha256": sha256, "size": 1}
+    return json.dumps({"cell_id": "c1", "files": {"fig.png": entry}}).encode()
+
+
+class TestAResultTheCacheHadWithoutItsCode:
+    """The team cache publishes results with no source, usually before anyone promotes them. A
+    promoted figure that landed on such a row was published with no code to show.
+    """
+
+    @pytest.mark.parametrize(
+        ("content_type", "cached", "sent"),
+        [
+            ("image/png", b"png", b"png"),
+            # Each store names a folder's files by its own ids.
+            ("dir/manifest", _folder("theirs", "a" * 64), _folder("ours", "a" * 64)),
+        ],
+    )
+    def test_the_import_lands_with_its_source(self, client, served_dir, content_type, cached, sent):
+        key = "7" * 64
+        old = _cache_publish(client, key, cached, content_type=content_type)
+
+        body = _post(
+            client,
+            _metadata("fig", 1, key, transform_spec=_recipe(content_type)),
+            blob=sent,
+        ).json()
+
+        assert (body["id"], body["written"]) == ("fig", True)
+        store = ArtifactStore(served_dir)
+        answer = store.find_by_provenance(key)
+        assert answer is not None and answer.params["source"] == "plt.plot(x)"
+        # Whoever named the cache's row still reads it.
+        old_id, _, old_version = old.removeprefix("strata://artifact/").rpartition("@v=")
+        assert store.read_blob(old_id, int(old_version)) == cached
+
+    @pytest.mark.parametrize(
+        ("content_type", "cached", "sent"),
+        [
+            ("image/png", b"png", b"another png"),
+            ("dir/manifest", _folder("theirs", "a" * 64), _folder("ours", "b" * 64)),
+        ],
+    )
+    def test_other_bytes_do_not_take_the_key(self, client, served_dir, content_type, cached, sent):
+        key = "8" * 64
+        _cache_publish(client, key, cached, content_type=content_type)
+
+        body = _post(
+            client,
+            _metadata("fig", 1, key, transform_spec=_recipe(content_type)),
+            blob=sent,
+        ).json()
+
+        assert body["written"] is False
+        store = ArtifactStore(served_dir)
+        answer = store.find_by_provenance(key)
+        assert answer is not None and store.read_blob(answer.id, answer.version) == cached
+
+    def test_a_row_with_its_source_is_left_as_it_is(self, client):
+        key = "9" * 64
+        _post(client, _metadata("first", 1, key, transform_spec=_recipe("image/png")), blob=b"png")
+
+        body = _post(
+            client, _metadata("second", 1, key, transform_spec=_recipe("image/png")), blob=b"png"
+        ).json()
+
+        assert (body["id"], body["written"]) == ("first", False)
 
 
 class TestWhatTheLedgerRefuses:
