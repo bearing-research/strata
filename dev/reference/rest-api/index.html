@@ -6978,6 +6978,7 @@ authenticated caller to credit.</p>
 <h3 id="delete-cell">Delete cell<a class="headerlink" href="#delete-cell" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>DELETE /v1/notebooks/{session_id}/cells/{cell_id}
 </code></pre></div>
+<p>A running cell is refused with <strong>409</strong> and <code>code: cell_busy</code>: cancel it first.</p>
 <h3 id="reorder-cells">Reorder cells<a class="headerlink" href="#reorder-cells" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>PUT /v1/notebooks/{session_id}/cells/reorder
 </code></pre></div>

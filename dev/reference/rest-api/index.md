@@ -471,6 +471,8 @@ authenticated caller to credit.
 DELETE /v1/notebooks/{session_id}/cells/{cell_id}
 ```
 
+A running cell is refused with **409** and `code: cell_busy`: cancel it first.
+
 ### Reorder cells
 
 ```
