@@ -181,7 +181,12 @@ What this means for a client:
   module-level number you can override at startup if you want a different
   default.
 - **Only the run that was going when the last tab left is cancelled.** A run
-  another surface (REST, CLI, MCP) starts during the window is left alone.
+  another surface (REST, CLI, MCP) starts during the window is left alone, and so
+  is an MCP run whose caller stopped waiting for it.
+- **A server can keep every run going.** With
+  [`STRATA_NOTEBOOK_RUNS_OUTLIVE_BROWSER=true`](https://bearingresearch.com/strata/dev/reference/configuration/) nothing is
+  cancelled for a closed tab: hosted, a person closes their laptop and finds the
+  result in the morning.
 - **Missed deltas are not replayed.** Per-cell deltas emitted while you were
   disconnected (`cell_console` mid-stream, `cell_output_delta`,
   `cell_iteration_progress`, `cascade_progress`) are dropped. On reconnect, send `notebook_sync` and

@@ -4679,7 +4679,7 @@ checks:</p>
 </tr>
 <tr>
 <td><code>GET /health/busy</code></td>
-<td>Whether the server has work besides this request: another request or socket open, or a notebook run, build or warm job in flight. Asked before replacing the server.</td>
+<td>Whether the server has work: a request or socket open besides these probes, or a notebook run, build or warm job in flight (<code>working</code>). Asked before replacing the server. With <code>?wait_seconds=</code> (at most 60) it answers once nothing is <code>working</code>, or after that long: a host that suspends a server nobody is connected to can be kept from it by asking again while it works. Waiting needs a credential where the server asks for one; the answer at once does not.</td>
 </tr>
 <tr>
 <td><code>GET /health/ready</code></td>
