@@ -117,9 +117,27 @@ class TestAnnotation:
         )
 
     @pytest.mark.parametrize(
+        "written",
+        [
+            "10.5061/dryad.8515",
+            "doi:10.5061/dryad.8515",
+            "https://doi.org/10.5061/dryad.8515",
+            "http://dx.doi.org/10.5061/dryad.8515",
+        ],
+    )
+    def test_a_doi_is_kept_bare_however_it_was_pasted(self, written):
+        (spec,) = parse_annotations(
+            f"# @fetch zones https://x.org/zones.csv doi={written}\nx = 1", "python"
+        ).fetches
+
+        assert spec.doi == "10.5061/dryad.8515"
+
+    @pytest.mark.parametrize(
         "value",
         [
             "zones",
+            "z https://x.org/a doi=dryad.8515",
+            "z https://x.org/a doi=",
             "1bad https://x.org/a",
             "zones https://x.org/a refetch=sometimes",
             "z u sha256=nothex",
@@ -785,6 +803,32 @@ class TestInACell:
         assert origin.requests[-1][1].get("If-None-Match")
         (node,) = [n for n in self._lineage_of(session, "c1").nodes if n.type == "fetch"]
         assert node.created_at == downloaded
+
+    async def test_the_lineage_carries_the_datasets_doi(self, tmp_path, origin, monkeypatch):
+        from strata.notebook.executor import CellExecutor
+
+        source = f"# @fetch zones {origin.url()} doi=10.5061/dryad.8515\nrows = zones.read_text()"
+        session = self._session(tmp_path, source, monkeypatch)
+
+        result = await CellExecutor(session).execute_cell("c1", source)
+
+        assert result.success, result.error
+        (node,) = [n for n in self._lineage_of(session, "c1").nodes if n.type == "fetch"]
+        assert (node.uri, node.doi) == (origin.url(), "10.5061/dryad.8515")
+
+    async def test_naming_the_dataset_later_reruns_nothing(self, tmp_path, origin, monkeypatch):
+        from strata.notebook.executor import CellExecutor
+
+        code = "\nrows = zones.read_text()"
+        source = f"# @fetch zones {origin.url()}{code}"
+        session = self._session(tmp_path, source, monkeypatch)
+        assert (await CellExecutor(session).execute_cell("c1", source)).success
+
+        again = await CellExecutor(session).execute_cell(
+            "c1", f"# @fetch zones {origin.url()} doi=10.5061/dryad.8515{code}"
+        )
+
+        assert again.success and again.cache_hit
 
     @staticmethod
     def _lineage_of(session, cell_id: str):

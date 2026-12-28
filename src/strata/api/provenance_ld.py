@@ -47,6 +47,10 @@ def _prune(entity: dict) -> dict:
     return {k: v for k, v in entity.items() if v not in (None, "", [], {})}
 
 
+def _doi_url(doi: str) -> str:
+    return f"https://doi.org/{doi}"
+
+
 def _fragment(value: str) -> str:
     """Percent-encode a value for use in a fragment identifier.
 
@@ -203,6 +207,8 @@ def build_crate(
     # Table inputs and unresolved leaves are referenced by ``_inputs_for``, so
     # they need nodes or the @id dangles. Datasets, not Files: a table lives in
     # a lake, not in this crate.
+    datasets = dict.fromkeys(_doi_url(n.doi) for n in lineage.nodes if n.doi)
+    graph.extend({"@id": doi, "@type": "Dataset", "identifier": doi} for doi in datasets)
     for node in lineage.nodes:
         if node.type == "fetch":
             # A web data entity is a File whose @id is its URL (RO-Crate 1.1
@@ -218,6 +224,7 @@ def build_crate(
                         "description": "Bytes read from this URL when the step ran.",
                         # RO-Crate's term for when a web data entity was retrieved.
                         "sdDatePublished": _iso(node.created_at),
+                        "isPartOf": {"@id": _doi_url(node.doi)} if node.doi else None,
                     }
                 )
             )

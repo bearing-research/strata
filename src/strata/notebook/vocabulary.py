@@ -726,7 +726,8 @@ def _strata_annotations() -> list[cg.Annotation]:
             parse=_lines(
                 _parse_fetch_annotation,
                 "fetch_unreadable",
-                "expected `@fetch <name> <url> [sha256=<hex>] [refetch=never|stale|always]`",
+                "expected `@fetch <name> <url> [doi=<doi>] [sha256=<hex>] "
+                "[refetch=never|stale|always]`",
             ),
             in_key=False,
         ),

@@ -395,7 +395,8 @@ class TestFetches:
         write_cell(
             nb,
             "tight",
-            f"# @fetch rates https://example.org/rates.csv sha256={pin} refetch=never\nr = 1",
+            f"# @fetch rates https://example.org/rates.csv doi=10.5061/dryad.8515 sha256={pin} "
+            "refetch=never\nr = 1",
         )
         # What the loose fetch last read, as the cache records it.
         blob = nb / ".strata" / "fetch" / read / "zones.csv"
@@ -415,6 +416,7 @@ class TestFetches:
                 "pinned": False,
                 "sha256": read,
                 "refetch": "stale",
+                "doi": None,
             },
             {
                 "cell_id": "tight",
@@ -423,6 +425,7 @@ class TestFetches:
                 "pinned": True,
                 "sha256": pin,
                 "refetch": "never",
+                "doi": "10.5061/dryad.8515",
             },
         ]
 

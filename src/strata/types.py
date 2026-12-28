@@ -787,7 +787,8 @@ class LineageNode(BaseModel):
     ``content_sha256``) are best-effort: empty for tables, core transforms and
     older rows. ``principal`` is also empty for local notebook runs, which have
     no authenticated identity. For a ``fetch``, ``content_sha256`` is the digest
-    of the bytes read and ``created_at``, when recorded, the time they were downloaded.
+    of the bytes read, ``created_at``, when recorded, the time they were downloaded, and
+    ``doi`` the dataset they are from, when the cell names it.
     """
 
     uri: str
@@ -802,6 +803,7 @@ class LineageNode(BaseModel):
     env_hash: str = ""
     source: str = ""
     content_sha256: str | None = None
+    doi: str | None = None
     # A time-travel SQL cell's: the warehouse moment it read, and until when that
     # moment can be queried again (ISO-8601 UTC).
     snapshot_at: str | None = None

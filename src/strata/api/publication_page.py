@@ -276,6 +276,7 @@ def _external_inputs(fetches, lineage) -> str:
                 [
                     ("URL", _code(node.uri)),
                     ("Content digest (SHA-256)", _code(node.content_sha256 or "")),
+                    ("Dataset DOI", _code(node.doi) if node.doi else ""),
                     ("Retrieved", escape(_when(node.created_at)) if node.created_at else ""),
                     *(
                         (

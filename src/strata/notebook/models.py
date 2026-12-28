@@ -120,6 +120,11 @@ class FetchSpec(BaseModel):
         default="stale",
         description="When the URL is checked: never once cached, conditionally, or always",
     )
+    doi: str | None = Field(
+        default=None,
+        description="DOI of the dataset the bytes are from, for the lineage to cite",
+        pattern=r"^10\.\d{4,9}/\S+$",
+    )
 
 
 class DatasetSpec(BaseModel):

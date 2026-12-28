@@ -545,24 +545,37 @@ def _parse_variant_annotation(value: str) -> VariantAnnotation | None:
     return VariantAnnotation(group=group, name=name)
 
 
+# What people paste in front of a DOI: its resolver's address, or its scheme.
+_DOI_PREFIX = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)", re.IGNORECASE)
+
+
 def _parse_fetch_annotation(value: str) -> FetchSpec | None:
-    """Parse ``<name> <url> [sha256=<digest>] [refetch=never|stale|always]``."""
+    """Parse ``<name> <url> [doi=<doi>] [sha256=<digest>] [refetch=never|stale|always]``."""
     parts = value.split()
     if len(parts) < 2 or not parts[0].isidentifier():
         return None
     sha256: str | None = None
     refetch = "stale"
+    doi: str | None = None
     for extra in parts[2:]:
         key, sep, val = extra.partition("=")
         if key == "sha256" and sep:
             sha256 = val.lower()
         elif key == "refetch" and val in ("never", "stale", "always"):
             refetch = val
+        elif key == "doi" and sep:
+            doi = _DOI_PREFIX.sub("", val)
         else:
             return None
     try:
         return FetchSpec.model_validate(
-            {"name": parts[0], "url": parts[1], "sha256": sha256, "refetch": refetch}
+            {
+                "name": parts[0],
+                "url": parts[1],
+                "sha256": sha256,
+                "refetch": refetch,
+                "doi": doi,
+            }
         )
     except ValueError:
         return None
