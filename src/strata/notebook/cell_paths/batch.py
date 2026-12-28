@@ -671,8 +671,10 @@ async def batch_service_loop(
         """*finals*: a persisted run's outputs (it may store none), not a hit or a failure;
         *kept*: what it records once they are final."""
         if cell_id in running:
-            # Before the result is applied: a cell after this one keys on the run's end.
             running.discard(cell_id)
+            # The result has the whole console: nothing of it is shown after that.
+            console_relay.unregister(relay_id)
+            # Before the result is applied: a cell after this one keys on the run's end.
             await runs.mint_after(host.path, cell_id)
         _then(cell_id, result, finals, kept)
 
@@ -808,11 +810,7 @@ async def batch_service_loop(
                 )
                 send_response(response)
             elif ftype == "console":
-                # One the cell printed last may follow its result, which has it all.
-                if payload["cell_id"] in running:
-                    await _serviced(
-                        console_relay.deliver_next(relay_id, payload["stream"], payload["text"])
-                    )
+                console_relay.feed(relay_id, payload["stream"], payload["text"])
             elif ftype == "persist":
                 finals: list[PendingFinal] = []
                 try:

@@ -171,16 +171,18 @@ def test_the_client_delegates_to_the_channel_or_says_there_is_none(tmp_path: Pat
 def test_the_pipe_channel_writes_lines_the_executor_reads(tmp_path: Path, monkeypatch):
     read_fd, write_fd = os.pipe()
     monkeypatch.setenv(run_channel.EVENTS_FD_ENV, str(write_fd))
+    pipe = open_pipe()
+    assert pipe is not None
     channel = over_pipe(
         {"output_dir": str(tmp_path)},
-        open_pipe(),
+        pipe,
         serialize=serializer.serialize_value,
         deserialize=serializer.deserialize_value,
     )
     assert channel is not None
     assert not os.get_inheritable(write_fd), "a cell's children must not hold the pipe open"
     channel.checkpoint(x=1)
-    channel.close()
+    pipe.close()
     with os.fdopen(read_fd) as reader:
         assert [json.loads(line)["event"] for line in reader if line.strip()] == ["checkpoint"]
 

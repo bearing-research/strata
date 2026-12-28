@@ -906,6 +906,7 @@ def main():
     stderr_buffer: io.StringIO = io.StringIO()
     ambient_client: Any = None
     console: Any = None
+    events: Any = None
     # Should the handler below fail too, the finally block still has a result to write.
     fallback: dict[str, Any] = {
         "success": False,
@@ -1065,10 +1066,11 @@ def main():
 
     finally:
         try:
-            # Before the client, which closes the pipe.
             if console is not None:
                 console.close()
             close_client(ambient_client)
+            if events is not None:
+                events.close()
         finally:
             # Written whatever the close raised (an interrupt): the parent reads this file.
             if result is fallback:

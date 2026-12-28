@@ -464,6 +464,4 @@ class StrataClient:
         return self._request("GET", path).get("entries", [])
 
     def close(self) -> None:
-        # urllib opens a connection per request; only the channel holds anything open.
-        if self._channel is not None:
-            self._channel.close()
+        """Nothing to close: urllib opens a connection per request."""

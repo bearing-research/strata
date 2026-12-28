@@ -35,6 +35,7 @@ import DataTable from './DataTable.vue'
 import HtmlOutput from './HtmlOutput.vue'
 import WidgetCell from './WidgetCell.vue'
 import type { Cell, CellLanguage, CellOutput, StalenessReason } from '../types/notebook'
+import { lastLines, overwritten } from '../utils/consoleChunk'
 import {
   remoteDispatchBadge,
   resolveEffectiveWorkerEntry,
@@ -951,6 +952,15 @@ function compactText(text: string): string {
   return lines.slice(0, COMPACT_LINE_LIMIT).join('\n')
 }
 
+/** A running cell's console folds to the end of each stream, which is what moves. */
+function compactConsole(cell: Cell): string {
+  if (cell.status !== 'running') return compactText(cellConsoleText(cell))
+  return [cell.consoleStdout, cell.consoleStderr]
+    .filter((text) => text)
+    .map((text) => lastLines(overwritten(text!), COMPACT_LINE_LIMIT))
+    .join('\n')
+}
+
 function overflowSummary(text: string): string {
   const totalLines = text.split('\n').length
   const hidden = totalLines - COMPACT_LINE_LIMIT
@@ -976,8 +986,8 @@ function isJsonLike(text: string): boolean {
 
 /** Console text for a cell: stdout, then stderr. */
 function cellConsoleText(cell: Cell): string {
-  const stdout = cell.consoleStdout ?? ''
-  const stderr = cell.consoleStderr ?? ''
+  const stdout = overwritten(cell.consoleStdout ?? '')
+  const stderr = overwritten(cell.consoleStderr ?? '')
   if (stdout && stderr) return `${stdout}\n${stderr}`
   return stdout || stderr
 }
@@ -1511,7 +1521,7 @@ function outputKey(output: CellOutput, index: number): string {
         <pre>{{
           outputExpanded || !isLongText(cellConsoleText(cell))
             ? cellConsoleText(cell)
-            : compactText(cellConsoleText(cell))
+            : compactConsole(cell)
         }}</pre>
         <button
           v-if="isLongText(cellConsoleText(cell))"

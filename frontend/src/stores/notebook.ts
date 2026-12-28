@@ -2033,7 +2033,10 @@ const optimisticRuns = new OptimisticRuns<CellStatus>()
 // Shows `running` on a Run click, before the server answers.
 function showRunStarted(cellId: CellId) {
   const cell = cellMap.value.get(cellId)
-  if (cell) optimisticRuns.start(cellId, cell.status)
+  if (cell) {
+    optimisticRuns.start(cellId, cell.status)
+    cell.runningSinceMs = undefined
+  }
   setCellStatus(cellId, 'running')
 }
 

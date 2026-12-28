@@ -149,14 +149,12 @@ class RunChannel:
         serialize: Callable[[Any, Path, str], dict[str, Any]],
         deserialize: Callable[[str, Path], Any],
         restore: dict[str, Any] | None = None,
-        close: Callable[[], None] | None = None,
     ) -> None:
         self._write = write
         self._run_dir = Path(run_dir)
         self._serialize = serialize
         self._deserialize = deserialize
         self._restore = restore
-        self._close = close
         # A resumed attempt continues the build's sequence.
         self._sequence = int(restore.get("sequence", 0)) if restore else 0
         self._restored: Any = _UNSET
@@ -224,11 +222,6 @@ class RunChannel:
             raise ValueError(f"sequence must be a checkpoint sequence, not {sequence!r}")
         self._emit({EVENT_KEY: "head", "name": name, "sequence": sequence})
 
-    def close(self) -> None:
-        if self._close is not None:
-            self._close()
-            self._close = None
-
     def _emit(self, payload: dict[str, Any]) -> None:
         # On a line of its own: an interrupt may have torn the one before.
         self._write("\n" + json.dumps(payload, sort_keys=False) + "\n")
@@ -282,7 +275,6 @@ def over_pipe(
         serialize=serialize,
         deserialize=deserialize,
         restore=manifest.get("restore"),
-        close=pipe.close,
     )
 
 

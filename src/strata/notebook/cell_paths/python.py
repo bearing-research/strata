@@ -204,6 +204,10 @@ def _add_fetch_inputs(
         input_specs[name] = {"content_type": ContentType.FILE_PATH.value, "file": file_name}
 
 
+# On the result made up for a harness that left none.
+_HARNESS_DIED = "harness_died"
+
+
 def _fenced_result(exc: RunFenced) -> dict[str, Any]:
     """A harness result for a run whose attempt lost its build mid-cell."""
     return {"success": False, "error": str(exc), "stderr": "", "stdout": "", "variables": {}}
@@ -1118,8 +1122,8 @@ async def run_python_cell(
             context.keep_failed_output_dirs(
                 cell_id, source, None, provenance_hash, env_hash, variant=fanout_variant
             )
+        shown = local_run.console if local_run is not None else {}
         if isinstance(e, TimeoutError) and is_a_deadline(e):
-            shown = local_run.console if local_run is not None else {}
             timeout_result = CellExecutionResult(
                 cell_id=cell_id,
                 success=False,
@@ -1135,8 +1139,8 @@ async def run_python_cell(
         error_result = CellExecutionResult(
             cell_id=cell_id,
             success=False,
-            stdout=exec_result.stdout if exec_result is not None else "",
-            stderr=exec_result.stderr if exec_result is not None else "",
+            stdout=exec_result.stdout if exec_result is not None else shown.get("stdout", ""),
+            stderr=exec_result.stderr if exec_result is not None else shown.get("stderr", ""),
             duration_ms=duration_ms,
             error=f"Execution failed: {e}",
             mutation_warnings=exec_result.mutation_warnings if exec_result is not None else [],
@@ -1198,7 +1202,7 @@ async def dispatch_local(
 
         async def on_event(event: dict[str, Any]) -> None:
             if event.get(EVENT_KEY) == CONSOLE_EVENT:
-                await console_relay.deliver_next(build_id, event["stream"], event["text"])
+                console_relay.feed(build_id, event["stream"], event["text"])
             else:
                 await publish(event)
 
@@ -1240,7 +1244,7 @@ async def dispatch_local(
                         on_event=on_event,
                     )
             except RunFenced as exc:
-                return _fenced_result(exc), output_dir, "warm", resolved_mounts
+                pool_result = _fenced_result(exc)
             if pool_result is not None:
                 result = pool_result
                 execution_method = "warm"
@@ -1262,10 +1266,13 @@ async def dispatch_local(
                     on_event=on_event,
                 )
 
+    harness_died = result.pop(_HARNESS_DIED, False)
     if not result.get("success") and live_run is not None:
-        # A harness that was killed reported no console.
         for stream, text in live_run.console.items():
-            result[stream] = result.get(stream) or text
+            # A result with no console is of a run that was stopped. A harness that died left
+            # what its process wrote past the capture, a library's or a child's.
+            if harness_died or not result.get(stream):
+                result[stream] = text + result.get(stream, "")
     return result, output_dir, execution_method, resolved_mounts
 
 
@@ -1411,6 +1418,7 @@ async def run_harness(
             error = stderr_text.strip() or "Harness exited without producing a result manifest"
             console = ""
         return {
+            _HARNESS_DIED: True,
             "success": False,
             "error": error,
             "stderr": console,

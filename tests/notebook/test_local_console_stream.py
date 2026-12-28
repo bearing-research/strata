@@ -18,6 +18,7 @@ import pytest
 
 from strata.notebook import console_relay
 from strata.notebook.executor import CellExecutor
+from strata.notebook.local_runs import LocalRuns
 from strata.notebook.parser import parse_notebook
 from strata.notebook.run_channel import LineWriter, LiveConsole
 from strata.notebook.session import NotebookSession
@@ -195,13 +196,61 @@ def test_a_stopped_runs_count_is_not_the_next_ones():
 
     async def two_runs() -> dict[str, int] | None:
         console_relay.register("b1", "nb", "c1")
-        await console_relay.deliver_next("b1", "stdout", "epoch 1\n")
+        console_relay.feed("b1", "stdout", "epoch 1\n")
+        await asyncio.sleep(0)
         console_relay.unregister("b1")
         console_relay.register("b2", "nb", "c1")
-        await console_relay.deliver_next("b2", "stdout", "e\n")
+        console_relay.feed("b2", "stdout", "e\n")
+        await asyncio.sleep(0)
         return console_relay.streamed("nb", "c1")
 
     assert asyncio.run(two_runs()) == {"stdout": 2}
+
+
+async def test_a_browser_that_stopped_reading_holds_up_nothing(monkeypatch):
+    """The run's checkpoints and result come after its console on the same pipe."""
+    frames: list[str] = []
+
+    async def asleep(notebook_id, message):
+        frames.append(message["payload"]["text"])
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("strata.notebook.ws._broadcast_message", asleep)
+    run = console_relay.register("b1", "nb", "c1")
+    console_relay.feed("b1", "stdout", "epoch 1\n")
+    await asyncio.sleep(0)
+    console_relay.feed("b1", "stdout", "epoch 2\n")
+    console_relay.unregister("b1")
+    with pytest.raises(asyncio.CancelledError):
+        await run.shower
+    assert frames == ["epoch 1\n"], "none after the run's end"
+    assert run.received() == {"stdout": "epoch 1\nepoch 2\n"}, "all of it is kept"
+
+
+@no_event_pipe
+@pytest.mark.asyncio
+async def test_closing_the_client_closes_nothing_of_the_runs(tmp_path, go, sent):
+    source = "strata.close()\n" + WAITS.format(go=str(go)) + "strata.checkpoint(x=1)\n"
+    session = _session(tmp_path, train=source)
+    result = await CellExecutor(session).execute_cell("train", source)
+    assert result.success, result.error
+    _check_live(session, sent, result.stdout)
+
+
+@no_event_pipe
+@pytest.mark.asyncio
+async def test_a_run_that_ends_by_a_failure_here_keeps_what_it_printed(
+    tmp_path, go, sent, monkeypatch
+):
+    def disk_full(self, run, payload, run_dir):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(LocalRuns, "handle", disk_full)
+    source = WAITS.format(go=str(go)) + "strata.checkpoint(x=1)\ntime.sleep(600)\n"
+    session = _session(tmp_path, train=source)
+    result = await CellExecutor(session).execute_cell("train", source)
+    assert result.error == "Execution failed: disk full"
+    assert result.stdout == "epoch 1\nepoch 2\n"
 
 
 def test_text_with_no_utf8_is_sent_as_it_can_be():
