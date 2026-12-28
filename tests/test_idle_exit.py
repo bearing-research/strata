@@ -9,10 +9,12 @@ import socket
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from strata import server
+from strata.config import StrataConfig
 from strata.notebook import ws
 
 
@@ -22,6 +24,10 @@ def activity(monkeypatch):
     fresh = server._Activity()
     monkeypatch.setattr(server, "_activity", fresh)
     return fresh
+
+
+def _scope(kind: str) -> dict[str, str]:
+    return {"type": kind, "path": "/v1/notebooks"}
 
 
 @pytest.mark.asyncio
@@ -41,7 +47,7 @@ async def test_a_request_or_socket_counts_until_it_ends(activity, kind):
     async def receive():
         return {"type": "http.request"}
 
-    task = asyncio.create_task(server.ActivityMiddleware(app)({"type": kind}, receive, send))
+    task = asyncio.create_task(server.ActivityMiddleware(app)(_scope(kind), receive, send))
     await started.wait()
     assert activity.idle_seconds(time.monotonic() + 3600) == 0.0
     release.set()
@@ -75,7 +81,7 @@ async def test_a_request_ends_with_its_last_message_not_its_unwinding(activity, 
     async def receive():
         return {"type": "http.request"}
 
-    task = asyncio.create_task(server.ActivityMiddleware(app)({"type": "http"}, receive, send))
+    task = asyncio.create_task(server.ActivityMiddleware(app)(_scope("http"), receive, send))
     await sent.wait()
     assert activity.open == 0
     release.set()
@@ -121,8 +127,6 @@ def test_a_run_counts_from_its_reservation(monkeypatch):
 
 
 def test_builds_and_warm_jobs_are_work_in_flight(monkeypatch):
-    from types import SimpleNamespace
-
     from strata.transforms import runner
 
     def busy(value):
@@ -228,14 +232,20 @@ async def test_a_background_build_or_warm_job_is_busy_until_it_ends():
 
 @pytest.mark.asyncio
 async def test_busy_is_work_besides_the_question(activity, monkeypatch):
-    from strata.api.routers.metrics_health import health_busy
+    from httpx import ASGITransport, AsyncClient
 
     monkeypatch.setattr(server, "_work_in_flight", lambda state: False)
-    # The question itself is open.
-    activity.begin()
-    assert await health_busy() == {"busy": False}
-    activity.begin()
-    assert await health_busy() == {"busy": True}
-    activity.end()
-    monkeypatch.setattr(server, "_work_in_flight", lambda state: True)
-    assert await health_busy() == {"busy": True}
+    config = StrataConfig.model_construct(auth_mode="none")
+    monkeypatch.setattr(server, "_state", SimpleNamespace(config=config))
+    transport = ASGITransport(app=server.app)
+    async with AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+
+        async def busy() -> bool:
+            return (await client.get("/health/busy")).json()["busy"]
+
+        assert not await busy()
+        activity.begin()
+        assert await busy()
+        activity.end()
+        monkeypatch.setattr(server, "_work_in_flight", lambda state: True)
+        assert await busy()

@@ -19,6 +19,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
   for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
   digest is no longer builds the archive. (#1923)
+- **A cell can keep running after its browser closes.** With
+  `STRATA_NOTEBOOK_RUNS_OUTLIVE_BROWSER=true` a run goes on to its end; by default it is
+  still cancelled a minute after the last tab leaves. `GET /health/busy` takes
+  `wait_seconds`, so a host that suspends idle servers can hold one that is `working`;
+  asked without it, it needs no credential. (#1918)
 - **An agent can run a cell longer than its client waits.** MCP `run_cell` and
   `run_snippet` answer `status: running` after `wait_seconds` (50) and the run goes on;
   `get_cell` takes `wait_seconds` too, and shows what a running cell has printed. Many
