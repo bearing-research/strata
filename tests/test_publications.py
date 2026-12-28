@@ -1846,8 +1846,6 @@ class TestExternalInputs:
 
     @pytest.mark.parametrize("same_bytes", [True, False])
     def test_a_dataset_another_reader_names_is_of_the_bytes_it_read(self, tmp_path, same_bytes):
-        import json
-
         from strata.notebook.artifact_integration import NotebookArtifactManager
         from strata.services.artifact import ArtifactService
 

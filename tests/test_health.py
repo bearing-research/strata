@@ -1,8 +1,10 @@
 """Tests for health check functionality."""
 
+import asyncio
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
@@ -285,6 +287,49 @@ class TestHealthEndpointIntegration:
             server_module._state._planning_executor.shutdown(wait=False)
             server_module._state._fetch_executor.shutdown(wait=False)
             server_module._state = None
+
+    @pytest.mark.asyncio
+    async def test_busy_waits_for_a_run_to_end(self, monkeypatch):
+        """Asked at once it needs no credential, as the other probes do not."""
+        from httpx import ASGITransport, AsyncClient
+
+        import strata.server as server_module
+        from strata.config import StrataConfig
+        from strata.notebook import ws
+
+        config = StrataConfig.model_construct(
+            auth_mode="trusted_proxy",
+            proxy_token="t",
+            multi_tenant_enabled=True,
+            require_tenant_header=True,
+        )
+        headers = {"X-Strata-Proxy-Token": "t", "X-Strata-Principal": "p", "X-Tenant-ID": "a"}
+        monkeypatch.setattr(server_module, "_state", SimpleNamespace(config=config))
+        monkeypatch.setattr(server_module, "_work_in_flight", lambda state: ws.runs_in_flight())
+        run = asyncio.create_task(asyncio.sleep(0.8))
+        state = ws.NotebookExecutionState(execution_task=run)
+        # Alone: a test that drives a batch step itself leaves its cell marked running.
+        monkeypatch.setattr(ws, "_notebook_execution_state", {"nb": state})
+        async with AsyncClient(
+            transport=ASGITransport(app=server_module.app), base_url="http://127.0.0.1"
+        ) as client:
+            busy = await client.get("/health/busy")
+            assert busy.json() == {"busy": True, "working": True} and not run.done()
+            refused = await client.get("/health/busy", params={"wait_seconds": 60})
+            assert refused.status_code == 401
+
+            client.headers = headers
+            # A server that stops does not wait for the run, nor the probe for the server.
+            server_module.stopping.set()
+            waits = client.get("/health/busy", params={"wait_seconds": 60})
+            assert (await waits).json()["working"] and not run.done()
+            server_module.stopping.clear()
+            # Two at once are not each other's work.
+            both = [client.get("/health/busy", params={"wait_seconds": 60}) for _ in range(2)]
+            for busy in await asyncio.gather(*both):
+                assert busy.json() == {"busy": False, "working": False} and run.done()
+            too_long = await client.get("/health/busy", params={"wait_seconds": 61})
+            assert too_long.status_code == 422
 
     @pytest.mark.asyncio
     async def test_health_endpoint(self, tmp_path):
