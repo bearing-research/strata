@@ -2444,6 +2444,30 @@ class NotebookBusyError(RuntimeError):
         )
 
 
+class RunGoesOn(Exception):
+    """A run outlasted the wait its caller asked for, and is still going."""
+
+    def __init__(self, cell_id: str) -> None:
+        super().__init__(f"Cell {cell_id} is still running")
+        self.cell_id = cell_id
+
+
+async def wait_for_cell(notebook_id: str, cell_id: str, wait_seconds: float) -> None:
+    """Return once *cell_id* is neither running nor requested, or after *wait_seconds*."""
+    state = _notebook_execution_state.get(notebook_id)
+    if state is None:
+        return
+    deadline = time.monotonic() + wait_seconds
+    while (left := deadline - time.monotonic()) > 0:
+        async with state.control_lock:
+            task = state.active_task()
+            waiting = task is not None and cell_id in {state.running_cell, state.requested_cell}
+        if task is None or not waiting:
+            return
+        # In steps: in a Run All the task goes on to other cells.
+        await asyncio.wait({task}, timeout=min(left, 0.5))
+
+
 async def execute_cell_exclusive(
     session: NotebookSession,
     cell_id: str,
@@ -2452,6 +2476,7 @@ async def execute_cell_exclusive(
     operation: Callable[[NotebookExecutionState], Coroutine[Any, Any, CellExecutionResult | None]]
     | None = None,
     init: str | None = None,
+    wait_seconds: float | None = None,
 ) -> CellExecutionResult | None:
     """Reserve, execute and release for the non-WS drivers (REST, MCP).
 
@@ -2459,7 +2484,8 @@ async def execute_cell_exclusive(
     execution task, so an agent run and a browser run cannot execute concurrently
     and ``cell_cancel`` and grace teardown can reach it. Raises
     :class:`NotebookBusyError` when a run is already active. A cancelled run
-    returns a failed result with ``error_code`` ``cancelled``.
+    returns a failed result with ``error_code`` ``cancelled``. After *wait_seconds*,
+    raises :class:`RunGoesOn` and leaves the run to finish on its own.
     """
     execution_state = _ensure_execution_state(notebook_id)
     busy_cell = await _reserve_execution_request(execution_state, cell_id)
@@ -2479,6 +2505,20 @@ async def execute_cell_exclusive(
     async with execution_state.control_lock:
         execution_state.execution_task = task
     try:
+        if wait_seconds is not None:
+            try:
+                await asyncio.wait({task}, timeout=wait_seconds)
+            except asyncio.CancelledError:
+                task.cancel()  # As awaiting it does.
+                raise
+            if not task.done():
+
+                def release(done: asyncio.Task[Any]) -> None:
+                    if execution_state.execution_task is done:
+                        execution_state.reset_execution()
+
+                task.add_done_callback(release)
+                raise RunGoesOn(cell_id)
         return await task
     except asyncio.CancelledError:
         if task.cancelled():
@@ -2489,8 +2529,7 @@ async def execute_cell_exclusive(
                 error="Cancelled before it finished",
                 error_code="cancelled",
             )
-        # The caller was cancelled: the run continues for spectators, like a
-        # WS run outliving its socket.
+        # The caller was cancelled, and its run with it.
         raise
     finally:
         async with execution_state.control_lock:

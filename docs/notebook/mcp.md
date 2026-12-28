@@ -374,18 +374,18 @@ Needs the `[mcp]` extra.
 | --- | --- |
 | `list_notebooks` | The sessions currently open on the server: `session_id`, `name`, `path`. |
 | `get_notebook(session_id)` | Every cell of a session, in order. |
-| `get_cell(session_id, cell_id)` | One cell: source, status, outputs. A failed cell has its `error` and `error_full`, the traceback from the cell's first frame and the one with the harness frames too. For a widget cell, its controls and what each is set to. |
+| `get_cell(session_id, cell_id, wait_seconds=0)` | One cell: source, status, outputs. For a running cell it waits up to `wait_seconds` for the run to end; one still running then has status `running` and, on a worker that streams its console, what it has printed so far. A failed cell has its `error` and `error_full`, the traceback from the cell's first frame and the one with the harness frames too. For a widget cell, its controls and what each is set to. |
 | `save_cell_output(session_id, cell_id, index=-1)` | Write a display output (a plot, an image) to the notebook's `.strata/outputs/` and return the path, so the agent can open it. The path is on the **server's** machine: an agent on another host should use `strata cell output --server … --session … <cell_id> --out plot.png`, which downloads and writes the file locally. |
 | `get_variable(session_id, name)` | The cell that defines a variable, "do I already have `name`?"; else the available names. For a swept variable, each variant's cell and the name `lineage` takes for it. |
 | `set_variant(session_id, group, active?, mode?)` | Pick which variant of a group runs, or set the group to `switch` / `sweep`. |
 | `dag(session_id)` | The dependency graph - edges, topological order, roots, leaves. |
 | `status(session_id)` | Per-cell status + staleness summary. A ready cell's `changed_reads` lists files it read without declaring them that changed since: its result may be out of date, and only a `rerun` reads them again. A scratchpad cell stale for `code` has `changed_code`, the file its last run read that changed. |
-| `run_cell(session_id, cell_id, mode, confirm_reads, approve_reads)` | Execute a cell (`normal` / `rerun` / `force`), broadcast live. A cell that raised has its `traceback` and `traceback_full`; `run_diagnostics` names what the run read without declaring it, each with its fix. With `confirm_reads`, a run over the server's read threshold returns `status: error`, `error_code: large_read` and the estimate in `reads` instead; `approve_reads` runs it. |
+| `run_cell(session_id, cell_id, mode, confirm_reads, approve_reads, wait_seconds=50)` | Execute a cell (`normal` / `rerun` / `force`), broadcast live. A cell that raised has its `traceback` and `traceback_full`; `run_diagnostics` names what the run read without declaring it, each with its fix. With `confirm_reads`, a run over the server's read threshold returns `status: error`, `error_code: large_read` and the estimate in `reads` instead; `approve_reads` runs it. A run longer than `wait_seconds` returns `status: running` and goes on (below). |
 | `cancel_cell(session_id, cell_id)` | Cancel the cell's run, whoever started it, as the browser's stop button does: the run stops and the cell is left idle. A `run_cell` waiting on it returns `status: error` with `error_code: cancelled`. Returns `{cell_id, cancelled, status}`; `cancelled` is `false` when the cell was not running. |
 | `set_widget_value(session_id, cell_id, values)` | Set a widget cell's controls and re-run it at the new values, the same thing moving the slider does. |
 | `run_tests(session_id, cell_id)` | Run a cell's `cells/{id}.test.py`. |
 | `add_cell(session_id, source, after?, language?, author?)` | Add a cell (server mints the id). `language` is one of `python`, `markdown`, `sql`, `r`, `prompt`, `widget`. |
-| `run_snippet(session_id, source, after?, language?, author?)` | Add a cell **and run it** in one call; returns the cell view with the run outcome nested under `run`. The scratchpad profile's `run` is the form that takes no `session_id`. |
+| `run_snippet(session_id, source, after?, language?, author?, wait_seconds=50)` | Add a cell **and run it** in one call; returns the cell view with the run outcome nested under `run`. The scratchpad profile's `run` is the form that takes no `session_id`. |
 | `edit_cell(session_id, cell_id, source, author?)` | Replace a cell's source. |
 | `remove_cell(session_id, cell_id)` | Delete a cell and its files. |
 | `move_cell(session_id, cell_id, index)` | Reorder a cell. |
@@ -436,6 +436,13 @@ so retry once that run finishes.
 upstreams first; `rerun` bypasses the target's cache but still refreshes
 upstreams; `force` ("run this only") runs against whatever upstream artifacts
 already exist.
+
+A cell that trains for an hour outlasts what most clients allow a tool call, often
+60 seconds, and a call the client gives up on is cancelled, its run with it. So
+`run_cell` and `run_snippet` wait 50 seconds and then answer `status: running`, leaving
+the run to finish: call `get_cell` with `wait_seconds` until the status is no longer
+`running`, or `cancel_cell` to stop it. With a client that waits longer, pass a larger
+`wait_seconds`.
 
 On a server that [asks before a large read](lake-aware-cells.md#asking-before-a-large-read),
 pass `confirm_reads=true` so a run that would move more than the threshold
