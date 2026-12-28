@@ -4724,7 +4724,9 @@ builds.</p>
 manifest, the list of its files (<code>artifact.bin</code>, JSON), which <code>/p/&lt;token&gt;/data</code>
 serves. The bundle holds the files themselves under <code>folder/</code>, at their paths in
 the folder, each with its own digest in the manifest's <code>additional_files</code> and
-as a <code>File</code> in the RO-Crate.</p>
+as a <code>File</code> in the RO-Crate. <code>GET /p/&lt;token&gt;/archive.zip?files=listed</code> leaves the
+files out, for a folder too large to pack or one whose files are kept elsewhere:
+the archive then holds the list, with each file's path, size and SHA-256.</p>
 <p>Whichever file a reader kept, the server can say whether it is this
 publication's. <code>GET /p/&lt;token&gt;/verify?sha256=&lt;digest of the file&gt;</code> answers with
 <code>file</code> naming it (<code>artifact.arrow</code>, <code>artifact.parquet</code> or a folder's

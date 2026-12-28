@@ -12388,7 +12388,9 @@ A [`# @output_dir`](https://bearingresearch.com/strata/dev/reference/annotations
 manifest, the list of its files (`artifact.bin`, JSON), which `/p/<token>/data`
 serves. The bundle holds the files themselves under `folder/`, at their paths in
 the folder, each with its own digest in the manifest's `additional_files` and
-as a `File` in the RO-Crate.
+as a `File` in the RO-Crate. `GET /p/<token>/archive.zip?files=listed` leaves the
+files out, for a folder too large to pack or one whose files are kept elsewhere:
+the archive then holds the list, with each file's path, size and SHA-256.
 
 Whichever file a reader kept, the server can say whether it is this
 publication's. `GET /p/<token>/verify?sha256=<digest of the file>` answers with
