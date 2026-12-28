@@ -229,7 +229,7 @@ async def run_cell_tests(
                 tables=tables,
                 notebook_dir=host.path,
                 work_dir=WORK_DIR,
-                env=identity_env(context.harness_env(runtime_env), harness_user),
+                env=identity_env(context.harness_env(runtime_env), harness_user, host.path),
                 run_as=harness_user,
             )
             return raw if variant is None else _variant_test_run(raw, variant)

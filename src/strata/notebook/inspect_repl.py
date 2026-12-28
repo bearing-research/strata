@@ -109,7 +109,9 @@ class InspectSession:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env=identity_env(harness_env(allowlist) if allowlist else None, harness_user),
+            env=identity_env(
+                harness_env(allowlist) if allowlist else None, harness_user, session.path
+            ),
             **spawn_kwargs(harness_user),
         )
 

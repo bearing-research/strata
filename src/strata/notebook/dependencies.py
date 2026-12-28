@@ -563,7 +563,7 @@ class RPackageListing:
 
 
 def rscript_env(
-    harness_user: HarnessUser | None, extra: dict[str, str] | None = None
+    harness_user: HarnessUser | None, notebook_dir: Path, extra: dict[str, str] | None = None
 ) -> dict[str, str] | None:
     """The environment for an Rscript started in a notebook directory.
 
@@ -575,7 +575,7 @@ def rscript_env(
         return {**os.environ, **extra} if extra else None
     from strata.notebook.harness_env import configured_allowlist, harness_env
 
-    return identity_env(harness_env(configured_allowlist(), extra), harness_user)
+    return identity_env(harness_env(configured_allowlist(), extra), harness_user, notebook_dir)
 
 
 def list_r_packages(notebook_dir: Path, *, timeout: int = 30) -> RPackageListing:
@@ -623,7 +623,7 @@ def list_r_packages(notebook_dir: Path, *, timeout: int = 30) -> RPackageListing
             text=True,
             timeout=timeout,
             check=False,
-            env=rscript_env(harness_user),
+            env=rscript_env(harness_user, notebook_dir),
             **spawn_kwargs(harness_user),
         )
     except subprocess.TimeoutExpired as exc:

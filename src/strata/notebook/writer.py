@@ -715,7 +715,7 @@ def _renv_restore_locked(
             timeout=timeout,
             capture_output=True,
             check=True,
-            env=rscript_env(harness_user, env),
+            env=rscript_env(harness_user, notebook_dir, env),
             **spawn_kwargs(harness_user),
         )
         _logger.debug("renv::restore() succeeded in %s", notebook_dir)

@@ -149,7 +149,9 @@ class WarmProcessPool:
             # skipping it would expose server secrets to most cells.
             allowlist = configured_allowlist()
             lifeline_fds, lifeline_vars = lifeline_handoff()
-            env = identity_env(harness_env(allowlist, lifeline_vars), harness_user)
+            env = identity_env(
+                harness_env(allowlist, lifeline_vars), harness_user, self.notebook_dir
+            )
             if self.worker_command is None:
                 env = in_environment(env, self.python_executable)
             spawn = asyncio.create_task(

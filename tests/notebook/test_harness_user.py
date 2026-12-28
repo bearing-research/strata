@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from strata.notebook.harness_user import (
     REFUSAL,
     HarnessUser,
     LocalExecutionRefused,
+    UnsafeRunFile,
     _process_table,
     hand_over,
     identity_env,
@@ -113,14 +115,40 @@ class TestResolution:
 
 @posix_only
 class TestSpawnArguments:
-    def test_the_identity_travels_with_the_uid(self):
+    def test_the_identity_travels_with_the_uid(self, tmp_path):
         """Popen(user=) changes the uid and nothing else; a cell told root's
         HOME fails every cache write under ``~``."""
-        user = HarnessUser(name="cells", uid=1234, gid=1234, home="/home/cells")
+        user = HarnessUser(name="cells", uid=1234, gid=1234, home=str(tmp_path))
 
-        env = identity_env({"HOME": "/root", "USER": "root", "KEEP": "1"}, user)
+        env = identity_env({"HOME": "/root", "USER": "root", "KEEP": "1"}, user, tmp_path / "nb")
 
-        assert env == {"HOME": "/home/cells", "USER": "cells", "LOGNAME": "cells", "KEEP": "1"}
+        assert env == {"HOME": str(tmp_path), "USER": "cells", "LOGNAME": "cells", "KEEP": "1"}
+
+    def test_a_user_with_no_home_gets_one_in_each_notebook(self, tmp_path, monkeypatch):
+        owned: list[tuple[Path, int, int, bool]] = []
+        monkeypatch.setattr(
+            os,
+            "chown",
+            lambda p, u, g, *, follow_symlinks: owned.append((p, u, g, follow_symlinks)),
+        )
+        user = HarnessUser("cells", os.geteuid() + 1, 4242, str(tmp_path / "missing"))
+        homes = []
+        for name in ("a", "b"):
+            (tmp_path / name).mkdir()
+            env = identity_env({}, user, tmp_path / name)
+            assert env == identity_env({}, user, tmp_path / name)  # kept from run to run
+            homes.append(Path(env["HOME"]))
+
+        assert homes == [tmp_path / "a/.strata/home", tmp_path / "b/.strata/home"]
+        assert all(stat.S_IMODE(home.stat().st_mode) == 0o700 for home in homes)
+        assert (homes[0], user.uid, 4242, False) in owned
+
+    def test_a_home_that_is_a_link_is_refused(self, tmp_path):
+        (tmp_path / ".strata").mkdir()
+        (tmp_path / ".strata/home").symlink_to("/etc")
+
+        with pytest.raises(UnsafeRunFile):
+            identity_env({}, HarnessUser("cells", 1234, 1234, "/missing"), tmp_path)
 
     def test_supplementary_groups_are_only_cleared_by_root(self):
         user = HarnessUser(name="cells", uid=1234, gid=1234, home="/home/cells")
@@ -132,7 +160,7 @@ class TestSpawnArguments:
 
     def test_no_user_changes_nothing(self):
         assert spawn_kwargs(None) == {}
-        assert identity_env(None, None) is None
+        assert identity_env(None, None, Path("nb")) is None
 
     @pytest.mark.skipif(sys.platform != "linux", reason="PR_SET_CHILD_SUBREAPER is Linux's")
     def test_a_daemon_a_run_starts_with_setsid_stays_its_descendant(self):
@@ -343,6 +371,26 @@ class TestEveryPlaceCellCodeStarts:
         import pwd
 
         assert f"HOME={pwd.getpwnam(_me()).pw_dir}" in result.stdout
+
+    def test_a_cell_keeps_settings_in_its_notebooks_own_home(self, tmp_path, monkeypatch):
+        import pwd
+
+        from strata.notebook.executor import CellExecutor
+
+        entry = list(pwd.getpwnam(_me()))
+        entry[5] = str(tmp_path / "missing")
+        monkeypatch.setattr(pwd, "getpwnam", lambda name: pwd.struct_passwd(entry))
+        _server(monkeypatch, mode="service", user=_me())
+        write = "from pathlib import Path\n(Path.home() / '.toolrc').touch()"
+        read = "from pathlib import Path\nprint('SEEN', (Path.home() / '.toolrc').exists())"
+
+        for name, cell_reads in (("one", True), ("two", False)):
+            session = _session(tmp_path / name)
+            if cell_reads:
+                assert asyncio.run(CellExecutor(session).execute_cell("c1", write)).success
+            result = asyncio.run(CellExecutor(session).execute_cell("c1", read))
+            assert f"SEEN {cell_reads}" in result.stdout, result.error
+        assert not (tmp_path / "missing").exists()
 
     def test_an_embedded_worker_is_this_host_too(self, tmp_path, monkeypatch):
         """``embedded://`` runs the harness in-place. It is a worker by name and

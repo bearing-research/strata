@@ -125,7 +125,9 @@ def _prctl() -> Any:
     return prctl
 
 
-def identity_env(env: dict[str, str] | None, user: HarnessUser | None) -> dict[str, str] | None:
+def identity_env(
+    env: dict[str, str] | None, user: HarnessUser | None, notebook_dir: Path
+) -> dict[str, str] | None:
     """The spawn environment with ``HOME`` / ``USER`` / ``LOGNAME`` naming the user.
 
     ``Popen(user=)`` changes only the uid, so a cell would otherwise be told its home
@@ -134,8 +136,33 @@ def identity_env(env: dict[str, str] | None, user: HarnessUser | None) -> dict[s
     if user is None:
         return env
     merged = dict(os.environ if env is None else env)
-    merged.update({"HOME": user.home, "USER": user.name, "LOGNAME": user.name})
+    merged.update({"HOME": _home(user, notebook_dir), "USER": user.name, "LOGNAME": user.name})
     return merged
+
+
+def _home(user: HarnessUser, notebook_dir: Path) -> str:
+    """The user's home, or when the host has none, the notebook's ``.strata/home``.
+
+    Libraries keep settings and caches there, and matplotlib warns in every cell when it
+    cannot. Never one folder for all notebooks: a file a cell leaves there (a
+    ``matplotlibrc``, a shell profile) would reach the cells of others.
+    """
+    if os.path.isdir(user.home):
+        return user.home
+    home = notebook_dir / ".strata" / "home"
+    home.parent.mkdir(exist_ok=True)
+    _make_directory(home, 0o700)
+    if user.uid != os.geteuid():
+        os.chown(home, user.uid, user.gid, follow_symlinks=False)
+    return str(home)
+
+
+def _make_directory(path: Path, mode: int = 0o777) -> None:
+    """Make *path* if it is missing. One an earlier, unisolated run left may be a link."""
+    with contextlib.suppress(FileExistsError):
+        path.mkdir(mode)
+    if not stat.S_ISDIR(os.lstat(path).st_mode):
+        raise UnsafeRunFile(f"{path} is not a directory, so cells cannot use it")
 
 
 def leftover_processes(
@@ -338,18 +365,14 @@ def _hand_over_entry(name: str | Path, user: HarnessUser, dir_fd: int | None) ->
 def prepare_work_dir(notebook_dir: Path, user: HarnessUser | None) -> Path:
     """The notebook's ``work/``, made if missing and owned by the user cells run as.
 
-    One left by an earlier, unisolated run may be a link or a cell's own directory:
-    a link is refused, and only the directory changes owner, never what is in it.
+    One left by an earlier, unisolated run may be a cell's own directory: only the
+    directory changes owner, never what is in it.
     The notebook's directory stays the server's, so a cell cannot swap ``work/``.
     """
     from strata.notebook.layout import WORK_DIR
 
     work = notebook_dir / WORK_DIR
-    with contextlib.suppress(FileExistsError):
-        work.mkdir()
-    mode = os.lstat(work).st_mode
-    if not stat.S_ISDIR(mode):
-        raise UnsafeRunFile(f"{work} is not a directory, so cells cannot run in it")
+    _make_directory(work)
     if user is not None and user.uid != os.geteuid():
         sweep_leftovers(user)
         os.chown(work, user.uid, user.gid, follow_symlinks=False)

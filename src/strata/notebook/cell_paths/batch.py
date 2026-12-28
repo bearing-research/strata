@@ -346,6 +346,7 @@ async def run_batch(
                             }
                         ),
                         harness_user,
+                        host.path,
                     ),
                     venv_python,
                 )
