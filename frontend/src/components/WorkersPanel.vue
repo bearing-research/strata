@@ -184,13 +184,7 @@ watch(
         </div>
       </div>
 
-      <div
-        class="workers-mode-card"
-        :class="{
-          service: registryManagedByServer,
-          personal: !registryManagedByServer,
-        }"
-      >
+      <div class="workers-mode-card">
         <div class="workers-mode-header">
           <span class="workers-mode-eyebrow">Worker policy</span>
           <span class="workers-mode-badge">{{ workerModeLabel }}</span>
@@ -497,18 +491,8 @@ watch(
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-base);
-}
-
-.workers-mode-card.service {
-  border-color: var(--tint-primary-strong);
-  background: var(--tint-primary);
-}
-
-.workers-mode-card.personal {
-  border-color: var(--tint-success);
-  background: var(--tint-success);
+  border-radius: var(--radius-panel);
+  background: var(--bg-surface);
 }
 
 .workers-mode-header {
