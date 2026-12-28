@@ -143,7 +143,7 @@ def write_bundle(
         if parquet_name is not None
         else []
     )
-    folder_files = _write_folder_files(store, artifact, content_type, dest) if with_files else []
+    folder_files = _write_folder_files(store, artifact, content_type, dest, with_files)
     companions += folder_files
     _name_bundle_files(dest, filename, companions)
     # RO-Crate turns the chain into data a repository such as Zenodo can index.
@@ -369,11 +369,16 @@ def _write_parquet_companion(
 
 
 def _write_folder_files(
-    store: ArtifactStore, artifact: ArtifactVersion, content_type: str, dest: Path
+    store: ArtifactStore,
+    artifact: ArtifactVersion,
+    content_type: str,
+    dest: Path,
+    with_files: bool,
 ) -> list[dict[str, str]]:
     """Write a ``# @output_dir`` folder's files under ``folder/``; return them as companions.
 
     The published bytes are only the folder's manifest; these are what it describes.
+    Without *with_files* the manifest is checked and none is written.
 
     Raises:
         ValueError: If the manifest cannot be read, or a file it names is missing or not
@@ -395,9 +400,11 @@ def _write_folder_files(
     output_dirs.file_refs(artifact.id, manifest)
     described = json.loads(manifest)
     cell_id, files = described["cell_id"], described["files"]
+    names = {rel: f"folder/{output_dirs.checked_path(rel)}" for rel in sorted(files)}
+    if not with_files:
+        return []
     written = []
-    for rel in sorted(files):
-        name = f"folder/{output_dirs.checked_path(rel)}"
+    for rel, name in names.items():
         file_id, version = output_dirs.file_ref(artifact.id, cell_id, files[rel])
         held = output_dirs.held_file(store, artifact.tenant, file_id, version)
         reader_cm = None if held is None else store.open_blob_reader(file_id, version)
@@ -435,11 +442,13 @@ def _name_bundle_files(dest: Path, filename: str, companions: list[dict[str, str
     manifest_path.write_text(json.dumps(record, indent=2), encoding="utf-8")
 
 
-def folder_digests(store: ArtifactStore, artifact: ArtifactVersion) -> dict[str, str]:
-    """``{sha256: "folder/<path>"}`` for the files a folder's manifest lists, without packing them.
+def folder_file(store: ArtifactStore, artifact: ArtifactVersion, sha256: str) -> str | None:
+    """``folder/<path>`` of the file a folder's manifest lists with this digest, or ``None``.
+
+    Reads that one file again and packs nothing.
 
     Raises:
-        ValueError: If the manifest is gone or cannot be read.
+        ValueError: If the manifest cannot be read, or the file is missing or altered.
     """
     from strata.notebook import output_dirs
 
@@ -447,8 +456,16 @@ def folder_digests(store: ArtifactStore, artifact: ArtifactVersion) -> dict[str,
     if manifest is None:
         raise ValueError(f"{artifact.id}@v={artifact.version} has no stored bytes")
     output_dirs.file_refs(artifact.id, manifest)
-    files = json.loads(manifest)["files"]
-    return {files[rel]["sha256"]: f"folder/{rel}" for rel in sorted(files, reverse=True)}
+    described = json.loads(manifest)
+    for rel, entry in sorted(described["files"].items()):
+        if entry["sha256"] == sha256:
+            file_id, version = output_dirs.file_ref(artifact.id, described["cell_id"], entry)
+            if output_dirs.held_file(store, artifact.tenant, file_id, version) is None:
+                raise ValueError(f"the folder's file {rel} is missing from the store")
+            if store.blob_digest(file_id, version) != sha256:
+                raise ValueError(f"the folder's file {rel} is not the bytes its manifest names")
+            return f"folder/{rel}"
+    return None
 
 
 def companion_digests(archive: Path) -> dict[str, str]:

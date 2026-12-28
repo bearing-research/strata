@@ -37,7 +37,7 @@ from strata.api.publication_bundle import (
     cached_bundle_zip,
     companion_digests,
     drop_cached_bundles,
-    folder_digests,
+    folder_file,
     payload_filename,
 )
 from strata.api.publication_page import (
@@ -460,14 +460,15 @@ def publication_data(token: str, store: ReadStore):
     return BlobResponse(reader_cm, media_type=media_type, headers=headers, chunk_size=1024 * 1024)
 
 
-# One archive build per publication at a time; a second request waits for the first's file.
-_archive_locks: dict[str, asyncio.Lock] = {}
+# One archive build per publication and kind at a time; a second request waits for the first's
+# file, and one without a folder's files never waits for the one that packs them.
+_archive_locks: dict[tuple[str, bool], asyncio.Lock] = {}
 
 
 async def _built_archive(store, artifact, publication, with_files=True) -> tuple[Path, str]:
     """The publication's archive, built off the loop and once per record: anyone with the link
     can ask."""
-    async with _archive_locks.setdefault(publication.id, asyncio.Lock()):
+    async with _archive_locks.setdefault((publication.id, with_files), asyncio.Lock()):
         try:
             return await anyio.to_thread.run_sync(
                 functools.partial(
@@ -498,12 +499,14 @@ async def publication_archive(
     """
     from base64 import b64encode
 
+    from strata.notebook import output_dirs
+
     publication, artifact = await anyio.to_thread.run_sync(
         functools.partial(_load_published, store, token, require_active=True)
     )
-    path, digest = await _built_archive(
-        store, artifact, publication, with_files=files == "included"
-    )
+    # Only a folder has files to leave out: anything else has the one archive.
+    with_files = files == "included" or content_type_of(artifact) != output_dirs.CONTENT_TYPE
+    path, digest = await _built_archive(store, artifact, publication, with_files)
     return FileResponse(
         path,
         media_type="application/zip",
@@ -556,10 +559,9 @@ async def verify_publication(
         held: str | None = payload_filename(content_type_of(artifact))
     elif content_type_of(artifact) == output_dirs.CONTENT_TYPE:
         try:
-            listed = await anyio.to_thread.run_sync(folder_digests, store, artifact)
+            held = await anyio.to_thread.run_sync(folder_file, store, artifact, claimed)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
-        held = listed.get(claimed)
     else:
         path, _ = await _built_archive(store, artifact, publication)
         held = companion_digests(path).get(claimed)
