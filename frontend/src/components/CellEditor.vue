@@ -234,9 +234,10 @@ function foldAction(): GutterAction {
 const gutterActions = computed<GutterAction[]>(() => {
   const id = props.cell.id
   const blocked = !connected.value || environmentMutationActive.value
+  const running = props.cell.status === 'running'
   const actions: GutterAction[] = []
   if (readOnly.value) return [foldAction()]
-  if (props.cell.language !== 'markdown' && props.cell.status !== 'running') {
+  if (props.cell.language !== 'markdown' && !running) {
     actions.push(
       {
         key: 'run',
@@ -288,8 +289,9 @@ const gutterActions = computed<GutterAction[]>(() => {
     {
       key: 'delete',
       label: 'Delete cell',
-      title: 'Delete cell',
+      title: running ? 'Cancel the cell before deleting it' : 'Delete cell',
       icon: X,
+      disabled: running,
       run: () => emit('delete', id),
     },
     {

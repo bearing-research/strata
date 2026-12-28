@@ -987,7 +987,7 @@ async function removeCell(notebookId: string, cellId: string): Promise<unknown> 
     method: 'DELETE',
   })
   if (!resp.ok) {
-    throw new Error(`Failed to remove cell: ${resp.status}`)
+    await throwApiError(resp, 'Failed to remove cell')
   }
   // Refreshed variant_groups + cells for the caller's variant cleanup.
   return resp.json().catch(() => null)
