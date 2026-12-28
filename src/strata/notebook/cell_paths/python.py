@@ -1302,7 +1302,9 @@ async def run_harness(
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     env=in_environment(
-                        identity_env(harness_env({**lifeline_vars, **events_vars}), harness_user),
+                        identity_env(
+                            harness_env({**lifeline_vars, **events_vars}), harness_user, host.path
+                        ),
                         venv_python,
                     ),
                     pass_fds=(*lifeline_fds, *events_fds),

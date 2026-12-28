@@ -2632,7 +2632,7 @@ class TestRHarness:
         monkeypatch.setattr(r.shutil, "which", lambda _name: "/bin/Rscript")
         monkeypatch.setattr(r, "resolve_harness_user", lambda: self.USER)
         monkeypatch.setattr(r, "hand_over", lambda path, user: seen.handed.append((path, user)))
-        monkeypatch.setattr(r, "identity_env", lambda env, user: {"env": env, "user": user})
+        monkeypatch.setattr(r, "identity_env", lambda env, user, _: {"env": env, "user": user})
         monkeypatch.setattr(r, "spawn_kwargs", lambda user: {"spawned_as": user})
         monkeypatch.setattr(r, "lifeline_handoff", lambda: ([3], {"LIFE": "1"}))
         monkeypatch.setattr(r, "lifeline_command", lambda cmd: ["lifeline", *cmd])
@@ -3549,7 +3549,7 @@ class TestRunBatch:
         monkeypatch.setattr("strata.notebook.process_tree.terminate_subprocess_tree", terminate)
         monkeypatch.setattr(batch, "resolve_harness_user", lambda: self.USER)
         monkeypatch.setattr(batch, "hand_over", lambda path, user: seen.handed.append((path, user)))
-        monkeypatch.setattr(batch, "identity_env", lambda env, user: {"env": env, "user": user})
+        monkeypatch.setattr(batch, "identity_env", lambda env, user, _: {"env": env, "user": user})
         monkeypatch.setattr(batch, "spawn_kwargs", lambda user: {"spawned_as": user})
         monkeypatch.setattr(batch, "lifeline_handoff", lambda: ((), {"LIFE": "1"}))
         yield seen
@@ -5089,7 +5089,7 @@ class TestPythonHarness:
         monkeypatch.setattr(
             python, "hand_over", lambda path, user: seen.handed.append((path, user))
         )
-        monkeypatch.setattr(python, "identity_env", lambda env, user: {"env": env, "user": user})
+        monkeypatch.setattr(python, "identity_env", lambda env, user, _: {"env": env, "user": user})
         monkeypatch.setattr(python, "spawn_kwargs", lambda user: {"spawned_as": user})
         monkeypatch.setattr(python, "lifeline_handoff", lambda: ((), {"LIFE": "1"}))
         return seen

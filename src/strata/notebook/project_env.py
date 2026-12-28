@@ -601,13 +601,13 @@ def _cell_python(notebook_dir: Path, owned: bool) -> Path:
     return venv_python(notebook_dir / (".venv" if owned else OVERLAY_DIR))
 
 
-def _cell_env() -> tuple[dict[str, str], dict[str, Any]]:
+def _cell_env(notebook_dir: Path) -> tuple[dict[str, str], dict[str, Any]]:
     """The environment a cell starts with, and how it is spawned: as the cells' user."""
     from strata.notebook.harness_env import configured_allowlist, harness_env
     from strata.notebook.harness_user import identity_env, resolve_harness_user, spawn_kwargs
 
     user = resolve_harness_user()
-    env = identity_env(harness_env(configured_allowlist()), user)
+    env = identity_env(harness_env(configured_allowlist()), user, notebook_dir)
     return dict(os.environ if env is None else env), spawn_kwargs(user)
 
 
@@ -627,7 +627,7 @@ def _probe_identity(notebook_dir: Path, sites: list[str], *, owned: bool = False
     (overlay / ATTACHED_IDENTITY).unlink(missing_ok=True)
     import time
 
-    env, spawn = _cell_env()
+    env, spawn = _cell_env(notebook_dir)
     warm: list[str] | None = None
     # One deadline for every round: each waits under E's lock, which every key takes.
     deadline = time.monotonic() + _PROBE_TIMEOUT
@@ -798,7 +798,7 @@ def current_identity(notebook_dir: Path, *, owned: bool = False) -> bytes:
     key = (Path(notebook_dir), owned)
     where = _identity_dir(notebook_dir, owned)
     with _identity_lock(notebook_dir, owned=owned):
-        env, _ = _cell_env_or_none()
+        env, _ = _cell_env_or_none(notebook_dir)
         record = read_observed(notebook_dir, owned=owned)
         if env is not None and record is not None and _holds(notebook_dir, record, where, env):
             try:
@@ -837,11 +837,11 @@ def current_identity(notebook_dir: Path, *, owned: bool = False) -> bytes:
         return identity
 
 
-def _cell_env_or_none() -> tuple[dict[str, str] | None, dict[str, Any]]:
+def _cell_env_or_none(notebook_dir: Path) -> tuple[dict[str, str] | None, dict[str, Any]]:
     from strata.notebook.harness_user import LocalExecutionRefused
 
     try:
-        return _cell_env()
+        return _cell_env(notebook_dir)
     except LocalExecutionRefused:
         # No cell can start, nor the probe; nothing holds.
         return None, {}

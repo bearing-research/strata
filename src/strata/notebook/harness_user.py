@@ -125,7 +125,9 @@ def _prctl() -> Any:
     return prctl
 
 
-def identity_env(env: dict[str, str] | None, user: HarnessUser | None) -> dict[str, str] | None:
+def identity_env(
+    env: dict[str, str] | None, user: HarnessUser | None, notebook_dir: Path
+) -> dict[str, str] | None:
     """The spawn environment with ``HOME`` / ``USER`` / ``LOGNAME`` naming the user.
 
     ``Popen(user=)`` changes only the uid, so a cell would otherwise be told its home
@@ -134,8 +136,40 @@ def identity_env(env: dict[str, str] | None, user: HarnessUser | None) -> dict[s
     if user is None:
         return env
     merged = dict(os.environ if env is None else env)
-    merged.update({"HOME": user.home, "USER": user.name, "LOGNAME": user.name})
+    merged.update({"HOME": _home(user, notebook_dir), "USER": user.name, "LOGNAME": user.name})
     return merged
+
+
+def _home(user: HarnessUser, notebook_dir: Path) -> str:
+    """The user's home, or when the host has none, the notebook's ``.strata/home``.
+
+    Libraries keep settings and caches there, and matplotlib warns in every cell when it
+    cannot. Never one folder for all notebooks: a file a cell leaves there (a
+    ``matplotlibrc``, a shell profile) would reach the cells of others.
+    """
+    if os.path.isdir(user.home):
+        return user.home
+    root = os.path.realpath(notebook_dir)
+    strata = os.path.realpath(os.path.join(root, ".strata"))
+    # A checkout or an earlier, unisolated run may have left a link for either, or a file
+    # with another hard link, and root would give away what it names.
+    if not strata.startswith(os.path.join(root, ".strata")):
+        logger.warning("Cells in %s have no home: .strata is a link", notebook_dir)
+        return user.home
+    home = os.path.join(strata, "home")
+    if os.path.lexists(home) and not stat.S_ISDIR(os.lstat(home).st_mode):
+        logger.warning("Cells in %s have no home: .strata/home is no directory", notebook_dir)
+        return user.home
+    try:
+        for path, mode in ((strata, 0o777), (home, 0o700)):
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(path, mode)
+        if user.uid != os.geteuid():
+            os.chown(home, user.uid, user.gid, follow_symlinks=False)
+    except OSError as exc:
+        logger.warning("Cells in %s have no home: %s", notebook_dir, exc)
+        return user.home
+    return home
 
 
 def leftover_processes(

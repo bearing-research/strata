@@ -793,7 +793,7 @@ async def _object_text(
         # A fixed seed: a set prints in one order, so the rendered prompt and its cache
         # key do not change from run to run.
         base = harness_env(allowlist) if allowlist else dict(os.environ)
-        env = {**(identity_env(base, harness_user) or base), "PYTHONHASHSEED": "0"}
+        env = {**(identity_env(base, harness_user, session.path) or base), "PYTHONHASHSEED": "0"}
         try:
             process = await asyncio.create_subprocess_exec(
                 str(python_executable),

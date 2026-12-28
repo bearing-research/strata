@@ -716,7 +716,7 @@ async def run_r_harness(
         cwd=str(notebook_path),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env=identity_env(harness_env(lifeline_vars), harness_user),
+        env=identity_env(harness_env(lifeline_vars), harness_user, notebook_path),
         pass_fds=lifeline_fds,
         **spawn_kwargs(harness_user),
         **subprocess_kwargs_for_new_group(),
