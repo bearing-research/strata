@@ -37,7 +37,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   `s3://`, `gs://` or `az://` is recorded as an input, with a fingerprint of its listing, and
   `# @mount raw s3://noaa-ghcn-pds/csv doi=10.7289/V5D21VHZ` names the dataset its files are
   from. A publication shows both; it leaves the address out unless the mount was read
-  anonymously. Results stored before gain it when their cell runs again. (#PRNUM)
+  anonymously. Results stored before gain it when their cell runs again. (#1926)
 - **A worker can install from a private package index.** `STRATA_WORKER_PACKAGE_LOGINS`
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)
