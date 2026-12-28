@@ -6183,6 +6183,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A table shows the labels its rows have.</strong> What <code>describe()</code>, <code>corr()</code> or a frame indexed
+  by dates or names gives was shown without its unnamed index, so its rows could not be told
+  apart. Such an index now leads as <code>index</code>, the name <code>reset_index</code> gives it, and can be
+  searched, sorted and filtered. The positions a filter leaves behind stay hidden. (#1916)</li>
 <li><strong>Cells that run as a separate user have a home folder.</strong> With
   <code>STRATA_NOTEBOOK_HARNESS_USER</code> naming a user whose home does not exist, <code>HOME</code> named a
   folder no cell could make, so matplotlib warned under every figure and a library that
