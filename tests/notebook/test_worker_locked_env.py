@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import http.server
 import io
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -13,8 +16,10 @@ import sysconfig
 import tarfile
 import threading
 import tomllib
+import zipfile
 from pathlib import Path
 
+import httpx
 import pytest
 import tomli_w
 
@@ -624,3 +629,190 @@ class TestAWorkerAnswersForTheMachineItIsOn:
         features = self._features(monkeypatch, "/usr/local/bin/uv")
 
         assert features["locked_environments"] is True
+
+
+class _PrivateIndex(http.server.BaseHTTPRequestHandler):
+    """A simple index with one package, for whoever signs in as ``svc``."""
+
+    LOGIN = "Basic " + base64.b64encode(b"svc:p@ss w0rd").decode()
+    NAME = "privatedep-1.0-py3-none-any.whl"
+    #: Where the wheel's own address sends a reader on to, when set.
+    elsewhere = ""
+
+    @classmethod
+    def wheel(cls) -> bytes:
+        made = io.BytesIO()
+        info = "privatedep-1.0.dist-info"
+        with zipfile.ZipFile(made, "w") as archive:
+            archive.writestr(zipfile.ZipInfo("privatedep.py"), "ANSWER = 42\n")
+            for name, text in {
+                "METADATA": "Metadata-Version: 2.1\nName: privatedep\nVersion: 1.0\n",
+                "WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+                "RECORD": "",
+            }.items():
+                archive.writestr(zipfile.ZipInfo(f"{info}/{name}"), text)
+        return made.getvalue()
+
+    def do_GET(self):  # noqa: N802
+        wheel = self.wheel()
+        digest = hashlib.sha256(wheel).hexdigest()
+        body, status = b"", 404
+        if self.headers.get("Authorization") != self.LOGIN:
+            status = 401
+        elif self.path == "/simple/privatedep/":
+            body, status = f'<a href="/{self.NAME}#sha256={digest}">{self.NAME}</a>'.encode(), 200
+        elif self.path == f"/{self.NAME}" and self.elsewhere:
+            status = 302
+        elif self.path == f"/{self.NAME}":
+            body, status = wheel, 200
+        self.send_response(status)
+        if status == 302:
+            self.send_header("Location", self.elsewhere)
+        self.send_header("Content-Type", "text/html" if self.path.endswith("/") else "app/zip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(body)
+
+    do_HEAD = do_GET  # noqa: N815
+
+    def log_message(self, *args):
+        return None
+
+
+@pytest.fixture
+def private_index(tmp_path, monkeypatch):
+    """A running index, a lock with its package, and a worker's own places for both."""
+    from strata.notebook import remote_executor
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PrivateIndex)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(remote_executor, "_CAPTURED_SECRETS", {})
+    monkeypatch.setenv(worker_env.ENV_ROOT_VAR, str(tmp_path / "envs"))
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "cache"))
+    host = f"127.0.0.1:{server.server_port}"
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "127.0.0.1")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "nb"\nversion = "0"\nrequires-python = ">=3.12"\n'
+        'dependencies = ["privatedep"]\n'
+    )
+    login = f"http://svc:p%40ss%20w0rd@{host}"
+    subprocess.run(
+        ["uv", "lock", "--index", f"{login}/simple"], cwd=project, check=True, capture_output=True
+    )
+    spec = worker_env.environment_spec(project, None)
+    assert f'"http://{host}/simple"' in spec["lockfile"], "the lock names the index, no login"
+    yield spec, login, host
+    server.shutdown()
+    server.server_close()
+
+
+def _answer(prepared) -> str:
+    command = [prepared.python, "-c", "import privatedep; print(privatedep.ANSWER)"]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
+
+
+@pytest.mark.locked_environments
+def test_a_private_package_is_installed_and_the_login_is_given_to_nobody(
+    private_index, tmp_path, monkeypatch
+):
+    from strata.notebook import remote_executor
+    from strata.notebook.worker_packages import LOGINS_VAR
+
+    spec, login, host = private_index
+    with pytest.raises(worker_env.WorkerEnvironmentError, match="401"):
+        worker_env._prepare(spec)  # a worker with no login
+
+    monkeypatch.setitem(remote_executor._CAPTURED_SECRETS, LOGINS_VAR, f"http://svc:old@{host}")
+    with pytest.raises(worker_env.WorkerEnvironmentError, match="401") as refused:
+        worker_env._prepare(spec)
+    assert f"http://{host}/{_PrivateIndex.NAME}" in str(refused.value), "the index, as it is known"
+
+    # A worker behind a proxy: uv must not ask it for the worker's own address.
+    for name, value in {"http_proxy": "http://127.0.0.1:9", "no_proxy": host}.items():
+        monkeypatch.setenv(name, value)
+        monkeypatch.setenv(name.upper(), value)
+    monkeypatch.setenv(LOGINS_VAR, f"https://a:b@other.example {login}")
+    remote_executor.capture_worker_secrets()
+    assert LOGINS_VAR not in os.environ
+    asked = []
+    run = subprocess.run
+    monkeypatch.setattr(
+        worker_env.subprocess, "run", lambda *a, **kw: asked.append((a, kw)) or run(*a, **kw)
+    )
+    assert _answer(worker_env._prepare(spec)) == "42"
+    assert asked and not any("p%40ss" in str(call) or "p@ss" in str(call) for call in asked)
+    left = [p for p in (tmp_path / "envs").rglob("*") if p.is_file()]
+    assert left and not any(b"p%40ss" in p.read_bytes() for p in left)
+
+
+@pytest.mark.locked_environments
+def test_a_file_the_index_sends_elsewhere_for_is_fetched_without_the_login(
+    private_index, monkeypatch
+):
+    """A registry that keeps its files in a bucket redirects to it."""
+    from strata.notebook.worker_packages import private_packages
+
+    class Bucket(http.server.BaseHTTPRequestHandler):
+        logins: list[str | None] = []
+
+        def do_GET(self):  # noqa: N802
+            self.logins.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(_PrivateIndex.wheel())
+
+        def log_message(self, *args):
+            return None
+
+    spec, login, host = private_index
+    bucket = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Bucket)
+    threading.Thread(target=bucket.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(
+            _PrivateIndex, "elsewhere", f"http://localhost:{bucket.server_port}/file"
+        )
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.setenv(name, "127.0.0.1,localhost")
+        with private_packages(login, spec["lockfile"]) as index:
+            lock = index.to_local(spec["lockfile"])
+            assert host not in lock
+            url = next(iter(index.local.values())) + "/" + _PrivateIndex.NAME
+            assert url in lock
+            assert httpx.get(url).content == _PrivateIndex.wheel()
+            assert Bucket.logins == [None]
+            # Only the lock's own address, which cannot be guessed.
+            assert (
+                httpx.get(f"http://{url.split('/')[2]}/x/{_PrivateIndex.NAME}").status_code == 404
+            )
+            assert index.to_index(f"no answer from {url}") == (
+                f"no answer from http://{host}/{_PrivateIndex.NAME}"
+            )
+    finally:
+        bucket.shutdown()
+        bucket.server_close()
+
+
+def test_a_login_goes_to_its_own_host_and_a_mistyped_one_is_not_repeated():
+    from strata.notebook.worker_packages import package_logins, private_packages
+
+    basic = "Basic " + base64.b64encode(b"svc:p@ss").decode()
+    assert package_logins("https://svc:p%40ss@pkgs.example:8443/simple") == {
+        "https://pkgs.example:8443": basic
+    }
+    lock = (
+        'source = { registry = "https://pkgs.example/simple" }\n'
+        'wheels = [{ url = "https://pkgs.example.evil.org/a.whl" }]\n'
+        'source = { git = "https://pkgs.example/a.git?rev=1#1" }\n'
+    )
+    with private_packages("https://svc:x@pkgs.example", lock) as index:
+        named, evil, git = index.to_local(lock).splitlines()
+        assert named.startswith('source = { registry = "http://127.0.0.1:')
+        assert [evil, git] == lock.splitlines()[1:]
+    for wrong in ("https://svc:hunt/er2@pkgs.example", "https://pkgs.example", "svc:hunt@pkgs"):
+        with pytest.raises(ValueError, match="entry 2 of") as raised:
+            package_logins(f"https://a:b@c {wrong}")
+        assert "hunt" not in str(raised.value)
