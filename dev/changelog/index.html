@@ -6183,6 +6183,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Cells that run as a separate user have a home folder.</strong> With
+  <code>STRATA_NOTEBOOK_HARNESS_USER</code> naming a user whose home does not exist, <code>HOME</code> named a
+  folder no cell could make, so matplotlib warned under every figure and a library that
+  keeps settings or downloads there failed. Each notebook now has its own in
+  <code>.strata/home</code>, which other notebooks' cells are never pointed at. (#1915)</li>
 <li><strong>Someone with only <code>notebook:read</code> can read a notebook.</strong> Opening one needed
   <code>notebook:write</code>, and a notebook is read through its session, so a viewer on a shared
   server could see nothing. Opening now needs <code>notebook:read</code>, and the editor is read-only

@@ -22347,16 +22347,20 @@ venv's `python`. Install them somewhere world-readable with
 per-run directories a cell writes into are handed to the harness user, as is
 each notebook's `work/`, where its cells run. The notebook's directory stays the
 server's, so a cell cannot change `notebook.toml`, its cells or its lockfiles,
-or put a file beside them. Strata makes `work/` itself, refuses one that is a
-link, and changes only that directory's owner, never that of the files an
-earlier run left in it. A hand-over changes each entry's owner through a handle
-opened on it, never by name, and leaves a symlink, or a file with another hard
-link, as it is. Also handed over is
-a remote `rw` mount's staging copy (which the server then uploads without
-following any link the cell left in it, so a link to a server file is skipped,
-not synced), and the artifact store is never read by the cell. The server, in turn, never
-unpickles what a cell stored: prompt and SQL cells do not load a pickled value,
-and cell tests load their inputs in the test process.
+or put a file beside them. If the user has no home directory (`useradd
+--no-create-home`), each notebook gets one in `.strata/home`, so what a library
+keeps there (matplotlib's settings, a download cache) stays with the notebook;
+a home that exists is used as it is, and every notebook's cells share it.
+Strata makes `work/` itself, refuses one that is a link, and changes only that
+directory's owner, never that of the files an earlier run left in it. A
+hand-over changes each entry's owner through a handle opened on it, never by
+name, and leaves a symlink, or a file with another hard link, as it is. Also
+handed over is a remote `rw` mount's staging copy (which the server then
+uploads without following any link the cell left in it, so a link to a server
+file is skipped, not synced), and the artifact store is never read by the cell.
+The server, in turn, never unpickles what a cell stored: prompt and SQL cells
+do not load a pickled value, and cell tests load their inputs in the test
+process.
 
 A cell's upstream values are links into the notebook's `.strata/shared_inputs/`,
 which holds one copy of each stored version the session's runs read, written once
