@@ -139,7 +139,7 @@ further calls are required before showing a useful UI. The shape is
 | `session_id` | The route parameter for every subsequent call. |
 | `path` | Absolute notebook directory path. |
 | `dag` | `edges`, `topological_order`, `roots`, `leaves` and `variable_producer` (which cell defines each variable); `error` instead when the DAG cannot be built. |
-| Runtime config | `deployment_mode`, `default_parent_path`, `available_python_versions`, `default_python_version`, `python_selection_fixed`, `registry_enabled`, `team_store_configured`, `workers_panel`. |
+| Runtime config | `deployment_mode`, `default_parent_path`, `available_python_versions`, `default_python_version`, `python_selection_fixed`, `registry_enabled`, `team_store_configured`, `workers_panel`, `read_only` (the caller lacks `notebook:write`, so the editor offers no edit or run). |
 | `id`, `name`, `scratchpad`, `worker`, `timeout`, `env`, `created_at`, `updated_at` | `notebook.toml` (`updated_at`: when it or `cells/` last changed on disk), plus fetched secrets in `env`; secret values are masked (see [Update Notebook Default Env](https://bearingresearch.com/strata/dev/reference/rest-api/#update-notebook-default-env)) |
 | `env_sources`, `env_fetch_error`, `env_fetched_at` | Secret-manager fetch status |
 | `workers`, `mounts`, `connections`, `malformed_connections`, `catalogs`, `r`, `secret_manager_config`, `variant_groups`, `variant_active_selections`, `variant_modes` | `notebook.toml` |

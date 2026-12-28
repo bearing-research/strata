@@ -4310,6 +4310,16 @@ it changes, so a panel beside the frame can follow it:</p>
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="p">}</span>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">})</span>
 </code></pre></div>
+<p>The editor shows who is on a cell, who last changed it and whose edit came
+first, by the principal your proxy sends. If that is an id, tell the frame what
+to call each person. It posts <code>strata:frame:ready</code> when it starts to listen, and
+takes the names from its parent page only; send them again whenever they change:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">e</span><span class="p">.</span><span class="nx">data</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nx">e</span><span class="p">.</span><span class="nx">data</span><span class="p">.</span><span class="nx">type</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">'strata:frame:ready'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">people</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">user_01JABC</span><span class="o">:</span><span class="w"> </span><span class="s1">'Ana Ruiz'</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="c1">// principal: name</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nx">frame</span><span class="p">.</span><span class="nx">contentWindow</span><span class="p">.</span><span class="nx">postMessage</span><span class="p">({</span><span class="w"> </span><span class="nx">type</span><span class="o">:</span><span class="w"> </span><span class="s1">'strata:host:people'</span><span class="p">,</span><span class="w"> </span><span class="nx">people</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="nx">strataOrigin</span><span class="p">)</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="p">}</span>
+</code></pre></div>
+<p>A principal you leave out is shown as it is.</p>
 
 
 

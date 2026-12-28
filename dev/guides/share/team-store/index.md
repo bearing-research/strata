@@ -223,7 +223,9 @@ work. Each row the promotion writes is stamped with its name (an `nb_promotion`
 tag, kept out of the registry's tag lists), so a colleague's hit on any of it
 says which promotion it came from: their profiling panel lists it under "Via
 promotions". A row the store already held, from a cache publish or an earlier
-promotion, keeps whatever it had. A protected alias (`registry_protected_aliases`) queues for approval
+promotion, keeps whatever it had, with one exception: a cache publish carries no
+source, so promoting the same result replaces it as the key's answer, and the
+promoted copy shows its code. A protected alias (`registry_protected_aliases`) queues for approval
 rather than moving, and the command says so.
 
 The Registry tab and the per-cell strip describe that store too. They read the

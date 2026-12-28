@@ -12042,6 +12042,20 @@ window.addEventListener('message', (e) => {
 })
 ```
 
+The editor shows who is on a cell, who last changed it and whose edit came
+first, by the principal your proxy sends. If that is an id, tell the frame what
+to call each person. It posts `strata:frame:ready` when it starts to listen, and
+takes the names from its parent page only; send them again whenever they change:
+
+```js
+if (e.data && e.data.type === 'strata:frame:ready') {
+  const people = { user_01JABC: 'Ana Ruiz' } // principal: name
+  frame.contentWindow.postMessage({ type: 'strata:host:people', people }, strataOrigin)
+}
+```
+
+A principal you leave out is shown as it is.
+
 <!-- https://bearingresearch.com/strata/dev/notebook/publishing/index.md -->
 
 # Publish an artifact
@@ -13037,7 +13051,9 @@ work. Each row the promotion writes is stamped with its name (an `nb_promotion`
 tag, kept out of the registry's tag lists), so a colleague's hit on any of it
 says which promotion it came from: their profiling panel lists it under "Via
 promotions". A row the store already held, from a cache publish or an earlier
-promotion, keeps whatever it had. A protected alias (`registry_protected_aliases`) queues for approval
+promotion, keeps whatever it had, with one exception: a cache publish carries no
+source, so promoting the same result replaces it as the key's answer, and the
+promoted copy shows its code. A protected alias (`registry_protected_aliases`) queues for approval
 rather than moving, and the command says so.
 
 The Registry tab and the per-cell strip describe that store too. They read the
@@ -18458,8 +18474,8 @@ Under `trusted_proxy`, **every** `/v1/*` endpoint requires `X-Strata-Principal` 
 
 | Endpoint | Required scope |
 | --- | --- |
-| Every `GET` and `HEAD`, plus the two `environment/*/preview` posts | `notebook:read` |
-| Content and configuration changes that run nothing: `/open`, `/create`, `/samples/{name}/open`, `/import`, `/import-snapshot`, `/recents/validate`, session close, notebook delete, cell add/edit/reorder/delete, a cell's test source, mounts, connections, workers (except provisioning an SSH worker), env, secret manager, name, timeout, variants, quiesce/release, promote | `notebook:write` |
+| Every `GET` and `HEAD`, `/open`, plus the two `environment/*/preview` posts | `notebook:read` |
+| Content and configuration changes that run nothing: `/create`, `/samples/{name}/open`, `/import`, `/import-snapshot`, `/recents/validate`, session close, notebook delete, cell add/edit/reorder/delete, a cell's test source, mounts, connections, workers (except provisioning an SSH worker), env, secret manager, name, timeout, variants, quiesce/release, promote | `notebook:write` |
 | Anything that runs code - execute, cancelling a run, running tests, dependency and Python-version changes (uv runs build scripts), provisioning an SSH worker - **and any route nobody has classified** | `notebook:execute` |
 | `POST /v1/cache/clear` | `admin:cache` |
 | `GET /v1/logs`, `GET /v1/logs/stream` (the ring buffer holds every tenant's records) | `admin:*` |
@@ -18475,6 +18491,8 @@ Under `trusted_proxy`, **every** `/v1/*` endpoint requires `X-Strata-Principal` 
 | Quiesce and release (`POST /v1/notebooks/{id}/quiesce` / `release`, `POST /v1/projects/{path}/quiesce` / `release`) | `admin:notebooks` |
 | A `POST /v1/artifacts/gc` sweep of the whole store, another tenant, or the tenantless rows (`include_tenantless=true`), and another tenant's `GET /v1/artifacts/usage` / `stats` | `admin:*` |
 | `GET /metrics/tables`, `GET /metrics/tables/{table_id}` (every tenant's table names), and `/v1/debug/*` other than cache inspection | `admin:*` |
+
+A caller without `notebook:write` changes nothing by opening a notebook: no environment sync, secret fetch, warm process or migration of an older layout. The next open by someone who may write does those.
 
 `notebook:execute` is the default on purpose: an operation nobody classified is treated as the most dangerous kind. The per-route table is `src/strata/notebook/scopes.py`, and the same table checks WebSocket frames - a principal that cannot run a cell over the socket cannot run it over REST either.
 
@@ -18610,7 +18628,8 @@ POST /v1/notebooks/{session_id}/close
 Closes the session and stops its warm processes, leaving the notebook and its
 results on disk; open it again by path to continue. Connected clients get a
 `session_closed` frame with `reason: "closed"`. `409` while a cell runs or an
-environment job is in progress. Needs `notebook:write`, the scope `open` needs.
+environment job is in progress. Needs `notebook:write`: a reader
+cannot end others' sessions.
 
 ```json
 {"closed": true, "session_id": "…", "path": "/path/to/notebook"}
@@ -19540,8 +19559,8 @@ GET /v1/notebooks/config
 
 Returns deployment mode, available Python versions, and default paths for the
 server as a whole. Not notebook-scoped. `workers_panel` is `shown` or `hidden`
-(`STRATA_NOTEBOOK_WORKERS_PANEL`); the open and create responses carry the same
-keys.
+(`STRATA_NOTEBOOK_WORKERS_PANEL`); `read_only` is whether the caller lacks
+`notebook:write`. The open and create responses carry the same keys.
 
 ### Update notebook default timeout
 
@@ -20203,7 +20222,7 @@ further calls are required before showing a useful UI. The shape is
 | `session_id` | The route parameter for every subsequent call. |
 | `path` | Absolute notebook directory path. |
 | `dag` | `edges`, `topological_order`, `roots`, `leaves` and `variable_producer` (which cell defines each variable); `error` instead when the DAG cannot be built. |
-| Runtime config | `deployment_mode`, `default_parent_path`, `available_python_versions`, `default_python_version`, `python_selection_fixed`, `registry_enabled`, `team_store_configured`, `workers_panel`. |
+| Runtime config | `deployment_mode`, `default_parent_path`, `available_python_versions`, `default_python_version`, `python_selection_fixed`, `registry_enabled`, `team_store_configured`, `workers_panel`, `read_only` (the caller lacks `notebook:write`, so the editor offers no edit or run). |
 | `id`, `name`, `scratchpad`, `worker`, `timeout`, `env`, `created_at`, `updated_at` | `notebook.toml` (`updated_at`: when it or `cells/` last changed on disk), plus fetched secrets in `env`; secret values are masked (see [Update Notebook Default Env](https://bearingresearch.com/strata/dev/reference/rest-api/#update-notebook-default-env)) |
 | `env_sources`, `env_fetch_error`, `env_fetched_at` | Secret-manager fetch status |
 | `workers`, `mounts`, `connections`, `malformed_connections`, `catalogs`, `r`, `secret_manager_config`, `variant_groups`, `variant_active_selections`, `variant_modes` | `notebook.toml` |

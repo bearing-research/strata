@@ -22,6 +22,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   session already open on it, so each sees the others' edits and runs, and the cell lock
   applies between them. Without it each member has their own session over the same files, and
   an edit saved from one replaces the other's. (#1909)
+- **A framing platform can say what people are called.** A page that frames the editor posts
+  `{type: 'strata:host:people', people: {<principal>: <name>}}`, and the editor shows those
+  names instead of principals on who is on a cell, who changed it and whose edit came first.
+  (#1910)
 - **A refused edit is kept until you choose.** When someone else has just changed the cell you
   are typing in, your text stays in the editor, unsent, with "Take over" and "Use theirs";
   before, the next update could replace it, or a run would use the other person's text. (#1909)
@@ -1147,6 +1151,27 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **Someone with only `notebook:read` can read a notebook.** Opening one needed
+  `notebook:write`, and a notebook is read through its session, so a viewer on a shared
+  server could see nothing. Opening now needs `notebook:read`, and the editor is read-only
+  for them: no edit, run or add buttons, where each was offered and then refused, and no
+  settings. Their open changes nothing on the server: no environment sync, no secret
+  fetched, no process started, no older layout migrated; the next open by someone who may
+  write does those. The open payload says so as `read_only`. (#1910)
+- **A result promoted after the team cache had it keeps its code.** With
+  `STRATA_NOTEBOOK_TEAM_CACHE_PUBLISH=all`, a run offers its results to the team store
+  without their source, and a promotion of the same result landed on that copy, so a figure
+  published from it showed every step's code but its own. A promotion of the same bytes, or
+  of a folder of the same files, now takes the key over with its source; the cache's copy
+  stays readable by its id. (#1910)
+- **A figure's display keeps what reaches past its edge.** A matplotlib figure a cell shows
+  is saved with a tight bounding box, as Jupyter does; a long axis label or a legend beside
+  the axes was cut off. The image's size follows its content. (#1910)
+- **The Install button for a missing package is there after a reload.** The error came back
+  without it. (#1910)
+- **A package that cannot be added says why.** Typing `scipy matplotlib` in the Environment
+  panel answered "Failed to add dependency: 422" and cleared the box; it now says to add
+  them one at a time, and keeps what was typed. (#1910)
 - **A notebook opened again while its environment finishes runs its cells.** An open
   that found an environment job in its last phase marked the environment pending with
   nothing left to make it ready, and every cell was refused with "Notebook environment

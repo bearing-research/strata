@@ -6566,11 +6566,11 @@
 </thead>
 <tbody>
 <tr>
-<td>Every <code>GET</code> and <code>HEAD</code>, plus the two <code>environment/*/preview</code> posts</td>
+<td>Every <code>GET</code> and <code>HEAD</code>, <code>/open</code>, plus the two <code>environment/*/preview</code> posts</td>
 <td><code>notebook:read</code></td>
 </tr>
 <tr>
-<td>Content and configuration changes that run nothing: <code>/open</code>, <code>/create</code>, <code>/samples/{name}/open</code>, <code>/import</code>, <code>/import-snapshot</code>, <code>/recents/validate</code>, session close, notebook delete, cell add/edit/reorder/delete, a cell's test source, mounts, connections, workers (except provisioning an SSH worker), env, secret manager, name, timeout, variants, quiesce/release, promote</td>
+<td>Content and configuration changes that run nothing: <code>/create</code>, <code>/samples/{name}/open</code>, <code>/import</code>, <code>/import-snapshot</code>, <code>/recents/validate</code>, session close, notebook delete, cell add/edit/reorder/delete, a cell's test source, mounts, connections, workers (except provisioning an SSH worker), env, secret manager, name, timeout, variants, quiesce/release, promote</td>
 <td><code>notebook:write</code></td>
 </tr>
 <tr>
@@ -6635,6 +6635,7 @@
 </tr>
 </tbody>
 </table>
+<p>A caller without <code>notebook:write</code> changes nothing by opening a notebook: no environment sync, secret fetch, warm process or migration of an older layout. The next open by someone who may write does those.</p>
 <p><code>notebook:execute</code> is the default on purpose: an operation nobody classified is treated as the most dangerous kind. The per-route table is <code>src/strata/notebook/scopes.py</code>, and the same table checks WebSocket frames - a principal that cannot run a cell over the socket cannot run it over REST either.</p>
 <p>Without principal auth (personal mode; service mode refuses <code>auth_mode="none"</code> at startup), the scope gate returns immediately and none of this applies.</p>
 <p>Personal mode has no authentication: anyone who can reach the server can use it. Deploying personal mode to a public URL without an auth proxy is a <a href="../../deployment/modes/">trust-model decision</a>; see <a href="../../deployment/fly/#trust-model">Fly.io deployment</a> for the load-bearing details.</p>
@@ -6779,7 +6780,8 @@ it, idle sessions are closed (see
 <p>Closes the session and stops its warm processes, leaving the notebook and its
 results on disk; open it again by path to continue. Connected clients get a
 <code>session_closed</code> frame with <code>reason: "closed"</code>. <code>409</code> while a cell runs or an
-environment job is in progress. Needs <code>notebook:write</code>, the scope <code>open</code> needs.</p>
+environment job is in progress. Needs <code>notebook:write</code>: a reader
+cannot end others' sessions.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span><span class="nt">"closed"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"session_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/path/to/notebook"</span><span class="p">}</span>
 </code></pre></div>
 <h3 id="import-jupyter-notebook">Import Jupyter notebook<a class="headerlink" href="#import-jupyter-notebook" title="Permanent link">&para;</a></h3>
@@ -7469,8 +7471,8 @@ without its URL.</p>
 </code></pre></div>
 <p>Returns deployment mode, available Python versions, and default paths for the
 server as a whole. Not notebook-scoped. <code>workers_panel</code> is <code>shown</code> or <code>hidden</code>
-(<code>STRATA_NOTEBOOK_WORKERS_PANEL</code>); the open and create responses carry the same
-keys.</p>
+(<code>STRATA_NOTEBOOK_WORKERS_PANEL</code>); <code>read_only</code> is whether the caller lacks
+<code>notebook:write</code>. The open and create responses carry the same keys.</p>
 <h3 id="update-notebook-default-timeout">Update notebook default timeout<a class="headerlink" href="#update-notebook-default-timeout" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-90-1" name="__codelineno-90-1" href="#__codelineno-90-1"></a>PUT /v1/notebooks/{session_id}/timeout
 </code></pre></div>
