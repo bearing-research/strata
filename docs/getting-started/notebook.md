@@ -12,12 +12,12 @@ browser. The same notebook can also be driven by a
 [terminal](../notebook/tui.md).
 
 ![The Strata notebook UI: two named Python cells, load and summarize, each with
-its source and an interactive table of results, the Notebook settings rail
-collapsed on the right, and a bottom drawer showing the DAG of load, summarize
+its source and an interactive table of results, the outline on the left, the
+Notebook settings rail collapsed on the right, and a bottom drawer showing the DAG of load, summarize
 and plot with per-cell timings.](../assets/notebook-anatomy-light.png#only-light)
 ![The Strata notebook UI: two named Python cells, load and summarize, each with
-its source and an interactive table of results, the Notebook settings rail
-collapsed on the right, and a bottom drawer showing the DAG of load, summarize
+its source and an interactive table of results, the outline on the left, the
+Notebook settings rail collapsed on the right, and a bottom drawer showing the DAG of load, summarize
 and plot with per-cell timings.](../assets/notebook-anatomy-dark.png#only-dark)
 
 The pipeline below is the one in that screenshot.

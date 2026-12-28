@@ -1991,7 +1991,7 @@ so those stand out in a page of cells. */
 }
 
 .markdown-preview :deep(a) {
-  color: var(--accent-primary);
+  color: var(--text-link);
   text-decoration: underline;
 }
 
@@ -2698,7 +2698,6 @@ so those stand out in a page of cells. */
   font-family: var(--font-mono);
   font-size: 12px;
   background: var(--bg-base);
-  color: var(--accent-warning);
   padding: 1px 4px;
   border-radius: 4px;
 }
@@ -2715,11 +2714,11 @@ so those stand out in a page of cells. */
 }
 .output-markdown :deep(blockquote) {
   padding-left: 12px;
-  border-left: 3px solid var(--accent-primary);
+  border-left: 3px solid var(--border-strong);
   color: var(--text-secondary);
 }
 .output-markdown :deep(a) {
-  color: var(--accent-primary);
+  color: var(--text-link);
 }
 .output-markdown :deep(table) {
   width: 100%;
@@ -2732,8 +2731,7 @@ so those stand out in a page of cells. */
   text-align: left;
 }
 .output-markdown :deep(th) {
-  color: var(--accent-primary);
-  background: var(--bg-surface);
+  font-weight: 600;
 }
 
 .output-scalar pre {
@@ -2745,16 +2743,16 @@ so those stand out in a page of cells. */
   word-break: break-all;
 }
 .output-scalar :deep(.json-key) {
-  color: var(--accent-primary);
+  color: var(--syntax-definition);
 }
 .output-scalar :deep(.json-string) {
-  color: var(--accent-success);
+  color: var(--syntax-string);
 }
 .output-scalar :deep(.json-number) {
-  color: var(--accent-peach);
+  color: var(--syntax-number);
 }
 .output-scalar :deep(.json-bool) {
-  color: var(--accent-mauve);
+  color: var(--syntax-keyword);
 }
 .output-markdown.collapsed {
   max-height: 200px;
