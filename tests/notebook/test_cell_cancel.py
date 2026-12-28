@@ -21,6 +21,7 @@ import httpx
 import pytest
 
 from strata.cli import main
+from strata.notebook.provenance import compute_source_hash
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX")
@@ -200,6 +201,7 @@ async def test_a_run_whose_caller_gave_up_leaves_the_cell_free(tmp_path):
     again on every tick, so the run's build was left leased and refused the next run."""
     from strata.notebook.mcp_server import _run_cell
     from strata.notebook.session import SessionManager
+    from strata.notebook.ws import cells_under_run
 
     nb, marker = _notebook(tmp_path)
     sm = SessionManager()
@@ -215,6 +217,9 @@ async def test_a_run_whose_caller_gave_up_leaves_the_cell_free(tmp_path):
                 _wait_for, lambda p=pgid: _group_gone(p), "the process group to exit"
             )
             marker.unlink()
+            async with asyncio.timeout(_BOUND_SECONDS):
+                while await cells_under_run(session.id) != (set(), set()):
+                    await asyncio.sleep(0.05)
     finally:
         await asyncio.gather(*sm.close_session(session.id))
 
@@ -222,9 +227,15 @@ async def test_a_run_whose_caller_gave_up_leaves_the_cell_free(tmp_path):
 @pytest.mark.asyncio
 async def test_a_run_outlasts_its_callers_wait(tmp_path):
     from strata.notebook import console_relay
-    from strata.notebook.mcp_server import _cancel_cell, _get_cell, _run_cell
+    from strata.notebook.mcp_server import _cancel_cell, _get_cell, _remove_cell, _run_cell
+    from strata.notebook.ops import NotebookOpsError
     from strata.notebook.session import SessionManager
-    from strata.notebook.ws import cells_under_run, wait_for_cell
+    from strata.notebook.ws import (
+        _notebook_execution_state,
+        _tear_down_notebook_state,
+        cells_under_run,
+        wait_for_cell,
+    )
 
     nb, _ = _notebook(tmp_path)
     go = tmp_path / "go"
@@ -244,9 +255,22 @@ async def test_a_run_outlasts_its_callers_wait(tmp_path):
         assert view["status"] == "running" and view["console_stdout"] == ""
         # A worker's chunks, as its log route delivers them.
         console_relay.register("b1", session.id, "fast")
-        await console_relay.deliver("b1", "stdout", 0, "epoch 1\n")
-        assert _get_cell(sm, session.id, "fast")["console_stdout"] == "epoch 1\n"
+        await console_relay.deliver("b1", "stdout", 0, "x" * 20_000 + "epoch 1\n")
+        # Its end, and nothing of the run before.
+        cell = session.notebook_state.get_cell("fast")
+        cell.error = cell.error_full = "the last run's"
+        cell.error_source_hash = compute_source_hash(cell.source)
+        view = _get_cell(sm, session.id, "fast")
+        assert view["console_stdout"].endswith("xepoch 1\n") and view["error"] is None
         console_relay.unregister("b1")
+        cell.error = cell.error_full = cell.error_source_hash = None
+
+        with pytest.raises(NotebookOpsError, match="cancel_cell"):
+            await _remove_cell(sm, session.id, "fast")
+        # The last browser leaves, and it goes on.
+        task = _notebook_execution_state[session.id].execution_task
+        await _tear_down_notebook_state(session.id, task)
+        assert _get_cell(sm, session.id, "fast")["status"] == "running" and not task.done()
 
         go.touch()
         await asyncio.wait_for(wait_for_cell(session.id, "fast", 600), _BOUND_SECONDS)

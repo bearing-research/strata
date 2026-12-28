@@ -127,6 +127,8 @@ class NotebookExecutionState:
     read_confirms: dict[str, _PendingReads] = field(default_factory=dict)
     # WS runs resolve to None; REST/MCP exclusive runs to a CellExecutionResult.
     execution_task: asyncio.Task[Any] | None = None
+    # A run whose caller may leave it going, so the last browser leaving does not stop it.
+    unwatched_task: asyncio.Task[Any] | None = None
     control_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # The widget whose update holds the notebook: a newer value for it waits in
     # ``widget_pending`` and is applied when the update (and its live cascade) ends.
@@ -162,6 +164,7 @@ class NotebookExecutionState:
     def reset_execution(self) -> None:
         """Clear all fields tracking the in-flight execution and cascade."""
         self.execution_task = None
+        self.unwatched_task = None
         self.requested_cell = None
         self.running_cell = None
         self.cascade_plan = None
@@ -808,11 +811,14 @@ async def _tear_down_notebook_state(
     """Cancel *departed_task* if still running and drop inspect/exec state. Idempotent.
 
     *departed_task* is the run that was active when the last socket left; a run
-    another surface (REST, CLI, MCP) started since is left alone.
+    another surface (REST, CLI, MCP) started since is left alone, and so is one that
+    goes on without its caller (``unwatched_task``).
     """
     execution_state = _notebook_execution_state.get(notebook_id)
     if execution_state is not None:
         task = execution_state.active_task()
+        if task is not None and task is execution_state.unwatched_task:
+            departed_task = None
         if task is not None and task is departed_task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -2452,6 +2458,11 @@ class RunGoesOn(Exception):
         self.cell_id = cell_id
 
 
+def _release_execution(execution_state: NotebookExecutionState, done: asyncio.Task[Any]) -> None:
+    if execution_state.execution_task is done:
+        execution_state.reset_execution()
+
+
 async def wait_for_cell(notebook_id: str, cell_id: str, wait_seconds: float) -> None:
     """Return once *cell_id* is neither running nor requested, or after *wait_seconds*."""
     state = _notebook_execution_state.get(notebook_id)
@@ -2461,8 +2472,8 @@ async def wait_for_cell(notebook_id: str, cell_id: str, wait_seconds: float) -> 
     while (left := deadline - time.monotonic()) > 0:
         async with state.control_lock:
             task = state.active_task()
-            waiting = task is not None and cell_id in {state.running_cell, state.requested_cell}
-        if task is None or not waiting:
+            under_run = state.executing() | {state.requested_cell}
+        if task is None or cell_id not in under_run:
             return
         # In steps: in a Run All the task goes on to other cells.
         await asyncio.wait({task}, timeout=min(left, 0.5))
@@ -2504,6 +2515,10 @@ async def execute_cell_exclusive(
     )
     async with execution_state.control_lock:
         execution_state.execution_task = task
+        if wait_seconds is not None:
+            execution_state.unwatched_task = task
+    # Not the caller's to do: it may be gone before the run has ended.
+    task.add_done_callback(lambda done: _release_execution(execution_state, done))
     try:
         if wait_seconds is not None:
             try:
@@ -2512,12 +2527,6 @@ async def execute_cell_exclusive(
                 task.cancel()  # As awaiting it does.
                 raise
             if not task.done():
-
-                def release(done: asyncio.Task[Any]) -> None:
-                    if execution_state.execution_task is done:
-                        execution_state.reset_execution()
-
-                task.add_done_callback(release)
                 raise RunGoesOn(cell_id)
         return await task
     except asyncio.CancelledError:
@@ -2531,10 +2540,6 @@ async def execute_cell_exclusive(
             )
         # The caller was cancelled, and its run with it.
         raise
-    finally:
-        async with execution_state.control_lock:
-            if execution_state.execution_task is task and task.done():
-                execution_state.reset_execution()
 
 
 async def execute_cell_and_broadcast(

@@ -488,10 +488,11 @@ class LocalNotebookOps:
             raise NotebookOpsError(f"no cell with id {cell_id!r}")
         view = _cell_view(cell)
         if cell.status == CellStatus.RUNNING:
-            # What this run has printed, not the last one.
+            # This run's, not the last one's: the end of what it has printed.
             live = live_console(self._session.id, cell_id)
-            view.console_stdout = _cap_console(live.get("stdout", ""))
-            view.console_stderr = _cap_console(live.get("stderr", ""))
+            view.console_stdout = live.get("stdout", "")[-MAX_AGENT_CONSOLE_CHARS:]
+            view.console_stderr = live.get("stderr", "")[-MAX_AGENT_CONSOLE_CHARS:]
+            view.outputs, view.error, view.error_full = [], None, None
         return view
 
     def save_output(self, cell_id: str, dest: Path, *, index: int = -1) -> SavedOutput:

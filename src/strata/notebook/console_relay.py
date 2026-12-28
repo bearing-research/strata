@@ -50,7 +50,7 @@ class _Run:
 
     def shown(self) -> dict[str, str]:
         """The last part of each stream shown so far; a stream that showed nothing is absent."""
-        return {name: s.tail for name, s in self.streams.items() if s.next_seq > 0}
+        return {name: s.tail for name, s in list(self.streams.items()) if s.next_seq > 0}
 
     def received(self) -> dict[str, str]:
         """What a lost run keeps: each stream's shown tail, then the chunks held behind a
@@ -102,9 +102,9 @@ def live_console(notebook_id: str, cell_id: str) -> dict[str, str]:
     """The last part of each stream a running cell has shown, by stream name.
 
     Empty when the cell is not streaming. A stream that has shown nothing yet is
-    absent.
+    absent. A tool reads it from a thread, hence the copies.
     """
-    for run in _runs.values():
+    for run in list(_runs.values()):
         if run.notebook_id == notebook_id and run.cell_id == cell_id:
             return run.shown()
     return {}

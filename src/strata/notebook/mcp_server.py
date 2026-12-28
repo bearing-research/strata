@@ -552,8 +552,16 @@ async def _edit_cell(
 async def _remove_cell(
     session_manager: SessionManager, session_id: str, cell_id: str
 ) -> dict[str, Any]:
-    """Delete a cell (and its source / test files), then sync + broadcast."""
+    """Delete a cell (and its source / test files), then sync + broadcast.
+
+    Refused while the cell is running or requested: gone, its run could not be cancelled.
+    """
+    from strata.notebook.ws import cells_under_run
+
     session = _live_session(session_manager, session_id)
+    _, busy = await cells_under_run(session_id)
+    if cell_id in busy:
+        raise NotebookOpsError(f"Cell {cell_id} is running; cancel_cell stops it")
     LocalNotebookOps.from_session(session).remove_cell(cell_id)
     await _sync_and_broadcast(session_id, session)
     await _agent_note(session_id, "mcp", f"removed cell {cell_id}")

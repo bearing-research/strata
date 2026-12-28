@@ -387,7 +387,7 @@ Needs the `[mcp]` extra.
 | `add_cell(session_id, source, after?, language?, author?)` | Add a cell (server mints the id). `language` is one of `python`, `markdown`, `sql`, `r`, `prompt`, `widget`. |
 | `run_snippet(session_id, source, after?, language?, author?, wait_seconds=50)` | Add a cell **and run it** in one call; returns the cell view with the run outcome nested under `run`. The scratchpad profile's `run` is the form that takes no `session_id`. |
 | `edit_cell(session_id, cell_id, source, author?)` | Replace a cell's source. |
-| `remove_cell(session_id, cell_id)` | Delete a cell and its files. |
+| `remove_cell(session_id, cell_id)` | Delete a cell and its files. Refused while it runs. |
 | `move_cell(session_id, cell_id, index)` | Reorder a cell. |
 | `add_dependency(session_id, package)` | `uv add` a dependency. |
 | `remove_dependency(session_id, package)` | `uv remove` a dependency. |
@@ -440,7 +440,7 @@ already exist.
 A cell that trains for an hour outlasts what most clients allow a tool call, often
 60 seconds, and a call the client gives up on is cancelled, its run with it. So
 `run_cell` and `run_snippet` wait 50 seconds and then answer `status: running`, leaving
-the run to finish: call `get_cell` with `wait_seconds` until the status is no longer
+the run to finish, whether or not a browser is open: call `get_cell` with `wait_seconds` until the status is no longer
 `running`, or `cancel_cell` to stop it. With a client that waits longer, pass a larger
 `wait_seconds`.
 
