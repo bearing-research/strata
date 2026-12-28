@@ -15,6 +15,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A published folder can be archived without its files.** `GET /p/<token>/archive.zip?files=listed`
+  holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
+  for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
+  digest is no longer builds the archive. (#PRNUM)
 - **An agent can run a cell longer than its client waits.** MCP `run_cell` and
   `run_snippet` answer `status: running` after `wait_seconds` (50) and the run goes on;
   `get_cell` takes `wait_seconds` too, and shows what a running cell has printed. Many
