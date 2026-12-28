@@ -139,6 +139,19 @@ Both limits are enforced by the worker, not trusted to whatever dispatches to it
 
 Once this works locally, the cloud deploys below just change `config.url` from `http://127.0.0.1:9000` to the worker's public URL.
 
+### Packages from a private index
+
+A notebook's `uv.lock` can name packages on an index that asks for a login. The lock carries no login, so give it to the worker:
+
+```bash
+export STRATA_WORKER_PACKAGE_LOGINS="https://reader:s3cret@packages.example.org"
+strata-worker --port 9000
+```
+
+Several are separated by spaces. Each is for its host, whatever the path, and what the user and password hold beside letters and digits is percent-encoded.
+
+The worker takes the variable out of its environment before any cell runs, and fetches those packages itself: uv asks a loopback address of the worker's, which adds the login. So neither a cell, nor uv, nor the build of a package from source is given it, and a notebook that names another address does not have it sent there. A cell that runs during an install could fetch a package through that address. A git source on the same host is not covered.
+
 ### A worker behind NAT: `--connect`
 
 A machine the server cannot reach (behind NAT, or a firewall that allows only outbound traffic) can still be a worker if it can reach a relay. With `--connect`, the worker binds no port: it opens one outbound WebSocket to the relay, and the relay presents it at a URL the server dispatches to like any other.

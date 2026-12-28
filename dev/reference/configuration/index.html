@@ -6279,6 +6279,11 @@ without a URL or a config, to find the server. The server does not read
 <td>Where the worker keeps one locked environment per notebook <code>uv.lock</code> and interpreter build, and under <code>r/</code> one R library per <code>renv.lock</code> and R build. See <a href="../executor-protocol/#the-environment-block">the <code>environment</code> block</a>.</td>
 </tr>
 <tr>
+<td><code>STRATA_WORKER_PACKAGE_LOGINS</code></td>
+<td><code>None</code></td>
+<td>Private package indexes the worker installs from: their addresses with a login, separated by spaces, as <code>https://user:password@packages.example.org</code>. Read once at startup and removed from the environment. See <a href="../../notebook/workers/#packages-from-a-private-index">Workers § Packages from a private index</a>.</td>
+</tr>
+<tr>
 <td><code>STRATA_WORKER_ENV_REGISTRY_URL</code></td>
 <td><code>None</code></td>
 <td>Fetch a missing locked environment from <code>&lt;url&gt;/&lt;key&gt;/&lt;interpreter&gt;/&lt;platform&gt;</code> as a <code>.tar.gz</code> instead of building it with <code>uv sync</code>, and a missing R library from <code>&lt;url&gt;/r/&lt;key&gt;/&lt;R version&gt;/&lt;platform&gt;</code> instead of restoring it with renv; a redirect is followed, and a <code>404</code> is built locally. See <a href="../executor-protocol/#the-environment-block">the <code>environment</code> block</a>.</td>
