@@ -373,7 +373,7 @@ def _write_folder_files(
     artifact: ArtifactVersion,
     content_type: str,
     dest: Path,
-    with_files: bool,
+    with_files: bool = True,
 ) -> list[dict[str, str]]:
     """Write a ``# @output_dir`` folder's files under ``folder/``; return them as companions.
 
