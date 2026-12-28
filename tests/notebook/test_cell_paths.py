@@ -4063,6 +4063,7 @@ class TestPython:
         monkeypatch.setattr(
             python, "write_module_export_outputs", lambda *_args: calls.export_error
         )
+        monkeypatch.setattr(python, "export_refusal", lambda *_args: None)
         host = SimpleNamespace(
             path=None,
             notebook_state=SimpleNamespace(

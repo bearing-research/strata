@@ -68,7 +68,7 @@ def _shared_code(host: ExecutorHost, cell_id: str, source: str) -> _Shared | Non
     # Upstream-produced names can be hydrated into the synthetic module at load time
     # instead of blocking a def/class that closes over them.
     producer = host.dag.variable_producer
-    this_cell = host.notebook_state.get_cell(cell_id)
+    this_cell = next((c for c in host.notebook_state.cells if c.id == cell_id), None)
     cross_cell = frozenset(
         v
         for v in ([*this_cell.references, *this_cell.builtin_references] if this_cell else [])
