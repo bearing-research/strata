@@ -1174,6 +1174,8 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A running cell can no longer be deleted.** It is refused until the cell is cancelled, as
+  over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up
   on a `run_cell`, the cell stopped but was refused as already running for up to a
   minute. (#1917)

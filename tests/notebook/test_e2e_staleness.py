@@ -196,7 +196,7 @@ class TestARestEditDuringARun:
             .add_cell("c", "z = y * 10\nz", "b")
         )
 
-    def test_the_running_cell_refuses_an_edit(self, setup):
+    def test_the_running_cell_refuses_an_edit_and_a_delete(self, setup):
         client, tmp = setup
         release = tmp / "release"
         nb = self._chain(tmp, release)
@@ -209,12 +209,31 @@ class TestARestEditDuringARun:
                 response = client.put(f"/v1/notebooks/{sid}/cells/b", json={"source": "y = 5"})
                 assert response.status_code == 409
                 assert response.json()["detail"]["code"] == "cell_busy"
+                deleted = client.delete(f"/v1/notebooks/{sid}/cells/b")
+                assert deleted.status_code == 409
+                assert deleted.json()["detail"]["code"] == "cell_busy"
                 assert session.notebook_state.get_cell("b").status.value == "running"
 
                 release.touch()
                 finished = ws.receive_until("cell_status", cell_id="b", max_messages=300)
                 assert finished["payload"]["status"] == "ready"
                 assert "y = x + 1" in session.notebook_state.get_cell("b").source
+
+    def test_a_cell_a_run_all_is_done_with_can_be_deleted(self, setup):
+        """The first cell stays the requested one until the whole run ends."""
+        client, tmp = setup
+        release = tmp / "release"
+        nb = self._chain(tmp, release)
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                ws.run_all()
+                ws.receive_until("cell_status", cell_id="a", status="ready", max_messages=300)
+
+                assert client.delete(f"/v1/notebooks/{sid}/cells/a").status_code == 200
+                assert session.notebook_state.get_cell("b").status.value == "running"
+
+                release.touch()
+                ws.receive_until("cell_output", cell_id="b", max_messages=300)
 
     def test_an_edit_of_another_cell_leaves_it_running(self, setup):
         client, tmp = setup

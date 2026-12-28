@@ -280,6 +280,7 @@ function removeCell(id: CellId) {
     })
     .catch((err) => {
       console.error('Failed to remove cell:', err)
+      pushToast(err instanceof Error ? err.message : 'Failed to remove cell', 'error', 6000)
     })
 }
 

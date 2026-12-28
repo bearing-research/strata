@@ -3213,11 +3213,24 @@ async def add_cell(notebook_id: str, session: SessionDep, req: AddCellRequest) -
 
 @router.delete("/{notebook_id}/cells/{cell_id}")
 async def delete_cell(notebook_id: str, session: SessionDep, cell_id: str) -> dict:
-    """Delete a cell from the notebook."""
+    """Delete a cell from the notebook; refused while it runs, since nothing could then
+    cancel its run."""
+    from strata.notebook.ws import cells_under_run
 
     try:
         if not any(c.id == cell_id for c in session.notebook_state.cells):
             raise HTTPException(status_code=404, detail="Cell not found")
+        # Not the requested cell: a Run All holds its first one until the whole run ends.
+        executing, _ = await cells_under_run(notebook_id)
+        if cell_id in executing:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "cell_busy",
+                    "cell_id": cell_id,
+                    "message": f"Cell {cell_id} is running; cancel it before deleting it",
+                },
+            )
 
         # For a variant member, remove_cell promotes the next variant (or dissolves
         # the group) so the toml pointer stays consistent.
