@@ -48,8 +48,8 @@
         
         
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
-        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Geologica:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Geologica";--md-code-font:"JetBrains Mono"}</style>
       
     
     
@@ -101,7 +101,7 @@
     <a href="../.." title="Strata" class="md-header__button md-logo" aria-label="Strata" data-md-component="logo">
       
   
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2.7 10.3a2.41 2.41 0 0 0 0 3.41l7.59 7.59a2.41 2.41 0 0 0 3.41 0l7.59-7.59a2.41 2.41 0 0 0 0-3.41l-7.59-7.59a2.41 2.41 0 0 0-3.41 0Z"/></svg>
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" d="M24.5 7H11.5A4.5 4.5 0 0 0 11.5 16H20.5A4.5 4.5 0 0 1 20.5 25H7.5"/></svg>
 
     </a>
     <label class="md-header__button md-icon" for="__drawer">
@@ -392,7 +392,7 @@
     <a href="../.." title="Strata" class="md-nav__button md-logo" aria-label="Strata" data-md-component="logo">
       
   
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2.7 10.3a2.41 2.41 0 0 0 0 3.41l7.59 7.59a2.41 2.41 0 0 0 3.41 0l7.59-7.59a2.41 2.41 0 0 0 0-3.41l-7.59-7.59a2.41 2.41 0 0 0-3.41 0Z"/></svg>
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" d="M24.5 7H11.5A4.5 4.5 0 0 0 11.5 16H20.5A4.5 4.5 0 0 1 20.5 25H7.5"/></svg>
 
     </a>
     Strata
@@ -4552,7 +4552,7 @@ longer. <code>strata tutorial</code> alone lists the samples.</p>
 sessions, start one with <code>strata-notebook</code> (<code>uv run strata-notebook</code> from source). Personal
 mode is the default (single-user, writes enabled), so a local run needs no configuration.</p>
 <h2 id="2-create-a-notebook">2. Create a notebook<a class="headerlink" href="#2-create-a-notebook" title="Permanent link">&para;</a></h2>
-<p>Click <strong>New Notebook</strong> on the home page at
+<p>Click <strong>New notebook</strong> on the home page at
 <a href="http://localhost:8765">http://localhost:8765</a>. Pick a name, a parent
 directory under the notebook storage root, and a Python version.
 Strata creates a directory containing <code>notebook.toml</code>, a per-notebook
@@ -4692,6 +4692,9 @@ fetch) and the DataFrame preview renders below the cell.</p>
 <p>Strata reads this cell's AST, sees it references <code>df</code> and <code>feature_names</code>
 from the loader, and wires an edge. The DAG view in the bottom
 drawer (click <strong>expand</strong>) shows the dependency.</p>
+<p>The outline on the left has a layer for each cell. Its height is the cell's
+share of the run time and its fill is the cell's state; click one to go to the
+cell.</p>
 <h3 id="plot">Plot<a class="headerlink" href="#plot" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># @name plot</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib.pyplot</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">plt</span>

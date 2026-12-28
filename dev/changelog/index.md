@@ -524,6 +524,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Changed
 
+- **The notebook UI has a new look, and an outline beside the cells.** The outline has a
+  layer for each cell, as tall as its share of the run time and filled by its state; click
+  one to go to the cell, or fold it to a strip. A healthy cell no longer has a colored
+  border: color now means a cell is working or needs you. A cell's name is its title, prose
+  sits on the page, and a table is as wide as its columns need. The home page leads with
+  your notebooks, and with the samples when there are none. The fonts ship with the app, so
+  opening it no longer asks Google Fonts for them. (#1911)
 - **The Iceberg row-group cache runs on the `recondo` package.** Storing a row group is
   about 2 to 5 times faster on Linux and macOS, since a put no longer waits for the disk
   to flush. After a power loss the cache drops what it stored in the last minute before it
