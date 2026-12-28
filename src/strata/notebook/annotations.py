@@ -12,6 +12,7 @@ import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, TypedDict
+from urllib.parse import unquote
 
 from strata.notebook.models import (
     CellLanguage,
@@ -546,7 +547,14 @@ def _parse_variant_annotation(value: str) -> VariantAnnotation | None:
 
 
 # What people paste in front of a DOI: its resolver's address, or its scheme.
-_DOI_PREFIX = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)", re.IGNORECASE)
+_DOI_LINK = re.compile(r"^https?://(?:dx\.|www\.)?doi\.org/", re.IGNORECASE)
+_DOI_SCHEME = re.compile(r"^doi:", re.IGNORECASE)
+
+
+def _bare_doi(written: str) -> str:
+    # A link has its reserved characters escaped; the DOI itself has none.
+    link = _DOI_LINK.match(written)
+    return unquote(written[link.end() :]) if link else _DOI_SCHEME.sub("", written)
 
 
 def _parse_fetch_annotation(value: str) -> FetchSpec | None:
@@ -564,7 +572,7 @@ def _parse_fetch_annotation(value: str) -> FetchSpec | None:
         elif key == "refetch" and val in ("never", "stale", "always"):
             refetch = val
         elif key == "doi" and sep:
-            doi = _DOI_PREFIX.sub("", val)
+            doi = _bare_doi(val)
         else:
             return None
     try:

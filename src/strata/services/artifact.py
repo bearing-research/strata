@@ -321,8 +321,10 @@ class ArtifactService:
                 elif inp_uri not in visited:
                     visited.add(inp_uri)
                     nodes[inp_uri] = _leaf_node(inp_uri, inp_version, input_meta)
-                elif nodes[inp_uri].doi is None:
-                    # Another step read it first, without saying which dataset it is from.
+                elif inp_version == f"sha256:{nodes[inp_uri].content_sha256}" and not (
+                    nodes[inp_uri].doi
+                ):
+                    # Another step read the same bytes, without naming their dataset.
                     nodes[inp_uri].doi = _fetch_doi(input_meta, inp_uri)
 
         return ArtifactLineageResponse(

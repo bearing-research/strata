@@ -17,7 +17,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 - **A fetch can name the dataset it reads.** `# @fetch zones <url> doi=10.5061/dryad.8515`
   records the DOI with the result, so its lineage, publication page and RO-Crate lead to
-  the published dataset and not only to a download address. Adding one re-runs nothing. (#PRNUM)
+  the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)
 - **An agent can run a cell longer than its client waits.** MCP `run_cell` and
   `run_snippet` answer `status: running` after `wait_seconds` (50) and the run goes on;
   `get_cell` takes `wait_seconds` too, and shows what a running cell has printed. Many

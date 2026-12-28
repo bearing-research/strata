@@ -50,6 +50,7 @@ class FanoutContext:
     store_console_outputs: Callable[..., None]
     prepare_mounts: Callable[..., Awaitable[dict[str, ResolvedMount]]]
     input_refs: Callable[[str], dict[str, str]]
+    fetch_params: Callable[[str], dict[str, str]]
     write_cell_tables: Callable[..., None]
     # Cross-path state the Python path reads or adds to while an instance runs, by cell id.
     variant_writes: dict[str, list[MountWrite]]
@@ -711,6 +712,7 @@ def _store_each_manifests(
                     source_hash=base.source_hash,
                     source=source,
                     env_hash=base.env_hash,
+                    extra_params=context.fetch_params(cell_id),
                     computation_key=base.provenance_hash,
                 )
             )

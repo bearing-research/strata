@@ -30,7 +30,8 @@ Format:
   cites. The lineage carries it, a [publication](../../notebook/publishing.md) page
   shows it beside the URL, and the RO-Crate links the file to the dataset. It
   changes nothing about the run, so adding one leaves the cell's result current; a
-  result stored before is without it until the cell runs again.
+  result stored before is without it until you rerun the cell (`↻`), since a normal run
+  finds that result and keeps it.
 - **`sha256=<digest>` pins the bytes.** The digest is the fingerprint, checked
   without the network while the cached copy matches. If the URL serves anything
   else, the cell fails with both digests and the error code

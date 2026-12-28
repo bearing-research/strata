@@ -1672,6 +1672,7 @@ class CellExecutor:
             store_console_outputs=self._store_console_outputs,
             prepare_mounts=self._prepare_mounts,
             input_refs=self._input_refs,
+            fetch_params=self._fetch_params,
             write_cell_tables=self._write_cell_tables,
             variant_writes=self._variant_writes,
             each_items=self._each_items,
@@ -2728,6 +2729,7 @@ class CellExecutor:
                 env_hash=env_hash,
                 input_versions=input_versions,
                 variant=variant,
+                extra_params=self._fetch_params(cell_id),
             )
         finally:
             await store.aclose()
@@ -4049,6 +4051,7 @@ class CellExecutor:
             source=source,
             env_hash=env_hash,
             variant=variant,
+            extra_params=self._fetch_params(cell_id),
             computation_key=computation_key,
         )
 

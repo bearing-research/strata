@@ -105,6 +105,7 @@ async def test_a_pull_lands_where_the_cache_check_looks(team_store_server, local
             cell_id=CELL_ID,
             provenance_hash=CELL_PROVENANCE,
             consumed_vars={"model", "scaler"},
+            extra_params={"fetched_doi": '{"https://x.org/a": "10.5061/dryad.8515"}'},
         )
     finally:
         await store.aclose()
@@ -122,6 +123,7 @@ async def test_a_pull_lands_where_the_cache_check_looks(team_store_server, local
     stored_id = local_manager.cell_artifact_id(CELL_ID, "model")
     latest = local_manager.artifact_store.get_latest_version(stored_id)
     assert latest is not None
+    assert "10.5061/dryad.8515" in latest.transform_spec
     assert local_manager.load_artifact_data(stored_id, latest.version) == b'{"trees": 200}'
 
 

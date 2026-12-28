@@ -123,6 +123,7 @@ class TestAnnotation:
             "doi:10.5061/dryad.8515",
             "https://doi.org/10.5061/dryad.8515",
             "http://dx.doi.org/10.5061/dryad.8515",
+            "https://doi.org/10.5061%2Fdryad.8515",
         ],
     )
     def test_a_doi_is_kept_bare_however_it_was_pasted(self, written):
@@ -657,7 +658,7 @@ class TestThroughAnEgressProxy:
 
 
 class TestInACell:
-    def _session(self, tmp_path, source, monkeypatch):
+    def _session(self, tmp_path, source, monkeypatch, *, upstream=None):
         from strata.notebook.parser import parse_notebook
         from strata.notebook.session import NotebookSession
         from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
@@ -671,7 +672,10 @@ class TestInACell:
             ),
         )
         nb = create_notebook(tmp_path, "Fetching")
-        add_cell_to_notebook(nb, "c1", None)
+        if upstream is not None:
+            add_cell_to_notebook(nb, "c0", None)
+            write_cell(nb, "c0", upstream)
+        add_cell_to_notebook(nb, "c1", None if upstream is None else "c0")
         write_cell(nb, "c1", source)
         add_cell_to_notebook(nb, "c2", "c1")
         write_cell(nb, "c2", "n = rows")
@@ -815,6 +819,37 @@ class TestInACell:
         assert result.success, result.error
         (node,) = [n for n in self._lineage_of(session, "c1").nodes if n.type == "fetch"]
         assert (node.uri, node.doi) == (origin.url(), "10.5061/dryad.8515")
+
+    @pytest.mark.parametrize(
+        ("lines", "body", "variable"),
+        [
+            ("# @output_dir rows", "(rows / 'a.txt').write_text(zones.read_text())", "rows"),
+            ("# @each item in items", "rows = zones.read_text() + item", "rows"),
+        ],
+    )
+    async def test_a_folder_and_an_each_carry_it_too(
+        self, tmp_path, origin, monkeypatch, lines, body, variable
+    ):
+        from strata.notebook.executor import CellExecutor
+        from strata.services.artifact import ArtifactService
+
+        source = f"# @fetch zones {origin.url()} doi=10.5061/dryad.8515\n{lines}\n{body}"
+        session = self._session(tmp_path, source, monkeypatch, upstream="items = ['a', 'b']")
+
+        result = await CellExecutor(session).execute_cell("c1", source)
+
+        assert result.success, result.error
+        manager = session.get_artifact_manager()
+        stored = manager.artifact_store.get_latest_version(manager.cell_artifact_id("c1", variable))
+        lineage = ArtifactService().build_lineage(
+            manager.artifact_store,
+            artifact=stored,
+            artifact_id=stored.id,
+            version=stored.version,
+            tenant_filter=None,
+            max_depth=0,
+        )
+        assert [n.doi for n in lineage.nodes if n.type == "fetch"] == ["10.5061/dryad.8515"]
 
     async def test_naming_the_dataset_later_reruns_nothing(self, tmp_path, origin, monkeypatch):
         from strata.notebook.executor import CellExecutor

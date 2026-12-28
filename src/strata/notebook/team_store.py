@@ -341,6 +341,7 @@ async def pull_cell_outputs(
     env_hash: str = "",
     input_versions: dict[str, str] | None = None,
     variant: str | None = None,
+    extra_params: dict[str, str] | None = None,
 ) -> TeamPull | None:
     """Materialise a teammate's result for this cell in the local store.
 
@@ -350,6 +351,8 @@ async def pull_cell_outputs(
     fetched before anything is written, and lands as one build's ``final`` release
     (``LocalRuns.release``), current together or not at all. Returns ``None`` on any miss
     or failure.
+
+    *extra_params* are this machine's own, as a run here would record them.
 
     An output folder comes with every file its manifest names, each checked against
     its entry, and lands under this notebook's own ids before its manifest does.
@@ -455,7 +458,7 @@ async def pull_cell_outputs(
                         # Persisted, not just logged: lineage reads the local store, so otherwise
                         # the author column is blank on exactly the steps someone else produced.
                         principal=artifact.principal,
-                        extra_params=_record_params(artifact),
+                        extra_params={**(extra_params or {}), **_record_params(artifact)},
                         computation_key=provenance_hash,
                         release_id=release_id,
                     )
