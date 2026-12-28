@@ -5023,6 +5023,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>An agent can run a cell longer than its client waits.</strong> MCP <code>run_cell</code> and
+  <code>run_snippet</code> answer <code>status: running</code> after <code>wait_seconds</code> (50) and the run goes on;
+  <code>get_cell</code> takes <code>wait_seconds</code> too, and shows what a running cell has printed. Many
+  clients give up on a tool call after 60 seconds, which stopped the cell. (#1917)</li>
 <li><strong>A worker can install from a private package index.</strong> <code>STRATA_WORKER_PACKAGE_LOGINS</code>
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)</li>
@@ -6183,6 +6187,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A cell whose agent stopped waiting can run again at once.</strong> When an MCP client gave up
+  on a <code>run_cell</code>, the cell stopped but was refused as already running for up to a
+  minute. (#1917)</li>
 <li><strong>A table shows the labels its rows have.</strong> What <code>describe()</code>, <code>corr()</code> or a frame indexed
   by dates or names gives was shown without its unnamed index, so its rows could not be told
   apart. Such an index now leads as <code>index</code>, the name <code>reset_index</code> gives it, and can be

@@ -17,6 +17,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **An agent can run a cell longer than its client waits.** MCP `run_cell` and
+  `run_snippet` answer `status: running` after `wait_seconds` (50) and the run goes on;
+  `get_cell` takes `wait_seconds` too, and shows what a running cell has printed. Many
+  clients give up on a tool call after 60 seconds, which stopped the cell. (#1917)
 - **A worker can install from a private package index.** `STRATA_WORKER_PACKAGE_LOGINS`
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)
@@ -1161,6 +1165,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up
+  on a `run_cell`, the cell stopped but was refused as already running for up to a
+  minute. (#1917)
 - **A table shows the labels its rows have.** What `describe()`, `corr()` or a frame indexed
   by dates or names gives was shown without its unnamed index, so its rows could not be told
   apart. Such an index now leads as `index`, the name `reset_index` gives it, and can be
