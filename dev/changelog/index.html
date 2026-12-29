@@ -5558,7 +5558,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   output shows in a sandboxed frame on its page and in its archive, where it used to be
   a download. One that loads from other hosts (plotly's and altair's CDNs) names them
   and waits for the reader to load it, so opening the link still contacts no one else.
-  (#1736)</p>
+  (#1736)
+- <strong>Lineage links a fetch or a mount to the dataset its cell names.</strong> (#1927)
+- <strong>An <code>@each</code> or <code>@per_variant</code> cell says how many of its runs are done.</strong> "3 of 10 done"
+  and the ones that failed, also on a page opened mid-run, in place of a chip for each. A
+  cell's header no longer repeats its annotations, and a long line of code no longer slides
+  over the line numbers. (#1927)</p>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>The notebook UI has a new look, and an outline beside the cells.</strong> The outline has a
