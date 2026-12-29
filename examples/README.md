@@ -42,11 +42,8 @@ strata run examples/iris_classification
 
 ### Papers, rebuilt
 
-| Notebook | What it shows |
-|---|---|
-| [`equal_opportunity/`](equal_opportunity/) | The credit score study of *Equality of Opportunity in Supervised Learning* (NeurIPS 2016) from the Federal Reserve's tables, checked against the paper's numbers. |
-| [`graph_convolution/`](graph_convolution/) | *Semi-Supervised Classification with Graph Convolutional Networks* (ICLR 2017) in NumPy, its two main tables checked, then the same models on other splits of the data. |
-| [`network_calibration/`](network_calibration/) | *On Calibration of Modern Neural Networks* (ICML 2017): is a network right as often as it says? The paper's six fixes checked, then tried on networks from up to 2023. |
+Older papers from top conferences, rebuilt as notebooks and checked against their own numbers, are in
+[bearing-research/papers](https://github.com/bearing-research/papers).
 
 ### Feature showcases
 
@@ -155,7 +152,6 @@ with StrataClient(base_url="http://127.0.0.1:8765") as client:
 import asyncio
 from strata_client import AsyncStrataClient
 
-
 async def main():
     async with AsyncStrataClient() as client:
         artifact = await client.materialize(
@@ -171,7 +167,6 @@ async def main():
         table = await client.fetch(artifact.uri)
         print(f"Got {table.num_rows} rows")
 
-
 asyncio.run(main())
 ```
 
@@ -185,7 +180,7 @@ with StrataClient(base_url="http://127.0.0.1:8765") as client:
         inputs=["file:///warehouse#db.events"],
         transform={
             "ref": "duckdb_sql@v1",
-            "params": {"sql": "SELECT category, COUNT(*) FROM input0 GROUP BY 1"},
+            "params": {"sql": "SELECT category, COUNT(*) FROM input0 GROUP BY 1"}
         },
         name="daily_summary",
     )

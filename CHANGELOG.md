@@ -15,16 +15,6 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
-- **A new example: a classic paper, rebuilt.** `examples/equal_opportunity` redoes the
-  credit score study of *Equality of Opportunity in Supervised Learning* (NeurIPS 2016)
-  from the Federal Reserve's tables, checks it against the paper's numbers, and tries its
-  rules on groups the paper does not. It starts a gallery section, Papers, rebuilt.
-- **A second classic paper, rebuilt.** `examples/graph_convolution` writes out Kipf and
-  Welling's graph convolutional network (ICLR 2017) in NumPy, checks the paper's two main
-  tables on the same three citation networks, and tries its seven models on other splits.
-- **A third classic paper, rebuilt.** `examples/network_calibration` checks *On Calibration
-  of Modern Neural Networks* (ICML 2017) on twelve networks like the paper's, asks how few
-  labelled images its fix needs, and tries it on networks from up to 2023. (#1944)
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
   /environment/jobs` takes `packages` for `add`. (#1929)
