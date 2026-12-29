@@ -331,6 +331,35 @@ async def test_a_batch_whose_process_is_killed_leaves_its_cell_to_run_alone(tmp_
 
 
 @pytest.mark.asyncio
+async def test_a_harness_that_dies_leaves_its_last_words_in_the_log(tmp_path: Path, caplog):
+    quitter = "import os\nos.write(2, b'the reason it died')\nos._exit(1)\n"
+    session = _make_session_with_cells(tmp_path, [("q", quitter)])
+
+    result = await CellExecutor(session).execute_batch(
+        _populate_consumed_vars([_cell_spec("q", quitter)], session)
+    )
+
+    assert (result.end_reason, result.failed_cell_id) == ("subprocess_died", "q")
+    assert "the reason it died" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_dict_of_numpy_numbers_does_not_end_the_batch(tmp_path: Path):
+    """Its preview goes to the server as the cell's own values, which JSON has no type for."""
+    scores = "import numpy as np\nscores = {'auc': np.float64(0.5)}\n"
+    cells = [("s", scores), ("u", "auc = scores['auc']\n")]
+    session = _make_session_with_cells(tmp_path, cells)
+
+    result = await CellExecutor(session).execute_batch(
+        _populate_consumed_vars([_cell_spec(*cell) for cell in cells], session)
+    )
+
+    assert result.completed, result.cell_results
+    assert [r.status for r in result.cell_results] == ["ok", "ok"]
+    assert result.cell_results[0].outputs["scores"]["preview"] == {"auc": 0.5}
+
+
+@pytest.mark.asyncio
 async def test_batch_env_overrides_reach_cell(tmp_path: Path):
     """Cell-level env passed via cell_spec is bound when the cell runs."""
     session = _make_session_with_cells(

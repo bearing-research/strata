@@ -428,8 +428,16 @@ def build_env_identity() -> str:
 
 
 def _send_frame(stream: Any, frame_type: str, payload: dict) -> None:
-    """Write one length-line JSON frame to the parent and flush."""
-    line = orjson.dumps({"type": frame_type, "payload": payload}) + b"\n"
+    """Write one length-line JSON frame to the parent and flush.
+
+    A result's preview holds the cell's own values, so it is encoded as a cell run alone
+    is: raising here would end the batch.
+    """
+    line = orjson.dumps(
+        {"type": frame_type, "payload": payload},
+        option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS | orjson.OPT_APPEND_NEWLINE,
+        default=str,
+    )
     stream.write(line)
     stream.flush()
 
