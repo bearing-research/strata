@@ -725,6 +725,7 @@ class TestLateJoiner:
 
         _capture_broadcasts(monkeypatch)
         session.mark_cell_running("cell1")
+        session._running_since["cell1"] -= 90
         console_relay.register("b1", session.id, "cell1")
         await console_relay.deliver("b1", "stdout", 0, "epoch 1\n")
         await console_relay.deliver("b1", "stdout", 1, "epoch 2\n")
@@ -743,6 +744,8 @@ class TestLateJoiner:
         assert frame["type"] == "notebook_state"
         (cell,) = frame["payload"]["cells"]
         assert cell["console_stdout"] == "epoch 1\nepoch 2\n"
+        # And how long it has run, which a page opened now cannot know.
+        assert 90_000 <= cell["running_ms"] < 120_000
         # Nothing on stderr yet this run, and viewers cleared the last run's on `running`.
         assert cell["console_stderr"] == ""
 

@@ -7,21 +7,29 @@ release them. A checkpoint of files (``strata.checkpoint_files``, what
 sequence's folder. A cold harness writes the line on a pipe the executor passed
 (``STRATA_EVENTS_FD``, the lifeline's pattern in the other direction); a warm worker
 writes it on its protocol stream ahead of its result line. The cell never waits for
-acceptance. Stdlib only: loaded by path into the notebook venv, like the client.
+acceptance. What the cell prints goes the same way while it runs (:class:`LiveConsole`).
+Stdlib only: loaded by path into the notebook venv, like the client.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import stat
+import threading
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 EVENTS_FD_ENV = "STRATA_EVENTS_FD"
 EVENT_KEY = "event"
+CONSOLE_EVENT = "console"
+CONSOLE_INTERVAL_SECONDS = 0.2
+"""How often what the cell printed since is sent: a print in a loop is not a line each."""
+_CONSOLE_CHUNK_CHARS = 64 * 1024
 CHECKPOINTS_DIR = "checkpoints"
 """Under the run directory: one folder per checkpoint sequence."""
 RESTORE_DIR = "restore"
@@ -37,6 +45,99 @@ def is_event_line(line: str) -> bool:
     return line.startswith('{"' + EVENT_KEY + '"')
 
 
+class LineWriter:
+    """A stream two threads write lines on, the cell's and its console's, each whole."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._lock = threading.Lock()
+        if hasattr(os, "register_at_fork"):
+            # Held across a fork, so a child the cell forks never gets it held for good
+            # by the thread it does not have.
+            os.register_at_fork(
+                before=self._lock.acquire,
+                after_in_parent=self._lock.release,
+                after_in_child=self._lock.release,
+            )
+
+    def write(self, line: Any) -> None:
+        with self._lock:
+            self._stream.write(line)
+            self._stream.flush()
+
+    def flush(self) -> None:
+        """Nothing: every write is flushed."""
+
+    def close(self) -> None:
+        self._stream.close()
+
+
+class _Captured(io.StringIO):
+    """The cell's output, whole for its result, and what is still to be sent of it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        # No lock: a child the cell forks prints here too.
+        self._unsent: deque[str] = deque()
+
+    def write(self, text: str) -> int:
+        written = super().write(text)
+        self._unsent.append(text)
+        return written
+
+    def take(self) -> str:
+        return "".join([self._unsent.popleft() for _ in range(len(self._unsent))])
+
+
+class LiveConsole:
+    """Captures what the cell prints, and hands it to *send* while the cell runs.
+
+    ``send(stream, text)`` is called on a thread of its own, so a slow reader never holds
+    the cell. The result carries the whole console, so what is unsent at the end is dropped.
+    """
+
+    def __init__(self, send: Callable[[str, str], None]) -> None:
+        self.stdout = _Captured()
+        self.stderr = _Captured()
+        self._send = send
+        self._closed = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="strata-console", daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        """Send nothing more: the result is next on the stream."""
+        self._closed.set()
+        self._thread.join()
+
+    def _run(self) -> None:
+        try:
+            while not self._closed.wait(CONSOLE_INTERVAL_SECONDS):
+                self._send_captured()
+        except (OSError, ValueError):
+            # Nobody reads the stream any more; the cell goes on.
+            return
+
+    def _send_captured(self) -> None:
+        for name, captured in (("stdout", self.stdout), ("stderr", self.stderr)):
+            text = captured.take()
+            for start in range(0, len(text), _CONSOLE_CHUNK_CHARS):
+                if self._closed.is_set():
+                    return
+                chunk = text[start : start + _CONSOLE_CHUNK_CHARS]
+                # A lone surrogate (an undecodable file name) has no JSON.
+                self._send(name, chunk.encode("utf-8", "replace").decode("utf-8"))
+
+
+def live_console(stream: Any) -> LiveConsole:
+    """A cell's console, sent as ``console`` event lines on *stream*."""
+
+    def send(name: str, text: str) -> None:
+        line = json.dumps({EVENT_KEY: CONSOLE_EVENT, "stream": name, "text": text})
+        stream.write("\n" + line + "\n")
+
+    return LiveConsole(send)
+
+
 class RunChannel:
     """What ``strata.checkpoint`` / ``restore`` / ``head`` do inside the cell's process."""
 
@@ -48,14 +149,12 @@ class RunChannel:
         serialize: Callable[[Any, Path, str], dict[str, Any]],
         deserialize: Callable[[str, Path], Any],
         restore: dict[str, Any] | None = None,
-        close: Callable[[], None] | None = None,
     ) -> None:
         self._write = write
         self._run_dir = Path(run_dir)
         self._serialize = serialize
         self._deserialize = deserialize
         self._restore = restore
-        self._close = close
         # A resumed attempt continues the build's sequence.
         self._sequence = int(restore.get("sequence", 0)) if restore else 0
         self._restored: Any = _UNSET
@@ -123,11 +222,6 @@ class RunChannel:
             raise ValueError(f"sequence must be a checkpoint sequence, not {sequence!r}")
         self._emit({EVENT_KEY: "head", "name": name, "sequence": sequence})
 
-    def close(self) -> None:
-        if self._close is not None:
-            self._close()
-            self._close = None
-
     def _emit(self, payload: dict[str, Any]) -> None:
         # On a line of its own: an interrupt may have torn the one before.
         self._write("\n" + json.dumps(payload, sort_keys=False) + "\n")
@@ -159,29 +253,28 @@ def claim_pipe() -> int | None:
     return fd
 
 
-def from_pipe(
+def open_pipe() -> LineWriter | None:
+    """A cold harness's event pipe, the one named in the environment, or None without one."""
+    fd = claim_pipe()
+    return None if fd is None else LineWriter(os.fdopen(fd, "w", encoding="utf-8"))
+
+
+def over_pipe(
     manifest: dict[str, Any],
+    pipe: LineWriter | None,
     *,
     serialize: Callable[[Any, Path, str], dict[str, Any]],
     deserialize: Callable[[str, Path], Any],
 ) -> RunChannel | None:
-    """A cold harness's channel over the pipe named in the environment, or None without one."""
-    fd = claim_pipe()
-    if fd is None:
+    """A cold harness's channel over its event *pipe*, or None without one."""
+    if pipe is None:
         return None
-    stream = os.fdopen(fd, "w", encoding="utf-8")
-
-    def write(line: str) -> None:
-        stream.write(line)
-        stream.flush()
-
     return RunChannel(
-        write,
+        pipe.write,
         Path(manifest["output_dir"]),
         serialize=serialize,
         deserialize=deserialize,
         restore=manifest.get("restore"),
-        close=stream.close,
     )
 
 

@@ -94,7 +94,7 @@ def cell_status_payload(
 class CellConsolePayload(WsPayload):
     """``cell_console``: incremental stdout/stderr from a running cell.
 
-    ``chunk_seq`` numbers a remote run's streamed chunks per stream from 0, so 0
+    ``chunk_seq`` numbers a run's streamed chunks per stream from 0, so 0
     starts that stream's console for the run; None for console sent when the cell
     finishes.
     """
@@ -760,8 +760,8 @@ class CellView(CellState, WsPayload):
     last_got: LastGotModel | None = None
     # What the last run took, or the last hit loaded in.
     last_duration_ms: int | None = None
-    # How long a running cell has been running, as of this payload.
-    running_for_ms: int | None = None
+    # How long a running cell has run, for a viewer who did not see it start.
+    running_ms: int | None = None
     # A running fan-out's failed instances so far, and its latest.
     variant_progress: list[CellVariantProgressPayload] | None = None
 

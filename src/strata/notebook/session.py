@@ -357,6 +357,10 @@ class NotebookSession:
         # How many times each cell was marked running: a walk off the loop tells by it
         # which runs began while it read.
         self._running_marks: dict[str, int] = {}
+        # When each cell was last marked running, on this process's monotonic clock.
+        self._running_since: dict[str, float] = {}
+        # The run's ``cell_variant_progress`` payloads kept for a page opened mid-run.
+        self._fanout_progress: dict[str, list[dict[str, Any]]] = {}
         # A scratchpad's code keys as last observed, by lookup key, and each cell's lookup
         # key in the last pass. A pass observes before it takes the staleness lock, never
         # inside it (``resolve_code_key``). Runs' threads record while others observe: an
@@ -708,15 +712,13 @@ class NotebookSession:
         # A reload during a run (an agent's edit of another cell) leaves the run's cell
         # running: the fresh cells parse idle.
         executing = next(
-            (cell for cell in previous_cells.values() if cell.status == CellStatus.RUNNING),
+            (cell.id for cell in previous_cells.values() if cell.status == CellStatus.RUNNING),
             None,
         )
-        self.compute_staleness(executing.id if executing is not None else None)
+        self.compute_staleness(executing)
         self._restore_ready_runtime_state(previous_cells, previous_runtime_identities)
-        if executing is not None and (running := self.notebook_state.get_cell(executing.id)):
+        if executing is not None and (running := self.notebook_state.get_cell(executing)):
             running.status = CellStatus.RUNNING
-            running.running_since = executing.running_since
-            running.fanout_progress = executing.fanout_progress
 
     def _analyze_and_build_dag(self) -> None:
         """Analyze all cells, build the DAG, and update each cell's DAG fields."""
@@ -1617,19 +1619,17 @@ class NotebookSession:
         cell = self.notebook_state.get_cell(cell_id)
         if cell is not None:
             cell.status = CellStatus.RUNNING
-            cell.running_since = _time.monotonic()
-            cell.fanout_progress = []
         self._running_marks[cell_id] = self._running_marks.get(cell_id, 0) + 1
+        self._running_since[cell_id] = _time.monotonic()
+        self._fanout_progress.pop(cell_id, None)
 
     def record_variant_progress(self, cell_id: str, payload: dict[str, Any]) -> None:
         """Keep a fan-out's progress for a page opened mid-run: what failed, and the latest.
 
         Not every instance: an ``@each`` cell may have thousands.
         """
-        cell = self.notebook_state.get_cell(cell_id)
-        if cell is not None:
-            failed = [entry for entry in cell.fanout_progress if not entry["success"]]
-            cell.fanout_progress = [*failed, payload]
+        failed = [e for e in self._fanout_progress.get(cell_id, []) if not e["success"]]
+        self._fanout_progress[cell_id] = [*failed, payload]
 
     def running_marks(self) -> dict[str, int]:
         """How many times each cell has been marked running, as of now."""
@@ -2014,11 +2014,11 @@ class NotebookSession:
             data["last_got"] = {"cache_hit": got[0], "ms": got[1]}
             # ``ms`` is what a hit saved; this is what the run took or the hit loaded in.
             data["last_duration_ms"] = int(history[-1].duration_ms or 0)
-        if cell.status == CellStatus.RUNNING and cell.running_since is not None:
-            # An age and not a time: the client's clock may differ from this one.
-            data["running_for_ms"] = int((_time.monotonic() - cell.running_since) * 1000)
-        if cell.status == CellStatus.RUNNING and cell.fanout_progress:
-            data["variant_progress"] = cell.fanout_progress
+        if cell.status == CellStatus.RUNNING and cell.id in self._running_since:
+            # How long, not since when: a viewer's clock may differ.
+            data["running_ms"] = int((_time.monotonic() - self._running_since[cell.id]) * 1000)
+        if cell.status == CellStatus.RUNNING and cell.id in self._fanout_progress:
+            data["variant_progress"] = self._fanout_progress[cell.id]
         # A viewer joining mid-run gets what the running cell has printed so far;
         # clients cleared the last run's console when this run started.
         live = console_relay.live_console(self.id, cell.id)

@@ -5,7 +5,10 @@ import {
   appendConsole,
   applyConsoleChunk,
   type CellConsole,
+  lastLines,
+  overwritten,
   replaceConsole,
+  runningSince,
   startConsoleRun,
   startsRun,
   syncConsole,
@@ -13,6 +16,24 @@ import {
 
 test("a run's first chunk replaces the last run's console", () => {
   assert.equal(applyConsoleChunk('epoch 9 of the last run\n', 'epoch 1\n', 0), 'epoch 1\n')
+})
+
+test("a run this page did not see start began the server's running_ms ago", () => {
+  assert.equal(runningSince({ status: 'running', running_ms: 90_000 }, 100_000), 10_000)
+  assert.equal(runningSince({ status: 'running' }, 100_000), undefined)
+  assert.equal(runningSince({ status: 'ready', running_ms: 90_000 }, 100_000), undefined)
+})
+
+test("a running cell's console folds to its last lines", () => {
+  assert.equal(lastLines('1\n2\n3\n4\n', 2), '3\n4')
+  assert.equal(lastLines('1\n', 2), '1')
+})
+
+test('a progress bar shows its last state', () => {
+  assert.equal(overwritten('start\n 1%\r 2%\r 3%'), 'start\n 3%')
+  assert.equal(overwritten('\r 99%\r100%\ndone\n'), '100%\ndone\n')
+  assert.equal(overwritten(' 1%\r 2%\r'), ' 2%')
+  assert.equal(overwritten('one\r\ntwo\r\n'), 'one\ntwo\n')
 })
 
 test('later chunks append', () => {

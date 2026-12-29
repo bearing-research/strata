@@ -15,6 +15,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A cell on this machine shows what it prints while it runs.** Its output came only with
+  its result, so a long cell looked stuck, and one that was killed or timed out showed
+  nothing of it. Loop and R cells, and the instances of an `@each` or `@per_variant` cell,
+  still show theirs at the end. A running cell's folded console is its last lines, and a
+  progress bar shows its latest state. (#1925)
 - **A published folder can be archived without its files.** `GET /p/<token>/archive.zip?files=listed`
   holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
   for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
@@ -31,9 +36,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A fetch can name the dataset it reads.** `# @fetch zones <url> doi=10.5061/dryad.8515`
   records the DOI with the result, so its lineage, publication page and RO-Crate lead to
   the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)
-- **A page opened during a run shows how long the cell has run.** It counted from when the
-  page was opened, so a cell four hours in said "running · 3s". Cell payloads carry
-  `running_for_ms`. Lineage links a fetched file to the dataset its cell names. (#1927)
+- **Lineage links a fetched file to the dataset its cell names.** (#1927)
 - **An `@each` or `@per_variant` cell says how many of its runs are done.** "3 of 10 done"
   and the ones that failed, also on a page opened mid-run, in place of a chip for each. A
   cell's header no longer repeats its annotations, and a long line of code no longer slides
@@ -1182,6 +1185,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A running cell's clock survives a reload.** It started again from zero for whoever
+  opened the notebook mid-run, and a cell that had failed kept its old traceback under the
+  new run. (#1925)
+- **A package name that is refused no longer locks the package box.** It stayed disabled
+  until the page was reloaded. (#1925)
 - **A running cell can no longer be deleted.** It is refused until the cell is cancelled, as
   over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up

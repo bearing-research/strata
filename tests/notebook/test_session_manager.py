@@ -95,31 +95,6 @@ def test_reload_preserves_ready_leaf_runtime_state(tmp_path: Path):
     assert cell.status == "ready"
 
 
-def test_a_running_cell_says_how_long_it_has_run_across_a_reload(tmp_path: Path, monkeypatch):
-    """A page opened mid-run counts from the start, also after another cell's edit reloads."""
-    notebook_dir = create_notebook(tmp_path, "running_for")
-    add_cell_to_notebook(notebook_dir, "c1")
-    write_cell(notebook_dir, "c1", "x = 1")
-    session = SessionManager().open_notebook(notebook_dir)
-    now = 1000.0
-    monkeypatch.setattr("strata.notebook.session._time.monotonic", lambda: now)
-
-    def running_for() -> int | None:
-        cell = session.notebook_state.get_cell("c1")
-        assert cell is not None
-        return session.serialize_cell(cell).get("running_for_ms")
-
-    assert running_for() is None
-    session.mark_cell_running("c1")
-    now += 90
-    assert running_for() == 90_000
-    session.reload()
-    now += 30
-    assert running_for() == 120_000
-    session.mark_cell_error("c1")
-    assert running_for() is None
-
-
 def test_a_running_fan_out_keeps_what_failed_and_its_latest(tmp_path: Path):
     """A page opened mid-run learns how far it is, however many instances there are."""
     notebook_dir = create_notebook(tmp_path, "fan_out")

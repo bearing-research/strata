@@ -243,8 +243,6 @@ export interface Cell {
   createdBy?: string | null
   updatedBy?: string | null
   status: CellStatus
-  /** When the run under way started, on this browser's clock (epoch ms). */
-  runningSinceMs?: number
   /** Why the cell is stale (only present when status === 'stale') */
   stalenessReasons?: StalenessReason[]
   // Ready, but files its result read without declaring them changed since.
@@ -346,6 +344,9 @@ export interface Cell {
   /** Attempt number for the in-flight stream (>1 after schema-validation
    * retries; the buffer resets between attempts). */
   streamAttempt?: number
+  /** When the run in progress began, by this browser's clock, for a run it did not see
+   * start; absent for one it did. */
+  runningSinceMs?: number
   /** Captured stdout from the last execution (persisted so it survives reopens) */
   consoleStdout?: string
   /** Captured stderr from the last execution (persisted so it survives reopens) */
