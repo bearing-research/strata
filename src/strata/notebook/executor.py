@@ -3322,7 +3322,7 @@ class CellExecutor:
         # Where the server reads each input file from: never through a link in the run.
         sources: dict[str, Path] = {}
 
-        def _load_artifact_spec(artifact_id: str, file_stem: str) -> dict[str, str] | None:
+        def _load_artifact_spec(artifact_id: str, file_stem: str) -> dict[str, Any] | None:
             """Write one artifact's blob to *file_stem*; return its spec, or None if absent."""
             artifact = artifact_mgr.artifact_store.get_latest_version(artifact_id)
             if artifact is None:
@@ -3338,13 +3338,15 @@ class CellExecutor:
                 link=link,
                 share=share,
             )
-            return {
+            spec = {
                 "content_type": content_type,
                 "file": file_name,
                 "uri": f"strata://artifact/{artifact.id}@v={artifact.version}",
             }
+            _attach_injected(file_stem, spec)
+            return spec
 
-        def _load_versioned_spec(uri: str, file_stem: str) -> dict[str, str] | None:
+        def _load_versioned_spec(uri: str, file_stem: str) -> dict[str, Any] | None:
             """Resolve a pinned ``strata://artifact/{id}@v={n}`` URI to a file spec."""
             ref = uri.removeprefix("strata://artifact/")
             if "@v=" not in ref:
@@ -3363,10 +3365,13 @@ class CellExecutor:
             sources[file_name] = self._write_ready_input_file(
                 output_dir / file_name, art_id, version, content_type, link=link, share=share
             )
-            return {"content_type": content_type, "file": file_name}
+            spec = {"content_type": content_type, "file": file_name}
+            _attach_injected(file_stem, spec)
+            return spec
 
-        def _attach_injected(var_name: str, spec: dict[str, Any]) -> None:
-            """Resolve a module/cell spec's injected upstream values to files for the harness."""
+        def _attach_injected(file_stem: str, spec: dict[str, Any]) -> None:
+            """Resolve a module/cell spec's injected upstream values to files for the harness,
+            and those of each value that is itself shared code."""
             if spec.get("content_type") != "module/cell":
                 return
             try:
@@ -3374,14 +3379,14 @@ class CellExecutor:
             except (OSError, ValueError):
                 return
             injected = descriptor.get("injected") or {}
-            resolved: dict[str, dict[str, str]] = {}
+            resolved: dict[str, dict[str, Any]] = {}
             for name, uri in injected.items():
-                sub = _load_versioned_spec(uri, f"{var_name}__inj__{name}")
+                sub = _load_versioned_spec(uri, f"{file_stem}__inj__{name}")
                 if sub is None:
                     logger.error(
                         "Injected value '%s' for module export '%s' could not be resolved (%s).",
                         name,
-                        var_name,
+                        file_stem,
                         uri,
                     )
                     continue
@@ -3506,7 +3511,6 @@ class CellExecutor:
                             )
                         continue
 
-                    _attach_injected(var_name, spec)
                     input_specs[var_name] = spec
                     logger.info(
                         "Loaded input %s from artifact store (%s)",

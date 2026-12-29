@@ -11,7 +11,7 @@ import os
 import tempfile
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -600,7 +600,7 @@ async def dispatch_http(
         for spec in input_specs.values():
             _add_file(str(spec["file"]))
             # Ship the injected blobs alongside the module descriptor.
-            for inj in (spec.get("injected") or {}).values():
+            for inj in _injected_specs(spec):
                 _add_file(str(inj["file"]))
 
         try:
@@ -776,8 +776,8 @@ async def dispatch_signed(
         | {
             str(inj["uri"])
             for spec in staged_input_specs.values()
-            for inj in (spec.get("injected") or {}).values()
-            if isinstance(inj, dict) and inj.get("uri")
+            for inj in _injected_specs(spec)
+            if inj.get("uri")
         }
     )
 
@@ -1358,6 +1358,13 @@ def execute_manifest_url(executor_url: str) -> str:
     return urlunparse(parsed._replace(path=path, params="", query="", fragment=""))
 
 
+def _injected_specs(spec: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The specs of the values a shared function reads, and of what those read in turn."""
+    for injected in (spec.get("injected") or {}).values():
+        yield injected
+        yield from _injected_specs(injected)
+
+
 def stage_signed_transport_inputs(
     host: ExecutorHost,
     *,
@@ -1432,6 +1439,17 @@ def stage_signed_transport_inputs(
         input_artifacts.append((finalized.id, finalized.version))
         return f"strata://artifact/{finalized.id}@v={finalized.version}"
 
+    def _stage_injected(stem: str, spec: dict[str, Any], staged: dict[str, Any]) -> None:
+        """Stage each value *spec*'s code reads, so the worker can fetch it by signed URL
+        and hydrate the module; and what a value that is itself code reads."""
+        for inj_name, inj_spec in (spec.get("injected") or {}).items():
+            inj_stem = f"{stem}__inj__{inj_name}"
+            inj_ct = str(inj_spec.get("content_type", "pickle/object"))
+            inj_uri = _stage_blob(inj_stem, str(inj_spec["file"]), inj_ct, "")
+            inj_staged: dict[str, Any] = {"uri": inj_uri, "content_type": inj_ct}
+            _stage_injected(inj_stem, inj_spec, inj_staged)
+            staged.setdefault("injected", {})[inj_name] = inj_staged
+
     for var_name, spec in sorted(input_specs.items()):
         file_name = str(spec.get("file", "")).strip()
         if not file_name:
@@ -1446,18 +1464,7 @@ def stage_signed_transport_inputs(
             # Otherwise the worker names it ``<var>.bin``, and a cell may go by the extension.
             staged_specs[var_name]["file"] = file_name
 
-        # Stage each injected value so the worker can fetch it by signed URL and hydrate the
-        # module.
-        injected = spec.get("injected")
-        if isinstance(injected, dict):
-            staged_injected: dict[str, dict[str, str]] = {}
-            for inj_name, inj_spec in injected.items():
-                inj_ct = str(inj_spec.get("content_type", "pickle/object"))
-                inj_uri = _stage_blob(
-                    f"{var_name}__inj__{inj_name}", str(inj_spec["file"]), inj_ct, ""
-                )
-                staged_injected[inj_name] = {"uri": inj_uri, "content_type": inj_ct}
-            staged_specs[var_name]["injected"] = staged_injected
+        _stage_injected(var_name, spec, staged_specs[var_name])
 
     return staged_specs, input_artifacts
 

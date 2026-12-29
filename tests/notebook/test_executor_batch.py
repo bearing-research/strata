@@ -311,6 +311,35 @@ async def test_a_hits_function_and_class_reach_a_cell_that_runs(tmp_path: Path):
     assert next(r for r in second.cell_results if r.cell_id == "u").outputs["out"]["preview"] == 50
 
 
+@pytest.mark.asyncio
+async def test_a_value_changed_through_two_stored_functions_is_put_back(tmp_path: Path):
+    """``count`` calls ``add``, which appends to a list of a third cell: the next cell of the
+    batch calls it over the stored list, as a single run does."""
+    cells = [
+        ("k", "seen = [0]\n"),
+        ("a", "def add():\n    seen.append(1)\n    return len(seen)\n"),
+        ("c", "def count():\n    return add()\n"),
+        ("u", "first = count()\n"),
+        ("w", "second = count()\n"),
+        ("z", "first + second\n"),
+    ]
+    session = _make_session_with_cells(tmp_path, cells)
+    executor = CellExecutor(session)
+    for cell_id, source in cells[:3]:
+        stored = await executor.execute_cell(cell_id, source)
+        assert stored.success, stored.error
+
+    result = await executor.execute_batch(
+        _populate_consumed_vars([_cell_spec(*cell) for cell in cells], session)
+    )
+
+    assert result.completed, result.cell_results
+    statuses = {r.cell_id: r.status for r in result.cell_results}
+    assert [statuses[cell_id] for cell_id in "kac"] == ["cache_hit"] * 3
+    outputs = {r.cell_id: r.outputs for r in result.cell_results}
+    assert outputs["u"]["first"]["preview"] == outputs["w"]["second"]["preview"] == 2
+
+
 @pytest.mark.skipif(os.name == "nt", reason="no SIGKILL")
 @pytest.mark.asyncio
 async def test_a_batch_whose_process_is_killed_leaves_its_cell_to_run_alone(tmp_path: Path, caplog):

@@ -133,6 +133,26 @@ class TestExecuteHarnessModuleExportInjection:
 
         assert root(9.0) == 16.0
 
+    def test_a_module_loaded_before_does_not_load_its_values_again(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A cell can reach a function by its name and through another function."""
+        from strata.notebook import harness
+
+        spec = self._inputs(tmp_path)["root"]
+        root = harness._deserialize_one("root", spec, tmp_path)
+        loads: list[str] = []
+        real_load = harness._deserialize_one
+
+        def spy(var_name: str, *args) -> object:
+            loads.append(var_name)
+            return real_load(var_name, *args)
+
+        monkeypatch.setattr(harness, "_deserialize_one", spy)
+
+        assert harness._deserialize_one("root", spec, tmp_path) is root
+        assert loads == ["root"]
+
 
 class TestExecuteHarnessClientInjection:
     """``strata_url`` injects an ambient ``strata`` client, excluded from outputs.

@@ -1069,15 +1069,17 @@ def attach_injected(
     share: bool = False,
 ) -> None:
     """Give a stored function's spec the upstream values it reads, as a single run's
-    inputs carry them; without them, calling it raises NameError."""
+    inputs carry them, and so on for each that is a function; without them, calling it
+    raises NameError."""
     if spec["content_type"] != "module/cell":
         return
     # *target_dir* is the server's, so the file there is the one it wrote or linked.
     descriptor = json.loads((target_dir / spec["file"]).read_text(encoding="utf-8"))
-    injected: dict[str, dict[str, str]] = {}
+    injected: dict[str, dict[str, Any]] = {}
     for name, uri in (descriptor.get("injected") or {}).items():
+        stem = f"{var_name}__inj__{name}"
         sub = materialize_artifact_to_dir(
-            host, context, uri, target_dir, f"{var_name}__inj__{name}", link=link, share=share
+            host, context, uri, target_dir, stem, link=link, share=share
         )
         if sub is None:
             # As a single run logs it: calling the function will raise NameError.
@@ -1088,6 +1090,7 @@ def attach_injected(
                 uri,
             )
             continue
+        attach_injected(host, context, sub, target_dir, stem, link=link, share=share)
         injected[name] = sub
     if injected:
         spec["injected"] = injected
@@ -1102,7 +1105,7 @@ def materialize_artifact_to_dir(
     *,
     link: bool = False,
     share: bool = False,
-) -> dict[str, str] | None:
+) -> dict[str, Any] | None:
     """Write an artifact's blob to ``target_dir/<var><ext>`` (*link* and *share*:
     ``write_input_file``'s); return the spec or None."""
     artifact_id, version = host.parse_artifact_uri(uri)

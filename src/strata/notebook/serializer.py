@@ -2408,13 +2408,15 @@ def _ensure_cell_module(
     module_name: str,
     module_source: str,
     file_path: Path,
-    injected: dict[str, Any] | None = None,
+    load_injected: Callable[[], dict[str, Any]] | None = None,
     filename: str | None = None,
 ):
     import types
 
     module = sys.modules.get(module_name)
     if module is None:
+        # Only here: a module another function's globals already loaded has its values.
+        injected = load_injected() if load_injected is not None else None
         module = types.ModuleType(module_name)
         module.__file__ = str(file_path)
         sys.modules[module_name] = module
@@ -2450,7 +2452,9 @@ def _ensure_cell_module(
     return module
 
 
-def _deserialize_cell_module(file_path: Path, injected: dict[str, Any] | None = None) -> Any:
+def _deserialize_cell_module(
+    file_path: Path, load_injected: Callable[[], dict[str, Any]] | None = None
+) -> Any:
     with open(file_path, encoding="utf-8") as f:
         data = json.load(f)
 
@@ -2467,7 +2471,7 @@ def _deserialize_cell_module(file_path: Path, injected: dict[str, Any] | None = 
         module_name,
         module_source,
         file_path,
-        injected=injected,
+        load_injected=load_injected,
         filename=filename if isinstance(filename, str) else None,
     )
 
@@ -2479,9 +2483,12 @@ def _deserialize_cell_module(file_path: Path, injected: dict[str, Any] | None = 
         ) from exc
 
 
-def deserialize_cell_module_with_injection(file_path: Path, injected: dict[str, Any]) -> Any:
-    """Deserialize a ``module/cell`` export with *injected* upstream values in its namespace."""
-    return _deserialize_cell_module(file_path, injected=injected)
+def deserialize_cell_module_with_injection(
+    file_path: Path, load_injected: Callable[[], dict[str, Any]]
+) -> Any:
+    """Deserialize a ``module/cell`` export with the upstream values *load_injected* returns
+    in its namespace; it is called only if this process has not loaded the module yet."""
+    return _deserialize_cell_module(file_path, load_injected)
 
 
 def _deserialize_cell_instance(file_path: Path) -> Any:

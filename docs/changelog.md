@@ -1239,6 +1239,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A shared function can call a function of another cell.** When the function called reads
+  a name of a third cell, such as `np` or a constant, that name was missing, and a cell
+  that used the first function failed with `NameError`, on the server or on a worker. The
+  functions of an `@each` cell lost such names too. (#PRNUM)
 - **An R cell's error is R's own.** It showed Strata's internals where the error should
   be. It now names the line and the calls, and for a function it could not find, the
   installed package that has it: `library()` in one cell attaches nothing in another. A
