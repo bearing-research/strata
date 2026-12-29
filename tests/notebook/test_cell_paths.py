@@ -23,7 +23,7 @@ import pytest
 from vestigo.provenance import derive_subkey
 
 import strata.notebook.cell_paths
-from strata.notebook import each
+from strata.notebook import console_relay, each
 from strata.notebook.annotations import LoopAnnotation
 from strata.notebook.cell_paths import batch, cell_tests, fanout, loop, python, r
 from strata.notebook.cell_paths.cell_tests import CellTestsContext, run_cell_tests
@@ -2774,6 +2774,7 @@ def _batch_fakes(tmp_path, *, consumed=(), displays=(), console=None, wired=("x"
         seen.cell.last_provenance_hash = provenance_hash
 
     host = SimpleNamespace(
+        id="session",
         path=tmp_path,
         venv_python="python",
         environment_execution_block_message=lambda: "not ready",
@@ -3005,6 +3006,24 @@ class TestBatchServiceLoop:
 
         assert watchdog["active_cell_id"] is None
         assert watchdog["active_started_at"] is None
+
+    async def test_a_cells_console_ends_with_its_result(self, serve, monkeypatch):
+        shown = []
+        monkeypatch.setattr(
+            console_relay,
+            "feed",
+            lambda build_id, _stream, text: shown.append((text, build_id in console_relay._runs)),
+        )
+
+        await serve.run(
+            _frame("cell_start", cell_id="c"),
+            _frame("cache_check", cell_id="c"),
+            _frame("console", cell_id="c", stream="stdout", text="epoch 1"),
+            _frame("persist", cell_id="c"),
+            _frame("console", cell_id="c", stream="stdout", text="late"),
+        )
+
+        assert shown == [("epoch 1", True), ("late", False)]
 
     async def test_a_hit_carries_its_team_pull_and_console_but_the_harness_does_not(self, serve):
         pull = object()
@@ -4127,7 +4146,7 @@ class TestPython:
 
         def open_local_run(**kwargs):
             calls.opened.append(kwargs)
-            return SimpleNamespace(restores_from=None)
+            return SimpleNamespace(restores_from=None, console={})
 
         local_runs = SimpleNamespace(open=open_local_run, start_renewing=lambda _run: "renewing")
 
@@ -4888,9 +4907,15 @@ class TestPython:
 class TestPythonDispatchLocal:
     """A run on this machine: the warm pool first, then the cold harness."""
 
+    PRINTED = {"event": "console", "stream": "stdout", "text": "epoch 1\n"}
+    SAVED = {"event": "checkpoint", "sequence": 1}
+
     @staticmethod
-    def _fakes(monkeypatch, *, pool=None, pool_result=None, **overrides):
-        seen = SimpleNamespace(manifests=[], harness=[], warm=[], tokens=[])
+    def _fakes(monkeypatch, *, pool=None, pool_result=None, harness_result=None, **overrides):
+        seen = SimpleNamespace(manifests=[], harness=[], warm=[], tokens=[], published=[])
+
+        async def publish(event):
+            seen.published.append(event)
 
         @contextmanager
         def run_token(_seconds):
@@ -4902,12 +4927,19 @@ class TestPythonDispatchLocal:
             seen.manifests.append((args, kwargs))
             return Path("run/manifest.json")
 
+        async def runs_the_cell(on_event):
+            if on_event is not None:
+                await on_event(TestPythonDispatchLocal.PRINTED)
+                await on_event(TestPythonDispatchLocal.SAVED)
+
         async def run_harness(*args, **kwargs):
             seen.harness.append((args, kwargs))
-            return {"success": True, "from": "cold"}
+            await runs_the_cell(kwargs["on_event"])
+            return dict(harness_result or {"success": True, "from": "cold"})
 
         async def execute_with_pool(*args, **kwargs):
             seen.warm.append((args, kwargs))
+            await runs_the_cell(kwargs["on_event"])
             if isinstance(pool_result, BaseException):
                 raise pool_result
             return pool_result
@@ -4922,20 +4954,26 @@ class TestPythonDispatchLocal:
 
         fields = {
             "prepare_mounts": prepare_mounts,
-            "local_runs": lambda: SimpleNamespace(event_handler=lambda *_args: "on event"),
+            "local_runs": lambda: SimpleNamespace(event_handler=lambda *_args: publish),
             "run_token": run_token,
             "write_manifest": write_manifest,
             "run_harness": run_harness,
             "pool": pool,
         }
         return (
-            SimpleNamespace(path=Path("nb"), notebook_state=SimpleNamespace(scratchpad=False)),
+            SimpleNamespace(
+                id="session", path=Path("nb"), notebook_state=SimpleNamespace(scratchpad=False)
+            ),
             LocalDispatchContext(**{**fields, **overrides}),
             seen,
         )
 
     @staticmethod
-    async def _dispatch(host, context, *, venv=Path("venv/python"), local_run="run"):
+    def _run(variant=None):
+        return SimpleNamespace(build_id="b", variant=variant, console={})
+
+    @classmethod
+    async def _dispatch(cls, host, context, *, venv=Path("venv/python"), in_ledger=True):
         return await dispatch_local(
             host,
             context,
@@ -4950,7 +4988,7 @@ class TestPythonDispatchLocal:
             stored_vars=["kept"],
             tables={"t": {}},
             cell_id="c",
-            local_run=local_run,
+            local_run=cls._run() if in_ledger else None,
             restore={"release_id": "r"},
             resolved_mounts={},
         )
@@ -4970,6 +5008,7 @@ class TestPythonDispatchLocal:
             "restore": {"release_id": "r"},
             # The host reads the run's events: a warm worker gives it a channel.
             "events": True,
+            "live_console": True,
         }
 
     async def test_the_cold_harness_gets_its_own_token_and_the_runs_events(self, monkeypatch):
@@ -4979,12 +5018,13 @@ class TestPythonDispatchLocal:
 
         assert result["from"] == "cold"
         assert method == "cold"
-        assert seen.harness[0][1] == {"run_token": "token1", "on_event": "on event"}
+        assert seen.harness[0][1]["run_token"] == "token1"
+        assert seen.published == [self.SAVED], "what the cell printed is no release"
 
     async def test_a_run_outside_the_ledger_has_no_event_handler(self, monkeypatch):
         host, context, seen = self._fakes(monkeypatch)
 
-        await self._dispatch(host, context, local_run=None)
+        await self._dispatch(host, context, in_ledger=False)
 
         assert seen.harness[0][1]["on_event"] is None
 
@@ -4994,7 +5034,8 @@ class TestPythonDispatchLocal:
         _result, _output, method, _mounts = await self._dispatch(host, context)
 
         assert method == "warm"
-        assert seen.warm[0][1] == {"run_token": "token0", "on_event": "on event"}
+        assert seen.warm[0][1]["run_token"] == "token0"
+        assert seen.published == [self.SAVED]
         assert seen.harness == []
 
     async def test_without_an_interpreter_the_pool_is_not_asked(self, monkeypatch):
@@ -5014,8 +5055,27 @@ class TestPythonDispatchLocal:
 
         assert result["success"] is False
         assert result["error"] == "lost the build"
+        assert result["stdout"] == "epoch 1\n", "what it showed stays"
         assert method == "warm"
         assert seen.harness == []
+
+    async def test_a_dead_harness_keeps_what_the_cell_printed_and_what_its_process_did(
+        self, monkeypatch
+    ):
+        died = {"harness_died": True, "success": False, "stdout": "from a child\n", "stderr": ""}
+        host, context, _seen = self._fakes(monkeypatch, harness_result=died)
+
+        result, *_ = await self._dispatch(host, context)
+
+        assert result == {"success": False, "stdout": "epoch 1\nfrom a child\n", "stderr": ""}
+
+    async def test_a_failed_cell_that_reported_its_console_has_it_once(self, monkeypatch):
+        failed = {"success": False, "stdout": "epoch 1\nepoch 2\n", "stderr": ""}
+        host, context, _seen = self._fakes(monkeypatch, harness_result=failed)
+
+        result, *_ = await self._dispatch(host, context)
+
+        assert result["stdout"] == "epoch 1\nepoch 2\n"
 
 
 class TestPythonHarness:

@@ -17,6 +17,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A cell on this machine shows what it prints while it runs.** Its output came only with
+  its result, so a long cell looked stuck, and one that was killed or timed out showed
+  nothing of it. Loop and R cells, and the instances of an `@each` or `@per_variant` cell,
+  still show theirs at the end. A running cell's folded console is its last lines, and a
+  progress bar shows its latest state. (#1925)
 - **A published folder can be archived without its files.** `GET /p/<token>/archive.zip?files=listed`
   holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
   for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
@@ -1183,9 +1188,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   number is stored as a value, and code that uses a reassigned constant has the value the cell
   ended with. Run All also shares a function over a value of its own cell (`def predict(x):
   return model(x)`), as a single run does, and a cell whose code cannot be shared is refused
-  before it runs, not after.
+  before it runs, not after. (#1928)
 - **`import strata` in a cell says that the client is already there.** It failed with an offer
-  to install PyPI's `strata`, which is another project's package.
+  to install PyPI's `strata`, which is another project's package. (#1928)
+- **A running cell's clock survives a reload.** It started again from zero for whoever
+  opened the notebook mid-run, and a cell that had failed kept its old traceback under the
+  new run. (#1925)
+- **A package name that is refused no longer locks the package box.** It stayed disabled
+  until the page was reloaded. (#1925)
 - **A running cell can no longer be deleted.** It is refused until the cell is cancelled, as
   over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up

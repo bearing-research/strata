@@ -2886,6 +2886,7 @@ class CellExecutor:
         run_token: str | None = None,
         restore: dict[str, Any] | None = None,
         events: bool = False,
+        live_console: bool = False,
     ) -> Path:
         """Write the harness manifest for one local execution.
 
@@ -2895,6 +2896,7 @@ class CellExecutor:
         the part files ``strata.restore()`` returns (``_restore_manifest``). *events*
         says the host reads the run's checkpoint channel: without it a warm worker has
         none, as a cold harness has no pipe, and ``strata.checkpoint`` refuses on both.
+        With *live_console* the cell's console goes over that channel while it runs.
         """
         manifest_mounts = {
             name: {
@@ -2938,6 +2940,8 @@ class CellExecutor:
             manifest["restore"] = restore
         if events:
             manifest["events"] = True
+        if live_console:
+            manifest["live_console"] = True
         manifest_path = output_dir / "manifest.json"
         with open(manifest_path, "w", encoding="utf-8") as f:
             json.dump(manifest, f)

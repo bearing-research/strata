@@ -153,6 +153,8 @@ class LocalRun:
     writable_seconds: float = WRITE_WINDOW_MARGIN_SECONDS
 
     finalized: bool = False
+    # The end of what its cell printed, by stream: all there is of a run that was killed.
+    console: dict[str, str] = field(default_factory=dict)
     hold_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     @property
