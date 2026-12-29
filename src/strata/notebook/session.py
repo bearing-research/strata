@@ -52,6 +52,7 @@ from strata.notebook.env import (
     LocalPackages,
     compute_execution_env_hash,
     compute_lockfile_hash,
+    installed_record,
     local_packages,
     narrow_env_for_provenance,
 )
@@ -2465,6 +2466,11 @@ class NotebookSession:
 
         return result.stdout.strip()
 
+    def _has_harness_packages(self) -> bool:
+        """Whether the venv holds what the harness itself imports. uv makes the venv before it
+        downloads anything, so a first sync that fails leaves one with no packages."""
+        return installed_record(self.path / ".venv", "orjson") is not None
+
     def _read_persisted_environment_metadata(self) -> EnvironmentRuntime:
         """Best-effort read of environment metadata from ``.strata/runtime.json``."""
         from strata.notebook.runtime_state import load_runtime_state
@@ -3293,13 +3299,17 @@ class NotebookSession:
     def _moved_lock(self) -> str | None:
         """The hash of a lock (``uv.lock``, or ``renv.lock``, whose restore the sync runs
         too) that is not the one last installed, else ``None``. ``None`` too when no sync
-        was recorded: an open's own sync sees to that."""
+        was recorded: an open's own sync sees to that, unless it failed and the environment
+        was then installed by hand."""
         from strata.notebook.env import renv_lockfile_hash
 
         installed = self._read_persisted_environment_metadata().synced_lockfile_hash
         current = compute_lockfile_hash(self.path)
         if installed and installed != current:
             return current
+        if not installed and self.environment_sync_state == "failed" and self.venv_python is None:
+            if self._has_harness_packages():
+                return current
         restored = load_runtime_state(self.path).r.lock_hash
         current = renv_lockfile_hash(self.path)
         return f"renv:{current}" if restored and restored != current else None
@@ -3363,6 +3373,15 @@ class NotebookSession:
 
         venv_python = self.backend.python_executable()
         if venv_python.exists():
+            if not ok and not self._has_harness_packages():
+                self.venv_python = None
+                self.environment_interpreter_source = "unknown"
+                self.environment_sync_state = "failed"
+                error = error or "uv sync failed; the server's log has its output"
+                self.environment_sync_error = f"Its packages could not be installed: {error}"
+                self.environment_sync_notice = None
+                logger.warning("uv sync left an empty venv in %s: %s", self.path, error)
+                return
             self.venv_python = venv_python
             self.environment_interpreter_source = "venv"
             self.environment_python_version = self._probe_python_version(venv_python)

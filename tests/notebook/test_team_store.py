@@ -1074,6 +1074,11 @@ async def test_a_failed_environment_sync_does_not_publish(tmp_path, team_store_s
 
     # The lockfile moves on and the re-sync fails: the venv still holds the old
     # environment while provenance now describes the new one.
+    old = (
+        notebook_dir / ".venv" / "lib" / "python3.13" / "site-packages" / "orjson-3.11.0.dist-info"
+    )
+    old.mkdir(parents=True)
+    (old / "RECORD").write_text("")
     (notebook_dir / "uv.lock").write_text('version = 1\n[[package]]\nname = "new"\n')
     monkeypatch.setattr("strata.notebook.session._uv_sync", lambda *a, **k: False)
     session.ensure_venv_synced()
