@@ -2210,6 +2210,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors-and-packages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors and packages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#warm-rscript-pool" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4423,6 +4445,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors-and-packages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors and packages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#warm-rscript-pool" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4559,6 +4603,10 @@
 <p>On a server that isolates cell code (service mode, or any server with <code>STRATA_NOTEBOOK_HARNESS_USER</code> set), <strong>Initialize renv</strong> and <strong>Install</strong> are refused: renv builds packages from source, which runs their code, and writes into the notebook directory. Add packages to <code>renv.lock</code> where the notebook is authored and commit it; the server restores that lock as the harness user when the notebook opens. See <a href="../../../deployment/service-mode/#what-a-cell-can-read">What a cell can read</a>.</p>
 <h2 id="plots">Plots<a class="headerlink" href="#plots" title="Permanent link">&para;</a></h2>
 <p>R cells display plots inline, like a Python cell's matplotlib figure. Base graphics (<code>plot()</code>, <code>hist()</code>, …) and grid-based plots (ggplot2, lattice) are captured to PNG and rendered in the cell output. A bare trailing plot object auto-renders - a last-line <code>p</code> where <code>p &lt;- ggplot(...)</code> shows the plot without an explicit <code>print(p)</code>, mirroring the R console. A cell that draws several plots produces an ordered list of image outputs.</p>
+<h2 id="tables">Tables<a class="headerlink" href="#tables" title="Permanent link">&para;</a></h2>
+<p>A visible data frame (or tibble, or <code>data.table</code>) shows as a table with search, sorting and download, as a Python cell's does. Row names that are text become the first column, <code>rowname</code>. <code>print(df)</code> prints it as text, as does a frame Arrow cannot hold.</p>
+<h2 id="errors-and-packages">Errors and packages<a class="headerlink" href="#errors-and-packages" title="Permanent link">&para;</a></h2>
+<p>Each R cell is a fresh R session: <code>library(survival)</code> in one cell attaches nothing in the next, so a cell loads the packages it uses. When a function is not found, the error names the installed package that has it.</p>
 <h2 id="warm-rscript-pool">Warm Rscript pool<a class="headerlink" href="#warm-rscript-pool" title="Permanent link">&para;</a></h2>
 <p><strong>Warm Rscript pool.</strong> Notebooks containing R cells keep a small pool of
 pre-spawned R workers (R startup, <code>.Rprofile</code>/renv activation, and

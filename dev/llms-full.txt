@@ -10106,6 +10106,14 @@ On a server that isolates cell code (service mode, or any server with `STRATA_NO
 
 R cells display plots inline, like a Python cell's matplotlib figure. Base graphics (`plot()`, `hist()`, …) and grid-based plots (ggplot2, lattice) are captured to PNG and rendered in the cell output. A bare trailing plot object auto-renders - a last-line `p` where `p <- ggplot(...)` shows the plot without an explicit `print(p)`, mirroring the R console. A cell that draws several plots produces an ordered list of image outputs.
 
+## Tables
+
+A visible data frame (or tibble, or `data.table`) shows as a table with search, sorting and download, as a Python cell's does. Row names that are text become the first column, `rowname`. `print(df)` prints it as text, as does a frame Arrow cannot hold.
+
+## Errors and packages
+
+Each R cell is a fresh R session: `library(survival)` in one cell attaches nothing in the next, so a cell loads the packages it uses. When a function is not found, the error names the installed package that has it.
+
 ## Warm Rscript pool
 
 **Warm Rscript pool.** Notebooks containing R cells keep a small pool of
