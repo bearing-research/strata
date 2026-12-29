@@ -1183,6 +1183,34 @@ def create_notebook_executor_app(
                 encoding="utf-8",
             )
 
+            async def _write_injected(
+                spec: dict[str, Any],
+                resolved: dict[str, Any],
+                stem: str,
+                written: dict[str, dict[str, Any]],
+            ) -> None:
+                """Write the values a module/cell export's defs close over, and what those
+                that are exports themselves do; the harness hydrates them. *written* is what
+                this input has by the client's name: an upload can be read only once."""
+                injected_map = spec.get("injected")
+                if not isinstance(injected_map, dict):
+                    return
+                for inj_key, inj_spec in injected_map.items():
+                    if not isinstance(inj_spec, dict):
+                        continue
+                    inj_name = str(inj_key)
+                    # The client's name is only a lookup key; the on-disk name is built locally
+                    # so no request value reaches a filesystem path.
+                    inj_lookup = Path(str(inj_spec.get("file", ""))).name
+                    source = str(inj_spec.get("uri") or inj_lookup or inj_name)
+                    if source not in written:
+                        inj_ct = str(inj_spec.get("content_type", "pickle/object"))
+                        safe_file = f"{stem}_{len(written)}{_input_extension(inj_ct)}"
+                        await write_input(inj_name, inj_lookup, inj_spec, output_dir / safe_file)
+                        written[source] = {"content_type": inj_ct, "file": safe_file}
+                        await _write_injected(inj_spec, written[source], stem, written)
+                    resolved.setdefault("injected", {})[inj_name] = written[source]
+
             inputs: dict[str, dict[str, Any]] = {}
             for var_name, spec in raw_inputs.items():
                 if not isinstance(spec, dict):
@@ -1212,24 +1240,7 @@ def create_notebook_executor_app(
                     "content_type": content_type,
                     "file": file_name,
                 }
-                # Injected values a module/cell export's defs close over; the harness hydrates them.
-                injected_map = spec.get("injected")
-                if isinstance(injected_map, dict):
-                    resolved_injected: dict[str, dict[str, str]] = {}
-                    for inj_index, inj_key in enumerate(injected_map):
-                        inj_spec = injected_map[inj_key]
-                        if not isinstance(inj_spec, dict):
-                            continue
-                        inj_name = str(inj_key)
-                        inj_ct = str(inj_spec.get("content_type", "pickle/object"))
-                        # The client's name is only a lookup key; the on-disk name is built locally
-                        # so no request value reaches a filesystem path.
-                        inj_lookup = Path(str(inj_spec.get("file", ""))).name
-                        safe_file = f"__inj_{len(inputs)}_{inj_index}{_input_extension(inj_ct)}"
-                        await write_input(inj_name, inj_lookup, inj_spec, output_dir / safe_file)
-                        resolved_injected[inj_name] = {"content_type": inj_ct, "file": safe_file}
-                    if resolved_injected:
-                        inputs[var_name]["injected"] = resolved_injected
+                await _write_injected(spec, inputs[var_name], f"__inj_{len(inputs)}", {})
 
             if checkpoint_url and restore is not None:
                 try:

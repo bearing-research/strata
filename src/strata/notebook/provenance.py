@@ -51,6 +51,15 @@ def input_file_name(stem: str, ext: str) -> str:
     return f"{safe_filename_stem(stem)}.in{ext}"
 
 
+def injected_stem(var_name: str, uri: str) -> str:
+    """The stem of the file holding *uri*, a value the shared function *var_name* reads.
+
+    One per version and not one per path to it, so its length does not grow with the
+    functions between the two.
+    """
+    return f"{var_name}__inj_{hashlib.sha256(uri.encode()).hexdigest()[:16]}"
+
+
 def cell_provenance_inputs(input_hashes: list[str], inputs: InputFingerprints) -> list[str]:
     """Every input of a cell's provenance hash besides its source and env.
 

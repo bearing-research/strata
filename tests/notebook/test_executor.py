@@ -2188,9 +2188,13 @@ class Person:
         notebook_executor_server,
         notebook_build_server,
     ):
-        """A shared def that hydrates a runtime value works over the signed
-        transport: the injected blob is staged as a signed-URL artifact and the
-        worker fetches it to hydrate the synthetic module."""
+        """A shared def that hydrates a runtime value, and one that calls it, work over
+        the signed transport: each injected blob is staged as a signed-URL artifact and
+        the worker fetches it to hydrate the synthetic module."""
+        from strata.notebook.writer import add_cell_to_notebook
+
+        add_cell_to_notebook(sample_notebook.path, "cell3", "cell2")
+        sample_notebook.reload()
         worker_cfg = {
             "url": notebook_executor_server["execute_url"],
             "transport": "signed",
@@ -2213,25 +2217,26 @@ class Person:
             )
         ]
         sample_notebook.notebook_state.worker = "gpu-http-signed"
-        cell1 = next(c for c in sample_notebook.notebook_state.cells if c.id == "cell1")
-        cell2 = next(c for c in sample_notebook.notebook_state.cells if c.id == "cell2")
-        cell1.worker = "gpu-http-signed"
-        cell2.worker = "gpu-http-signed"
-        cell1.source = "base = 10 + len('abc')\n\ndef addbase(y):\n    return base + y"
-        cell2.source = "result = addbase(5)"
-        sample_notebook.re_analyze_cell("cell1")
-        sample_notebook.re_analyze_cell("cell2")
+        sources = {
+            "cell1": "base = 10 + len('abc')\n\ndef addbase(y):\n    return base + y",
+            "cell2": "def addmore(y):\n    return addbase(y) + base - 12",
+            "cell3": "result = addmore(5)",
+        }
+        for cell_id, source in sources.items():
+            cell = sample_notebook.notebook_state.get_cell(cell_id)
+            cell.worker = "gpu-http-signed"
+            cell.source = source
+            sample_notebook.re_analyze_cell(cell_id)
 
         executor = CellExecutor(sample_notebook)
-        first = await executor.execute_cell("cell1", cell1.source)
-        assert first.success is True
-        assert first.remote_transport == "signed"
-        assert first.outputs["addbase"]["content_type"] == "module/cell"
+        results = {}
+        for cell_id, source in sources.items():
+            results[cell_id] = await executor.execute_cell(cell_id, source)
+            assert results[cell_id].success is True, results[cell_id].error
+            assert results[cell_id].remote_transport == "signed"
 
-        second = await executor.execute_cell("cell2", cell2.source)
-        assert second.success is True
-        assert second.remote_transport == "signed"
-        assert second.outputs["result"]["preview"] == 18
+        assert results["cell1"].outputs["addbase"]["content_type"] == "module/cell"
+        assert results["cell3"].outputs["result"]["preview"] == 19
 
     @pytest.mark.asyncio
     async def test_execute_supports_signed_http_executor_worker_in_personal_mode(

@@ -11,7 +11,7 @@ import os
 import tempfile
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -547,8 +547,12 @@ async def dispatch_http(
         )
     ]
     input_file_handles: list[Any] = []
+    added: set[str] = set()
 
     def _add_file(file_name: str) -> None:
+        if file_name in added:
+            return
+        added.add(file_name)
         handle = open(output_dir / file_name, "rb")
         input_file_handles.append(handle)
         files.append((file_name, (file_name, handle, "application/octet-stream")))
@@ -600,7 +604,7 @@ async def dispatch_http(
         for spec in input_specs.values():
             _add_file(str(spec["file"]))
             # Ship the injected blobs alongside the module descriptor.
-            for inj in (spec.get("injected") or {}).values():
+            for inj in _injected_specs(spec):
                 _add_file(str(inj["file"]))
 
         try:
@@ -776,8 +780,8 @@ async def dispatch_signed(
         | {
             str(inj["uri"])
             for spec in staged_input_specs.values()
-            for inj in (spec.get("injected") or {}).values()
-            if isinstance(inj, dict) and inj.get("uri")
+            for inj in _injected_specs(spec)
+            if inj.get("uri")
         }
     )
 
@@ -1358,6 +1362,13 @@ def execute_manifest_url(executor_url: str) -> str:
     return urlunparse(parsed._replace(path=path, params="", query="", fragment=""))
 
 
+def _injected_specs(spec: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The specs of the values a shared function reads, and of what those read in turn."""
+    for injected in (spec.get("injected") or {}).values():
+        yield injected
+        yield from _injected_specs(injected)
+
+
 def stage_signed_transport_inputs(
     host: ExecutorHost,
     *,
@@ -1432,6 +1443,24 @@ def stage_signed_transport_inputs(
         input_artifacts.append((finalized.id, finalized.version))
         return f"strata://artifact/{finalized.id}@v={finalized.version}"
 
+    def _stage_injected(
+        var_name: str,
+        spec: dict[str, Any],
+        staged: dict[str, Any],
+        done: dict[str, dict[str, Any]],
+    ) -> None:
+        """Stage each value *spec*'s code reads, so the worker can fetch it by signed URL
+        and hydrate the module; and what a value that is itself code reads. *done* is what
+        *var_name* has staged, by file."""
+        for inj_name, inj_spec in (spec.get("injected") or {}).items():
+            inj_file = str(inj_spec["file"])
+            if inj_file not in done:
+                inj_ct = str(inj_spec.get("content_type", "pickle/object"))
+                inj_uri = _stage_blob(f"{var_name}__inj__{inj_name}", inj_file, inj_ct, "")
+                done[inj_file] = {"uri": inj_uri, "content_type": inj_ct}
+                _stage_injected(var_name, inj_spec, done[inj_file], done)
+            staged.setdefault("injected", {})[inj_name] = done[inj_file]
+
     for var_name, spec in sorted(input_specs.items()):
         file_name = str(spec.get("file", "")).strip()
         if not file_name:
@@ -1446,18 +1475,7 @@ def stage_signed_transport_inputs(
             # Otherwise the worker names it ``<var>.bin``, and a cell may go by the extension.
             staged_specs[var_name]["file"] = file_name
 
-        # Stage each injected value so the worker can fetch it by signed URL and hydrate the
-        # module.
-        injected = spec.get("injected")
-        if isinstance(injected, dict):
-            staged_injected: dict[str, dict[str, str]] = {}
-            for inj_name, inj_spec in injected.items():
-                inj_ct = str(inj_spec.get("content_type", "pickle/object"))
-                inj_uri = _stage_blob(
-                    f"{var_name}__inj__{inj_name}", str(inj_spec["file"]), inj_ct, ""
-                )
-                staged_injected[inj_name] = {"uri": inj_uri, "content_type": inj_ct}
-            staged_specs[var_name]["injected"] = staged_injected
+        _stage_injected(var_name, spec, staged_specs[var_name], {})
 
     return staged_specs, input_artifacts
 

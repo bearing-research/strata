@@ -112,6 +112,93 @@ class TestLocalModuleExports:
                 assert result2["type"] == "cell_output"
                 assert result2["payload"]["outputs"]["result"]["preview"] == 110
 
+    @pytest.mark.parametrize("source", ["fit(9.0)", "fit(9.0) + loss(9.0) - 16"])
+    @pytest.mark.parametrize("run_all", [False, True])
+    def test_a_function_reached_through_another_keeps_its_names(self, setup, run_all, source):
+        """``fit`` calls ``loss``, which reads two names of a third cell. A cell that calls both
+        loads ``fit`` first."""
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c1", "import math as m\nbase = 10 + len('abc')")
+            .add_cell("c2", "def loss(x):\n    return m.sqrt(x) + base", after="c1")
+            .add_cell("c3", "def fit(x):\n    return loss(x) + 1", after="c2")
+            .add_cell("c4", source, after="c3")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                for cell_id in ("c1", "c2", "c3"):
+                    assert execute_cell_and_wait(ws, cell_id)["type"] == "cell_output"
+                if run_all:
+                    # The cells above are cached, so the batch loads them from the store.
+                    ws.run_all()
+                    while (msg := ws.receive())["type"] != "cell_error":
+                        if msg["type"] == "cell_output" and msg["payload"]["cell_id"] == "c4":
+                            break
+                else:
+                    msg = execute_cell_and_wait(ws, "c4")
+
+        assert msg["type"] == "cell_output", msg["payload"]["error"]
+        assert "17.0" in str(msg["payload"]["display"])
+
+    def test_a_value_read_at_every_level_of_a_long_chain_is_loaded_once(self, setup, monkeypatch):
+        """Each function reads ``base`` and calls the two before it: a file per path to a
+        value would be hundreds, and a name per level too long for one."""
+        from strata.notebook.executor import CellExecutor
+
+        client, tmp = setup
+        names = [f"a_function_with_a_long_enough_name_{n}" for n in range(10)]
+        nb = NotebookBuilder(tmp).add_cell("c0", "base = 10 + len('abc')")
+        for n, name in enumerate(names):
+            calls = " + ".join(["base", *(f"{called}()" for called in names[max(0, n - 2) : n])])
+            nb.add_cell(
+                f"f{n}", f"def {name}():\n    return {calls}", after=f"f{n - 1}" if n else "c0"
+            )
+        nb.add_cell("last", f"{names[-1]}()", after="f9")
+
+        written: list[str] = []
+        write = CellExecutor._write_ready_input_file
+
+        def spy(self, target, *args, **kwargs):
+            written.append(target.name)
+            return write(self, target, *args, **kwargs)
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                for cell_id in ("c0", *(f"f{n}" for n in range(10))):
+                    assert execute_cell_and_wait(ws, cell_id)["type"] == "cell_output"
+                monkeypatch.setattr(CellExecutor, "_write_ready_input_file", spy)
+                msg = execute_cell_and_wait(ws, "last")
+
+        assert msg["type"] == "cell_output", msg["payload"]["error"]
+        # 13 times 1, 2, 4, 7, 12 ... of base.
+        assert "1859" in str(msg["payload"]["display"])
+        assert len(written) == len(set(written)) == 11
+
+    def test_the_functions_of_an_each_cell_keep_their_names(self, setup):
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c1", "base = 10 + len('abc')\nrows = [{'id': 1}, {'id': 2}]")
+            .add_cell(
+                "c2",
+                "# @each row in rows key=id\nstep = row['id']\n"
+                "def add(x):\n    return x + base + step",
+                after="c1",
+            )
+            .add_cell("c3", "total = sum(add(1) for add in add.values())\ntotal", after="c2")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                for cell_id in ("c1", "c2"):
+                    assert execute_cell_and_wait(ws, cell_id)["type"] == "cell_output"
+                msg = execute_cell_and_wait(ws, "c3")
+
+        assert msg["type"] == "cell_output", msg["payload"]["error"]
+        assert "31" in str(msg["payload"]["display"])
+
     def test_a_constant_the_cell_reassigns_is_read_as_it_ended(self, setup):
         """``epoch = 0`` before a loop: the def that uses it has its last value, and it does
         not keep a number beside it from being read."""
@@ -344,14 +431,15 @@ class TestDirectHttpModuleExports:
                 assert result2["payload"]["outputs"]["result"]["preview"] == 12.56637
 
     def test_injection_export_over_direct_http_worker(self, setup, notebook_executor_server):
-        """A def closing over a runtime value works when the consumer runs on a remote HTTP worker;
-        the injected blob and spec must ride the worker transport.
+        """A def closing over a runtime value, and one calling it, work when the consumer runs on
+        a remote HTTP worker; the injected blobs and specs must ride the worker transport.
         """
         client, tmp = setup
         nb = (
             NotebookBuilder(tmp)
             .add_cell("c1", "base = 10 + len('abc')\n\ndef addbase(y):\n    return base + y")
-            .add_cell("c2", "result = addbase(5)", after="c1")
+            .add_cell("c2", "def addmore(y):\n    return addbase(y) + base - 12", after="c1")
+            .add_cell("c3", "result = addmore(5)", after="c2")
         )
 
         with open_notebook_session(client, nb.path) as (sid, session):
@@ -373,11 +461,12 @@ class TestDirectHttpModuleExports:
                 result1 = execute_cell_and_wait(ws, "c1")
                 assert result1["type"] == "cell_output"
                 assert result1["payload"]["outputs"]["addbase"]["content_type"] == "module/cell"
+                assert execute_cell_and_wait(ws, "c2")["type"] == "cell_output"
 
-                result2 = execute_cell_and_wait(ws, "c2")
-                assert result2["type"] == "cell_output"
-                assert result2["payload"]["remote_transport"] == "direct"
-                assert result2["payload"]["outputs"]["result"]["preview"] == 18
+                result3 = execute_cell_and_wait(ws, "c3")
+                assert result3["type"] == "cell_output"
+                assert result3["payload"]["remote_transport"] == "direct"
+                assert result3["payload"]["outputs"]["result"]["preview"] == 19
 
     def test_class_instance_export_over_direct_http_worker(
         self,

@@ -55,7 +55,7 @@ from strata.notebook.process_tree import (
     subprocess_kwargs_for_new_group,
     terminate_subprocess_tree,
 )
-from strata.notebook.provenance import safe_filename_stem
+from strata.notebook.provenance import injected_stem, safe_filename_stem
 from strata.notebook.read_audit import ReadFinding
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import RunScope, in_thread
@@ -1067,17 +1067,23 @@ def attach_injected(
     *,
     link: bool = False,
     share: bool = False,
+    loaded: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Give a stored function's spec the upstream values it reads, as a single run's
-    inputs carry them; without them, calling it raises NameError."""
+    inputs carry them, and so on for each that is a function; without them, calling it
+    raises NameError. *loaded* is what *var_name* has by URI."""
     if spec["content_type"] != "module/cell":
         return
     # *target_dir* is the server's, so the file there is the one it wrote or linked.
     descriptor = json.loads((target_dir / spec["file"]).read_text(encoding="utf-8"))
-    injected: dict[str, dict[str, str]] = {}
+    loaded = {} if loaded is None else loaded
+    injected: dict[str, dict[str, Any]] = {}
     for name, uri in (descriptor.get("injected") or {}).items():
+        if uri in loaded:
+            injected[name] = loaded[uri]
+            continue
         sub = materialize_artifact_to_dir(
-            host, context, uri, target_dir, f"{var_name}__inj__{name}", link=link, share=share
+            host, context, uri, target_dir, injected_stem(var_name, uri), link=link, share=share
         )
         if sub is None:
             # As a single run logs it: calling the function will raise NameError.
@@ -1088,7 +1094,10 @@ def attach_injected(
                 uri,
             )
             continue
-        injected[name] = sub
+        injected[name] = loaded[uri] = sub
+        attach_injected(
+            host, context, sub, target_dir, var_name, link=link, share=share, loaded=loaded
+        )
     if injected:
         spec["injected"] = injected
 
@@ -1102,7 +1111,7 @@ def materialize_artifact_to_dir(
     *,
     link: bool = False,
     share: bool = False,
-) -> dict[str, str] | None:
+) -> dict[str, Any] | None:
     """Write an artifact's blob to ``target_dir/<var><ext>`` (*link* and *share*:
     ``write_input_file``'s); return the spec or None."""
     artifact_id, version = host.parse_artifact_uri(uri)

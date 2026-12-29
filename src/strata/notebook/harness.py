@@ -79,12 +79,16 @@ def _deserialize_one(var_name: str, spec: dict, output_dir: Path) -> Any:
         # over; deserialize those and hydrate the synthetic module.
         injected_specs = spec.get("injected")
         if spec.get("content_type", "") == "module/cell" and injected_specs:
-            injected: dict[str, Any] = {}
-            for inj_name, inj_spec in injected_specs.items():
-                value = _deserialize_one(f"{var_name}__inj__{inj_name}", inj_spec, output_dir)
-                if value is not _MISSING:
-                    injected[inj_name] = value
-            return _ser.deserialize_cell_module_with_injection(full_path, injected)
+
+            def load_injected() -> dict[str, Any]:
+                injected: dict[str, Any] = {}
+                for inj_name, inj_spec in injected_specs.items():
+                    value = _deserialize_one(f"{var_name}__inj__{inj_name}", inj_spec, output_dir)
+                    if value is not _MISSING:
+                        injected[inj_name] = value
+                return injected
+
+            return _ser.deserialize_cell_module_with_injection(full_path, load_injected)
         return _ser.deserialize_value(spec.get("content_type", ""), full_path)
     except _ser.StrataPrecisionError as e:
         # Attach the variable name; otherwise this surfaces as a bare NameError.
@@ -470,6 +474,8 @@ class _StoredGlobals:
             return
         for name, injected_spec in (spec.get("injected") or {}).items():
             self._slots[f"{module.__name__}.{name}"] = (module, name, injected_spec, base_dir)
+            # A function it calls has its own.
+            self.track(module.__dict__.get(name), injected_spec, base_dir)
 
     def _view(self) -> dict[str, Any]:
         return {
