@@ -5072,7 +5072,7 @@
 <tr>
 <td><code>cell_console</code></td>
 <td><code>{ "cell_id": "...", "stream": "stdout", "text": "...", "chunk_seq": 0 }</code></td>
-<td>Console output. Append <code>text</code> to the cell's console for <code>stream</code>. A Python cell's output arrives while it runs, on this machine or on a worker with the <code>signed</code> transport, numbered per stream by <code>chunk_seq</code> from 0: chunk 0 starts that stream's console for the run, so replace what the last run left. <code>chunk_seq</code> is <code>null</code> on console sent when the cell finishes: for a cell that streamed nothing (see <a href="#console">Console</a>), that frame is the stream's whole console for the run</td>
+<td>Console output. Append <code>text</code> to the cell's console for <code>stream</code>. A Python cell's output, or an R cell's here, arrives while it runs, on this machine or on a worker with the <code>signed</code> transport, numbered per stream by <code>chunk_seq</code> from 0: chunk 0 starts that stream's console for the run, so replace what the last run left. <code>chunk_seq</code> is <code>null</code> on console sent when the cell finishes: for a cell that streamed nothing (see <a href="#console">Console</a>), that frame is the stream's whole console for the run</td>
 </tr>
 <tr>
 <td><code>cell_error</code></td>
@@ -5119,7 +5119,7 @@
 <li><code>cell_output</code> and <code>cell_error</code> that carry <code>stdout</code> / <code>stderr</code> strings replace the console with them. A cache hit carries the console of the run behind it. A hit with no such record, such as one pulled from a team store whose publisher sent none, carries the cell's console as <code>notebook_state</code> holds it: kept if it came from this same key, otherwise empty.</li>
 </ol>
 <p>A cell run as an upstream inside another cell's run may get its console and result without a <code>running</code> frame; rule 3 still leaves the right console. In <code>notebook_state</code>, a running cell's <code>console_stdout</code> / <code>console_stderr</code> hold what this run has shown so far (empty until it prints) and its <code>running_ms</code> how long it has run; any other cell's hold its last run's console.</p>
-<p>These stream nothing while they run, and send their console when they finish: a cell on the <code>direct</code> transport, an R cell, a <code>@loop</code> cell, each instance of an <code>@each</code> or <code>@per_variant</code> cell, and, on Windows, a local cell that no warm process took.</p>
+<p>These stream nothing while they run, and send their console when they finish: a cell on the <code>direct</code> transport, an R cell on a worker, each instance of an <code>@each</code> or <code>@per_variant</code> cell, and, on Windows, a local Python cell that no warm process took. A <code>@loop</code> cell has one console for all its iterations: <code>chunk_seq</code> goes on from one to the next.</p>
 <h3 id="cascade">Cascade<a class="headerlink" href="#cascade" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
