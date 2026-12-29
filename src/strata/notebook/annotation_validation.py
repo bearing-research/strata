@@ -114,6 +114,7 @@ def validate_cell_annotations(
             + _validate_worker(cell, notebook_state)
             + _validate_import_env(cell, notebook_state)
         )
+        language_checks += _seeded_elsewhere(cell, notebook_state)
     analysis = analysis_with(cell, notebook_state, analysis)
     # A loop's carry is no template input: ``loop_not_python`` refuses the cell instead.
     looped = parse_annotations(cell.source, cell.language).loop is not None
@@ -278,6 +279,35 @@ def _jupyter_line(source: str) -> list[AnnotationDiagnostic]:
     return [
         AnnotationDiagnostic(
             severity=DiagnosticSeverity.ERROR, code="jupyter_magic", message=why, line=lineno
+        )
+    ]
+
+
+def _seeded_elsewhere(cell: CellState, notebook_state: NotebookState) -> list[AnnotationDiagnostic]:
+    from strata.notebook.seeds import draws_seeded_elsewhere
+
+    annotations = parse_annotations(cell.source, cell.language)
+    if annotations.stochastic:
+        return []
+    found = draws_seeded_elsewhere(cell, notebook_state.cells)
+    if found is None:
+        return []
+    draw, seed, other = found
+    advice = f"call `{seed}` in this cell too (or say `@stochastic`, if they should)"
+    # Each step or item runs the whole source, so one seed repeats one draw.
+    if annotations.loop is not None:
+        advice = "seed it here, with a number of the step's own, such as a count in the carry"
+    elif annotations.each is not None:
+        advice = "seed it here, with a number of the item's own"
+    where = parse_annotations(other.source, other.language).name or other.id
+    return [
+        AnnotationDiagnostic(
+            severity=DiagnosticSeverity.WARN,
+            code="seed_in_another_cell",
+            message=f"`{draw.name}` draws random numbers here, and the `{seed}` in cell "
+            f"`{where}` does not reach this cell: each cell runs in its own process. "
+            f"Its numbers change when it runs again, so {advice}.",
+            line=draw.line,
         )
     ]
 
