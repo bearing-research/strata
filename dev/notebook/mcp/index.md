@@ -110,7 +110,7 @@ sit behind Claude Code's tool search.
 
 | Tool | Description |
 | --- | --- |
-| `run(source, cell=None, fresh=False)` | Without `cell`, add a Python cell and run it, or run the cell that already has exactly this source when a new one would compute the same thing (it still defines its variables last and reads the latest definitions), so a repeated snippet is a cache hit; with `cell`, replace that cell's source and run it. `fresh=True` ignores this cell's cache (the `rerun` mode). Returns `cell`, `status`, `cache_hit`, `duration_ms`, `saved_ms` on a hit, `reran` (the upstream cells brought up to date first, each with why), `value` (what a trailing expression showed), `stdout` / `stderr`, `traceback`, `diagnostics` (files it read without declaring them, values it mutated, or two values it reads that shared an object where they were made, each with its fix), `defines`, `path` (a file holding an image the cell showed) and `url` (the notebook in the web UI). A `cell` that is not Python is refused. |
+| `run(source=None, cell=None, fresh=False, wait_seconds=50, stop=False)` | Without `cell`, add a Python cell and run it, or run the cell that already has exactly this source when a new one would compute the same thing (it still defines its variables last and reads the latest definitions), so a repeated snippet is a cache hit; with `cell`, replace that cell's source and run it. `fresh=True` ignores this cell's cache (the `rerun` mode). A run still going after `wait_seconds` returns `status: running` with what it printed so far, and goes on: `cell` with no `source` waits for its result, and `stop=True` ends it. Returns `cell`, `status`, `cache_hit`, `duration_ms`, `saved_ms` on a hit, `reran` (the upstream cells brought up to date first, each with why), `value` (what a trailing expression showed), `stdout` / `stderr`, `traceback`, `diagnostics` (files it read without declaring them, values it mutated, or two values it reads that shared an object where they were made, each with its fix), `defines`, `path` (a file holding an image the cell showed) and `url` (the notebook in the web UI). A `cell` that is not Python is refused. |
 | `scratchpad(name=None)` | Without `name`: each cell's id, `defines`, `status`, why it is stale and what its last uncached run took, plus the notebook directory, the cells' `cwd` (its `work/`), the `python` they run on, the `environment` that is (`attached` to the project's, with its `project_python` and what found it, or `owned`) and the time the cache has saved. With `name`: the cell that defines it, its source and shown `value`, or the names that exist. |
 
 A failure that is not the cell's own exception (no session or several, an
@@ -365,7 +365,8 @@ strata scratch show df                                   # the cell defining df,
 The `run` and `scratchpad` tools for an agent that has only a shell: each command
 is one tool call on the project's daemon, starting it if none runs, and prints the
 tool's result as JSON. `run` exits 1 when the cell failed; `--file` reads the source
-from a file (`-` for stdin) and `--fresh` runs it again whatever its cache says.
+from a file (`-` for stdin) and `--fresh` runs it again whatever its cache says. It waits
+for the cell to its end, and ending the command ends the cell.
 Needs the `[mcp]` extra.
 
 ## Tools
@@ -374,7 +375,7 @@ Needs the `[mcp]` extra.
 | --- | --- |
 | `list_notebooks` | The sessions currently open on the server: `session_id`, `name`, `path`. |
 | `get_notebook(session_id)` | Every cell of a session, in order. |
-| `get_cell(session_id, cell_id, wait_seconds=0)` | One cell: source, status, outputs. For a running cell it waits up to `wait_seconds` for the run to end; one still running then has status `running` and, on a worker that streams its console, what it has printed so far. A failed cell has its `error` and `error_full`, the traceback from the cell's first frame and the one with the harness frames too. For a widget cell, its controls and what each is set to. |
+| `get_cell(session_id, cell_id, wait_seconds=0)` | One cell: source, status, outputs. For a running cell it waits up to `wait_seconds` for the run to end; one still running then has status `running` and what it has printed so far (loop and R cells, and workers that do not stream, show theirs at the end). A failed cell has its `error` and `error_full`, the traceback from the cell's first frame and the one with the harness frames too. For a widget cell, its controls and what each is set to. |
 | `save_cell_output(session_id, cell_id, index=-1)` | Write a display output (a plot, an image) to the notebook's `.strata/outputs/` and return the path, so the agent can open it. The path is on the **server's** machine: an agent on another host should use `strata cell output --server … --session … <cell_id> --out plot.png`, which downloads and writes the file locally. |
 | `get_variable(session_id, name)` | The cell that defines a variable, "do I already have `name`?"; else the available names. For a swept variable, each variant's cell and the name `lineage` takes for it. |
 | `set_variant(session_id, group, active?, mode?)` | Pick which variant of a group runs, or set the group to `switch` / `sweep`. |
@@ -441,8 +442,9 @@ A cell that trains for an hour outlasts what most clients allow a tool call, oft
 60 seconds, and a call the client gives up on is cancelled, its run with it. So
 `run_cell` and `run_snippet` wait 50 seconds and then answer `status: running`, leaving
 the run to finish, whether or not a browser is open: call `get_cell` with `wait_seconds` until the status is no longer
-`running`, or `cancel_cell` to stop it. With a client that waits longer, pass a larger
-`wait_seconds`.
+`running`, or `cancel_cell` to stop it. The scratchpad profile's `run` answers the same
+way: call it with the `cell` alone to wait, or with `stop=True`. With a client that waits
+longer, pass a larger `wait_seconds`.
 
 On a server that [asks before a large read](https://bearingresearch.com/strata/dev/notebook/lake-aware-cells/#asking-before-a-large-read),
 pass `confirm_reads=true` so a run that would move more than the threshold

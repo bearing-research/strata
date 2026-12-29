@@ -5074,6 +5074,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   <code>run_snippet</code> answer <code>status: running</code> after <code>wait_seconds</code> (50) and the run goes on;
   <code>get_cell</code> takes <code>wait_seconds</code> too, and shows what a running cell has printed. Many
   clients give up on a tool call after 60 seconds, which stopped the cell. (#1917)</li>
+<li><strong>An agent's long scratchpad run is not lost.</strong> The scratchpad's <code>run</code> also answers
+  <code>status: running</code> after <code>wait_seconds</code> (50), with what the cell printed so far, and the
+  cell goes on; <code>run</code> with its <code>cell</code> and no <code>source</code> waits for the result, and <code>stop=True</code>
+  ends it. <code>strata scratch run</code> waits to the end, as before. (#1935)</li>
 <li><strong>A fetch can name the dataset it reads.</strong> <code># @fetch zones &lt;url&gt; doi=10.5061/dryad.8515</code>
   records the DOI with the result, so its lineage, publication page and RO-Crate lead to
   the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)</li>

@@ -4551,8 +4551,8 @@ sit behind Claude Code's tool search.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>run(source, cell=None, fresh=False)</code></td>
-<td>Without <code>cell</code>, add a Python cell and run it, or run the cell that already has exactly this source when a new one would compute the same thing (it still defines its variables last and reads the latest definitions), so a repeated snippet is a cache hit; with <code>cell</code>, replace that cell's source and run it. <code>fresh=True</code> ignores this cell's cache (the <code>rerun</code> mode). Returns <code>cell</code>, <code>status</code>, <code>cache_hit</code>, <code>duration_ms</code>, <code>saved_ms</code> on a hit, <code>reran</code> (the upstream cells brought up to date first, each with why), <code>value</code> (what a trailing expression showed), <code>stdout</code> / <code>stderr</code>, <code>traceback</code>, <code>diagnostics</code> (files it read without declaring them, values it mutated, or two values it reads that shared an object where they were made, each with its fix), <code>defines</code>, <code>path</code> (a file holding an image the cell showed) and <code>url</code> (the notebook in the web UI). A <code>cell</code> that is not Python is refused.</td>
+<td><code>run(source=None, cell=None, fresh=False, wait_seconds=50, stop=False)</code></td>
+<td>Without <code>cell</code>, add a Python cell and run it, or run the cell that already has exactly this source when a new one would compute the same thing (it still defines its variables last and reads the latest definitions), so a repeated snippet is a cache hit; with <code>cell</code>, replace that cell's source and run it. <code>fresh=True</code> ignores this cell's cache (the <code>rerun</code> mode). A run still going after <code>wait_seconds</code> returns <code>status: running</code> with what it printed so far, and goes on: <code>cell</code> with no <code>source</code> waits for its result, and <code>stop=True</code> ends it. Returns <code>cell</code>, <code>status</code>, <code>cache_hit</code>, <code>duration_ms</code>, <code>saved_ms</code> on a hit, <code>reran</code> (the upstream cells brought up to date first, each with why), <code>value</code> (what a trailing expression showed), <code>stdout</code> / <code>stderr</code>, <code>traceback</code>, <code>diagnostics</code> (files it read without declaring them, values it mutated, or two values it reads that shared an object where they were made, each with its fix), <code>defines</code>, <code>path</code> (a file holding an image the cell showed) and <code>url</code> (the notebook in the web UI). A <code>cell</code> that is not Python is refused.</td>
 </tr>
 <tr>
 <td><code>scratchpad(name=None)</code></td>
@@ -4789,7 +4789,8 @@ wrote the files, <code>strata mcp</code> rewrites them as it starts.</p>
 <p>The <code>run</code> and <code>scratchpad</code> tools for an agent that has only a shell: each command
 is one tool call on the project's daemon, starting it if none runs, and prints the
 tool's result as JSON. <code>run</code> exits 1 when the cell failed; <code>--file</code> reads the source
-from a file (<code>-</code> for stdin) and <code>--fresh</code> runs it again whatever its cache says.
+from a file (<code>-</code> for stdin) and <code>--fresh</code> runs it again whatever its cache says. It waits
+for the cell to its end, and ending the command ends the cell.
 Needs the <code>[mcp]</code> extra.</p>
 <h2 id="tools">Tools<a class="headerlink" href="#tools" title="Permanent link">&para;</a></h2>
 <table>
@@ -4810,7 +4811,7 @@ Needs the <code>[mcp]</code> extra.</p>
 </tr>
 <tr>
 <td><code>get_cell(session_id, cell_id, wait_seconds=0)</code></td>
-<td>One cell: source, status, outputs. For a running cell it waits up to <code>wait_seconds</code> for the run to end; one still running then has status <code>running</code> and, on a worker that streams its console, what it has printed so far. A failed cell has its <code>error</code> and <code>error_full</code>, the traceback from the cell's first frame and the one with the harness frames too. For a widget cell, its controls and what each is set to.</td>
+<td>One cell: source, status, outputs. For a running cell it waits up to <code>wait_seconds</code> for the run to end; one still running then has status <code>running</code> and what it has printed so far (loop and R cells, and workers that do not stream, show theirs at the end). A failed cell has its <code>error</code> and <code>error_full</code>, the traceback from the cell's first frame and the one with the harness frames too. For a widget cell, its controls and what each is set to.</td>
 </tr>
 <tr>
 <td><code>save_cell_output(session_id, cell_id, index=-1)</code></td>
@@ -4956,8 +4957,9 @@ already exist.</p>
 60 seconds, and a call the client gives up on is cancelled, its run with it. So
 <code>run_cell</code> and <code>run_snippet</code> wait 50 seconds and then answer <code>status: running</code>, leaving
 the run to finish, whether or not a browser is open: call <code>get_cell</code> with <code>wait_seconds</code> until the status is no longer
-<code>running</code>, or <code>cancel_cell</code> to stop it. With a client that waits longer, pass a larger
-<code>wait_seconds</code>.</p>
+<code>running</code>, or <code>cancel_cell</code> to stop it. The scratchpad profile's <code>run</code> answers the same
+way: call it with the <code>cell</code> alone to wait, or with <code>stop=True</code>. With a client that waits
+longer, pass a larger <code>wait_seconds</code>.</p>
 <p>On a server that <a href="../lake-aware-cells/#asking-before-a-large-read">asks before a large read</a>,
 pass <code>confirm_reads=true</code> so a run that would move more than the threshold
 returns, rather than starting:</p>
