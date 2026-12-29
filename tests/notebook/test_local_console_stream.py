@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import shutil
 import sys
 import threading
 from pathlib import Path
@@ -20,6 +21,7 @@ from strata.notebook import console_relay
 from strata.notebook.executor import CellExecutor
 from strata.notebook.local_runs import LocalRuns
 from strata.notebook.parser import parse_notebook
+from strata.notebook.pool import WarmProcessPool
 from strata.notebook.run_channel import LineWriter, LiveConsole
 from strata.notebook.session import NotebookSession
 from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
@@ -189,6 +191,151 @@ time.sleep(0.6)
     assert result.success, result.error
     assert result.stdout.count("item") >= 2
     assert sent == []
+
+
+# Each iteration ends on a line too late for the pipe to carry.
+LOOP = """# @loop max_iter=3 carry=n
+import pathlib, sys, time
+n = n + 1
+print("careful", n, file=sys.stderr)
+print("epoch", n)
+for _ in range(600):
+    if pathlib.Path({go!r}).read_text().count("shown") >= 2 * n - 1:
+        break
+    time.sleep(0.05)
+else:
+    raise RuntimeError("nobody saw it")
+"""
+LOOP_PRINTS = "".join(f"epoch {n}\nend {n}\n" for n in (1, 2, 3))
+
+
+async def _run_loop(tmp_path: Path, go: Path, tail: str, pool=None, **kwargs):
+    source = LOOP.format(go=str(go)) + tail
+    session = _session(tmp_path, seed="n = 0", loop=source)
+    executor = CellExecutor(session, pool and await pool(session))
+    assert (await executor.execute_cell("seed", "n = 0")).success
+    go.write_text("")
+    return await executor.execute_cell("loop", source, **kwargs)
+
+
+@no_event_pipe
+@pytest.mark.asyncio
+async def test_a_loops_console_shows_each_iteration_while_it_runs(tmp_path, go, sent):
+    result = await _run_loop(tmp_path, go, 'print("end", n)\n')
+    assert result.success, result.error
+    assert result.stdout == LOOP_PRINTS
+    # In order, the end of each iteration ahead of the next one's start; what is not
+    # shown yet as the loop ends goes with its result.
+    assert LOOP_PRINTS.startswith(_shown(sent, "stdout"))
+    assert "epoch 3\n" in _shown(sent, "stdout")
+    chunks = [f["chunk_seq"] for f in sent if f["stream"] == "stdout"]
+    assert chunks == list(range(len(chunks))), "one console, never begun again"
+    assert result.stderr == "careful 1\ncareful 2\ncareful 3\n"
+
+
+@pytest.mark.warm_pool
+@pytest.mark.asyncio
+async def test_a_loops_console_shows_from_a_warm_worker(tmp_path, go, sent, warm_pool):
+    result = await _run_loop(tmp_path, go, 'print("end", n)\n', warm_pool)
+    assert result.success, result.error
+    assert result.stdout == LOOP_PRINTS
+
+
+@no_event_pipe
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ends", "timeout"),
+    [("import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n", 60), ("time.sleep(600)\n", 15)],
+    ids=["killed", "timed-out"],
+)
+async def test_a_loop_whose_iteration_is_lost_keeps_what_it_printed(
+    tmp_path, go, sent, ends, timeout
+):
+    tail = 'print("end", n)\nif n == 2:\n' + "".join(f"    {line}\n" for line in ends.splitlines())
+    result = await _run_loop(tmp_path, go, tail, timeout_seconds=timeout)
+    assert not result.success
+    assert result.stdout.startswith("epoch 1\nend 1\nepoch 2\n")
+    assert result.stderr.startswith("careful 1\ncareful 2\n")
+
+
+@pytest.mark.asyncio
+async def test_a_loop_cell_still_has_no_checkpoints(tmp_path, sent):
+    source = "# @loop max_iter=2 carry=n\nn = n + 1\nstrata.checkpoint(n=n)\n"
+    session = _session(tmp_path, seed="n = 0", loop=source)
+    executor = CellExecutor(session)
+    assert (await executor.execute_cell("seed", "n = 0")).success
+    result = await executor.execute_cell("loop", source)
+    assert not result.success
+    assert "checkpoint" in result.error, result.error
+
+
+R_WAITS = """
+message("careful")
+for (epoch in 1:2) {{
+  cat("epoch", epoch, "\\n", sep = " ")
+  for (i in 1:600) {{
+    if (length(readLines({go!r})) >= epoch) break
+    Sys.sleep(0.05)
+  }}
+  if (i == 600) stop("nobody saw it")
+}}
+"""
+R_PRINTS = "epoch 1 \nepoch 2 \n"
+
+
+async def _run_r(r_notebook, go: Path, tail: str = "", **kwargs):
+    source = R_WAITS.format(go=go.as_posix()) + tail
+    _, session = r_notebook(cells=[("train", None, source, "r")])
+    return await CellExecutor(session).execute_cell("train", source, **kwargs)
+
+
+@pytest.mark.r
+@pytest.mark.asyncio
+async def test_an_r_cells_console_shows_while_it_runs(r_notebook, go, sent):
+    result = await _run_r(r_notebook, go)
+    assert result.success, result.error
+    assert _shown(sent, "stdout") == R_PRINTS
+    assert _shown(sent, "stderr") == "careful\n"
+    # What is still to be sent is counted from what was shown.
+    assert (result.stdout, result.stderr) == (R_PRINTS.rstrip("\n"), "careful")
+
+
+@pytest.mark.r
+@pytest.mark.warm_pool
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_warm_r_cells_console_shows_while_it_runs(r_notebook, go, sent):
+    source = R_WAITS.format(go=go.as_posix())
+    _, session = r_notebook(cells=[("train", None, source, "r")])
+    worker = Path(console_relay.__file__).parent / "languages" / "r" / "pool_worker.R"
+    session.r_warm_pool = WarmProcessPool(
+        notebook_dir=session.path,
+        pool_size=1,
+        worker_command=[shutil.which("Rscript") or "", str(worker), str(session.path)],
+        ready_timeout_seconds=60.0,
+    )
+    await session.r_warm_pool.start()
+    try:
+        result = await CellExecutor(session).execute_cell("train", source)
+    finally:
+        await session.r_warm_pool.drain()
+    assert result.success, result.error
+    assert result.execution_method == "warm"
+    assert _shown(sent, "stdout") == R_PRINTS
+
+
+@pytest.mark.r
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tail", "timeout"),
+    [('quit(status = 3, save = "no")\n', 60), ("Sys.sleep(600)\n", 20)],
+    ids=["quits", "timed-out"],
+)
+async def test_an_r_cell_that_is_lost_keeps_what_it_printed(r_notebook, go, sent, tail, timeout):
+    result = await _run_r(r_notebook, go, tail, timeout_seconds=timeout)
+    assert not result.success
+    assert result.stdout == R_PRINTS
+    assert result.stderr == "careful\n"
 
 
 def test_a_stopped_runs_count_is_not_the_next_ones():

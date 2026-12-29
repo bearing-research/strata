@@ -261,16 +261,19 @@ if (!is.null(manifest$work_dir)) {
 # Cell execution
 # ---------------------------------------------------------------------------
 #
-# Capture stdout/stderr via `sink()` into temp files. Native code that
+# Capture stdout/stderr via `sink()` into files of the run directory, which
+# `cell_paths/r.py` reads while the cell runs (`_CONSOLE_FILES`). Native code that
 # writes directly to the C-level stderr bypasses R's sink. Accept
 # that limitation for Phase 1; the Python harness has the same issue
 # (PR-b3 in #26 mitigated it for batching but single-cell still has
 # the gap).
 
-stdout_path <- tempfile(fileext = ".out")
-stderr_path <- tempfile(fileext = ".err")
+stdout_path <- file.path(output_dir, "console.out")
+stderr_path <- file.path(output_dir, "console.err")
 stdout_conn <- file(stdout_path, open = "wt")
 stderr_conn <- file(stderr_path, open = "wt")
+# Raised before the sinks were installed.
+writeLines(input_warnings, stderr_conn)
 
 sink(stdout_conn, type = "output")
 sink(stderr_conn, type = "message")
@@ -369,12 +372,6 @@ stdout_text <- paste(readLines(stdout_path, warn = FALSE), collapse = "\n")
 stderr_text <- paste(readLines(stderr_path, warn = FALSE), collapse = "\n")
 unlink(stdout_path)
 unlink(stderr_path)
-
-# Surface input-deserialization warnings (raised before the sinks were
-# installed) in the cell's stderr console.
-if (length(input_warnings) > 0L) {
-  stderr_text <- paste(c(input_warnings, stderr_text), collapse = "\n")
-}
 
 # ---------------------------------------------------------------------------
 # Output serialization

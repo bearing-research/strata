@@ -174,7 +174,7 @@ def test_the_pipe_channel_writes_lines_the_executor_reads(tmp_path: Path, monkey
     pipe = open_pipe()
     assert pipe is not None
     channel = over_pipe(
-        {"output_dir": str(tmp_path)},
+        {"output_dir": str(tmp_path), "events": True},
         pipe,
         serialize=serializer.serialize_value,
         deserialize=serializer.deserialize_value,

@@ -899,6 +899,7 @@ class TestLoop:
     def _host(tmp_path):
         cell = SimpleNamespace(worker=None, mutation_defines=[], display_outputs=[])
         return SimpleNamespace(
+            id="session",
             notebook_state=SimpleNamespace(worker=None, get_cell=lambda _id: cell),
             path=tmp_path,
             dag=None,
@@ -1057,7 +1058,7 @@ class TestLoop:
 
         seen = []
 
-        async def pool_misses(_pool, _manifest, _dir, _timeout, *, run_token):
+        async def pool_misses(_pool, _manifest, _dir, _timeout, *, run_token, on_event):
             seen.append(("warm", run_token, list(live)))
 
         async def harness(*_args, run_token, **_kwargs):
@@ -2010,6 +2011,7 @@ class TestR:
             return list(displays)
 
         host = SimpleNamespace(
+            id="session",
             notebook_state=SimpleNamespace(id="nb", get_cell=lambda _id: calls.cell),
             dag=SimpleNamespace(consumed_variables={"c": set(consumed)}),
             path=Path("notebook"),

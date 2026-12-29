@@ -52,9 +52,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   its names until something it reads changes. (#1931)
 - **A cell on this machine shows what it prints while it runs.** Its output came only with
   its result, so a long cell looked stuck, and one that was killed or timed out showed
-  nothing of it. Loop and R cells, and the instances of an `@each` or `@per_variant` cell,
-  still show theirs at the end. A running cell's folded console is its last lines, and a
+  nothing of it. The instances of an `@each` or `@per_variant` cell still show theirs at
+  the end. A running cell's folded console is its last lines, and a
   progress bar shows its latest state. (#1925)
+- **Loop and R cells show what they print while they run**, as a Python cell does: a
+  loop's console goes on from one iteration to the next, and an R cell that quits, is
+  stopped or times out keeps what it printed. (#PRNO)
 - **A published folder can be archived without its files.** `GET /p/<token>/archive.zip?files=listed`
   holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
   for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
