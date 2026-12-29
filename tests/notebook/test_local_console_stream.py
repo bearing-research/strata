@@ -177,20 +177,103 @@ async def test_a_batched_cell_that_times_out_keeps_what_it_printed(tmp_path, go,
     assert cell.stderr == "careful\n"
 
 
+# As the loop's below: each instance ends on a line too late for the pipe to carry.
+INSTANCE = """{annotation}
+import pathlib, sys, time
+print("careful", n, file=sys.stderr)
+print("start", n)
+for _ in range(600):
+    if f"start {{n}}" in pathlib.Path({go!r}).read_text():
+        break
+    time.sleep(0.05)
+else:
+    raise RuntimeError("nobody saw it")
+{tail}
+print("end", n)
+"""
+
+
+@pytest.fixture
+def seen(go: Path, monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """The console frames sent; *go* holds the standard output shown so far."""
+    frames: list[dict] = []
+
+    async def capture(notebook_id, message):
+        frames.append(message["payload"])
+        go.write_text(_shown(frames, "stdout"))
+
+    monkeypatch.setattr("strata.notebook.ws._broadcast_message", capture)
+    return frames
+
+
 @no_event_pipe
 @pytest.mark.asyncio
-async def test_an_instances_console_waits_for_its_cells(tmp_path, sent):
-    """The cell's console says whose each part is, which a bare chunk would not."""
-    source = """# @each n in items
-import time
-print("item", n)
-time.sleep(0.6)
-"""
-    session = _session(tmp_path, items="items = [1, 2]", train=source)
+async def test_each_items_console_shows_under_its_name_while_it_runs(tmp_path, go, seen):
+    source = INSTANCE.format(annotation="# @each n in items", go=str(go), tail="")
+    session = _session(tmp_path, items="items = [1, 2, 3]", train=source)
     result = await CellExecutor(session).execute_cell("train", source)
     assert result.success, result.error
-    assert result.stdout.count("item") >= 2
-    assert sent == []
+    assert result.stdout == "\n".join(f"[item={n}]\nstart {n}\nend {n}\n" for n in (1, 2, 3))
+    assert result.stderr == "\n".join(f"[item={n}]\ncareful {n}\n" for n in (1, 2, 3))
+    # What is not shown yet as the cell ends goes with its result: the rest of the same text.
+    for stream, whole in (("stdout", result.stdout), ("stderr", result.stderr)):
+        assert whole.startswith(_shown(seen, stream))
+        chunks = [f["chunk_seq"] for f in seen if f["stream"] == stream]
+        assert chunks == list(range(len(chunks))), "one console, never begun again"
+        assert console_relay.streamed(session.id, "train")[stream] == len(_shown(seen, stream))
+    assert "[item=3]\nstart 3\n" in _shown(seen, "stdout")
+
+
+@no_event_pipe
+@pytest.mark.asyncio
+async def test_an_item_that_is_killed_keeps_what_it_printed(tmp_path, go, seen):
+    kill = "import os, signal\nif n == 2:\n    os.kill(os.getpid(), signal.SIGKILL)"
+    source = INSTANCE.format(annotation="# @each n in items", go=str(go), tail=kill)
+    session = _session(tmp_path, items="items = [1, 2]", train=source)
+    result = await CellExecutor(session).execute_cell("train", source)
+    assert not result.success
+    assert result.stdout == "[item=1]\nstart 1\nend 1\n\n[item=2]\nstart 2\n"
+
+
+@pytest.mark.asyncio
+async def test_a_workers_chunks_are_shown_as_their_instances_part(seen):
+    """A signed worker numbers each instance's chunks from 0, and may send them out of turn."""
+    async with console_relay.in_parts("nb", "train") as console:
+        for name in ("a", "b"):
+            console.begin(f"[item={name}]")
+            async with console_relay.relaying(f"build-{name}", "nb", "train") as run:
+                await console_relay.deliver(f"build-{name}", "stdout", 1, f"{name}2\n")
+                await console_relay.deliver(f"build-{name}", "stdout", 0, f"{name}1\n")
+                assert run.received() == {"stdout": f"{name}1\n{name}2\n"}
+                await asyncio.wait_for(_until(lambda: f"{name}2" in _shown(seen, "stdout")), 5)
+                live = console_relay.live_console("nb", "train")
+                assert live == {"stdout": _shown(seen, "stdout")}, "with the headings"
+            console.end("stdout", f"{name}1\n{name}2\n{name}3\n")
+        await asyncio.wait_for(_until(lambda: "b3" in _shown(seen, "stdout")), 5)
+    assert _shown(seen, "stdout") == "[item=a]\na1\na2\na3\n\n[item=b]\nb1\nb2\nb3\n"
+    # The next plain run of the cell is on its own again.
+    assert console_relay.register("later", "nb", "train").part_of is None
+
+
+@pytest.mark.asyncio
+async def test_a_lost_instances_last_words_follow_a_long_console(seen):
+    """Its result has only the end of what it printed, then what its process wrote."""
+    epochs = "".join(f"epoch {n}\n" for n in range(20_000))
+    async with console_relay.in_parts("nb", "train") as console:
+        console.begin("[item=a]")
+        async with console_relay.relaying("build", "nb", "train") as run:
+            console_relay.feed("build", "stderr", epochs)
+            kept = run.received()["stderr"]
+        assert len(kept) < len(epochs)
+        whole = console.end("stderr", kept + "Fatal\n")
+        await asyncio.wait_for(_until(lambda: "Fatal" in _shown(seen, "stderr")), 5)
+    assert whole == epochs + "Fatal\n"
+    assert _shown(seen, "stderr") == f"[item=a]\n{whole}"
+
+
+async def _until(done) -> None:
+    while not done():
+        await asyncio.sleep(0.01)
 
 
 # Each iteration ends on a line too late for the pipe to carry.
