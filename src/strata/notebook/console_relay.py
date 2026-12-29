@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -54,6 +55,8 @@ class _Run:
     cell_id: str
     streams: dict[str, _Stream] = field(default_factory=dict)
     shower: asyncio.Task[None] | None = None
+    # The cell's own console, of which this run is one instance's part.
+    part_of: Parts | None = None
 
     def shown(self) -> dict[str, str]:
         """The last part of each stream shown so far; a stream that showed nothing is absent."""
@@ -73,8 +76,51 @@ class _Run:
         return kept
 
 
+@dataclass
+class Parts:
+    """The console of a cell that runs once per item or variant: each instance's part in
+    turn, under a heading that says whose it is, as the cell's result joins them."""
+
+    relay_id: str
+    _heading: str = ""
+    # Chars of the instance under way handed on so far, by stream.
+    _said: dict[str, int] = field(default_factory=dict)
+    # Streams that have a part already.
+    _begun: set[str] = field(default_factory=set)
+
+    @staticmethod
+    def joined(parts: list[tuple[str, str]]) -> str:
+        """The whole of a stream: every ``(heading, text)`` that has any."""
+        return "\n".join(f"{heading}\n{text}" for heading, text in parts if text)
+
+    def begin(self, heading: str) -> None:
+        self._heading = heading
+        self._said.clear()
+
+    def say(self, stream: str, text: str) -> None:
+        """Show what the instance under way just printed."""
+        if not text:
+            return
+        said = self._said.get(stream, 0)
+        self._said[stream] = said + len(text)
+        if not said:
+            text = f"{self._heading}\n{text}"
+            if stream in self._begun:
+                text = "\n" + text
+            self._begun.add(stream)
+        feed(self.relay_id, stream, text)
+
+    def end(self, stdout: str, stderr: str) -> None:
+        """Show what is left of the instance's console, now that its result has it all."""
+        for stream, text in (("stdout", stdout), ("stderr", stderr)):
+            self.say(stream, text[self._said.get(stream, 0) :])
+
+
 # build_id -> the run it belongs to
 _runs: dict[str, _Run] = {}
+
+# (notebook_id, cell_id) -> the console its instances' runs are parts of.
+_parts: dict[tuple[str, str], Parts] = {}
 
 # (notebook_id, cell_id) -> chars of each stream already shown while running.
 # The final report sends only the rest: the frontend appends, so resending all
@@ -85,9 +131,11 @@ _streamed: dict[tuple[str, str], dict[str, int]] = {}
 def register(build_id: str, notebook_id: str, cell_id: str) -> _Run:
     """Say where a build's console output should be delivered (*notebook_id* is the session id)."""
     unregister(build_id)
-    run = _runs[build_id] = _Run(notebook_id, cell_id)
-    # What a run before it showed, one stopped or lost, is no part of this one's.
-    clear_streamed(notebook_id, cell_id)
+    part_of = _parts.get((notebook_id, cell_id))
+    run = _runs[build_id] = _Run(notebook_id, cell_id, part_of=part_of)
+    if part_of is None:
+        # What a run before it showed, one stopped or lost, is no part of this one's.
+        clear_streamed(notebook_id, cell_id)
     return run
 
 
@@ -118,6 +166,7 @@ def live_console(notebook_id: str, cell_id: str) -> dict[str, str]:
     absent. A tool reads it from a thread, hence the copies.
     """
     for run in list(_runs.values()):
+        # A cell's own comes ahead of its instances', which are registered under it.
         if run.notebook_id == notebook_id and run.cell_id == cell_id:
             return run.shown()
     return {}
@@ -148,6 +197,12 @@ async def deliver(build_id: str, stream: str, seq: int, text: str) -> bool:
     while state.next_seq in state.pending:
         ready.append((state.next_seq, state.pending.pop(state.next_seq)))
         state.next_seq += 1
+
+    if run.part_of is not None:
+        for _, chunk in ready:
+            state.tail = (state.tail + chunk)[-_TAIL_CHARS:]
+            run.part_of.say(stream, chunk)
+        return True
 
     from strata.notebook.protocol import MessageType
     from strata.notebook.ws import (
@@ -182,7 +237,14 @@ def feed(build_id: str, stream: str, text: str) -> None:
     run = _runs.get(build_id)
     if run is None:
         return
-    run.streams.setdefault(stream, _Stream()).queued.append(text)
+    state = run.streams.setdefault(stream, _Stream())
+    if run.part_of is not None:
+        # Queued there, behind the instances before it.
+        state.next_seq += 1
+        state.tail = (state.tail + text)[-_TAIL_CHARS:]
+        run.part_of.say(stream, text)
+        return
+    state.queued.append(text)
     if run.shower is None or run.shower.done():
         run.shower = asyncio.create_task(_show_queued(build_id, run))
 
@@ -246,3 +308,15 @@ async def relaying(
                 logger.warning(
                     "Could not clear relayed console for build %s", build_id, exc_info=True
                 )
+
+
+@contextlib.asynccontextmanager
+async def in_parts(notebook_id: str, cell_id: str) -> AsyncGenerator[Parts]:
+    """Make every run of the cell in the block a part of one console."""
+    parts = Parts(uuid.uuid4().hex)
+    async with relaying(parts.relay_id, notebook_id, cell_id):
+        _parts[(notebook_id, cell_id)] = parts
+        try:
+            yield parts
+        finally:
+            del _parts[(notebook_id, cell_id)]

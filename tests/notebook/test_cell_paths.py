@@ -1587,6 +1587,7 @@ class TestFanout:
             discard_cell_outputs=calls.discarded.append,
         )
         host = SimpleNamespace(
+            id="session",
             notebook_state=SimpleNamespace(get_cell=lambda _id: cell),
             # Read for its run token, never written: a write there fails.
             path=Path("/nonexistent/notebook"),
