@@ -4581,9 +4581,10 @@ client can do - there's no internal API.</p>
    response carries everything you need to render the UI cold - see <a href="#cold-start-payload">Cold-start payload</a> below. The
    <code>session_id</code> in the response is the route parameter for every subsequent
    call. The environment sync (<code>uv sync</code>, <code>renv</code> restore) runs as an
-   environment job that the open waits for, so cells can run once it
-   returns; sockets already connected to a reopened session see its
-   <code>environment_job_*</code> frames.</li>
+   environment job that the open waits up to 45 seconds for. Past that it
+   returns with <code>environment_job</code> still <code>running</code>, and cells are refused until
+   the job ends; <code>environment_job_*</code> frames say how it goes, also on sockets
+   already connected to a reopened session.</li>
 </ol>
 <p>Alternatively, on a personal server, if you already have a <code>session_id</code>
    from a previous open (page refresh case),

@@ -6768,7 +6768,9 @@ until <code>environment_job.status</code> is <code>completed</code> (or <code>fa
 <p><code>path</code> must be inside <code>STRATA_NOTEBOOK_STORAGE_DIR</code> (default
 <code>~/.strata/notebooks</code>; with multi-tenancy, the tenant's own subdirectory of it),
 and a relative <code>path</code> is taken from there. Any other path is a <code>400</code>.</p>
-<p>Returns notebook state with <code>session_id</code> and <code>dag</code>. A session already open on
+<p>Returns notebook state with <code>session_id</code> and <code>dag</code>. It waits up to 45 seconds for
+the notebook's environment; one that takes longer goes on as the <code>environment_job</code>
+in the answer, and cells are refused until it ends. A session already open on
 the path is returned rather than a second one: in personal mode any open
 session, in service mode only one the same principal opened. Before opening, when
 <code>STRATA_NOTEBOOK_SESSION_MIN_AVAILABLE_MB</code> is set and available memory is below

@@ -195,7 +195,9 @@ POST /v1/notebooks/open
 `~/.strata/notebooks`; with multi-tenancy, the tenant's own subdirectory of it),
 and a relative `path` is taken from there. Any other path is a `400`.
 
-Returns notebook state with `session_id` and `dag`. A session already open on
+Returns notebook state with `session_id` and `dag`. It waits up to 45 seconds for
+the notebook's environment; one that takes longer goes on as the `environment_job`
+in the answer, and cells are refused until it ends. A session already open on
 the path is returned rather than a second one: in personal mode any open
 session, in service mode only one the same principal opened. Before opening, when
 `STRATA_NOTEBOOK_SESSION_MIN_AVAILABLE_MB` is set and available memory is below

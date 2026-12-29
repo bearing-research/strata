@@ -31,9 +31,10 @@ The minimum sequence to render a notebook view:
    response carries everything you need to render the UI cold - see [Cold-start payload](#cold-start-payload) below. The
    `session_id` in the response is the route parameter for every subsequent
    call. The environment sync (`uv sync`, `renv` restore) runs as an
-   environment job that the open waits for, so cells can run once it
-   returns; sockets already connected to a reopened session see its
-   `environment_job_*` frames.
+   environment job that the open waits up to 45 seconds for. Past that it
+   returns with `environment_job` still `running`, and cells are refused until
+   the job ends; `environment_job_*` frames say how it goes, also on sockets
+   already connected to a reopened session.
 
    Alternatively, on a personal server, if you already have a `session_id`
    from a previous open (page refresh case),
