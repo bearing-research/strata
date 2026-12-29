@@ -157,6 +157,16 @@ class TestTheRecord:
 
         assert _report(observed) == {"subprocess_run": [Path(sys.executable).name]}
 
+    def test_asking_for_the_machines_name_is_not_a_read(self):
+        # What platform.uname() does where there is a uname to start, as importing h5py does.
+        with recording() as observed:
+            sys.audit("subprocess.Popen", "uname", ["uname", "-p"], None, None)
+        assert _report(observed) == {}
+
+        with recording() as observed:
+            sys.audit("os.system", "uname -m > out.txt; cat input.csv >> out.txt")
+        assert _report(observed) == {"subprocess_run": ["uname"]}
+
     def test_a_module_from_a_path_the_cell_added_is_reported_once(self, data, monkeypatch):
         (data / "audit_util_mod.py").write_text("VALUE = 1\n")
         monkeypatch.syspath_prepend(str(data))

@@ -15,13 +15,6 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
-- **A new example: a classic paper, rebuilt.** `examples/equal_opportunity` redoes the
-  credit score study of *Equality of Opportunity in Supervised Learning* (NeurIPS 2016)
-  from the Federal Reserve's tables, checks it against the paper's numbers, and tries its
-  rules on groups the paper does not. It starts a gallery section, Papers, rebuilt.
-- **A second classic paper, rebuilt.** `examples/graph_convolution` writes out Kipf and
-  Welling's graph convolutional network (ICLR 2017) in NumPy, checks the paper's two main
-  tables on the same three citation networks, and tries its seven models on other splits.
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
   /environment/jobs` takes `packages` for `add`. (#1929)
@@ -1268,6 +1261,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   because the site limits how often it is asked. A run now asks again up to three times
   after an HTTP 429 or 503, when the site says to, for at most a minute in all, and the
   error says when to try again.
+- **Importing h5py no longer asks you to declare what `uname` reads.** Python's `platform`
+  module starts `uname` for the processor's name, and the cell was told that a program's
+  reads were not seen. It reads no file. (#1944)
 - **A dict of numpy numbers no longer costs Run All its batch.** After a cell such as
   `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
   on its own, and the cells after it started over in a new process. The log now also

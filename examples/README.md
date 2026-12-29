@@ -42,10 +42,8 @@ strata run examples/iris_classification
 
 ### Papers, rebuilt
 
-| Notebook | What it shows |
-|---|---|
-| [`equal_opportunity/`](equal_opportunity/) | The credit score study of *Equality of Opportunity in Supervised Learning* (NeurIPS 2016) from the Federal Reserve's tables, checked against the paper's numbers. |
-| [`graph_convolution/`](graph_convolution/) | *Semi-Supervised Classification with Graph Convolutional Networks* (ICLR 2017) in NumPy, its two main tables checked, then the same models on other splits of the data. |
+Older papers from top conferences, rebuilt as notebooks and checked against their own numbers, are in
+[bearing-research/papers](https://github.com/bearing-research/papers).
 
 ### Feature showcases
 

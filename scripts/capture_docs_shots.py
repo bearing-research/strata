@@ -826,8 +826,6 @@ EXAMPLE_SHOTS = {
     "caching": ExampleShot(),
     "data_viewer": ExampleShot(),
     "each_pipeline": ExampleShot(needs=("docker",)),
-    "equal_opportunity": ExampleShot(),
-    "graph_convolution": ExampleShot(),
     "iris_classification": ExampleShot(),
     "keeling_curve": ExampleShot(),
     "library_cells": ExampleShot(focus="Pure module cell"),
