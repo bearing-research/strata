@@ -19,6 +19,7 @@ import shutil
 import threading
 import time as _time
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -214,11 +215,17 @@ class EnvironmentJobs:
         *,
         action: str,
         package: str | None = None,
+        packages: Sequence[str] = (),
         requirements_text: str | None = None,
         environment_yaml_text: str | None = None,
         python_version: str | None = None,
     ) -> EnvironmentJobSnapshot:
-        """Start an asynchronous notebook environment job."""
+        """Start an asynchronous notebook environment job.
+
+        *packages* are what an ``add`` of several takes, in one resolve, in place of *package*.
+        """
+        if packages:
+            package = " ".join(packages)
         # R actions reuse the env-job machinery; ``_run_environment_job`` dispatches on ``action``.
         valid_actions = {
             "add",
@@ -309,6 +316,7 @@ class EnvironmentJobs:
         task = asyncio.create_task(
             self._run(
                 job,
+                packages=packages,
                 requirements_text=requirements_text,
                 environment_yaml_text=environment_yaml_text,
                 python_version=python_version,
@@ -322,6 +330,7 @@ class EnvironmentJobs:
         self,
         job: EnvironmentJobSnapshot,
         *,
+        packages: Sequence[str] = (),
         requirements_text: str | None = None,
         environment_yaml_text: str | None = None,
         python_version: str | None = None,
@@ -348,7 +357,7 @@ class EnvironmentJobs:
                 stale_cell_ids = await self._run_dependency(
                     job,
                     action=job.action,
-                    package=job.package,
+                    packages=packages or [job.package],
                 )
             job.status = "completed"
             job.phase = "completed"
@@ -462,7 +471,7 @@ class EnvironmentJobs:
         job: EnvironmentJobSnapshot,
         *,
         action: str,
-        package: str,
+        packages: Sequence[str],
     ) -> list[str]:
         """Run ``uv add`` / ``uv remove`` as a background job."""
         timeout = 120
@@ -479,11 +488,11 @@ class EnvironmentJobs:
             )
             if action == "add":
                 result = await self.host.backend.add_streaming(
-                    package, timeout=timeout, on_update=on_update
+                    *packages, timeout=timeout, on_update=on_update
                 )
             elif action == "remove":
                 result = await self.host.backend.remove_streaming(
-                    package, timeout=timeout, on_update=on_update
+                    packages[0], timeout=timeout, on_update=on_update
                 )
             else:
                 raise RuntimeError(f"Unsupported dependency action: {action!r}")

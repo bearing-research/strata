@@ -1030,14 +1030,14 @@ class ProjectEnvBackend:
         return await asyncio.to_thread(self.sync, python_version=python_version, timeout=timeout)
 
     async def add_streaming(
-        self, package: str, *, timeout: int, on_update: _StreamCallback | None
+        self, *packages: str, timeout: int, on_update: _StreamCallback | None
     ) -> _UvCommandResult:
-        return self._mutation("add", package)
+        return self._mutation("add", packages)
 
     async def remove_streaming(
         self, package: str, *, timeout: int, on_update: _StreamCallback | None
     ) -> _UvCommandResult:
-        return self._mutation("remove", package)
+        return self._mutation("remove", [package])
 
     async def lock_streaming(
         self, *, timeout: int, on_update: _StreamCallback | None

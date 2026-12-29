@@ -777,7 +777,8 @@ POST /v1/notebooks/{session_id}/environment/jobs
 ```
 
 Actions: `add`, `remove` and `r_add` (each needs `package`), `sync`, `import`,
-`r_init`. A Python version change goes through
+`r_init`. `add` takes `"packages": ["scipy", "matplotlib"]` in place of `package` to add
+several in one resolve. A Python version change goes through
 [Change Python Version](#change-python-version). Returns **202** with the job.
 
 For `import`, send exactly one of `requirements` or `environment_yaml`.

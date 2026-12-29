@@ -68,8 +68,7 @@ class EnvironmentBackend(Protocol):
 
     async def add_streaming(
         self,
-        package: str,
-        *,
+        *packages: str,
         timeout: int,
         on_update: _StreamCallback | None,
     ) -> _UvCommandResult:
@@ -166,8 +165,7 @@ class UvBackend:
 
     async def add_streaming(
         self,
-        package: str,
-        *,
+        *packages: str,
         timeout: int,
         on_update: _StreamCallback | None,
     ) -> _UvCommandResult:
@@ -175,7 +173,7 @@ class UvBackend:
 
         return await run_uv_command_streaming(
             self.notebook_dir,
-            ["add", package],
+            ["add", *packages],
             timeout=timeout,
             display_name="uv add",
             on_update=on_update,

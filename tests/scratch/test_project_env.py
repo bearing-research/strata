@@ -761,6 +761,11 @@ def test_a_dependency_change_is_refused_with_the_projects_command(tmp_path):
     removed = backend.remove("numpy", timeout=10)
     assert "`uv remove numpy`" in (removed.error or "")
 
+    streamed = asyncio.run(backend.add_streaming("numpy", "scipy", timeout=10, on_update=None))
+    assert f"`uv add numpy scipy` in {tmp_path}" in (streamed.error or "")
+    streamed = asyncio.run(backend.remove_streaming("numpy", timeout=10, on_update=None))
+    assert "`uv remove numpy`" in (streamed.error or "")
+
 
 def test_a_project_change_or_an_install_means_syncing_again(project):
     _pyproject(project, extra="\n[tool.poetry]\n")

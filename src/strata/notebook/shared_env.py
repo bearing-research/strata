@@ -374,14 +374,13 @@ class SharedEnvBackend:
 
     async def add_streaming(
         self,
-        package: str,
-        *,
+        *packages: str,
         timeout: int,
         on_update: _StreamCallback | None,
     ) -> _UvCommandResult:
         changed = await run_uv_command_streaming(
             self.notebook_dir,
-            ["add", "--no-sync", package],
+            ["add", "--no-sync", *packages],
             timeout=timeout,
             display_name="uv add",
             on_update=on_update,

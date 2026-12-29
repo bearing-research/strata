@@ -1376,13 +1376,13 @@ async function listDependencies(notebookId: string): Promise<DependencyListRespo
   return readJson<DependencyListResponse>(resp)
 }
 
-async function addDependency(notebookId: string, pkg: string): Promise<EnvironmentResponse> {
+async function addDependency(notebookId: string, packages: string[]): Promise<EnvironmentResponse> {
   const resp = await fetchWithTimeout(
     `${STRATA_BASE}/v1/notebooks/${notebookId}/environment/jobs`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'add', package: pkg }),
+      body: JSON.stringify({ action: 'add', packages }),
     },
   )
   if (!resp.ok) {
