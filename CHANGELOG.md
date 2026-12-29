@@ -1228,6 +1228,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   new run. (#1925)
 - **A package name that is refused no longer locks the package box.** It stayed disabled
   until the page was reloaded. (#1925)
+- **A large package has time to install.** Adding one was stopped after two minutes, and
+  building a notebook's environment after one, which PyTorch on an empty cache, or any
+  package on a slow line, can pass. Each has half an hour now; its output shows meanwhile. Opening
+  a notebook waits 45 seconds for its environment, then opens while it installs. (#1930)
 - **A running cell can no longer be deleted.** It is refused until the cell is cancelled, as
   over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up

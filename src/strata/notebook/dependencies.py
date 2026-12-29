@@ -41,6 +41,11 @@ from strata.serving import server_config
 logger = logging.getLogger(__name__)
 _MAX_OPERATION_LOG_CHARS = 12_000
 
+# Seconds one uv install may take. Gigabytes (torch) on a slow line with an empty cache
+# are many minutes, and uv gives up on a dead connection itself, so this only ends one
+# that hangs.
+UV_INSTALL_TIMEOUT = 1800
+
 # Per-notebook locks: concurrent ``uv add`` calls can corrupt uv.lock.
 _locks: dict[str, threading.Lock] = {}
 _locks_lock = threading.Lock()
@@ -1184,7 +1189,7 @@ def import_requirements_text(
     notebook_dir: Path,
     requirements_text: str,
     *,
-    timeout: int = 180,
+    timeout: int = UV_INSTALL_TIMEOUT,
 ) -> RequirementsImportResult:
     """Replace direct notebook dependencies from ``requirements.txt`` text."""
     normalized_requirements = parse_requirements_text(requirements_text)
@@ -1261,7 +1266,7 @@ async def import_requirements_text_streaming(
     notebook_dir: Path,
     requirements_text: str,
     *,
-    timeout: int = 180,
+    timeout: int = UV_INSTALL_TIMEOUT,
     on_update: Callable[[str, str, bool], Awaitable[None] | None] | None = None,
 ) -> RequirementsImportResult:
     """Replace direct notebook dependencies from ``requirements.txt`` with live logs."""
@@ -1345,7 +1350,7 @@ def import_environment_yaml_text(
     notebook_dir: Path,
     environment_yaml_text: str,
     *,
-    timeout: int = 180,
+    timeout: int = UV_INSTALL_TIMEOUT,
 ) -> RequirementsImportResult:
     """Best-effort import of Conda-style ``environment.yaml`` into notebook deps."""
     requirements, warnings = parse_environment_yaml_text(environment_yaml_text)
@@ -1362,7 +1367,7 @@ async def import_environment_yaml_text_streaming(
     notebook_dir: Path,
     environment_yaml_text: str,
     *,
-    timeout: int = 180,
+    timeout: int = UV_INSTALL_TIMEOUT,
     on_update: Callable[[str, str, bool], Awaitable[None] | None] | None = None,
 ) -> RequirementsImportResult:
     """Best-effort ``environment.yaml`` import with live ``uv sync`` output."""
@@ -1407,7 +1412,7 @@ def add_dependency(
     notebook_dir: Path,
     *packages: str,
     dev: bool = False,
-    timeout: int = 120,
+    timeout: int = UV_INSTALL_TIMEOUT,
 ) -> DependencyChangeResult:
     """Add Python packages to the notebook with one ``uv add`` (``--dev`` when *dev*).
 
@@ -1421,7 +1426,11 @@ def add_dependency(
 
 
 def _add_dependency_locked(
-    notebook_dir: Path, packages: Sequence[str], *, dev: bool = False, timeout: int = 120
+    notebook_dir: Path,
+    packages: Sequence[str],
+    *,
+    dev: bool = False,
+    timeout: int = UV_INSTALL_TIMEOUT,
 ) -> DependencyChangeResult:
     old_lockfile_hash = _lockfile_hash(notebook_dir)
     package = " ".join(packages)
@@ -1455,7 +1464,7 @@ def ensure_dev_tool(
     notebook_dir: Path,
     tool: str,
     *,
-    timeout: int = 120,
+    timeout: int = UV_INSTALL_TIMEOUT,
 ) -> DependencyChangeResult:
     """Provision a dev tool (pytest / ruff / ty / mypy) into the notebook.
 
@@ -1469,7 +1478,7 @@ def ensure_dev_tool(
 def remove_dependency(
     notebook_dir: Path,
     *packages: str,
-    timeout: int = 120,
+    timeout: int = UV_INSTALL_TIMEOUT,
 ) -> DependencyChangeResult:
     """Remove Python packages with one ``uv remove``, re-resolving and syncing .venv."""
     lock = _get_notebook_lock(notebook_dir)
@@ -1478,7 +1487,7 @@ def remove_dependency(
 
 
 def _remove_dependency_locked(
-    notebook_dir: Path, packages: Sequence[str], *, timeout: int = 120
+    notebook_dir: Path, packages: Sequence[str], *, timeout: int = UV_INSTALL_TIMEOUT
 ) -> DependencyChangeResult:
     old_lockfile_hash = _lockfile_hash(notebook_dir)
     package = " ".join(packages)
