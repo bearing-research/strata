@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import http.server
 import threading
+import time
+from email.utils import formatdate
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlparse
@@ -31,6 +33,8 @@ class _Origin:
         self.requests: list[tuple[str, dict[str, str]]] = []
         self.methods: list[str] = []
         self.redirect_to: str | None = None
+        # Answered in turn before anything else: a status, and a ``Retry-After`` or none.
+        self.busy: list[tuple[int, str | None]] = []
         # As a pre-signed GET URL does: a HEAD is signed for another method, and fails.
         self.refuse_head = False
         origin = self
@@ -47,6 +51,14 @@ class _Origin:
             def do_GET(self):  # noqa: N802
                 origin.requests.append((self.path, dict(self.headers)))
                 origin.methods.append(self.command)
+                if origin.busy:
+                    status, after = origin.busy.pop(0)
+                    self.send_response(status)
+                    if after is not None:
+                        self.send_header("Retry-After", after)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if origin.redirect_to and self.path == "/redirect":
                     self.send_response(302)
                     self.send_header("Location", origin.redirect_to)
@@ -163,6 +175,67 @@ class TestTheCache:
         digest_dir = (tmp_path / ".strata" / "fetch" / fetched.sha256).resolve()
         assert fetched.path.parent == digest_dir
         assert fetched.path.read_bytes() == origin.body
+
+    @pytest.fixture
+    def waited(self, monkeypatch):
+        waited: list[float] = []
+        monkeypatch.setattr(fetch_module.time, "sleep", waited.append)
+        return waited
+
+    @pytest.mark.parametrize(
+        ("after", "wait"),
+        [(None, 1.0), ("2", 2.0), ("0", 1.0), ("in 20 s", 20.0), ("20 s ago", 1.0), ("soon", 1.0)],
+    )
+    def test_a_run_waits_for_a_busy_host_as_long_as_it_asks(
+        self, tmp_path, origin, waited, after, wait
+    ):
+        """In seconds or as a time, and never less than the run would have on its own."""
+        if after in ("in 20 s", "20 s ago"):
+            after = formatdate(time.time() + (20 if after == "in 20 s" else -20), usegmt=True)
+        origin.busy = [(429, after)]
+        fetched = _cache(tmp_path).resolve(FetchSpec(name="zones", url=origin.url()), max_age=0)
+
+        assert fetched.path.read_bytes() == origin.body
+        assert waited == [pytest.approx(wait, abs=1.5 if wait == 20.0 else 0)]
+
+    @pytest.mark.parametrize(
+        ("busy", "said", "times"),
+        [
+            ([(429, None)] * 4, "Run the cell again in a while", [1.0, 3.0, 9.0]),
+            ([(429, "0")] * 4, "Run the cell again in a while", [1.0, 3.0, 9.0]),
+            ([(503, "3600")], "Run the cell again in 3600 seconds", []),
+            ([(500, None)], "answered HTTP 500$", []),
+        ],
+    )
+    def test_a_host_that_stays_busy_fails_the_run_and_says_when_to_come_back(
+        self, tmp_path, origin, waited, busy, said, times
+    ):
+        origin.busy = busy
+        with pytest.raises(FetchError, match=said):
+            _cache(tmp_path).resolve(FetchSpec(name="zones", url=origin.url()), max_age=0)
+        assert waited == times
+
+    def test_a_run_waits_a_minute_in_all(self, tmp_path, origin, waited):
+        """A cell may read many files from one host."""
+        cache = _cache(tmp_path)
+        for name in ("zones", "trips"):
+            origin.busy = [(429, "25")]
+            cache.resolve(FetchSpec(name=name, url=origin.url(f"/{name}.csv")), max_age=0)
+        origin.busy = [(429, "25")]
+        with pytest.raises(FetchError, match="HTTP 429"):
+            cache.resolve(FetchSpec(name="fares", url=origin.url("/fares.csv")), max_age=0)
+        assert waited == [25.0, 25.0]
+
+    def test_staleness_never_waits_for_a_busy_host(self, tmp_path, origin, waited):
+        """It is worked out on every edit."""
+        now = [1000.0]
+        cache = _cache(tmp_path, clock=lambda: now[0])
+        spec = FetchSpec(name="zones", url=origin.url())
+        cache.resolve(spec)
+        now[0] += 3600
+        origin.busy = [(429, "1")]
+        assert ":unresolved:" in cache.fingerprint(spec)
+        assert waited == []
 
     def test_a_tampered_index_entry_is_not_followed(self, tmp_path, origin):
         import json

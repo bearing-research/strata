@@ -77,6 +77,9 @@ async function shoot(page, output, path) {
     el.scrollIntoView({ block: 'start' })
   })
   await page.waitForTimeout(200)
+  // A shot draws the page, and the cells above can settle and move the output as it does:
+  // measure after one.
+  await page.screenshot()
   const box = await output.boundingBox()
   if (!box) throw new Error(`${path}: the element to shoot has no box`)
   const isPlot = await output.evaluate((el) => el.tagName === 'IMG')

@@ -7,6 +7,7 @@ marked as stale, and re-execution should reflect the new values.
 from __future__ import annotations
 
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -228,6 +229,12 @@ class TestARestEditDuringARun:
             with ws_connect(client, sid) as ws:
                 ws.run_all()
                 ws.receive_until("cell_status", cell_id="a", status="ready", max_messages=300)
+
+                # Refused until b takes over as the running cell, soon after a's result.
+                deadline = time.monotonic() + 10
+                while session.notebook_state.get_cell("b").status.value != "running":
+                    assert time.monotonic() < deadline, "b never started"
+                    time.sleep(0.01)
 
                 assert client.delete(f"/v1/notebooks/{sid}/cells/a").status_code == 200
                 assert session.notebook_state.get_cell("b").status.value == "running"

@@ -167,12 +167,14 @@ class BatchContext:
     write_input_file: Callable[..., Path | None]
 
 
-async def _drain_stream(stream: asyncio.StreamReader) -> None:
-    """Read and discard ``stream`` until EOF, so chatty native code cannot fill the pipe."""
+async def _drain_stream(stream: asyncio.StreamReader) -> bytes:
+    """Read ``stream`` until EOF, so chatty native code cannot fill the pipe, and return its end."""
+    tail = b""
     while True:
         chunk = await stream.read(4096)
         if not chunk:
-            return
+            return tail
+        tail = (tail + chunk)[-4096:]
 
 
 def _died_mid_cell(
@@ -516,7 +518,14 @@ async def run_batch(
                     end_reason, failed_cell_id = _died_mid_cell(proc, cell_results, watchdog_state)
 
                 await proc.wait()
-                await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
+                _, stderr_end = await asyncio.gather(
+                    stdout_task, stderr_task, return_exceptions=True
+                )
+                if end_reason == "subprocess_died" and isinstance(stderr_end, bytes) and stderr_end:
+                    logger.warning(
+                        "That harness's stderr ended with:\n%s",
+                        stderr_end.decode("utf-8", errors="replace"),
+                    )
         finally:
             for fd in (frame_w, resp_r, frame_r, resp_w):
                 if fd >= 0:

@@ -17,6 +17,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A new example: a classic paper, rebuilt.** `examples/equal_opportunity` redoes the
+  credit score study of *Equality of Opportunity in Supervised Learning* (NeurIPS 2016)
+  from the Federal Reserve's tables, checks it against the paper's numbers, and tries its
+  rules on groups the paper does not. It starts a gallery section, Papers, rebuilt.
+- **A second classic paper, rebuilt.** `examples/graph_convolution` writes out Kipf and
+  Welling's graph convolutional network (ICLR 2017) in NumPy, checks the paper's two main
+  tables on the same three citation networks, and tries its seven models on other splits.
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
   /environment/jobs` takes `packages` for `add`. (#1929)
@@ -1250,6 +1257,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   a dict of modules, one per item. (#1931)
 - **A snapshot leaves out a run's checkpoints.** Sharing a training notebook listed, and on a
   shared store copied, the model and optimizer of every epoch. (#1931)
+- **`@fetch` waits for a busy host.** A cell that reads many files from one site could fail
+  because the site limits how often it is asked. A run now asks again up to three times
+  after an HTTP 429 or 503, when the site says to, for at most a minute in all, and the
+  error says when to try again.
+- **A dict of numpy numbers no longer costs Run All its batch.** After a cell such as
+  `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
+  on its own, and the cells after it started over in a new process. The log now also
+  carries the last words of a process that ends that way.
 - **Sharing several results sends what they share once.** Each promoted result uploaded every
   step behind it again, a trained model among them, and an `@each` result did so for every
   item. Bytes the other store holds are not sent, and the promote route answers where each

@@ -40,6 +40,13 @@ strata run examples/iris_classification
 | [`iris_classification/`](iris_classification/) | sklearn classifier on the Iris dataset. Shows how artifacts flow between cells. |
 | [`titanic_ml/`](titanic_ml/) | Survival prediction end-to-end: load, feature-engineer, train three classifiers, evaluate the best. |
 
+### Papers, rebuilt
+
+| Notebook | What it shows |
+|---|---|
+| [`equal_opportunity/`](equal_opportunity/) | The credit score study of *Equality of Opportunity in Supervised Learning* (NeurIPS 2016) from the Federal Reserve's tables, checked against the paper's numbers. |
+| [`graph_convolution/`](graph_convolution/) | *Semi-Supervised Classification with Graph Convolutional Networks* (ICLR 2017) in NumPy, its two main tables checked, then the same models on other splits of the data. |
+
 ### Feature showcases
 
 | Notebook | What it shows |
