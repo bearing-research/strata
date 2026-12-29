@@ -66,6 +66,26 @@ want under your storage root instead:
 
 </div>
 
+## Papers, rebuilt
+
+<div class="grid cards" markdown>
+
+-   [![Equality of Opportunity, rebuilt: how many people who would repay get a loan under each rule, and the profit each rule keeps.](../assets/examples/equal_opportunity-light.webp#only-light)![Equality of Opportunity, rebuilt: how many people who would repay get a loan under each rule, and the profit each rule keeps.](../assets/examples/equal_opportunity-dark.webp#only-dark)](../examples/equal_opportunity.md)
+
+    **[equal_opportunity](../examples/equal_opportunity.md)**: the credit
+    score study of Hardt, Price and Srebro (NeurIPS 2016, Test of Time award
+    2026) from the Federal Reserve's own tables, its numbers checked against
+    the paper, then the same rules on groups the paper does not try.
+
+-   [![Graph convolutional networks, rebuilt: six models on three citation networks, on the paper's split and on random ones.](../assets/examples/graph_convolution-light.webp#only-light)![Graph convolutional networks, rebuilt: six models on three citation networks, on the paper's split and on random ones.](../assets/examples/graph_convolution-dark.webp#only-dark)](../examples/graph_convolution.md)
+
+    **[graph_convolution](../examples/graph_convolution.md)**: Kipf and
+    Welling's network (ICLR 2017) written out in NumPy, its two main tables
+    checked against the paper, then the same seven models on other splits of
+    the data, where the best one is less clear.
+
+</div>
+
 ## Variant cells
 
 <div class="grid cards" markdown>
