@@ -774,6 +774,7 @@ def _chain(store, artifact, max_depth: int = 10) -> list[dict[str, Any]]:
             "build_env": node.build_env,
             "principal": node.principal,
             "content_sha256": node.content_sha256,
+            "doi": node.doi,
         }
         for node in lineage.nodes
     ]

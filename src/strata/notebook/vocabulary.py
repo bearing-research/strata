@@ -706,7 +706,7 @@ def _strata_annotations() -> list[cg.Annotation]:
             parse=_lines(
                 _parse_mount_annotation,
                 "mount_unreadable",
-                "expected `@mount <name> <uri> [ro|rw] [credential=<name>]`",
+                "expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`",
             ),
             in_key=False,
             validate=_validate_mounts,

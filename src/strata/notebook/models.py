@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# What people paste in front of a DOI: its resolver's address, or its scheme.
+_DOI_LINK = re.compile(r"^https?://(?:dx\.|www\.)?doi\.org/", re.IGNORECASE)
+_DOI_SCHEME = re.compile(r"^doi:", re.IGNORECASE)
+
+
+def bare_doi(written: str) -> str:
+    """*written* without a ``doi:`` or ``https://doi.org/`` in front."""
+    # A link has its reserved characters escaped; the DOI itself has none.
+    link = _DOI_LINK.match(written)
+    return unquote(written[link.end() :]) if link else _DOI_SCHEME.sub("", written)
 
 
 class MountMode(StrEnum):
@@ -56,6 +69,17 @@ class MountSpec(BaseModel):
             "part of provenance; its values never are."
         ),
     )
+    doi: str | None = Field(
+        default=None,
+        description="DOI of the dataset the files are from, for the lineage to cite",
+        pattern=r"^10\.\d{4,9}/\S+$",
+    )
+
+    @field_validator("doi", mode="before")
+    @classmethod
+    def _as_bare_doi(cls, value: object) -> object:
+        """The forms people paste, as the annotation takes them; empty is none."""
+        return bare_doi(value.strip()) or None if isinstance(value, str) else value
 
 
 class TableWriteSpec(BaseModel):

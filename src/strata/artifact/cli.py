@@ -728,7 +728,7 @@ def _shown_values(
         version=artifact.version,
         tenant_filter=None,
         max_depth=max_depth,
-        values=True,
+        published=True,
     )
     return {
         f"{node.artifact_id}@v={node.version}": node.value_json
