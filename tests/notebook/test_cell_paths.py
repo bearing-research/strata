@@ -3577,6 +3577,7 @@ class TestRunBatch:
         monkeypatch.setattr(batch, "identity_env", lambda env, user, _: {"env": env, "user": user})
         monkeypatch.setattr(batch, "spawn_kwargs", lambda user: {"spawned_as": user})
         monkeypatch.setattr(batch, "lifeline_handoff", lambda: ((), {"LIFE": "1"}))
+        monkeypatch.setattr(batch, "batch_cell_wiring", lambda *_args: {})  # c reads nothing
         yield seen
         close_writer()
 

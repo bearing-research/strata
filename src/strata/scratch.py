@@ -151,7 +151,12 @@ def _sync_state(url: str, session_id: str) -> str | None:
     if response.status_code == 404:
         return None
     response.raise_for_status()
-    return response.json()["environment"]["sync_state"]
+    answered = response.json()
+    # The state reads ready a moment before the job that made it ends, and cells are refused
+    # until then.
+    if (answered["environment_job"] or {}).get("status") == "running":
+        return "pending"
+    return answered["environment"]["sync_state"]
 
 
 def _environment(url: str, session_id: str) -> str | None:

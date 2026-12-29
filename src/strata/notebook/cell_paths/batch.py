@@ -33,6 +33,7 @@ from strata.notebook.cell_paths.module_export import write_module_export_outputs
 from strata.notebook.dag import upstream_that_failed
 from strata.notebook.env import moved_input
 from strata.notebook.execution_result import hit_console
+from strata.notebook.graph import analysis_with
 from strata.notebook.harness_env import in_environment
 from strata.notebook.harness_user import (
     LocalExecutionRefused,
@@ -70,6 +71,12 @@ logger = logging.getLogger(__name__)
 
 # How long a harness whose pipe broke is given to be reaped, so its end can be named.
 _DIED_WAIT_SECONDS = 5.0
+
+
+REWIRED = (
+    "A cell this one reads from was deleted or changed while Run All was running, so it "
+    "did not run. Run it again."
+)
 
 
 @dataclass(kw_only=True)
@@ -137,6 +144,9 @@ class BatchInputs:
     ran: set[str] = field(default_factory=set)
     # (cell, variable) the harness was sent.
     staged: set[tuple[str, str]] = field(default_factory=set)
+    # Each cell's inputs by the cell that gives them, as the batch started: what the
+    # harness binds, whatever the notebook is edited to meanwhile.
+    wired: dict[str, dict[str, set[str]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -334,9 +344,14 @@ async def run_batch(
                 # One token for the batch: Run All acts as whoever started it, and each
                 # cell's scans count under it by cell id.
                 run_token = token_scope.enter_context(context.run_token(batch_timeout_seconds))
+                inputs.wired = {
+                    spec["cell_id"]: batch_cell_wiring(host, spec["cell_id"], spec["source"])
+                    for spec in cell_specs
+                }
                 manifest = {
                     "cells": [
-                        {**spec, "inputs": batch_cell_inputs(host, spec)} for spec in cell_specs
+                        {**spec, "inputs": sorted(set().union(*wired.values()))}
+                        for spec, wired in zip(cell_specs, inputs.wired.values(), strict=True)
                     ],
                     **await in_thread(context.harness_fields),
                 }
@@ -952,13 +967,19 @@ async def batch_service_loop(
     return end_reason, failed_cell_id
 
 
-def batch_cell_inputs(host: ExecutorHost, spec: dict[str, Any]) -> list[str]:
-    """The names a batched cell is given, as a single run loads them: those its
-    upstreams are wired to give it."""
-    cell = host.notebook_state.get_cell(spec["cell_id"])
+def batch_cell_wiring(host: ExecutorHost, cell_id: str, source: str) -> dict[str, set[str]]:
+    """The names *source* is given as *cell_id*, by the cell that gives them, in the notebook
+    as it is now; none while it has no graph, as nothing is keyed upstream then."""
+    cell = host.notebook_state.get_cell(cell_id)
     if cell is None:
-        return []
-    return sorted({name for up in cell.upstream_ids for name in host.wired_variables(cell.id, up)})
+        return {}
+    analysis = analysis_with(
+        cell.model_copy(update={"source": source}), host.notebook_state, host.analysis
+    )
+    if analysis.structural_errors:
+        return {}
+    wired = analysis.graph.wired_inputs.get(cell_id, {})
+    return {giver: set(names) for giver, names in wired.items() if names}
 
 
 def unheld_inputs(
@@ -1188,17 +1209,29 @@ async def batch_service_cache_check(
     # The partition's source, not the session's: a mid-batch edit must not decide whether
     # this run is a hit.
     source = executed_sources.get(cell_id, cell.source)
+
+    def rewired() -> bool:
+        # The harness binds what the batch wired, and the key and the inputs sent are over
+        # the notebook as it is now: a cell this one reads was deleted meanwhile, or gives
+        # another name. Asked after each wait an edit may land in.
+        wired = inputs.wired.get(cell_id)
+        return wired is not None and batch_cell_wiring(host, cell_id, source) != wired
+
     keyed = await context.key_cell(cell_id, source)
     if isinstance(keyed, str):
         # As a single run: a cell whose inputs cannot be had does not run.
         return {"cache_hit": False, "provenance_hash": "", "error": keyed}
     prov = keyed.provenance
+    if rewired():
+        return {"cache_hit": False, "provenance_hash": "", "error": REWIRED}
     provenance[cell_id] = prov
 
     async def miss() -> dict[str, Any]:
         mounted = await context.mount_cell(prov)
         if isinstance(mounted, str):
             return {"cache_hit": False, "provenance_hash": "", "error": mounted}
+        if rewired():
+            return {"cache_hit": False, "provenance_hash": "", "error": REWIRED}
         provenance[cell_id], mounts = mounted
         unheld = unheld_inputs(host, cell_id, inputs)
         staged = await in_thread(lambda: stage_inputs(host, context, unheld, inputs))

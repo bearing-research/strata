@@ -686,3 +686,18 @@ def test_a_stop_does_not_wait_on_another_server_at_its_port(monkeypatch, taken_p
     daemon = scratch.Daemon(url=f"http://127.0.0.1:{taken_port}", session_id="s", pid=12345)
 
     scratch._stop(daemon, timeout=1.0)
+
+
+@pytest.mark.parametrize(
+    ("job", "state"),
+    [(None, "ready"), ({"status": "completed"}, "ready"), ({"status": "running"}, "pending")],
+)
+def test_an_environment_is_ready_once_its_job_ends(monkeypatch, job, state):
+    """The state says ready first, and a run in between was refused."""
+    answer = {"environment": {"sync_state": "ready"}, "environment_job": job}
+    monkeypatch.setattr(
+        scratch.httpx,
+        "get",
+        lambda url, **kwargs: httpx.Response(200, json=answer, request=httpx.Request("GET", url)),
+    )
+    assert scratch._environment("http://x", "s") == state

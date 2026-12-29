@@ -197,6 +197,13 @@ class TestARestEditDuringARun:
             .add_cell("c", "z = y * 10\nz", "b")
         )
 
+    def _wait_for_b(self, session):
+        """Until b takes over as the running cell, which is told before or after a's result."""
+        deadline = time.monotonic() + 10
+        while session.notebook_state.get_cell("b").status.value != "running":
+            assert time.monotonic() < deadline, "b never started"
+            time.sleep(0.01)
+
     def test_the_running_cell_refuses_an_edit_and_a_delete(self, setup):
         client, tmp = setup
         release = tmp / "release"
@@ -230,17 +237,47 @@ class TestARestEditDuringARun:
                 ws.run_all()
                 ws.receive_until("cell_status", cell_id="a", status="ready", max_messages=300)
 
-                # Refused until b takes over as the running cell, soon after a's result.
-                deadline = time.monotonic() + 10
-                while session.notebook_state.get_cell("b").status.value != "running":
-                    assert time.monotonic() < deadline, "b never started"
-                    time.sleep(0.01)
+                self._wait_for_b(session)
 
                 assert client.delete(f"/v1/notebooks/{sid}/cells/a").status_code == 200
                 assert session.notebook_state.get_cell("b").status.value == "running"
 
                 release.touch()
                 ws.receive_until("cell_output", cell_id="b", max_messages=300)
+
+    @pytest.mark.parametrize(
+        "giver, change",
+        [("a", "delete"), ("a2", "delete"), ("a2", "rename"), ("a", "delete, and edit d")],
+    )
+    def test_a_cell_whose_input_went_during_a_run_all_does_not_run(self, setup, giver, change):
+        """The batch holds the old x, which the notebook no longer gives d (or gives it from
+        a, which a2 shadowed)."""
+        client, tmp = setup
+        release = tmp / "release"
+        nb = self._chain(tmp, release)
+        if giver == "a2":
+            nb.add_cell("a2", "x = 2", "a")
+        nb.add_cell("d", "w = x + 100", "c").add_cell("e", "w", "d")
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                ws.run_all()
+                ws.receive_until("cell_status", cell_id=giver, status="ready", max_messages=300)
+                self._wait_for_b(session)
+                url = f"/v1/notebooks/{sid}/cells/{giver}"
+                if change.startswith("delete"):
+                    changed = client.delete(url)
+                else:
+                    changed = client.put(url, json={"source": "q = 2"})
+                if change.endswith("edit d"):
+                    edited = {"source": "w = x + 100  # undone later"}
+                    assert client.put(f"/v1/notebooks/{sid}/cells/d", json=edited).is_success
+                release.touch()
+                assert changed.status_code == 200
+
+                told = ws.receive_until("cell_error", cell_id="d", max_messages=300)
+                assert "deleted or changed while Run All was running" in told["payload"]["error"]
+                ws.receive_until("cell_status", cell_id="d", status="error", max_messages=300)
+                assert session.notebook_state.get_cell("d").artifact_uris == {}
 
     def test_an_edit_of_another_cell_leaves_it_running(self, setup):
         client, tmp = setup

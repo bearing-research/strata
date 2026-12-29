@@ -1263,6 +1263,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
   on its own, and the cells after it started over in a new process. The log now also
   carries the last words of a process that ends that way.
+- **Run All does not keep a result made from a deleted input.** When a cell was deleted, or
+  renamed what it gives, while Run All went on, a later cell that read it still ran on the
+  old value, showed as ready, and was served from the cache afterwards. It now says that
+  what it reads changed, and does not run.
+- **A new scratchpad's first run waits for a slow install.** When the first install took
+  more than 45 seconds, the run could be refused with "Environment update in progress", as
+  the environment reads ready a moment before the install is over.
 - **Sharing several results sends what they share once.** Each promoted result uploaded every
   step behind it again, a trained model among them, and an `@each` result did so for every
   item. Bytes the other store holds are not sent, and the promote route answers where each
