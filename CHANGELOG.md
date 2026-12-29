@@ -24,7 +24,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   tables on the same three citation networks, and tries its seven models on other splits.
 - **A third classic paper, rebuilt.** `examples/network_calibration` checks *On Calibration
   of Modern Neural Networks* (ICML 2017) on twelve networks like the paper's, asks how few
-  labelled images its fix needs, and tries it on networks from up to 2023. (#PR)
+  labelled images its fix needs, and tries it on networks from up to 2023. (#1944)
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
   /environment/jobs` takes `packages` for `add`. (#1929)
@@ -1273,7 +1273,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   error says when to try again.
 - **Importing h5py no longer asks you to declare what `uname` reads.** Python's `platform`
   module starts `uname` for the processor's name, and the cell was told that a program's
-  reads were not seen. It reads no file. (#PR)
+  reads were not seen. It reads no file. (#1944)
 - **A dict of numpy numbers no longer costs Run All its batch.** After a cell such as
   `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
   on its own, and the cells after it started over in a new process. The log now also
