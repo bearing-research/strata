@@ -2303,10 +2303,10 @@ async def update_cell_source(
     """Update cell source code; returns the updated cell state and DAG."""
 
     from strata.notebook.presence import lock_window_seconds
-    from strata.notebook.ws import broadcast_presence, cells_under_run
+    from strata.notebook.ws import RunningNow, broadcast_presence, cells_under_run
 
     # As the WebSocket refuses it: the run already has the source it stores under.
-    executing, busy = await cells_under_run(notebook_id)
+    _, busy = await cells_under_run(notebook_id)
     if cell_id in busy:
         raise HTTPException(
             status_code=409,
@@ -2349,7 +2349,7 @@ async def update_cell_source(
         session._run_annotation_validation()
 
         # Without this, cells keep "ready" and the cascade planner won't trigger.
-        await session.compute_staleness_async(executing=executing)
+        await session.compute_staleness_async(executing=RunningNow(notebook_id))
 
         cell = session.notebook_state.get_cell(cell_id)
         if not cell:

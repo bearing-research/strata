@@ -38,6 +38,8 @@ MODELS: dict[tuple[str, str], str | None] = {
     ("Staleness", "Staleness_EditDuringRun"): "RunningShown",
     ("Staleness", "Staleness_ApiEdit"): "RunningShown",
     ("Staleness", "Staleness_BatchEdit"): "ReadyMeansCurrent",
+    ("Staleness", "Staleness_EditWalk"): "RunningShown",
+    ("Staleness", "Staleness_ReloadOverlap"): "RunningShown",
     ("Staleness", "Staleness_Patched"): None,
     ("LocalRun", "LocalRun_Lapse"): "NoNeedlessFence",
     ("LocalRun", "LocalRun_Race"): "NoNeedlessFence",

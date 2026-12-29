@@ -8,11 +8,19 @@
 (*   WsEdit  : cell_source_update. Refused for the cell that is executing  *)
 (*             or requested (running_cell / requested_cell); then          *)
 (*             compute_staleness_async() applies the walk to every cell's  *)
-(*             status (_apply_staleness_map), leaving the running cell     *)
-(*             alone when KeepRunning.                                     *)
-(*   ApiEdit : PUT /cells/{id} and MCP edit_cell, when ApiEdits. Guarded   *)
-(*             like WsEdit only when ApiGuarded; otherwise any cell, and   *)
-(*             the walk is applied to every cell, the running one too.     *)
+(*             status (_apply_staleness_map), leaving the running cells    *)
+(*             alone when KeepRunning. The walk runs in a thread, so a run *)
+(*             may start or finish between the edit and its verdicts:      *)
+(*             Walk = "snapshot" spares the cells that ran at the edit     *)
+(*             (before finding 37's fix), "live" those running as the      *)
+(*             verdicts are written (ws.RunningNow), and "atomic" leaves   *)
+(*             the gap out. PUT /cells/{id} takes the same path.           *)
+(*   ApiEdit : MCP edit_cell and every other change that reloads the       *)
+(*             session, when ApiEdits. The reload and its walk are one     *)
+(*             step on the loop. Refused like WsEdit only when ApiGuarded; *)
+(*             otherwise any cell, and the walk is applied to every cell,  *)
+(*             the running one too. The reload spares the first cell it    *)
+(*             finds running, or every one when ReloadKeepsAll.            *)
 (*   Start   : one execution at a time. A cell whose upstream is not ready *)
 (*             gets a cascade, which runs the upstream first, so a run     *)
 (*             starts only on a ready upstream (the code also runs stale   *)
@@ -23,6 +31,9 @@
 (*             source; the cells then run in order, each on its frozen     *)
 (*             source and its upstream's result. Only the first cell is    *)
 (*             requested, so the others stay editable while they wait.     *)
+(*             With Overlap the next cell's code starts while the outputs  *)
+(*             of the one before it are made final (settling), and reads   *)
+(*             them staged; results still come in order.                   *)
 (*   Finish  : the run stores its result, keyed on what it read. Then      *)
 (*             _refresh_and_broadcast_changed_staleness runs the walk and  *)
 (*             sets the cell's status by Rule:                             *)
@@ -47,6 +58,9 @@
 (*   strata/notebook/session.py::NotebookSession.compute_staleness_async   *)
 (*   strata/notebook/session.py::NotebookSession._compute_staleness_locked *)
 (*   strata/notebook/session.py::NotebookSession._apply_staleness_map      *)
+(*   strata/notebook/session.py::NotebookSession.reload                    *)
+(*   strata/notebook/ws.py::RunningNow                                     *)
+(*   strata/notebook/ws.py::_run_partition_batch                           *)
 (*   strata/notebook/executor.py::CellExecutor._load_input_blobs           *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences
@@ -56,9 +70,12 @@ CONSTANTS
     MaxRuns,      \* bound on runs per cell
     MaxBatch,     \* bound on Run Alls
     KeepRunning,  \* a guarded edit's recompute leaves the running cell alone
-    ApiEdits,     \* REST / MCP edits happen
+    Walk,         \* an edit's walk: "atomic" | "snapshot" | "live"
+    ApiEdits,     \* edits that reload the session happen
     ApiGuarded,   \* ... and are refused for the running or requested cell
+    ReloadKeepsAll, \* ... and leave every running cell running, not just one
     Batch,        \* Run All happens
+    Overlap,      \* a batched cell starts while the one before it settles
     Rule          \* how a finished run's status is set: "ready" | "upstream" | "walk"
 
 None == "none"
@@ -76,19 +93,24 @@ VARIABLES
     art,        \* art[x] : what x's latest result was computed from
     status,     \* status[x] : what the session reports
     running,    \* the cell being executed, or None
-    snap,       \* what the running cell read when it started
+    settling,   \* a batched cell whose outputs are being made final, or None
+    snap,       \* snap[x] : what x read when its current run started
+    walk,       \* the walk of an edit in hand, and the cells it was told to spare
     queue,      \* Run All's cells still to run, in order
     frozen,     \* the sources Run All planned with
     requested,  \* Run All's requested cell, or None
     batches     \* Run Alls so far
 
-vars == <<src, gen, art, status, running, snap, queue, frozen, requested, batches>>
+vars == <<src, gen, art, status, running, settling, snap, walk, queue, frozen,
+          requested, batches>>
 
 TypeOK ==
     /\ src \in [Cells -> 0..MaxSrc]
     /\ gen \in [Cells -> 0..MaxRuns]
     /\ status \in [Cells -> {"idle", "ready", "stale", "running"}]
     /\ running \in Cells \union {None}
+    /\ settling \in Cells \union {None}
+    /\ walk.keep \subseteq Cells
     /\ requested \in Cells \union {None}
     /\ batches \in 0..MaxBatch
 
@@ -116,6 +138,9 @@ Applied(S, G, A, Keep) ==
     [x \in Cells |-> IF x \in Keep THEN status[x] ELSE WalkIn(S, G, A, x)]
 
 Busy == {running, requested} \ {None}
+Executing == {running, settling} \ {None}      \* NotebookExecutionState.executing
+
+NoWalk == [on |-> FALSE, keep |-> {}]
 
 Init ==
     /\ src = [x \in Cells |-> 0]
@@ -123,7 +148,9 @@ Init ==
     /\ art = [x \in Cells |-> NoArt]
     /\ status = [x \in Cells |-> "idle"]
     /\ running = None
-    /\ snap = NoArt
+    /\ settling = None
+    /\ snap = [x \in Cells |-> NoArt]
+    /\ walk = NoWalk
     /\ queue = <<>>
     /\ frozen = src
     /\ requested = None
@@ -134,69 +161,92 @@ EditWith(x, keep) ==
     /\ src[x] < MaxSrc
     /\ src' = S
     /\ status' = Applied(S, gen, art, keep)
-    /\ UNCHANGED <<gen, art, running, snap, queue, frozen, requested, batches>>
-
-Running == IF running = None THEN {} ELSE {running}
+    /\ UNCHANGED <<gen, art, running, settling, snap, walk, queue, frozen, requested, batches>>
 
 WsEdit(x) ==
     /\ x \notin Busy
-    /\ EditWith(x, IF KeepRunning THEN Running ELSE {})
+    /\ ~walk.on                       \* one socket's edits are handled in turn
+    /\ IF Walk = "atomic"
+       THEN EditWith(x, IF KeepRunning THEN Executing ELSE {})
+       ELSE /\ src[x] < MaxSrc
+            /\ src' = [src EXCEPT ![x] = @ + 1]
+            /\ walk' = [on |-> TRUE, keep |-> Executing]
+            /\ UNCHANGED <<gen, art, status, running, settling, snap, queue, frozen,
+                           requested, batches>>
+
+WalkEnds ==                                    \* the thread writes its verdicts
+    /\ walk.on
+    /\ status' = Applied(src, gen, art, IF Walk = "live" THEN Executing ELSE walk.keep)
+    /\ walk' = NoWalk
+    /\ UNCHANGED <<src, gen, art, running, settling, snap, queue, frozen, requested, batches>>
+
+\* What a reload that keeps one running cell finds: the first in notebook order.
+\* Results come in order, so with two running it is the settling one.
+OneRunning == IF settling # None THEN {settling} ELSE Executing
 
 ApiEdit(x) ==
     /\ ApiEdits
     /\ ApiGuarded => x \notin Busy
-    /\ EditWith(x, IF ApiGuarded THEN Running ELSE {})
+    /\ EditWith(x, CASE ~ApiGuarded -> {}
+                     [] ApiGuarded /\ ReloadKeepsAll -> Executing
+                     [] ApiGuarded /\ ~ReloadKeepsAll -> OneRunning)
 
-Reads(x, s) == [s |-> s, up |-> IF Up[x] = None THEN 0 ELSE gen[Up[x]], ok |-> TRUE]
+\* A cell that starts while its upstream settles reads the result it is about to have.
+Reads(x, s) ==
+    [s |-> s,
+     up |-> IF Up[x] = None THEN 0
+            ELSE IF running = Up[x] THEN gen[Up[x]] + 1 ELSE gen[Up[x]],
+     ok |-> TRUE]
 
 Start(x) ==
     /\ running = None /\ queue = <<>>
     /\ gen[x] < MaxRuns
     /\ Up[x] # None => status[Up[x]] = "ready"
     /\ running' = x
-    /\ snap' = Reads(x, src[x])
+    /\ snap' = [snap EXCEPT ![x] = Reads(x, src[x])]
     /\ status' = [status EXCEPT ![x] = "running"]
-    /\ UNCHANGED <<src, gen, art, queue, frozen, requested, batches>>
+    /\ UNCHANGED <<src, gen, art, settling, walk, queue, frozen, requested, batches>>
 
 Plan ==                                        \* notebook_run_all plans one batch
     /\ Batch /\ running = None /\ queue = <<>> /\ batches < MaxBatch
     /\ \A x \in Cells : gen[x] < MaxRuns
     /\ queue' = Order /\ frozen' = src /\ requested' = Head(Order)
     /\ batches' = batches + 1
-    /\ UNCHANGED <<src, gen, art, status, running, snap>>
+    /\ UNCHANGED <<src, gen, art, status, running, settling, snap, walk>>
 
 BatchStart ==
-    /\ running = None /\ queue # <<>>
+    /\ queue # <<>>
+    /\ running = None \/ (Overlap /\ settling = None)
     /\ LET x == Head(queue) IN
        /\ running' = x
-       /\ snap' = Reads(x, frozen[x])
+       /\ snap' = [snap EXCEPT ![x] = Reads(x, frozen[x])]
        /\ status' = [status EXCEPT ![x] = "running"]
-    /\ UNCHANGED <<src, gen, art, queue, frozen, requested, batches>>
+    /\ settling' = running
+    /\ queue' = Tail(queue)
+    /\ UNCHANGED <<src, gen, art, walk, frozen, requested, batches>>
 
-Finish ==
-    LET x == running
+Finish ==                                      \* the oldest result comes in
+    LET x == IF settling # None THEN settling ELSE running
         G == [gen EXCEPT ![x] = @ + 1]
-        A == [art EXCEPT ![x] = snap]
-        walked == Applied(src, G, A, {})
+        A == [art EXCEPT ![x] = snap[x]]
+        walked == Applied(src, G, A, Executing \ {x})
         upstreamOff == Up[x] # None /\ walked[Up[x]] # "ready"
     IN
     /\ running # None
     /\ gen' = G
     /\ art' = A
-    /\ running' = None
-    /\ snap' = NoArt
+    /\ settling' = None
+    /\ running' = IF settling # None THEN running ELSE None
+    /\ snap' = [snap EXCEPT ![x] = NoArt]
     /\ status' = CASE Rule = "ready" -> [walked EXCEPT ![x] = "ready"]
                    [] Rule = "upstream" ->
                         [walked EXCEPT ![x] = IF upstreamOff THEN "stale" ELSE "ready"]
                    [] Rule = "walk" -> walked
-    /\ IF queue # <<>> /\ Head(queue) = x
-       THEN /\ queue' = Tail(queue)
-            /\ requested' = IF Tail(queue) = <<>> THEN None ELSE requested
-       ELSE UNCHANGED <<queue, requested>>
-    /\ UNCHANGED <<src, frozen, batches>>
+    /\ requested' = IF queue = <<>> /\ settling = None THEN None ELSE requested
+    /\ UNCHANGED <<src, walk, queue, frozen, batches>>
 
 Next ==
-    \/ Finish \/ Plan \/ BatchStart
+    \/ Finish \/ Plan \/ BatchStart \/ WalkEnds
     \/ \E x \in Cells : WsEdit(x) \/ ApiEdit(x) \/ Start(x)
 
 Spec == Init /\ [][Next]_vars
@@ -208,8 +258,9 @@ Spec == Init /\ [][Next]_vars
 \* its upstream's current result. This is what the UI, GET /cells, agents
 \* and the impact preview report. (Execution itself does not rely on it:
 \* the executor re-checks provenance and rebuilds stale upstreams.)
-ReadyMeansCurrent == \A x \in Cells : status[x] = "ready" => Fresh(x)
+\* While an edit's walk is in hand its verdicts are still to come.
+ReadyMeansCurrent == walk.on \/ \A x \in Cells : status[x] = "ready" => Fresh(x)
 
-\* The cell being executed is shown as running.
-RunningShown == running # None => status[running] = "running"
+\* Every cell being executed is shown as running.
+RunningShown == \A x \in Executing : status[x] = "running"
 =============================================================================

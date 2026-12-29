@@ -1064,3 +1064,41 @@ subprocess (it fails on the counter with the error above); in
 `test_a_sweep_in_another_process_waits_for_the_runs_manifest` for folder files and
 `test_a_lock_a_crash_left_holds_nothing_off_and_goes`.
 
+### 37. A cell that starts while an edit is being checked is shown not running
+
+**Model:** `tla/Staleness.tla`, configuration `Staleness_EditWalk` (SYSTEMS 8, NB-2). An
+edit's staleness walk runs in a thread, and was told which cells to leave running when
+the edit arrived. A cell that started before the walk wrote its verdicts was not among
+them. TLC trace (4 states): edit, a cell starts, the walk ends and takes it off running.
+The model had the edit and its walk as one step, so it could not show this. #1811 had
+fixed it for the periodic look at declared inputs, which asks as the verdicts are
+written, and not for the rest.
+
+The replay ran a batched Run All and edited its last cell over the WebSocket while the
+first ran. With the walk still in its thread when the second cell started, that cell went
+from running to idle, in the session and on the wire, and stayed so until it finished: no
+running mark and no stop button. A walk takes as long as the notebook's `@fetch` URLs and
+tables take to answer. The same gap was in `PUT /cells/{id}`, switching and adding a
+variant, the walk after a mount is hashed, and the one after a secret is fetched. The run
+itself was not affected. Severity: low (a wrong label).
+
+**Fixed.** Every walk off the loop that can meet a run is given `ws.RunningNow`, which is
+asked as the verdicts are written; and a verdict is sent only while its cell still has it, since a
+cell may also start between the walk and its frames. `Staleness_Patched` passes with the
+walk split from the edit. Regression tests:
+`tests/notebook/test_batch_running_status.py::test_a_cell_that_starts_during_a_walk_stays_running`
+(four paths) and `::test_a_verdict_is_not_sent_once_its_cell_runs`.
+
+### 38. A change that reloads the session takes a batched cell off running
+
+**Model:** `Staleness_ReloadOverlap` (NB-2). Since #1799 a batch starts a cell's code while
+the outputs of the one before it are made final, so two cells are running. A session's
+reload kept the first running cell it found, which is the one settling, and set the one
+whose code runs to idle. TLC trace (5 states): plan, `a` starts, `b` starts, a reload.
+
+The replay edited a third cell through the MCP path with two batched cells in flight: the
+second read idle. Adding, moving and configuring a cell reload the session too. Severity: low
+(a wrong label, for as long as that cell runs).
+
+**Fixed.** A reload keeps every running cell running. Regression test:
+`tests/notebook/test_batch_running_status.py::test_a_reload_leaves_every_batched_cell_running`.

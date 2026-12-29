@@ -454,9 +454,13 @@ async def _broadcast_staleness_updates(
 
     Each cell's frame takes its own sequence, since a client deduping on ``seq``
     would otherwise drop all but the first. Status only: the failure details belong
-    to whoever saw the cell fail, which holds the result.
+    to whoever saw the cell fail, which holds the result. A verdict its cell no longer
+    has is not sent: a run began since the walk, and tells its own.
     """
     for cell_id, staleness in staleness_map.items():
+        cell = session.notebook_state.get_cell(cell_id)
+        if cell is None or cell.status != staleness.status:
+            continue
         causality = session.causality_map.get(cell_id)
         payload = cell_status_payload(
             cell_id,
@@ -486,14 +490,14 @@ async def refresh_staleness(session: NotebookSession) -> None:
     """Recompute *session*'s staleness and broadcast the cells that changed.
 
     For a background job that finished (``NotebookSession._hash_mount``). Not while a run
-    is active: the run recomputes when it ends, on the loop, where no cell can start
-    under the walk.
+    is active, which recomputes when it ends; one that starts during the walk is left
+    running.
     """
     if notebook_has_active_execution(session.id):
         return
     previous = session.capture_cell_state_snapshot()
     # Starts no job: one still unhashed after its own retries is a file still changing.
-    staleness_map = await session.compute_staleness_async(hash_mounts=False)
+    staleness_map = await session.compute_staleness_async(RunningNow(session.id), hash_mounts=False)
     await _broadcast_changed_staleness(session, session.id, previous, staleness_map)
 
 
@@ -526,7 +530,7 @@ async def recheck_inputs(session: NotebookSession, *, hash_mounts: bool) -> None
     previous = session.capture_cell_state_snapshot()
     marks = session.running_marks()
     staleness_map = await session.compute_staleness_async(
-        _RunningNow(session.id), hash_mounts=hash_mounts
+        RunningNow(session.id), hash_mounts=hash_mounts
     )
     if session.closed:
         return
@@ -538,7 +542,7 @@ async def recheck_inputs(session: NotebookSession, *, hash_mounts: bool) -> None
     await _broadcast_changed_staleness(session, session.id, previous, staleness_map)
 
 
-class _RunningNow(Collection[str]):
+class RunningNow(Collection[str]):
     """The notebook's running cells when asked, not when made: a walk off the loop asks
     as it writes its verdicts, so a run that began meanwhile keeps its status."""
 
@@ -2130,7 +2134,7 @@ async def _handle_cell_source_update(
         session._run_annotation_validation()
 
         # Leave a running cell as running
-        staleness_map = await session.compute_staleness_async(executing=execution_state.executing())
+        staleness_map = await session.compute_staleness_async(executing=RunningNow(notebook_id))
 
         dag_edges = session.dag.serialize_edges() if session.dag else []
 
@@ -2234,7 +2238,7 @@ async def _handle_variant_set_active(
 
     try:
         session.set_variant_active(group, variant_name)
-        staleness_map = await session.compute_staleness_async(executing=execution_state.executing())
+        staleness_map = await session.compute_staleness_async(executing=RunningNow(notebook_id))
 
         dag_edges = session.dag.serialize_edges() if session.dag else []
         from strata.notebook.module_export import build_module_export_plan
@@ -2329,7 +2333,7 @@ async def _handle_variant_add(
 
     try:
         session.add_variant(group, author=resolve_author(payload.get("author")))
-        staleness_map = await session.compute_staleness_async(executing=execution_state.executing())
+        staleness_map = await session.compute_staleness_async(executing=RunningNow(notebook_id))
 
         # A new cell: dag_update only updates existing cells and would drop
         # it, so send the full notebook_state.

@@ -502,7 +502,9 @@ class NotebookSession:
         self._secret_fetch = (config, result)
         self._merge_secrets()
         if [cell.env for cell in self.notebook_state.cells] != envs_before:
-            await self.compute_staleness_async()
+            from strata.notebook.ws import RunningNow
+
+            await self.compute_staleness_async(RunningNow(self.id))
 
     def _run_annotation_validation(
         self, previous: dict[str, list[AnnotationDiagnostic]] | None = None
@@ -711,16 +713,16 @@ class NotebookSession:
         # Restore ``last_provenance_hash`` *before* computing staleness, or every cell
         # falls back to IDLE and none can be marked STALE.
         self._restore_execution_history(previous_cells)
-        # A reload during a run (an agent's edit of another cell) leaves the run's cell
-        # running: the fresh cells parse idle.
-        executing = next(
-            (cell.id for cell in previous_cells.values() if cell.status == CellStatus.RUNNING),
-            None,
-        )
+        # A reload during a run (an agent's edit of another cell) leaves the run's cells
+        # running: the fresh cells parse idle. A batch has two while one's outputs settle.
+        executing = {
+            cell.id for cell in previous_cells.values() if cell.status == CellStatus.RUNNING
+        }
         self.compute_staleness(executing)
         self._restore_ready_runtime_state(previous_cells, previous_runtime_identities)
-        if executing is not None and (running := self.notebook_state.get_cell(executing)):
-            running.status = CellStatus.RUNNING
+        for cell in self.notebook_state.cells:
+            if cell.id in executing:
+                cell.status = CellStatus.RUNNING
 
     def _analyze_and_build_dag(self) -> None:
         """Analyze all cells, build the DAG, and update each cell's DAG fields."""
