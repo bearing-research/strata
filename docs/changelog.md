@@ -17,6 +17,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A new example: a classic paper, rebuilt.** `examples/equal_opportunity` redoes the
+  credit score study of *Equality of Opportunity in Supervised Learning* (NeurIPS 2016)
+  from the Federal Reserve's tables, checks it against the paper's numbers, and tries its
+  rules on groups the paper does not. It starts a gallery section, Papers, rebuilt.
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
   /environment/jobs` takes `packages` for `add`. (#1929)
@@ -1229,6 +1233,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A dict of numpy numbers no longer costs Run All its batch.** After a cell such as
+  `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
+  on its own, and the cells after it started over in a new process. The log now also
+  carries the last words of a process that ends that way.
 - **A running cell keeps its running mark while you edit the notebook.** During Run All, an
   edit of another cell, or adding or moving one, could show the running cell as idle or
   stale, without its stop button, until it finished. (#1936)
