@@ -1190,7 +1190,8 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 - **A large package has time to install.** Adding one was stopped after two minutes, and
   building a notebook's environment after one, which PyTorch on an empty cache, or any
-  package on a slow line, can pass. Each has half an hour now; its output shows meanwhile. (#PRNO)
+  package on a slow line, can pass. Each has half an hour now; its output shows meanwhile. Opening
+  a notebook waits 45 seconds for its environment, then opens while it installs. (#PRNO)
 - **A running cell's clock survives a reload.** It started again from zero for whoever
   opened the notebook mid-run, and a cell that had failed kept its old traceback under the
   new run. (#1925)

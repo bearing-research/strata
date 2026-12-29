@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import io
 import json
@@ -897,10 +898,15 @@ class PromoteArtifactRequest(BaseModel):
 # --- Endpoints ---
 
 
+# Below the minute the agent launcher and the terminal viewer give an open.
+_OPEN_WAITS_FOR_ENVIRONMENT_SECONDS = 45.0
+
+
 async def _open_with_synced_environment(
     notebook_path: Path, timing: NotebookTimingRecorder
 ) -> NotebookSession:
-    """Open a session and wait for its environment, so a client can run cells at once."""
+    """Open a session and wait a while for its environment, so a client can usually run
+    cells at once; a longer sync goes on as the job the client is told of."""
     reuse_existing, opened_by = _reuse_open_session_by_path()
     with timing.phase("session_open"):
         # Make room before this notebook's processes start.
@@ -916,7 +922,7 @@ async def _open_with_synced_environment(
     with timing.phase("session_secrets"):
         await session.refresh_secrets_async()
     # ``uv sync`` and the ``renv`` restore run as an environment job, off the event
-    # loop. Awaited, so a client can run cells as soon as open returns.
+    # loop.
     if (
         session.environment_sync_state == "pending"
         and not session.has_active_environment_mutation()
@@ -931,8 +937,11 @@ async def _open_with_synced_environment(
                 session.environment_sync_notice = None
             job_task = session.environment_jobs.current_task()
             if job_task is not None:
-                # Shielded: a client that hangs up must not cancel the sync.
-                await asyncio.shield(job_task)
+                # Shielded: neither the limit nor a client that hangs up cancels the sync.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        asyncio.shield(job_task), _OPEN_WAITS_FOR_ENVIRONMENT_SECONDS
+                    )
     return session
 
 
