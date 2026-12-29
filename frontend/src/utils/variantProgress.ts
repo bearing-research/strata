@@ -23,6 +23,18 @@ export function addVariantProgress(
   return [...kept.filter((e) => e.index !== entry.index), entry]
 }
 
+/** `notebook_state`: the run under way as the server has it, or a finished one seen to its end. */
+export function syncedVariantProgress(
+  existing: VariantProgress[] | undefined,
+  serverCell: { status?: unknown; variant_progress?: unknown },
+): VariantProgress[] | undefined {
+  if (Array.isArray(serverCell.variant_progress)) {
+    return serverCell.variant_progress.map(parseVariantProgress)
+  }
+  if (serverCell.status === 'running') return undefined
+  return fanoutSummary(existing)?.complete ? existing : undefined
+}
+
 export interface FanoutSummary {
   /** "3 of 10 done" */
   label: string

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { addVariantProgress, fanoutSummary, parseVariantProgress } from './variantProgress.ts'
+import {
+  addVariantProgress,
+  fanoutSummary,
+  parseVariantProgress,
+  syncedVariantProgress,
+} from './variantProgress.ts'
 
 const frame = (index: number, success = true) =>
   parseVariantProgress({
@@ -33,4 +38,15 @@ test('the last run completes it, and the first of the next starts over', () => {
 test('a cell that ran nothing has no summary', () => {
   assert.equal(fanoutSummary(undefined), null)
   assert.equal(fanoutSummary([]), null)
+})
+
+test('a reconnect does not keep the count of a run that ended or began meanwhile', () => {
+  const partial = [frame(6)]
+  const whole = [frame(8), frame(9)]
+  assert.equal(syncedVariantProgress(partial, { status: 'ready' }), undefined)
+  assert.equal(syncedVariantProgress(whole, { status: 'ready' }), whole)
+  assert.equal(syncedVariantProgress(whole, { status: 'running' }), undefined)
+  const server = { variant: 'a', index: 2, total: 10, success: true, duration_ms: 5 }
+  const synced = syncedVariantProgress(whole, { status: 'running', variant_progress: [server] })
+  assert.equal(fanoutSummary(synced)?.label, '3 of 10 done')
 })

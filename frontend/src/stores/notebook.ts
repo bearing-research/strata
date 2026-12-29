@@ -80,7 +80,11 @@ import {
 import { nameOf, peopleFromMessage, type PeopleNames } from '../utils/people'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { runningSince } from '../utils/runningSince'
-import { addVariantProgress, parseVariantProgress } from '../utils/variantProgress'
+import {
+  addVariantProgress,
+  parseVariantProgress,
+  syncedVariantProgress,
+} from '../utils/variantProgress'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
 import { clearInstalledSuggestions } from '../utils/installSuggestion'
@@ -1015,9 +1019,6 @@ function applyBackendCellState(localCell: Cell, serverCell: any) {
   localCell.updatedBy = typeof serverCell.updated_by === 'string' ? serverCell.updated_by : null
   localCell.status = serverCell.status || 'idle'
   localCell.runningSinceMs = runningSince(serverCell)
-  if (Array.isArray(serverCell.variant_progress)) {
-    localCell.variantProgress = serverCell.variant_progress.map(parseVariantProgress)
-  }
   localCell.worker = serverCell.worker ?? null
   localCell.workerOverride = serverCell.worker_override ?? null
   localCell.timeout = serverCell.timeout ?? null
@@ -1326,9 +1327,7 @@ function parseBackendCellPayload(raw: any): Cell {
     order: raw.order ?? 0,
     status: (raw.status || 'idle') as CellStatus,
     runningSinceMs: runningSince(raw),
-    variantProgress: Array.isArray(raw.variant_progress)
-      ? raw.variant_progress.map(parseVariantProgress)
-      : undefined,
+    variantProgress: syncedVariantProgress(undefined, raw),
     worker: raw.worker ?? null,
     workerOverride: raw.worker_override ?? null,
     timeout: raw.timeout ?? null,
@@ -2459,7 +2458,9 @@ function initializeWebSocket() {
           // Here only: a REST response can be older than the chunks already shown.
           for (const serverCell of state.cells) {
             const cell = cellMap.value.get(serverCell.id)
-            if (cell) syncConsole(cell, serverCell)
+            if (!cell) continue
+            syncConsole(cell, serverCell)
+            cell.variantProgress = syncedVariantProgress(cell.variantProgress, serverCell)
           }
         }
       }
