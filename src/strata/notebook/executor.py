@@ -87,6 +87,7 @@ from strata.notebook.cell_paths.context import (
     PathContext,
     cell_timeout_message,
     output_not_saved,
+    refused_run,
 )
 from strata.notebook.cell_paths.context import RemoteExecutionError as RemoteExecutionError
 from strata.notebook.cell_paths.context import (
@@ -178,6 +179,7 @@ from strata.notebook.local_runs import (
 )
 from strata.notebook.models import (
     CellLanguage,
+    CellState,
     CellStatus,
     CellTestResult,
     DatasetSpec,
@@ -207,11 +209,13 @@ from strata.notebook.mounts import (
     mount_read,
     mount_version,
     mounts_param,
+    moved_key,
     on_loop,
     parse_mount_uri,
     resolve_cell_mounts,
     weigh_mount_sync,
 )
+from strata.notebook.process_tree import PROCESS_KILLED
 from strata.notebook.provenance import (
     compute_source_hash,
     input_file_name,
@@ -294,6 +298,10 @@ def detect_missing_module(error: str, stderr: str) -> tuple[str, str] | None:
     ``there is no package called 'pkg'``; the name is the CRAN name.
     """
     import re
+
+    if error.startswith(PROCESS_KILLED):
+        # What it printed before it was killed is not why: torch warns that numpy is missing.
+        return None
 
     combined = f"{error}\n{stderr}"
 
@@ -614,6 +622,13 @@ class CellExecutor:
 
         Skips upstream materialization and the target's cache lookup.
         """
+        if (refusal := self._not_kept_input(cell_id)) is not None:
+            return refused_run(
+                self.session,
+                CellExecutionResult(
+                    cell_id=cell_id, success=False, error=refusal, execution_method="error"
+                ),
+            )
         return await self._execute_cell(
             cell_id,
             source,
@@ -1587,6 +1602,12 @@ class CellExecutor:
                 ):
                     to_promote.append((console_id, older_console.version))
 
+        # What that run kept though nothing reads it: "Run this only" would hand a cell written
+        # since the later run's.
+        cell = self.session.notebook_state.get_cell(cell_id)
+        if invalid is None and to_promote and variant is None and cell is not None:
+            to_promote += self._unread_to_promote(cell, provenance_hash, set(variables))
+
         if invalid is not None:
             artifact_id, latest, expected = invalid
             logger.info(
@@ -1605,6 +1626,25 @@ class CellExecutor:
         if not self._promote_together(cell_id, provenance_hash, variant, to_promote):
             return None
         return len(to_promote)
+
+    def _unread_to_promote(
+        self, cell: CellState, provenance_hash: str, read: set[str]
+    ) -> list[tuple[str, int]]:
+        """The older versions under *provenance_hash* of what *cell* defines beside *read*."""
+        manager = self.session.get_artifact_manager()
+        store = manager.artifact_store
+        found: list[tuple[str, int]] = []
+        for name in sorted(set(cell.defines) - read):
+            artifact_id = manager.cell_artifact_id(cell.id, name)
+            older = store.find_version_by_provenance(
+                artifact_id, derive_subkey(provenance_hash, name)
+            )
+            latest = store.get_latest_version(artifact_id)
+            if older is None or latest is None or older.version == latest.version:
+                continue
+            if store.blob_exists(artifact_id, older.version):
+                found.append((artifact_id, older.version))
+        return found
 
     def _promote_together(
         self,
@@ -1666,6 +1706,9 @@ class CellExecutor:
             if older is None or not store.blob_exists(artifact_id, older.version):
                 return False
             to_promote.append((artifact_id, older.version))
+        cell = self.session.notebook_state.get_cell(cell_id)
+        if to_promote and cell is not None:
+            to_promote += self._unread_to_promote(cell, provenance_hash, set())
         return bool(to_promote) and self._promote_together(
             cell_id, provenance_hash, None, to_promote
         )
@@ -3196,6 +3239,36 @@ class CellExecutor:
                 if unsaved is not None:
                     raise unsaved
 
+    def _not_kept_input(self, cell_id: str) -> str | None:
+        """Why *cell_id* cannot run on what the cells above last stored: one of them did not
+        keep a value it reads, and the version there is an earlier run's (a smaller model's)."""
+        cell, dag = self.session.notebook_state.get_cell(cell_id), self.session.dag
+        if cell is None or dag is None or self.session.notebook_state.scratchpad:
+            return None  # A scratchpad keeps every value.
+        manager = self.session.get_artifact_manager()
+        for upstream_id in cell.upstream_ids:
+            upstream = self.session.notebook_state.get_cell(upstream_id)
+            if upstream is None or upstream.last_provenance_hash is None:
+                continue
+            if upstream_id in dag.fanout_cells:
+                continue  # Its variants' values are each their own.
+            read = self.session.wired_variables(cell_id, upstream_id)
+            for name in sorted(read - imported_names(upstream.source)):
+                latest = manager.artifact_store.get_latest_version(
+                    manager.cell_artifact_id(upstream_id, name)
+                )
+                if latest is not None:
+                    # The run that stored it: its last, or its last over inputs that moved.
+                    key = latest.computation_key
+                    last = upstream.last_provenance_hash
+                    if key is None or last in (key, moved_key(key)):
+                        continue
+                return (
+                    f"The last run of cell {upstream_id} did not keep `{name}`, so there is "
+                    "nothing of it to read. Run this cell normally: that one runs again first."
+                )
+        return None
+
     def _unsaved_input(self, upstream_id: str, var_name: str) -> InputNotSaved | None:
         """The failure for reading *var_name*, if the last run of *upstream_id* kept it
         unserialized (a scratchpad's, ``_stage_outputs``)."""
@@ -3481,9 +3554,11 @@ class CellExecutor:
         variant: str | None,
         stochastic: bool,
         ran_ms: float,
+        run_outputs: dict[str, Any],
     ) -> _ToStore | None:
         """What a run of *cell_id* that took *ran_ms* stores (:meth:`_stage_outputs`);
-        ``None`` without the cell or a DAG. Reads session state, so on the loop."""
+        ``None`` without the cell or a DAG. What it leaves out for its size is noted in
+        *run_outputs*. Reads session state, so on the loop."""
         cell = self.session.notebook_state.get_cell(cell_id)
         if cell is None or self.session.dag is None:
             return None
@@ -3500,7 +3575,7 @@ class CellExecutor:
                 if not (output_dir / f"{safe_filename_stem(name)}.cell_module.json").exists()
             }
         if not self.session.notebook_state.scratchpad and not self.store_leaf_outputs:
-            leaf_vars = _worth_keeping(output_dir, leaf_vars, ran_ms)
+            leaf_vars = _worth_keeping(output_dir, leaf_vars, ran_ms, run_outputs)
         return _ToStore(
             consumed=self.session.dag.consumed_variables.get(cell_id, set()),
             leaf=leaf_vars,
@@ -3576,6 +3651,7 @@ class CellExecutor:
             variant=variant,
             stochastic=stochastic,
             ran_ms=build_duration_ms,
+            run_outputs=kwargs.get("run_outputs") or {},
         )
         finals: list[PendingFinal] = []
         with contextlib.ExitStack() as copies:
@@ -5096,19 +5172,26 @@ class _ToStore(NamedTuple):
         return (self.consumed | self.leaf) - self.folders
 
 
-def _worth_keeping(output_dir: Path, unread: set[str], ran_ms: float) -> set[str]:
+def _worth_keeping(
+    output_dir: Path, unread: set[str], ran_ms: float, outputs: dict[str, Any]
+) -> set[str]:
     """The *unread* values of a run of *ran_ms* that are cheap beside it, the smallest
-    first, up to :func:`kept_bytes`. The rest are made again if a cell reads them."""
-    sizes: list[tuple[int, str]] = []
-    for name in unread:
-        if (found := _output_file(output_dir, name)) is not None:
-            sizes.append((found[0].lstat().st_size, name))
-    left = kept_bytes(ran_ms)
+    first, up to :func:`kept_bytes`. The rest are made again if a cell reads them, so each
+    has its size on its *outputs* entry, for the cell to say so (``run_diagnostics``)."""
+    sizes: list[tuple[int, int, str]] = []
+    for at, name in enumerate([*outputs, *sorted(unread - outputs.keys())]):
+        if name in unread and (found := _output_file(output_dir, name)) is not None:
+            sizes.append((found[0].lstat().st_size, at, name))
+    left = kept_bytes(ran_ms, output_dir)
     kept: set[str] = set()
-    for size, name in sorted(sizes):
-        if (left := left - size) < 0:
-            break
-        kept.add(name)
+    # Within a power of two, the one made first: a model before the optimizer that holds
+    # its weights too, whichever pickled smaller.
+    for size, _, name in sorted(sizes, key=lambda s: (s[0].bit_length(), s[1])):
+        if size <= left:
+            left -= size
+            kept.add(name)
+        elif isinstance(outputs.get(name), dict):
+            outputs[name]["not_kept"] = size
     return kept
 
 

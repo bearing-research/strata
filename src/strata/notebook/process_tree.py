@@ -23,6 +23,12 @@ logger = logging.getLogger(__name__)
 SUBPROCESS_LINE_LIMIT = 256 * 1024 * 1024
 
 
+# On the result of a run whose process ended before it reported one.
+HARNESS_DIED = "harness_died"
+# How a cell says a signal ended its process.
+PROCESS_KILLED = "The cell's process was killed"
+
+
 def ended_early_message(returncode: int | None) -> str:
     """What a cell says of its process ending before the cell did, with *returncode*."""
     if returncode is not None and returncode < 0:
@@ -32,8 +38,8 @@ def ended_early_message(returncode: int | None) -> str:
             name = f"signal {-returncode}"
         if -returncode == getattr(signal, "SIGKILL", None):
             # What the kernel's OOM killer sends, and nothing of Strata's but a stop.
-            return f"The cell's process was killed ({name}), probably for running out of memory"
-        return f"The cell's process was killed ({name})"
+            return f"{PROCESS_KILLED} ({name}), probably for running out of memory"
+        return f"{PROCESS_KILLED} ({name})"
     return f"The cell's process exited (code {returncode}) before the cell finished"
 
 

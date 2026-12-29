@@ -513,7 +513,7 @@ def main() -> None:
         except BaseException as e:
             # Any, an interrupt included: with no result line the pool runs the cell
             # again cold, its side effects twice. One that ends the worker even so is
-            # told by its exit status (``pool._died_of_an_interrupt``).
+            # told by its exit status (``pool._dead_worker_result``).
             try:
                 error = f"Pool worker error: {_traceback.error_text(e)}"
                 # The print trail of a result whose write was torn.

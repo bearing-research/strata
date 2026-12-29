@@ -11,12 +11,13 @@ import keyword
 import os
 import re
 import shlex
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import quote
 
 from strata.notebook.immutability import MutationWarning
 from strata.notebook.models import AnnotationDiagnostic, DiagnosticSeverity
+from strata.notebook.output_dirs import size_text
 from strata.notebook.read_audit import (
     AUDIT_FAILED,
     SUBPROCESS_RUN,
@@ -30,6 +31,7 @@ from strata.notebook.read_audit import (
 
 MUTATED_INPUT = "mutated_input"
 SHARED_INPUT = "shared_input"
+NOT_KEPT = "not_kept"
 # Per diagnostic, the items its message names.
 SHOWN = 5
 
@@ -41,9 +43,11 @@ def run_diagnostics(
     notebook_dir: Path,
     taken: Iterable[str] = (),
     shared_reads: Sequence[MutationWarning] = (),
+    not_kept: Mapping[str, int] | None = None,
 ) -> list[AnnotationDiagnostic]:
     """One diagnostic per kind of finding, then one per distinct mutation warning, then
-    one per pair of inputs that shared an object where they were made.
+    one per pair of inputs that shared an object where they were made, then one for the
+    values too large to keep (*not_kept*, each with its size).
 
     A suggested mount is named after its folder, never with a name in *taken* (the
     cell's mounts and variables).
@@ -69,7 +73,26 @@ def run_diagnostics(
         )
         for w in shared_reads
     )
+    if not_kept:
+        diagnostics.append(_not_kept(not_kept))
     return diagnostics
+
+
+def _not_kept(sizes: Mapping[str, int]) -> AnnotationDiagnostic:
+    items = [f"{_code(name)} ({size_text(size)})" for name, size in sizes.items()]
+    one = len(items) == 1
+    more = f" and {len(items) - SHOWN} more" if len(items) > SHOWN else ""
+    it, was = ("it", "was") if one else ("them", "were")
+    return AnnotationDiagnostic(
+        severity=DiagnosticSeverity.WARN,
+        code=NOT_KEPT,
+        message=(
+            f"{', '.join(items[:SHOWN])}{more} {was} not kept: no cell reads {it} yet, and "
+            f"{'it is' if one else 'they are'} large for a run this short or for the free disk. "
+            f"The first cell that reads {it} runs this one again. To avoid that next time, "
+            f"write that cell first, or save {it} in an `# @output_dir` folder."
+        ),
+    )
 
 
 def changed_reads_hint(paths: Sequence[str], rerun: str) -> str:
