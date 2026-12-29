@@ -34,6 +34,7 @@ import time
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from email.utils import mktime_tz, parsedate_tz
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -48,6 +49,12 @@ STALE_CHECK_SECONDS = 60.0
 FETCH_TIMEOUT_SECONDS = 60.0
 MAX_FETCH_BYTES = 2 * 1024 * 1024 * 1024
 MAX_REDIRECTS = 5
+# A host that is too busy, or that limits how often it is asked, answers one of these. A
+# run asks again after each wait in turn, or the one the host names if that is longer.
+BUSY_STATUSES = (429, 503)
+BUSY_WAITS = (1.0, 3.0, 9.0)
+# In all, for one run: a cell may read many files from one host.
+BUSY_PATIENCE = 60.0
 
 RefetchPolicy = Literal["never", "stale", "always"]
 
@@ -105,6 +112,24 @@ def _safe_filename(name: str) -> str:
     return cleaned or "data"
 
 
+def _retry_after(response: httpx.Response) -> float | None:
+    """How many seconds a busy host asks for. It may name a time instead."""
+    asked = response.headers.get("retry-after", "")
+    if asked.isdecimal():
+        return float(asked)
+    named = parsedate_tz(asked)
+    return None if named is None else mktime_tz(named) - time.time()
+
+
+def _too_busy(response: httpx.Response) -> str:
+    """What a busy host's status means, and when it says to come back."""
+    if response.status_code not in BUSY_STATUSES:
+        return ""
+    seconds = _retry_after(response)
+    when = f"in {seconds:.0f} seconds" if seconds and seconds >= 1 else "in a while"
+    return f": its host is busy or limits how often it is asked. Run the cell again {when}"
+
+
 class FetchError(RuntimeError):
     """A declared fetch could not produce bytes the cell may use."""
 
@@ -157,6 +182,8 @@ class FetchCache:
         self._allow_local = allow_local
         self._client = client
         self._clock = clock
+        # What is left of it. A run makes a cache of its own.
+        self._patience = BUSY_PATIENCE
 
     # --- public ---
 
@@ -186,7 +213,12 @@ class FetchCache:
         ):
             return cached
 
-        fetched = self._download(spec, record if spec.refetch == "stale" else None)
+        fetched = self._download(
+            spec,
+            record if spec.refetch == "stale" else None,
+            # Only a run waits for a busy host: staleness is worked out on every edit.
+            waits=BUSY_WAITS if max_age == 0 else (),
+        )
         if spec.sha256 and fetched.sha256 != spec.sha256:
             raise FetchPinMismatch(spec, fetched.sha256)
         return fetched
@@ -289,7 +321,9 @@ class FetchCache:
 
     # --- internals ---
 
-    def _download(self, spec: FetchSpec, record: dict | None) -> FetchedBytes:
+    def _download(
+        self, spec: FetchSpec, record: dict | None, *, waits: tuple[float, ...] = ()
+    ) -> FetchedBytes:
         headers: dict[str, str] = {}
         cached = self._cached(record)
         if record and cached is not None:
@@ -302,7 +336,8 @@ class FetchCache:
         partial = self.root / f".partial-{os.getpid()}-{id(spec)}"
         try:
             url = spec.url
-            for _ in range(MAX_REDIRECTS + 1):
+            redirects = 0
+            while redirects <= MAX_REDIRECTS:
                 # Check every hop: a public host can redirect to 169.254.169.254.
                 problem = url_safety_problem(
                     url,
@@ -321,13 +356,22 @@ class FetchCache:
                                 f"@fetch {spec.name}: {url} redirected without a location"
                             )
                         url = str(response.url.join(location))
+                        redirects += 1
                         continue
                     if response.status_code == 304 and cached is not None:
                         self._record(spec.url, cached.sha256, response, record)
                         return cached
+                    if response.status_code in BUSY_STATUSES and waits:
+                        wait = max(_retry_after(response) or 0.0, waits[0])
+                        if wait <= self._patience:
+                            self._patience -= wait
+                            waits = waits[1:]
+                            time.sleep(wait)
+                            continue
                     if response.status_code != 200:
                         raise FetchError(
                             f"@fetch {spec.name}: {spec.url} answered HTTP {response.status_code}"
+                            + _too_busy(response)
                         )
                     sha = self._stream_to(partial, response, spec)
                     target = self._blob_path(sha, spec.url)
