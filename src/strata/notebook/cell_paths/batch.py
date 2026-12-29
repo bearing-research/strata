@@ -1382,6 +1382,8 @@ async def batch_service_persist(
     env_hash = prov.env_hash
     input_hashes = prov.input_hashes
 
+    ran_ms = float(payload.get("duration_ms") or 0.0)
+
     # Module export writes synthetic .cell_module.json / .cell_instance.pickle for
     # top-level defs/classes; _store_outputs picks them up. An error string means a
     # consumed def/class can't be exported safely: refuse to persist and signal the
@@ -1394,6 +1396,7 @@ async def batch_service_persist(
             cell_output_dir,
             provenance_hash,
             dict(payload.get("outputs") or {}),
+            ran_ms=ran_ms,
         )
     except Exception as exc:
         return {"ok": False, "error": f"module export raised: {exc}"}
@@ -1419,6 +1422,7 @@ async def batch_service_persist(
             env_hash=env_hash,
             stochastic=prov.annotations.stochastic or moved is not None,
             run_outputs=payload.get("outputs"),
+            build_duration_ms=ran_ms,
             consume_files=consume_files,
             keep_run_files=consume_files,
             # Stored after the outputs, from the same files a display can reuse.

@@ -660,15 +660,17 @@ and files. `name` must be one of the cell's current `# @output_dir` names, or
 the answer is `404`; neither route takes an artifact URI.
 
 - The first lists every version of the folder, newest first, a failed run's
-  included: `{ "cell_id", "name", "versions": [{ "variant", "version",
-  "created_at", "principal", "failed", "files": [{ "path", "size", "sha256" }],
+  included: `{ "cell_id", "name", "versions": [{ "variant", "item",
+  "version", "created_at", "principal", "failed", "files": [{ "path", "size", "sha256" }],
   "file_count", "total_bytes" }] }`. `failed` is `true` for what a failed run
   kept. A run still writing, or a crash's version with no manifest, is not
   listed, nor is a loop cell's per-iteration `@iter=k` version: the loop's
   last iteration is the cell's own version. A
   [`# @per_variant`](../guides/cells/loops-and-variants.md#fan-out-run-a-downstream-cell-once-per-variant) cell keeps a
   folder per variant, each numbered on its own: `variant` names the instance,
-  and is `null` for a cell that does not fan out.
+  and is `null` for a cell that does not fan out. So does an
+  [`# @each`](annotations/python.md#each) cell per item: `item` is its name, or
+  `null` for an item its last good run did not have.
 - The second streams one file of that version (of that `variant`'s folder
   when given) as
   `application/octet-stream`, with `Content-Length` and its sha256 as
@@ -1070,8 +1072,9 @@ the team store and names it there. `name` is optional: without it the chain is
 copied and nothing is named or stamped with the promotion tag, which is what a
 platform publishing the result needs; an `alias` without a `name` is refused
 with `400`. `table` also writes it into that Iceberg table in the team store's
-catalog. Returns `name`, `artifact_uri`, `copied`,
-`alias`, `alias_pending`, `table`, `table_snapshot` and `store`. `409` when no
+catalog. Returns `name`, `artifact_uri`, `copied`, `landed`, `alias`,
+`alias_pending`, `table`, `table_snapshot` and `store`; `landed` maps each version
+of the chain to the one that holds it in the team store. `409` when no
 team store is configured, `404` for an artifact the notebook's store does not
 hold, `502` when the team store refuses or cannot be reached.
 

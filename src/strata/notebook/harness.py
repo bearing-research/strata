@@ -297,9 +297,11 @@ def apply_env_overrides(manifest: dict):
                 os.environ[key] = value
 
 
-def _stored(outputs: dict[str, Any], stored_vars: list[str] | None) -> dict[str, Any]:
-    """The outputs a run stores, when the manifest says; else all of them."""
-    if stored_vars is None:
+def _stored(
+    outputs: dict[str, Any], stored_vars: list[str] | None, ran_ms: float
+) -> dict[str, Any]:
+    """The outputs a run stores, when the manifest says; else, or after a long run, all."""
+    if stored_vars is None or ran_ms >= _immut.LONG_RUN_MS:
         return outputs
     # In definition order: a warning names the output defined first.
     kept = set(stored_vars)
@@ -349,11 +351,13 @@ def execute_cell(
         )
 
         loop_state: dict[str, Any] | None = None
+        started = time.perf_counter()
         with display_capture.capture_side_effects(), around_body():
             _display_value = _exec_with_display(source, namespace, cell_id)
             # The cell's code too (only a loop's).
             if loop_until_expr is not None:
                 loop_state = _traceback.eval_loop_until(loop_until_expr, namespace)
+        ran_ms = _elapsed_ms(started)
 
         _skip = {"__builtins__", "__name__", "__doc__", "__package__"}
         new_vars: dict[str, Any] = {}
@@ -379,7 +383,7 @@ def execute_cell(
         # share a figure, harmlessly, while neither is kept. A manifest that does not
         # say (an older server's) has every output checked.
         mutation_warnings.extend(
-            _immut.detect_shared_mutable_outputs(_stored(new_vars, stored_vars))
+            _immut.detect_shared_mutable_outputs(_stored(new_vars, stored_vars, ran_ms))
         )
         return (
             new_vars,
@@ -646,6 +650,8 @@ def _run_one_batched_cell(
                         },
                     )
                     return ("cell_error", "cell_error")
+                if _elapsed_ms(started) >= _immut.LONG_RUN_MS:
+                    consumed_vars += list(cell.get("unread_vars") or [])
                 # What it bound, by a single run's rule: a name new or rebound, or an input
                 # it changes in place and passes on. Its outputs, and the cells after see it.
                 bound = {
@@ -776,7 +782,7 @@ def execute_batch(
 ) -> None:
     """Execute a sequence of cells in one Python process.
 
-    ``cells`` is ``[{cell_id, source, consumed_vars, inputs, env, source_hash,
+    ``cells`` is ``[{cell_id, source, consumed_vars, unread_vars, inputs, env, source_hash,
     env_hash}, ...]`` in notebook order; each cell's ``cache_check`` response carries
     its ``mount_manifest`` and ``table_manifest``, and a miss's the inputs the batch
     does not hold yet. Streams frames to ``frame_out``, reads responses from

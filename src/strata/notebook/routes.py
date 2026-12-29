@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Str
 from pydantic import BaseModel, Field, field_validator, model_validator
 from vestigo.file_modes import PASS_THROUGH_DIR, private_dir
 
-from strata.notebook import prewarm
+from strata.notebook import each, prewarm
 from strata.notebook.authorship import MAX_AUTHOR_LENGTH, resolve_author
 from strata.notebook.dependencies import (
     export_requirements_text,
@@ -3516,6 +3516,7 @@ async def promote_notebook_artifact(
         "name": promotion.name,
         "artifact_uri": f"strata://artifact/{promotion.ref}",
         "copied": promotion.copied,
+        "landed": promotion.landed,
         "alias": promotion.alias,
         "alias_pending": promotion.alias_pending,
         "table": promotion.table,
@@ -3883,9 +3884,13 @@ def _folder_artifact_id(
 def _folder_versions(store, artifact_id: str) -> list[dict]:
     """Each version of a folder with a manifest, newest first, with its files and totals.
 
-    A ``# @per_variant`` cell's instances are listed too, each under its ``variant``.
+    A ``# @per_variant`` cell's instances are listed too, each under its ``variant``, and
+    an ``# @each`` cell's, with the ``item`` each is of while its last run had it.
     """
     listed: list[dict] = []
+    items: dict[str, str] = {}
+    # Of the cell's own value, which is an ``# @each`` manifest or, once it is not one, a folder.
+    latest = 0
     for version in store.list_versions_by_id_prefix(artifact_id):
         if version.id == artifact_id:
             variant = None
@@ -3899,6 +3904,13 @@ def _folder_versions(store, artifact_id: str) -> list[dict]:
         blob = store.read_blob(version.id, version.version, note_use=False)
         if blob is None:
             continue  # a crash's row swept to failed before its manifest was written
+        is_manifest = version.params.get("content_type") == each.CONTENT_TYPE
+        if variant is None and version.state == "ready" and version.version > latest:
+            latest = version.version
+            refs = each.manifest_refs(version.id, blob) if is_manifest else []
+            items = {id_: key for key, id_, _ in refs}
+        if is_manifest:
+            continue
         files = [
             {"path": path, "size": int(entry["size"]), "sha256": entry["sha256"]}
             for path, entry in sorted(json.loads(blob)["files"].items())
@@ -3906,6 +3918,7 @@ def _folder_versions(store, artifact_id: str) -> list[dict]:
         listed.append(
             {
                 "variant": variant,
+                "item": version.id,
                 "version": version.version,
                 "created_at": version.created_at,
                 "principal": version.principal,
@@ -3915,6 +3928,8 @@ def _folder_versions(store, artifact_id: str) -> list[dict]:
                 "total_bytes": sum(item["size"] for item in files),
             }
         )
+    for folder in listed:
+        folder["item"] = items.get(folder["item"])
     listed.sort(key=lambda item: (item["created_at"], item["version"]), reverse=True)
     return listed
 

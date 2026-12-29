@@ -27,7 +27,7 @@ import cellgraph as cg
 from vestigo.file_modes import PASS_THROUGH_DIR, private_dir
 from vestigo.provenance import derive_subkey
 
-from strata.notebook import console_relay, nonce, output_file_relay
+from strata.notebook import console_relay, each, nonce, output_file_relay
 from strata.notebook.annotation_validation import (
     hidden_read_hint,
     hidden_read_source,
@@ -1429,6 +1429,15 @@ class NotebookSession:
                     cell.artifact_uris[var_name] = uri
                     cell.artifact_uri = uri  # backward compat
                 self._restore_loop_carry(cell, provenance_hash)
+                if parse_annotations(cell.source, cell.language).each is not None:
+                    # Its items' own, which its manifest names; a pass per edit does not
+                    # read hundreds again.
+                    if cell.display_outputs and cell.last_provenance_hash == provenance_hash:
+                        continue
+                    # None when no cell reads it: a console alone says it is ready.
+                    held = next(iter(cached_outputs.values()), None)
+                    manifest = held and self.artifact_manager.artifact_store.get_artifact(*held)
+                    cached_display_outputs = self.each_displays(manifest) if manifest else []
                 cell.display_outputs = cached_display_outputs or []
                 cell.display_output = cached_display_outputs[-1] if cached_display_outputs else None
 
@@ -2133,15 +2142,21 @@ class NotebookSession:
 
         return self._resolved_displays(pairs)
 
-    def stored_display_outputs(self, artifacts: list[ArtifactVersion]) -> list[CellOutput]:
-        """Each display artifact as its own run described it; one that does not is left out."""
-        return self._resolved_displays(
-            [
-                (artifact, CellOutput(**described[0]))
-                for artifact in artifacts
-                if (described := stored_display(artifact)) is not None
-            ]
-        )
+    def each_displays(self, manifest: ArtifactVersion) -> list[CellOutput]:
+        """What the items an ``@each`` *manifest* names displayed, each naming its item, as
+        its own run described it; one that does not is left out."""
+        manager = self.artifact_manager
+        shown: list[CellOutput] = []
+        for key, artifact_id, version in each.manifest_displays(
+            manager.load_artifact_data(manifest.id, manifest.version)
+        ):
+            artifact = manager.artifact_store.get_artifact(artifact_id, version)
+            described = stored_display(artifact) if artifact is not None else None
+            if artifact is None or described is None:
+                continue
+            for output in self._resolved_displays([(artifact, CellOutput(**described[0]))]):
+                shown.append(output.model_copy(update={"item": key}))
+        return shown
 
     def _resolved_displays(
         self, pairs: list[tuple[ArtifactVersion, CellOutput]]

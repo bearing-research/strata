@@ -1604,7 +1604,7 @@ class TestFanout:
             persist_display_outputs=lambda cell_id, displays: calls.persisted.append(
                 (cell_id, displays)
             ),
-            stored_display_outputs=lambda _artifacts: [],
+            each_displays=lambda _manifest: [],
         )
 
         async def compute_provenance(*_args, **_kwargs):
@@ -3357,7 +3357,7 @@ class TestBatchPersist:
     def exported(self, monkeypatch):
         seen = []
 
-        def export(host, cell_id, source, *_args):
+        def export(host, cell_id, source, *_args, **_kwargs):
             seen.append(source)
 
         monkeypatch.setattr(batch, "write_module_export_outputs", export)
@@ -3399,7 +3399,7 @@ class TestBatchPersist:
         assert seen.stored == []
 
     async def test_an_export_that_raises_is_refused(self, tmp_path, monkeypatch):
-        def export(*_args):
+        def export(*_args, **_kwargs):
             raise RuntimeError("boom")
 
         monkeypatch.setattr(batch, "write_module_export_outputs", export)
@@ -4081,7 +4081,7 @@ class TestPython:
             python, "runs", SimpleNamespace(running=_no_run_record, mint_after=_no_run_end)
         )
         monkeypatch.setattr(
-            python, "write_module_export_outputs", lambda *_args: calls.export_error
+            python, "write_module_export_outputs", lambda *_args, **_kwargs: calls.export_error
         )
         monkeypatch.setattr(python, "export_refusal", lambda *_args: None)
         host = SimpleNamespace(

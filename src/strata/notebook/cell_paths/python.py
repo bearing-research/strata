@@ -926,6 +926,7 @@ async def run_python_cell(
                     if not prov.annotations.stochastic and moved is None
                     else derive_subkey(provenance_hash, f"run={uuid.uuid4().hex}"),
                     exec_result.outputs,
+                    ran_ms=exec_result.duration_ms if fanout_variant is None else 0.0,
                 )
                 if module_export_error is not None:
                     exec_result = CellExecutionResult(

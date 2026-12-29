@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
 from strata.notebook.annotations import parse_annotations
-from strata.notebook.cell_paths.module_export import closed_over
+from strata.notebook.cell_paths.module_export import closed_over, kept_unread, unshared_code
 from strata.notebook.dag import upstream_that_failed
 from strata.notebook.executor import (
     DEFAULT_CELL_TIMEOUT_SECONDS,
@@ -26,6 +26,7 @@ from strata.notebook.executor import (
     partition_batchable_runs,
 )
 from strata.notebook.harness_user import LocalExecutionRefused, resolve_harness_user
+from strata.notebook.immutability import LONG_RUN_MS
 from strata.notebook.models import CellStaleness, CellStatus, StalenessReason
 
 if TYPE_CHECKING:
@@ -230,19 +231,25 @@ def _batch_spec(executor: CellExecutor, cell: Any) -> dict[str, Any]:
     annotations = parse_annotations(cell.source, cell.language)
     effective_env = executor._resolve_effective_runtime_env(cell.id, annotations.env)
 
+    # What a single run of it stores: a leaf's defines too, under ``store_leaf_outputs``,
+    # and what its shared code closes over.
+    stored = {
+        *executor._stored_vars(
+            cell.id, cell.source, variant=None, stochastic=annotations.stochastic
+        ),
+        *closed_over(executor.session, cell.id, cell.source),
+    }
+    # And if it runs long.
+    unread: set[str] = set()
+    if not annotations.stochastic:
+        unread = kept_unread(executor.session, cell.id, LONG_RUN_MS)
+        unread -= stored | unshared_code(cell.source)
+
     return {
         "cell_id": cell.id,
         "source": cell.source,
-        # What a single run of it stores: a leaf's defines too, under ``store_leaf_outputs``,
-        # and what its shared code closes over.
-        "consumed_vars": sorted(
-            {
-                *executor._stored_vars(
-                    cell.id, cell.source, variant=None, stochastic=annotations.stochastic
-                ),
-                *closed_over(executor.session, cell.id, cell.source),
-            }
-        ),
+        "consumed_vars": sorted(stored),
+        "unread_vars": sorted(unread),
         # Read-set for runtime mutation detection (forms the static analyzer can't see).
         "references": sorted(cell.references or []),
         # Inputs the cell changes in place and passes on, as single-cell has them.

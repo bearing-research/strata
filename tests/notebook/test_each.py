@@ -29,6 +29,7 @@ from strata.notebook.executor import CellExecutor, is_cell_batchable
 from strata.notebook.models import CellStatus, WorkerBackendType, WorkerSpec
 from strata.notebook.ops import _cell_view_from_wire
 from strata.notebook.parser import parse_notebook
+from strata.notebook.routes import get_cell_folder
 from strata.notebook.session import NotebookSession
 from strata.notebook.snapshot import build_artifact_index, write_committed_files, write_snapshot
 from strata.notebook.snapshot_import import import_snapshot
@@ -713,6 +714,73 @@ class TestDisplays:
             ("two.txt", "shows B"),
         ]
 
+    async def test_a_module_every_item_imports_is_read_as_itself(self, tmp_path):
+        """Not as an ``{item: module}`` dict: the next cell calls it."""
+        raw, source = _over_files(tmp_path)
+        _touch(raw / "one.txt", "a")
+        _touch(raw / "two.txt", "b")
+        reader = "root = math.sqrt(len(out) * 8)\nprint(root)\n"
+        nb = Notebook(tmp_path, source + "import math\n", reader)
+
+        await nb.good("a")
+
+        assert (await nb.good("b")).stdout.strip() == "4.0"
+
+    async def test_an_import_each_item_rebinds_is_read_by_item(self, tmp_path):
+        source = "# @each item in samples\nfrom math import tau\ntau = item * 2\n"
+        nb = Notebook(tmp_path, 'samples = {"x": 1, "y": 2}\n', source, "print(tau)\n")
+        await nb.good("a")
+        await nb.good("b")
+
+        assert (await nb.good("c")).stdout.strip() == "{'x': 2, 'y': 4}"
+
+    async def test_one_that_shows_nothing_outlives_its_reader(self, tmp_path):
+        source = "# @each item in samples\nout = item\nprint(item)\n"
+        nb = Notebook(tmp_path, 'samples = {"x": 1}\n', source, READER)
+        await nb.good("a")
+        await nb.good("b")
+        await nb.good("c", "print(1)\n")
+
+        nb.session.compute_staleness()
+
+        assert nb.session.notebook_state.get_cell("b").display_outputs == []
+
+    async def test_its_folders_are_listed_by_item(self, tmp_path):
+        raw, source = _over_files(tmp_path, body="(kept / 'x.txt').write_text(path.name)\n")
+        _touch(raw / "one.txt", "a")
+        _touch(raw / "two.txt", "b")
+        nb = Notebook(tmp_path, "# @output_dir kept\n" + source)
+        await nb.good("a")
+
+        listed = await get_cell_folder("", nb.session, "a", "kept")
+
+        assert {(v["item"], v["variant"], v["file_count"]) for v in listed["versions"]} == {
+            (name, each.instance_name(name), 1) for name in ("one.txt", "two.txt")
+        }
+
+        # Without ``@each`` it has one folder, and the items' are of an earlier run.
+        await nb.good("a", "# @output_dir kept\n(kept / 'x.txt').write_text('all')\n")
+        listed = await get_cell_folder("", nb.session, "a", "kept")
+
+        assert {v["item"] for v in listed["versions"]} == {None}
+        assert None in {v["variant"] for v in listed["versions"]}
+
+    async def test_another_cells_run_leaves_them_shown(self, tmp_path):
+        """Each run works out every cell's status again, and an edit undone finds the
+        earlier results: both show what the items displayed."""
+        _, nb = await self._two(tmp_path, READER)
+        await nb.good("a")
+        cell = nb.session.notebook_state.get_cell("a")
+        expected = [("one.txt", "shows A"), ("two.txt", "shows B")]
+
+        nb.session.compute_staleness()
+        assert _shown(cell.display_outputs) == expected
+
+        reopened = _open(nb.session.path)
+        reopened.notebook_state.get_cell("a").display_outputs = []
+        reopened.compute_staleness()
+        assert _shown(reopened.notebook_state.get_cell("a").display_outputs) == expected
+
     async def test_a_failed_item_shows_nothing(self, tmp_path):
         raw, nb = await self._two(tmp_path, READER)
         await nb.good("a")
@@ -1111,6 +1179,28 @@ class TestAnotherStore:
         # x kept reading the first collection, and its edge must not dangle.
         assert central.get_artifact(collection_id, first) is not None
 
+    async def test_the_collection_its_items_read_is_sent_once(self, tmp_path, monkeypatch):
+        cell = "# @each item in samples\nout = item\n"
+        nb = Notebook(tmp_path, 'samples = {"x": 1, "y": 2, "z": 3}\n', cell, READER)
+        await nb.good("a")
+        await nb.good("b")
+        manager = nb.session.get_artifact_manager()
+        central = ArtifactStore(tmp_path / "central")
+        manifest = manager.artifact_store.get_latest_version(manager.cell_artifact_id("b", "out"))
+        sent = []
+        land = central.import_artifact
+
+        def _land(record, *args, **kwargs):
+            sent.append(record.id)
+            return land(record, *args, **kwargs)
+
+        monkeypatch.setattr(central, "import_artifact", _land)
+
+        copy_chain(manager.artifact_store, central, manifest, 10)
+
+        assert sent.count(manager.cell_artifact_id("a", "samples")) == 1
+        assert len(sent) == len(set(sent)) == 5
+
     async def test_a_value_holding_a_folder_lands_with_its_files(self, tmp_path):
         raw, _ = _over_files(tmp_path)
         _touch(raw / "one.txt", "a")
@@ -1454,6 +1544,26 @@ class TestListing:
 
         assert len(items) == 2
         assert items[0].key == "p"
+
+    def test_a_short_list_item_is_named_by_its_fields(self):
+        grid = [{"seed": 1, "noise": 0.1}, {"model": "cnn"}, 3, 0.5]
+
+        keys = [item.key for item in each.items_of_json(grid, "grid")]
+
+        assert keys == ["noise=0.1, seed=1", 'model="cnn"', "3", "0.5"]
+
+    @pytest.mark.parametrize(
+        "item", [{"layers": [1, 2]}, {"a b": 1}, {}, {"text": "x" * 100}, [1, 2], None]
+    )
+    def test_any_other_goes_by_its_hash(self, item):
+        (listed,) = each.items_of_json([item], "grid")
+
+        assert listed.key == listed.digest[:16]
+
+    def test_two_items_never_share_a_name(self):
+        grid = [{"x": 1}, "x=1", {"x": "1"}, 1, "1"]
+
+        assert len({item.key for item in each.items_of_json(grid, "grid")}) == len(grid)
 
     def test_a_manifest_names_a_value_only_when_it_is_elsewhere(self):
         beside = each.instance_id("nb_x_cell_a_var_out", "k")

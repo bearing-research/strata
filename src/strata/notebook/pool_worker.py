@@ -15,6 +15,7 @@ import io
 import os
 import platform
 import sys
+import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
@@ -347,6 +348,7 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
                     loop_config.get("until_expr") if isinstance(loop_config, dict) else None
                 )
                 loop_state: dict[str, Any] | None = None
+                started = time.perf_counter()
                 with display_capture.capture_side_effects(), _code.anchored(code):
                     _display_value = _exec_with_display(
                         source, namespace, manifest.get("strata_cell_id")
@@ -354,6 +356,7 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
                     # In the body's window, as the cold harness's execute_cell has it.
                     if loop_until_expr is not None:
                         loop_state = _traceback.eval_loop_until(loop_until_expr, namespace)
+                ran_ms = (time.perf_counter() - started) * 1000
             code_reads = code.finish() if code is not None else None
 
         sys.stdout = old_stdout
@@ -393,7 +396,9 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
             _immut.detect_mutations(namespace, input_snapshots, exported_names=set(variables))
         )
         kept = manifest.get("stored_vars")
-        stored = variables if kept is None else [n for n in variables if n in kept]
+        if kept is None or ran_ms >= _immut.LONG_RUN_MS:
+            kept = variables
+        stored = [n for n in variables if n in kept]
         mutation_warnings.extend(
             _immut.detect_shared_mutable_outputs({name: namespace[name] for name in stored})
         )

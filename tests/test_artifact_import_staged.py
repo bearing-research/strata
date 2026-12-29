@@ -407,9 +407,12 @@ class TestPublishTo:
         assert _publish_to(base, tmp_path / "notebook", figure.id) == 0
 
         imports = [(verb, path, keys) for verb, path, keys in calls if "/import" in path]
-        assert [verb for verb, _, _ in imports] == ["PUT", "POST", "PUT", "POST"]
-        assert all(path.startswith("/v1/artifacts/import/blobs/") for v, path, _ in imports[::2])
-        assert all("json" in keys and "files" not in keys for _, _, keys in imports[1::2])
+        # Each record goes first, in case the far side holds its bytes already.
+        assert [verb for verb, _, _ in imports] == ["POST", "PUT", "POST"] * 2
+        assert all(path.startswith("/v1/artifacts/import/blobs/") for _, path, _ in imports[1::3])
+        assert all(
+            "json" in keys and "files" not in keys for verb, _, keys in imports if verb == "POST"
+        )
         # Streamed from a spooled file, never the artifact's bytes held whole.
         assert not any(isinstance(body, bytes) for body in bodies)
         store = ArtifactStore(artifact_dir)

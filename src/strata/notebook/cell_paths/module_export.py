@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -11,6 +13,7 @@ from vestigo.provenance import derive_subkey
 
 from strata.notebook.cell_traceback import cell_filename
 from strata.notebook.harness_user import read_run_file, write_run_file
+from strata.notebook.immutability import LONG_RUN_MS
 from strata.notebook.module_export import (
     ModuleExportPlan,
     build_module_export_plan,
@@ -21,13 +24,25 @@ from strata.notebook.provenance import compute_source_hash, safe_filename_stem
 if TYPE_CHECKING:
     from strata.notebook.executor_host import ExecutorHost
 
+logger = logging.getLogger(__name__)
+
 _CODE_KINDS = ("function", "async function", "class")
 
+# What a long run may keep of what no cell reads: 20 MB a second, 2 GB.
+_KEPT_BYTES_PER_MS = 20_000
+_KEPT_BYTES_MAX = 2_000_000_000
 
-def kept_unread(host: ExecutorHost, cell_id: str) -> set[str]:
+
+def kept_bytes(ran_ms: float) -> float:
+    """The most a run of *ran_ms* keeps of what no cell reads."""
+    return min(ran_ms * _KEPT_BYTES_PER_MS, _KEPT_BYTES_MAX)
+
+
+def kept_unread(host: ExecutorHost, cell_id: str, ran_ms: float = 0.0) -> set[str]:
     """What a scratchpad cell defines that nothing reads yet: kept too, best-effort, so the
-    first reader loads it. Empty in a plain notebook, which keeps only what is read."""
-    if not host.notebook_state.scratchpad or host.dag is None:
+    first reader loads it. A plain notebook keeps only what is read, unless the run was
+    long (*ran_ms*): writing the next cell must not repeat it."""
+    if host.dag is None or not (host.notebook_state.scratchpad or ran_ms >= LONG_RUN_MS):
         return set()
     cell = host.notebook_state.get_cell(cell_id)
     if cell is None:
@@ -49,19 +64,21 @@ class _Shared(NamedTuple):
     plan: ModuleExportPlan
     # The defs, classes and constants to export; empty when nothing is read.
     names: list[str]
-    # Unread code a scratchpad keeps.
+    # Unread code a scratchpad or a long run keeps.
     kept_code: list[str]
     error: str | None = None
 
 
-def _shared_code(host: ExecutorHost, cell_id: str, source: str) -> _Shared | None:
+def _shared_code(
+    host: ExecutorHost, cell_id: str, source: str, ran_ms: float = 0.0
+) -> _Shared | None:
     """What of *source* is exported for the cells that read it, told from the code alone;
     ``None`` when nothing is."""
     if host.dag is None:
         return None
 
     consumed_vars = host.dag.consumed_variables.get(cell_id, set())
-    kept = kept_unread(host, cell_id)
+    kept = kept_unread(host, cell_id, ran_ms)
     if not consumed_vars and not kept:
         return None
 
@@ -142,13 +159,15 @@ def write_module_export_outputs(
     output_dir: Path,
     provenance_hash: str,
     outputs: dict[str, Any],
+    ran_ms: float = 0.0,
 ) -> str | None:
-    """Write synthetic module artifacts for cross-cell defs/classes.
+    """Write synthetic module artifacts for cross-cell defs/classes. After a run of
+    *ran_ms*, unread ones too when it was long (:func:`kept_unread`).
 
     Returns an error string when a downstream-consumed definition cannot be
     exported safely.
     """
-    shared = _shared_code(host, cell_id, source)
+    shared = _shared_code(host, cell_id, source, ran_ms)
     if shared is None:
         return None
     if shared.error is not None:
@@ -157,6 +176,11 @@ def write_module_export_outputs(
     code_exports = bool(exportable_vars)
     producer = host.dag.variable_producer if host.dag is not None else {}
     cells_by_id = {c.id: c for c in host.notebook_state.cells}
+    if not code_exports and not host.notebook_state.scratchpad:
+        # Only unread code, whose values are stored with it: as much as any unread value may.
+        size = sum(outputs.get(name, {}).get("bytes", 0) for name in export_plan.injected_inputs)
+        if size > kept_bytes(ran_ms):
+            return None
 
     # Pin each injected name to the upstream variable's versioned artifact URI. If one
     # can't be pinned, block rather than ship a module that NameErrors at call time.
@@ -169,9 +193,15 @@ def write_module_export_outputs(
         else:
             # Same-cell: persist the runtime value now (store is idempotent by provenance, so
             # the later _store_outputs pass is a no-op) and pin its URI.
-            uri = _store_same_cell_injected(
-                host, cell_id, name, output_dir, outputs, provenance_hash, source
-            )
+            try:
+                uri = _store_same_cell_injected(
+                    host, cell_id, name, output_dir, outputs, provenance_hash, source
+                )
+            except (OSError, sqlite3.Error):
+                if code_exports:
+                    raise
+                logger.warning("Kept no code of cell %s: `%s` was not stored", cell_id, name)
+                return None
         if uri is None:
             if not code_exports or host.notebook_state.scratchpad:
                 # Nothing exported reads it, or a scratchpad keeps the code by value.
