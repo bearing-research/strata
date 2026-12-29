@@ -23,7 +23,7 @@ from packaging.requirements import Requirement
 from vestigo.file_modes import private_dir
 
 from strata._uv_runtime import resolve_uv
-from strata.notebook.dependencies import rscript_env, uv_env
+from strata.notebook.dependencies import UV_INSTALL_TIMEOUT, rscript_env, uv_env
 from strata.notebook.harness_user import (
     HarnessUser,
     LocalExecutionRefused,
@@ -568,7 +568,9 @@ def create_notebook(
 _logger = logging.getLogger(__name__)
 
 
-def _uv_sync(notebook_dir: Path, *, timeout: int = 60, python_version: str | None = None) -> bool:
+def _uv_sync(
+    notebook_dir: Path, *, timeout: int = UV_INSTALL_TIMEOUT, python_version: str | None = None
+) -> bool:
     """Run ``uv sync`` in *notebook_dir*; False on failure (logged, never raised)."""
     uv = resolve_uv()
     if uv is None:

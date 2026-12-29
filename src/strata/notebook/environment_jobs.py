@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from vestigo.file_modes import private_file
 
 from strata.notebook.dependencies import (
+    UV_INSTALL_TIMEOUT,
     EnvironmentOperationLog,
     RequirementsImportResult,
     _get_notebook_lock,
@@ -100,7 +101,6 @@ class EnvironmentJobHost(Protocol):
 
     def detect_scratchpad_environment(self) -> None: ...
 
-    def sync_timeout(self) -> int: ...
     @property
     def _cached_system_r_version(self) -> str | None: ...
     async def _invalidate_warm_pool_for_environment_change(self) -> None: ...
@@ -474,7 +474,6 @@ class EnvironmentJobs:
         packages: Sequence[str],
     ) -> list[str]:
         """Run ``uv add`` / ``uv remove`` as a background job."""
-        timeout = 120
         display_name = f"uv {action}"
         old_lockfile_hash = compute_lockfile_hash(self.host.path)
         lock = _get_notebook_lock(self.host.path)
@@ -488,11 +487,11 @@ class EnvironmentJobs:
             )
             if action == "add":
                 result = await self.host.backend.add_streaming(
-                    *packages, timeout=timeout, on_update=on_update
+                    *packages, timeout=UV_INSTALL_TIMEOUT, on_update=on_update
                 )
             elif action == "remove":
                 result = await self.host.backend.remove_streaming(
-                    packages[0], timeout=timeout, on_update=on_update
+                    packages[0], timeout=UV_INSTALL_TIMEOUT, on_update=on_update
                 )
             else:
                 raise RuntimeError(f"Unsupported dependency action: {action!r}")
@@ -588,7 +587,7 @@ class EnvironmentJobs:
         try:
             result = await self.host.backend.sync_streaming(
                 python_version=None,
-                timeout=180,
+                timeout=UV_INSTALL_TIMEOUT,
                 on_update=on_update,
             )
             self._apply_operation_log(job, result.operation_log)
@@ -597,7 +596,7 @@ class EnvironmentJobs:
                     await asyncio.to_thread(restore_requires_python, self.host.path, old_spec)
                     rollback = await self.host.backend.sync_streaming(
                         python_version=None,
-                        timeout=180,
+                        timeout=UV_INSTALL_TIMEOUT,
                         on_update=on_update,
                     )
                     self._apply_operation_log(job, rollback.operation_log)
@@ -631,7 +630,7 @@ class EnvironmentJobs:
         requested_python = read_requested_python_minor(self.host.path)
         result = await self.host.backend.sync_streaming(
             python_version=requested_python,
-            timeout=self.host.sync_timeout(),
+            timeout=UV_INSTALL_TIMEOUT,
             on_update=lambda stream, text, truncated: self._update_stream(
                 job,
                 stream=stream,
