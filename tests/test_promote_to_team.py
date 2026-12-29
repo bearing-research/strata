@@ -604,6 +604,20 @@ class TestAStepTwoResultsShare:
         refs = {f"{a.id}@v={a.version}" for a in (chain["upstream"], chain["figure"])}
         assert promotion.landed == {ref: ref for ref in refs}
 
+    def test_a_chain_of_more_than_ten_steps_travels_whole(self, team_store, tmp_path):
+        """It stopped at the tenth, whose own inputs the team store never got."""
+        store = ArtifactStore(tmp_path / "long")
+        reads = None
+        for n in range(15):
+            version = store.create_artifact(f"step{n}", f"{n:064x}", input_versions=reads)
+            store.write_blob(f"step{n}", version, b"x%d" % n)
+            step = store.finalize_artifact(f"step{n}", version, "{}", 1, 2)
+            assert step is not None
+            reads = {f"strata://artifact/step{n}@v={version}": f"step{n}@v={version}"}
+        promotion = promote_artifact(store, RemoteStore(team_store), step, name=None)
+
+        assert promotion.copied == 15
+
 
 class TestRefusals:
     def test_an_unreachable_store_is_not_silently_a_success(self, chain):

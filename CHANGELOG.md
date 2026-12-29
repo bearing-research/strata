@@ -39,6 +39,8 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   date pointed at everything its last run had kept, and once `strata gc` had dropped one of
   those the notebook answered with an error. Its readers no longer turn stale on the next
   open either. (#1932)
+- **Promoting a result sends its whole chain.** From a notebook or an agent it stopped ten steps
+  back, and the team store held a step without what it was made from. (#1932)
 - **"Run this only" in the cell's gutter.** Adding a package marks every Python cell stale, and
   the next cell then trained the model again before it ran. While a cell above is out of
   date, this runs the cell on what the ones above last stored. (#1931)
