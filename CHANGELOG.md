@@ -25,6 +25,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
   /environment/jobs` takes `packages` for `add`. (#1929)
+- **A random seed in another cell is pointed out.** Each cell runs in its own process, so
+  `np.random.seed(0)` or `set.seed(1)` in a setup cell never reached the cells after it, and
+  their numbers changed on a rerun with nothing said. A cell that draws random numbers
+  where only a cell above has the seed now shows a warning. (#PRNO)
 - **Writing the next cell does not repeat a long run.** A cell that ran for ten seconds or
   more keeps every variable it defines, not only those a cell reads already, so the cell
   written next to evaluate a trained model loads it. Before, the model was trained again.
