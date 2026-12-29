@@ -396,6 +396,7 @@ export interface CellView {
   last_got?: LastGotModel | null
   last_duration_ms?: number | null
   running_ms?: number | null
+  variant_progress?: CellVariantProgressPayload[] | null
 }
 
 export interface ConnectionSpec {

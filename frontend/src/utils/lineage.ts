@@ -23,6 +23,8 @@ export interface LineageTreeNode {
    * environment identity that explains "you got a cache hit and I did not".
    */
   envHash: string
+  /** The published dataset a fetch or a mount is from. */
+  doi: string | null
 }
 
 function tableLabel(uri: string): string {
@@ -85,9 +87,15 @@ export function lineageToTree(
       buildEnv: n?.build_env ?? '',
       buildDurationMs: n?.build_duration_ms ?? 0,
       envHash: n?.env_hash ?? '',
+      doi: n?.doi ?? null,
     }
   }
   return build(rootUri)
+}
+
+/** A DOI's address. Encoded: a DOI may hold `<`, `>` or `#`. */
+export function doiUrl(doi: string): string {
+  return `https://doi.org/${encodeURIComponent(doi).replaceAll('%2F', '/')}`
 }
 
 /** Flatten the tree to indented rows for simple list rendering. */

@@ -553,6 +553,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   a download. One that loads from other hosts (plotly's and altair's CDNs) names them
   and waits for the reader to load it, so opening the link still contacts no one else.
   (#1736)
+- **Lineage links a fetch or a mount to the dataset its cell names.** (#1927)
+- **An `@each` or `@per_variant` cell says how many of its runs are done.** "3 of 10 done"
+  and the ones that failed, also on a page opened mid-run, in place of a chip for each. A
+  cell's header no longer repeats its annotations, and a long line of code no longer slides
+  over the line numbers. (#1927)
 
 ### Changed
 
@@ -1190,15 +1195,24 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
-- **A large package has time to install.** Adding one was stopped after two minutes, and
-  building a notebook's environment after one, which PyTorch on an empty cache, or any
-  package on a slow line, can pass. Each has half an hour now; its output shows meanwhile. Opening
-  a notebook waits 45 seconds for its environment, then opens while it installs. (#1930)
+- **A training cell is not refused over a number beside its loop.** A cell that reassigned a
+  constant (`epoch = 0` before `for epoch in ...`) could share neither its functions and classes
+  nor a plain `noise = 0.2`: once a cell below read one, it ran to its end and then failed. The
+  number is stored as a value, and code that uses a reassigned constant has the value the cell
+  ended with. Run All also shares a function over a value of its own cell (`def predict(x):
+  return model(x)`), as a single run does, and a cell whose code cannot be shared is refused
+  before it runs, not after. (#1928)
+- **`import strata` in a cell says that the client is already there.** It failed with an offer
+  to install PyPI's `strata`, which is another project's package. (#1928)
 - **A running cell's clock survives a reload.** It started again from zero for whoever
   opened the notebook mid-run, and a cell that had failed kept its old traceback under the
   new run. (#1925)
 - **A package name that is refused no longer locks the package box.** It stayed disabled
   until the page was reloaded. (#1925)
+- **A large package has time to install.** Adding one was stopped after two minutes, and
+  building a notebook's environment after one, which PyTorch on an empty cache, or any
+  package on a slow line, can pass. Each has half an hour now; its output shows meanwhile. Opening
+  a notebook waits 45 seconds for its environment, then opens while it installs. (#1930)
 - **A running cell can no longer be deleted.** It is refused until the cell is cancelled, as
   over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up

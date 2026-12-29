@@ -360,6 +360,8 @@ class NotebookSession:
         self._running_marks: dict[str, int] = {}
         # When each cell was last marked running, on this process's monotonic clock.
         self._running_since: dict[str, float] = {}
+        # The run's ``cell_variant_progress`` payloads kept for a page opened mid-run.
+        self._fanout_progress: dict[str, list[dict[str, Any]]] = {}
         # A scratchpad's code keys as last observed, by lookup key, and each cell's lookup
         # key in the last pass. A pass observes before it takes the staleness lock, never
         # inside it (``resolve_code_key``). Runs' threads record while others observe: an
@@ -1620,6 +1622,15 @@ class NotebookSession:
             cell.status = CellStatus.RUNNING
         self._running_marks[cell_id] = self._running_marks.get(cell_id, 0) + 1
         self._running_since[cell_id] = _time.monotonic()
+        self._fanout_progress.pop(cell_id, None)
+
+    def record_variant_progress(self, cell_id: str, payload: dict[str, Any]) -> None:
+        """Keep a fan-out's progress for a page opened mid-run: what failed, and the latest.
+
+        Not every instance: an ``@each`` cell may have thousands.
+        """
+        failed = [e for e in self._fanout_progress.get(cell_id, []) if not e["success"]]
+        self._fanout_progress[cell_id] = [*failed, payload]
 
     def running_marks(self) -> dict[str, int]:
         """How many times each cell has been marked running, as of now."""
@@ -1764,6 +1775,19 @@ class NotebookSession:
         if getattr(result, "traceback", None):
             result.traceback = f"{result.traceback.rstrip()}\n{hint}"
 
+    def _hint_client_import(self, cell: Any, result: Any) -> None:
+        """``import strata`` in a cell: the client is there without it, and no package."""
+        hint = "`strata` is in every Python cell already. Remove the import."
+        if (
+            cell.language != CellLanguage.PYTHON
+            or "No module named 'strata'" not in (result.error or "")
+            or hint in result.error
+        ):
+            return
+        result.error = f"{result.error}\n{hint}"
+        if getattr(result, "traceback", None):
+            result.traceback = f"{result.traceback.rstrip()}\n{hint}"
+
     def _hint_hidden_read(self, cell: Any, result: Any) -> None:
         """A name the cell reads where the analysis cannot see names ``@reads`` (#1706)."""
         found = _UNDEFINED_NAME.search(result.error or "")
@@ -1805,6 +1829,7 @@ class NotebookSession:
             cell.error_source_hash = None
         else:
             self._hint_unnamed_sql_result(cell, result)
+            self._hint_client_import(cell, result)
             self._hint_hidden_read(cell, result)
             # A Python traceback is the fuller form of the error message.
             detail = getattr(result, "traceback", None)
@@ -2007,6 +2032,8 @@ class NotebookSession:
         if cell.status == CellStatus.RUNNING and cell.id in self._running_since:
             # How long, not since when: a viewer's clock may differ.
             data["running_ms"] = int((_time.monotonic() - self._running_since[cell.id]) * 1000)
+        if cell.status == CellStatus.RUNNING and cell.id in self._fanout_progress:
+            data["variant_progress"] = self._fanout_progress[cell.id]
         # A viewer joining mid-run gets what the running cell has printed so far;
         # clients cleared the last run's console when this run started.
         live = console_relay.live_console(self.id, cell.id)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { LineageGraph } from '../composables/useStrata.ts'
-import { flattenLineage, lineageToTree } from './lineage.ts'
+import { doiUrl, flattenLineage, lineageToTree } from './lineage.ts'
 
 // model ← features ← scan ← table@snapshot. Edges run input → consumer.
 const MODEL = 'strata://artifact/m@v=3'
@@ -94,4 +94,22 @@ test('a cell output reads as its cell and output, since every one has the same t
   assert.equal(label(uri, named), 'Load data · rows')
   assert.equal(label(uri), 'load · rows')
   assert.equal(label(shown, named), 'Load data · display 1')
+})
+
+test('a fetch carries the dataset its cell names, and the DOI is escaped in its address', () => {
+  const url = 'https://example.org/taxi_zones.csv'
+  const tree = lineageToTree(
+    {
+      artifact_uri: SCAN,
+      nodes: [
+        { uri: SCAN, type: 'artifact', version: 1 },
+        { uri: url, type: 'fetch', doi: '10.5061/dryad.8515' },
+      ],
+      edges: [{ from_uri: url, to_uri: SCAN }],
+    },
+    SCAN,
+  )
+  assert.equal(tree.children[0].doi, '10.5061/dryad.8515')
+  assert.equal(tree.doi, null)
+  assert.equal(doiUrl('10.1002/a<b>#1'), 'https://doi.org/10.1002/a%3Cb%3E%231')
 })

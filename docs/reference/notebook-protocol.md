@@ -195,7 +195,8 @@ What this means for a client:
   `cell_status`, latest `cell_output`) survives - it's recovered through
   the snapshot. So does a running cell's console: the snapshot's
   `console_stdout` / `console_stderr` hold the last 64 KiB of what it has
-  streamed so far, and the `cell_console` frames after it append. The full
+  streamed so far, and the `cell_console` frames after it append. A running
+  fan-out's `variant_progress` holds its failed instances so far and its latest. The full
   console rules, and which cells stream nothing, are in [WebSocket protocol](websocket.md#console).
 - **Sequence numbers continue across reconnects.** Every server-to-client
   message carries a `seq` from a per-notebook counter. The counter doesn't

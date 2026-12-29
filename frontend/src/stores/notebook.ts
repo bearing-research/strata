@@ -12,7 +12,6 @@ import type {
   DependencyInfo,
   EnvironmentImportPreview,
   LoopProgress,
-  VariantProgress,
   Notebook,
   WsMessage,
   ImpactPreview,
@@ -82,6 +81,11 @@ import {
 import { packageNames } from '../utils/packageNames'
 import { nameOf, peopleFromMessage, type PeopleNames } from '../utils/people'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
+import {
+  addVariantProgress,
+  parseVariantProgress,
+  syncedVariantProgress,
+} from '../utils/variantProgress'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
 import { clearInstalledSuggestions } from '../utils/installSuggestion'
@@ -1327,6 +1331,7 @@ function parseBackendCellPayload(raw: any): Cell {
     order: raw.order ?? 0,
     status: (raw.status || 'idle') as CellStatus,
     runningSinceMs: runningSince(raw, Date.now()),
+    variantProgress: syncedVariantProgress(undefined, raw),
     worker: raw.worker ?? null,
     workerOverride: raw.worker_override ?? null,
     timeout: raw.timeout ?? null,
@@ -2116,6 +2121,7 @@ function initializeWebSocket() {
         cell.streamAttempt = undefined
         cell.installedPackage = undefined
         cell.runningSinceMs = undefined
+        cell.variantProgress = undefined
         // Its last failure is not this run's: what it prints now shows in its place.
         if (cell.output?.error) {
           cell.displayOutputs = []
@@ -2277,18 +2283,7 @@ function initializeWebSocket() {
       const cellId = p.cell_id as CellId
       const cell = cellMap.value.get(cellId)
       if (!cell) return
-      const entry: VariantProgress = {
-        variant: String(p.variant),
-        index: Number(p.index),
-        total: Number(p.total),
-        success: Boolean(p.success),
-        durationMs:
-          typeof p.duration_ms === 'number' ? p.duration_ms : Number(p.duration_ms) || undefined,
-        error: typeof p.error === 'string' ? p.error : undefined,
-      }
-      // index 0 begins a fresh fan-out run; later frames accumulate.
-      const existing = entry.index === 0 ? [] : (cell.variantProgress ?? [])
-      cell.variantProgress = [...existing.filter((e) => e.variant !== entry.variant), entry]
+      cell.variantProgress = addVariantProgress(cell.variantProgress, parseVariantProgress(p))
     })
 
     wsInstance.onMessage('cell_console', (msg: WsMessage) => {
@@ -2470,7 +2465,9 @@ function initializeWebSocket() {
           // Here only: a REST response can be older than the chunks already shown.
           for (const serverCell of state.cells) {
             const cell = cellMap.value.get(serverCell.id)
-            if (cell) syncConsole(cell, serverCell)
+            if (!cell) continue
+            syncConsole(cell, serverCell)
+            cell.variantProgress = syncedVariantProgress(cell.variantProgress, serverCell)
           }
         }
       }

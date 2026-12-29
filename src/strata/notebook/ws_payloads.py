@@ -762,6 +762,8 @@ class CellView(CellState, WsPayload):
     last_duration_ms: int | None = None
     # How long a running cell has run, for a viewer who did not see it start.
     running_ms: int | None = None
+    # A running fan-out's failed instances so far, and its latest.
+    variant_progress: list[CellVariantProgressPayload] | None = None
 
 
 class EnvironmentStateModel(WsPayload):

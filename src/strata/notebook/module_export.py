@@ -160,6 +160,28 @@ def build_module_export_plan(
     for node in drop_nodes:
         dropped_bindings.update(_module_bindings_in(node))
     divergent = kept_bindings & dropped_bindings
+    # A constant the cell reassigns (``epoch = 0`` before its loop) has its value as of the
+    # run's end, like any runtime value: hydrated rather than kept in the slice. Not one a
+    # kept def, class or import binds too.
+    rebound: set[str] = set()
+    code = _kept_bindings([n for n in keep_nodes if not _is_literal_constant_assignment(n)])
+    constants = [
+        (node, set(_target_names_for_assignment(node)))
+        for node in keep_nodes
+        if _is_literal_constant_assignment(node)
+    ]
+    while moved := [
+        (node, names)
+        for node, names in constants
+        if node in keep_nodes and names & (divergent | rebound) and names <= injectable - code
+    ]:
+        for node, names in moved:
+            rebound |= names
+            keep_nodes.remove(node)
+            drop_nodes.append(node)
+    if rebound:
+        divergent -= rebound
+        slice_source = _emit_slice_source(keep_nodes, original=source)
     if divergent:
         for name in divergent:
             unsupported_symbols.add(name)
@@ -215,6 +237,14 @@ def build_module_export_plan(
             unsupported_reasons.append(
                 "top-level expressions reference names not defined or imported in "
                 f"this cell: {', '.join(sorted(module_load_hard))}"
+            )
+        # A default, a decorator or a class body read the constant before it was reassigned.
+        read_at_load = module_load_unresolved | _reads_at_load(module_table, set(kind_map))
+        if early := read_at_load & rebound:
+            module_load_hard |= early
+            unsupported_reasons.append(
+                "top-level expressions reference names this cell reassigns: "
+                f"{', '.join(sorted(early))}"
             )
 
         for child in module_table.get_children():
@@ -288,6 +318,14 @@ def runtime_binding_names(source: str) -> frozenset[str]:
         if isinstance(node, kept) or _is_literal_constant_assignment(node):
             continue
         names |= _module_bindings_in(node)
+    # ``best, patience = 0, 5``: with one of them reassigned, neither is in the slice.
+    constants = [
+        set(_target_names_for_assignment(node))
+        for node in tree.body
+        if _is_literal_constant_assignment(node)
+    ]
+    while more := [bound for bound in constants if bound & names and not bound <= names]:
+        names.update(*more)
     return frozenset(names)
 
 
@@ -331,6 +369,31 @@ def _scope_unresolved(scope: symtable.SymbolTable, module_locals: set[str]) -> s
         if inner.get_type() in ("function", "class"):
             missing.update(_scope_unresolved(inner, module_locals))
     return missing
+
+
+def _reads_at_load(module: symtable.SymbolTable, defined: set[str]) -> set[str]:
+    """Module globals read as the slice loads: by its top-level expressions and class bodies,
+    and by any def or class of the cell (*defined*) those name, since they may call it."""
+    reads = {s.get_name() for s in module.get_symbols() if s.is_referenced()}
+    bodies: dict[str, set[str]] = {}
+    for child in module.get_children():
+        reads |= _class_body_reads(child)
+        if child.get_name() in defined:
+            bodies.setdefault(child.get_name(), set()).update(_scope_unresolved(child, set()))
+        elif child.get_type() == "function":  # a lambda or a comprehension in a default
+            reads |= _scope_unresolved(child, set())
+    while called := reads & bodies.keys():
+        reads = reads.union(*(bodies.pop(name) for name in called))
+    return reads
+
+
+def _class_body_reads(scope: symtable.SymbolTable) -> set[str]:
+    """Module globals a class statement reads as it runs: in its body, a method's default,
+    a nested class. Empty for any other scope."""
+    if scope.get_type() != "class":
+        return set()
+    reads = {s.get_name() for s in scope.get_symbols() if s.is_referenced() and s.is_global()}
+    return reads.union(*(_class_body_reads(inner) for inner in scope.get_children()))
 
 
 def _is_literal_constant_assignment(node: ast.AST) -> bool:

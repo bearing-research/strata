@@ -39,8 +39,9 @@ const colors = {
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent-primary)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection':
     { backgroundColor: 'var(--selection)' },
+  // The cell's own color and not transparent: a long line scrolls under the line numbers.
   '.cm-gutters': {
-    backgroundColor: 'transparent',
+    backgroundColor: 'var(--bg-elevated)',
     color: 'var(--text-muted)',
     border: 'none',
   },
