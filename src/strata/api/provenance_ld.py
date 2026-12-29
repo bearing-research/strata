@@ -250,6 +250,7 @@ def build_crate(
                         "@type": "Dataset",
                         "name": node.uri,
                         "description": "An input read from outside this store.",
+                        **_dataset_of(node),
                     }
                 )
             )

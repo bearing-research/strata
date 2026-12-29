@@ -36,11 +36,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A fetch can name the dataset it reads.** `# @fetch zones <url> doi=10.5061/dryad.8515`
   records the DOI with the result, so its lineage, publication page and RO-Crate lead to
   the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)
-- **Lineage links a fetched file to the dataset its cell names.** (#1927)
-- **An `@each` or `@per_variant` cell says how many of its runs are done.** "3 of 10 done"
-  and the ones that failed, also on a page opened mid-run, in place of a chip for each. A
-  cell's header no longer repeats its annotations, and a long line of code no longer slides
-  over the line numbers. (#1927)
+- **What a cell reads from a bucket is in its results' lineage.** A read-only `@mount` of
+  `s3://`, `gs://` or `az://` is recorded as an input, with a fingerprint of its listing, and
+  `# @mount raw s3://noaa-ghcn-pds/csv doi=10.7289/V5D21VHZ` names the dataset its files are
+  from. A publication shows both; it leaves the address out unless the mount was read
+  anonymously from the provider's own service. Results stored before gain it when their cell runs again. (#1926)
 - **A worker can install from a private package index.** `STRATA_WORKER_PACKAGE_LOGINS`
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)
@@ -548,6 +548,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   a download. One that loads from other hosts (plotly's and altair's CDNs) names them
   and waits for the reader to load it, so opening the link still contacts no one else.
   (#1736)
+- **Lineage links a fetch or a mount to the dataset its cell names.** (#1927)
+- **An `@each` or `@per_variant` cell says how many of its runs are done.** "3 of 10 done"
+  and the ones that failed, also on a page opened mid-run, in place of a chip for each. A
+  cell's header no longer repeats its annotations, and a long line of code no longer slides
+  over the line numbers. (#1927)
 
 ### Changed
 
@@ -1195,6 +1200,8 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up
   on a `run_cell`, the cell stopped but was refused as already running for up to a
   minute. (#1917)
+- **Saving the Mounts panel keeps what it does not edit.** A mount's `options` and
+  `credential` were removed from `notebook.toml` by saving any mount there. (#1926)
 - **A table shows the labels its rows have.** What `describe()`, `corr()` or a frame indexed
   by dates or names gives was shown without its unnamed index, so its rows could not be told
   apart. Such an index now leads as `index`, the name `reset_index` gives it, and can be

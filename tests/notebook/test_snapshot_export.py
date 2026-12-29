@@ -12,10 +12,16 @@ import zipfile
 
 import pytest
 
+from strata.notebook.models import MountSpec
 from strata.notebook.parser import parse_notebook
 from strata.notebook.session import NotebookSession
 from strata.notebook.snapshot import write_snapshot
-from strata.notebook.writer import add_cell_to_notebook, create_notebook, write_cell
+from strata.notebook.writer import (
+    add_cell_to_notebook,
+    create_notebook,
+    update_notebook_mounts,
+    write_cell,
+)
 
 
 @pytest.fixture
@@ -427,6 +433,34 @@ class TestFetches:
                 "refetch": "never",
                 "doi": "10.5061/dryad.8515",
             },
+        ]
+
+    def test_the_datasets_mounts_name_are_listed_without_their_addresses(self, tmp_path):
+        nb = create_notebook(tmp_path, "Mounts", initialize_environment=False)
+        add_cell_to_notebook(nb, "own", None)
+        write_cell(
+            nb,
+            "own",
+            "# @mount raw s3://lab/raw doi=10.5061/dryad.8515\n"
+            "# @mount out s3://lab/out rw doi=10.5061/dryad.1\nrows = 1",
+        )
+        add_cell_to_notebook(nb, "shared", "own")
+        write_cell(nb, "shared", "r = list(weather.iterdir())")
+        add_cell_to_notebook(nb, "neither", "shared")
+        write_cell(nb, "neither", "s = 1")
+        update_notebook_mounts(
+            nb,
+            [
+                MountSpec(name="weather", uri="s3://noaa-ghcn-pds/csv", doi="10.7289/V5D21VHZ"),
+                MountSpec(name="plain", uri="s3://noaa-ghcn-pds/parquet"),
+            ],
+        )
+
+        manifest = _manifest(_bundle(NotebookSession(parse_notebook(nb), nb), include="none"))
+
+        assert manifest["mount_datasets"] == [
+            {"cell_id": "own", "name": "raw", "doi": "10.5061/dryad.8515"},
+            {"cell_id": "shared", "name": "weather", "doi": "10.7289/V5D21VHZ"},
         ]
 
 

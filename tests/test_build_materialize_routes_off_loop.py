@@ -360,6 +360,26 @@ async def test_a_slow_table_plan_holds_no_worker_thread(served, monkeypatch, rou
     assert response.status_code == 200, response.text
 
 
+async def test_a_name_is_not_stale_for_a_mount_its_result_read(served):
+    """The registry cannot list the bucket, and it is no table to plan."""
+    store = served.store
+    version = store.create_artifact(
+        artifact_id="rows",
+        provenance_hash="c" * 64,
+        transform_spec=TransformSpec(executor="test_sql@v1", params={}, inputs=[]),
+        input_versions={"s3://noaa-ghcn-pds/csv": "listing:" + "d" * 64},
+    )
+    store.write_blob("rows", version, ARROW)
+    store.finalize_artifact("rows", version, "", row_count=1, byte_size=len(ARROW))
+    store.set_name("rows", "rows", version)
+
+    async with _client(served) as client:
+        response = await client.get("/v1/artifacts/names/rows/status")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["is_stale"] is False
+
+
 async def test_a_named_hit_takes_the_refresh_that_superseded_what_it_found(served, monkeypatch):
     """A refresh finalizes between the hit's lookup and its name write.
 

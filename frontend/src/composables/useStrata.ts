@@ -150,7 +150,7 @@ export interface LineageNode {
   uri: string
   artifact_id?: string | null
   version?: number | null
-  type: string // 'artifact' | 'table' | 'fetch'
+  type: string // 'artifact' | 'table' | 'fetch' | 'mount'
   transform_ref?: string | null
   /** Who computed this step, when the store recorded an author. */
   principal?: string | null
@@ -160,7 +160,7 @@ export interface LineageNode {
   build_duration_ms?: number
   /** Digest of the environment it ran in; with build_env, the identity. */
   env_hash?: string
-  /** The dataset a fetch reads, when its cell names it. */
+  /** The dataset a fetch or a mount reads, when its cell names it. */
   doi?: string | null
 }
 export interface LineageEdge {

@@ -152,6 +152,29 @@ def list_fetches(session: NotebookSession) -> list[dict[str, Any]]:
     return fetches
 
 
+def list_mount_datasets(session: NotebookSession) -> list[dict[str, str]]:
+    """The published dataset each read-only mount a cell reads names, where one does.
+
+    The address is not repeated: a host that shares the snapshot redacts it where it is
+    already, in the notebook's own files and in ``artifacts.json`` (``records``, ``key_parts``).
+    """
+    from strata.notebook.annotations import parse_annotations
+    from strata.notebook.graph import mounts_of
+    from strata.notebook.models import MountMode
+    from strata.notebook.mounts import resolve_cell_mounts
+
+    return [
+        {"cell_id": cell.id, "name": mount.name, "doi": mount.doi}
+        for cell in session.notebook_state.cells
+        for mount in resolve_cell_mounts(
+            [],
+            mounts_of(session.notebook_state, cell, cell.source),
+            parse_annotations(cell.source, cell.language).mounts,
+        )
+        if mount.doi and mount.mode != MountMode.READ_WRITE
+    ]
+
+
 def _artifacts_to_carry(
     index: dict[str, Any], include: IncludeMode, selected: list[str] | None
 ) -> set[tuple[str, int]]:
@@ -305,6 +328,7 @@ def write_snapshot(
         "carried": written,
         "records": records,
         "fetches": list_fetches(session),
+        "mount_datasets": list_mount_datasets(session),
     }
     archive.writestr("artifacts.json", json.dumps(manifest, indent=2))
     return manifest

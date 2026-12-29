@@ -8,7 +8,7 @@ import { outputLabel } from './storeRows.ts'
 export interface LineageTreeNode {
   uri: string
   label: string
-  type: string // 'artifact' | 'table' | 'fetch'
+  type: string // 'artifact' | 'table' | 'fetch' | 'mount'
   version: number | null
   children: LineageTreeNode[]
   /**
@@ -23,7 +23,7 @@ export interface LineageTreeNode {
    * environment identity that explains "you got a cache hit and I did not".
    */
   envHash: string
-  /** The published dataset a fetched file is from. */
+  /** The published dataset a fetch or a mount is from. */
   doi: string | null
 }
 
@@ -68,12 +68,12 @@ export function lineageToTree(
     seen.add(uri)
     const n = nodeByUri.get(uri)
     const type = n?.type ?? 'artifact'
-    // A fetch is named by its URL: it has no transform, and "artifact" would
-    // claim it came from this store.
+    // A fetch or a mount is named by its address: it has no transform, and "artifact"
+    // would claim it came from this store.
     const label =
       type === 'table'
         ? tableLabel(uri)
-        : type === 'fetch'
+        : type === 'fetch' || type === 'mount'
           ? uri
           : (cellOutputLabel(uri, cellName) ?? n?.transform_ref ?? 'artifact')
     const children = (inputsOf.get(uri) ?? []).filter((u) => !seen.has(u)).map((u) => build(u))

@@ -46,7 +46,7 @@ function formatMs(ms: number): string {
             <span class="branch">{{ row.depth === 0 ? '' : '└─' }}</span>
             <span class="ltype" :class="row.type"
               ><Database v-if="row.type === 'table'" /><Globe
-                v-else-if="row.type === 'fetch'" /><Hexagon v-else
+                v-else-if="row.type === 'fetch' || row.type === 'mount'" /><Hexagon v-else
             /></span>
             <span class="llabel">{{ row.label }}</span>
             <a
@@ -55,7 +55,7 @@ function formatMs(ms: number): string {
               :href="doiUrl(row.doi)"
               target="_blank"
               rel="noopener noreferrer"
-              title="The dataset this file is from"
+              title="The dataset this is from"
               >doi:{{ row.doi }}</a
             >
             <span v-if="row.version != null" class="lver">v{{ row.version }}</span>
@@ -157,7 +157,8 @@ function formatMs(ms: number): string {
 .ltype.artifact {
   color: var(--accent-primary, #3b82f6);
 }
-.ltype.fetch {
+.ltype.fetch,
+.ltype.mount {
   color: var(--accent-success, #40a02b);
 }
 .llabel {

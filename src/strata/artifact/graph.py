@@ -5,8 +5,8 @@ the params that define the cell (source, environment, pins), never what a run re
 about itself (its duration, machine, download times) or which output of the cell a
 version is. Its edges are the inputs the run read: one per upstream variable, under
 the variable's name, pointing at the node that produced the upstream version; one per
-fetched URL, dataset and table read, as leaf nodes. Derivation is one-way: nothing reads the graph
-to decide what to run.
+fetched URL, dataset, table and mount read, as leaf nodes. Derivation is one-way: nothing
+reads the graph to decide what to run.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ _RECORDED_ONLY = frozenset(
         "hardware",
         "fetched_at",
         "fetched_doi",
+        "mounts_read",
         "loop_run",
         "sql_write_session",
         "sql_write_state",
@@ -64,7 +65,15 @@ def is_cell_output(spec: TransformSpec | None) -> bool:
     return spec is not None and spec.executor == CELL_EXECUTOR and "variable_name" in spec.params
 
 
-def _leaf(uri: str, location: str | None = None) -> NodeSpec:
+def is_mount_version(version: str) -> bool:
+    """Whether an input's recorded version is a mount's (``notebook.mounts.MountRead``).
+
+    Its URI cannot say so: a table's may be ``s3://`` too.
+    """
+    return version == "unlisted" or version.startswith(("listing:", "pin:"))
+
+
+def _leaf(uri: str, version: str, location: str | None = None) -> NodeSpec:
     """An external input as a node: its URI without the version, under its kind's domain.
 
     A table read that resolved carries the table's location on a second line: a bare
@@ -78,6 +87,8 @@ def _leaf(uri: str, location: str | None = None) -> NodeSpec:
         domain = "strata/fetch"
     elif uri.startswith(_ARTIFACT_URI):
         domain = "strata/artifact"
+    elif is_mount_version(version):
+        domain = "strata/mount"
     else:
         domain = "strata/table"
         if location:
@@ -85,7 +96,7 @@ def _leaf(uri: str, location: str | None = None) -> NodeSpec:
     return NodeSpec(domain=domain, payload=bare.encode("utf-8"))
 
 
-def _role_of(uri: str) -> str:
+def _role_of(uri: str, version: str) -> str:
     """The port an input binds to: the upstream variable's name, or its kind."""
     if uri.startswith(_ARTIFACT_URI):
         match = _CELL_OUTPUT_ID.match(uri.removeprefix(_ARTIFACT_URI))
@@ -94,7 +105,7 @@ def _role_of(uri: str) -> str:
         return "dataset"
     if uri.startswith(("http://", "https://")):
         return "fetch"
-    return "table"
+    return "mount" if is_mount_version(version) else "table"
 
 
 def _target(
@@ -117,7 +128,7 @@ def _definition(
     store: ArtifactStore,
     domain: str,
     payload: bytes,
-    input_uris: list[str],
+    inputs: Mapping[str, str],
     *,
     positional: bool,
     tenant: str | None = None,
@@ -131,16 +142,16 @@ def _definition(
     specs: list[NodeSpec] = []
     edges: list[Edge] = []
     positions: dict[str, int] = {}
-    for index, uri in enumerate(sorted(input_uris)):
+    for index, (uri, version) in enumerate(sorted(inputs.items())):
         if positional:
             role, position = "input", index
         else:
-            role = _role_of(uri)
+            role = _role_of(uri, version)
             position = positions.get(role, 0)
             positions[role] = position + 1
         target: NodeId | int | None = _target(store, uri, known or {}, tenant)
         if target is None:
-            specs.append(_leaf(uri, (locations or {}).get(uri)))
+            specs.append(_leaf(uri, version, (locations or {}).get(uri)))
             target = len(specs) - 1
         edges.append(Edge(role=role, position=position, target=target))
     specs.append(NodeSpec(domain=domain, payload=payload, edges=tuple(edges)))
@@ -158,15 +169,15 @@ def cell_definition(
     """The structure a cell run publishes with its outputs (domain ``strata/cell``).
 
     Every key of ``input_versions`` is an input: an upstream variable's version, a
-    fetch, a dataset, or a table read (its URI, the snapshot as the value), which
-    becomes a ``strata/table`` leaf. *locations*, by table URI, is where each read
+    fetch, a dataset, a mount, or a table read (its URI, the snapshot as the value),
+    which becomes a ``strata/table`` leaf. *locations*, by table URI, is where each read
     that resolved found its table; the leaf carries it.
     """
     return _definition(
         store,
         CELL_DOMAIN,
         definition_payload(spec),
-        list(input_versions or ()),
+        input_versions or {},
         positional=False,
         tenant=tenant,
         locations=locations,
@@ -215,7 +226,7 @@ def reconstruct_definitions(store: ArtifactStore) -> None:
             store,
             RECONSTRUCTED_DOMAIN,
             definition_payload(spec),
-            list(inputs),
+            inputs,
             positional=True,
             tenant=version.tenant or None,
             known=filled,
