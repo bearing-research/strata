@@ -344,6 +344,9 @@ export interface Cell {
   /** Attempt number for the in-flight stream (>1 after schema-validation
    * retries; the buffer resets between attempts). */
   streamAttempt?: number
+  /** When the run in progress began, by this browser's clock, for a run it did not see
+   * start; absent for one it did. */
+  runningSinceMs?: number
   /** Captured stdout from the last execution (persisted so it survives reopens) */
   consoleStdout?: string
   /** Captured stderr from the last execution (persisted so it survives reopens) */

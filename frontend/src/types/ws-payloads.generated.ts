@@ -395,6 +395,7 @@ export interface CellView {
   shadow_warnings?: string[] | null
   last_got?: LastGotModel | null
   last_duration_ms?: number | null
+  running_ms?: number | null
 }
 
 export interface ConnectionSpec {

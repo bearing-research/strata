@@ -253,16 +253,17 @@ async def test_a_run_outlasts_its_callers_wait(tmp_path):
         await wait_for_cell(session.id, "fast", 0.2)
         view = _get_cell(sm, session.id, "fast")
         assert view["status"] == "running" and view["console_stdout"] == ""
-        # A worker's chunks, as its log route delivers them.
-        console_relay.register("b1", session.id, "fast")
-        await console_relay.deliver("b1", "stdout", 0, "x" * 20_000 + "epoch 1\n")
+        async with asyncio.timeout(_BOUND_SECONDS):
+            while not (builds := list(console_relay._runs)):
+                await asyncio.sleep(0.05)
+        [build_id] = builds
+        await console_relay.deliver(build_id, "stdout", 0, "x" * 20_000 + "epoch 1\n")
         # Its end, and nothing of the run before.
         cell = session.notebook_state.get_cell("fast")
         cell.error = cell.error_full = "the last run's"
         cell.error_source_hash = compute_source_hash(cell.source)
         view = _get_cell(sm, session.id, "fast")
         assert view["console_stdout"].endswith("xepoch 1\n") and view["error"] is None
-        console_relay.unregister("b1")
         cell.error = cell.error_full = cell.error_source_hash = None
 
         with pytest.raises(NotebookOpsError, match="cancel_cell"):

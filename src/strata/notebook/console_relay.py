@@ -1,4 +1,4 @@
-"""Route console chunks from a running remote build to the notebook watching it.
+"""Route console chunks from a running build to the notebook watching it.
 
 The worker posts numbered chunks to a signed log URL; the dispatching executor
 registers which session and cell a build belongs to, and the log route asks here.
@@ -6,6 +6,10 @@ The session's sockets live on the node that dispatched the build, so a chunk tha
 lands on another node goes through the shared build store, which the dispatching
 node polls (multi-node only). A chunk for a build no node is running is dropped:
 the bundle stays the record, and a wrong cell's console is worse than none.
+
+A cell run by this server sends its chunks over the harness's own pipe, in order, ahead
+of its checkpoints and its result: a task shows them (:func:`feed`), so a browser that
+stopped reading never holds up the run.
 """
 
 from __future__ import annotations
@@ -40,6 +44,8 @@ class _Stream:
     next_seq: int = 0
     pending: dict[int, str] = field(default_factory=dict)
     tail: str = ""
+    # What :func:`feed` got and has not shown yet.
+    queued: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -47,17 +53,19 @@ class _Run:
     notebook_id: str
     cell_id: str
     streams: dict[str, _Stream] = field(default_factory=dict)
+    shower: asyncio.Task[None] | None = None
 
     def shown(self) -> dict[str, str]:
         """The last part of each stream shown so far; a stream that showed nothing is absent."""
         return {name: s.tail for name, s in list(self.streams.items()) if s.next_seq > 0}
 
     def received(self) -> dict[str, str]:
-        """What a lost run keeps: each stream's shown tail, then the chunks held behind a
-        missing one, which no final report will fill in, after a line saying so."""
+        """What a lost run keeps: each stream's shown tail and what waited to be shown, then
+        the chunks held behind a missing one, which no final report will fill in, after a
+        line saying so."""
         kept = {}
         for name, s in self.streams.items():
-            text = s.tail
+            text = s.tail + "".join(s.queued)
             if s.pending:
                 text += _GAP + "".join(s.pending[seq] for seq in sorted(s.pending))
             if text:
@@ -76,13 +84,18 @@ _streamed: dict[tuple[str, str], dict[str, int]] = {}
 
 def register(build_id: str, notebook_id: str, cell_id: str) -> _Run:
     """Say where a build's console output should be delivered (*notebook_id* is the session id)."""
+    unregister(build_id)
     run = _runs[build_id] = _Run(notebook_id, cell_id)
+    # What a run before it showed, one stopped or lost, is no part of this one's.
+    clear_streamed(notebook_id, cell_id)
     return run
 
 
 def unregister(build_id: str) -> None:
-    """Forget a build. Safe to call for one that was never registered."""
-    _runs.pop(build_id, None)
+    """Forget a build, and show no more of it. Safe to call for one never registered."""
+    run = _runs.pop(build_id, None)
+    if run is not None and run.shower is not None:
+        run.shower.cancel()
 
 
 def streamed(notebook_id: str, cell_id: str) -> dict[str, int] | None:
@@ -162,6 +175,24 @@ async def deliver(build_id: str, stream: str, seq: int, text: str) -> bool:
             ),
         )
     return True
+
+
+def feed(build_id: str, stream: str, text: str) -> None:
+    """Have a chunk that came in order off this machine's pipe shown, without waiting for it."""
+    run = _runs.get(build_id)
+    if run is None:
+        return
+    run.streams.setdefault(stream, _Stream()).queued.append(text)
+    if run.shower is None or run.shower.done():
+        run.shower = asyncio.create_task(_show_queued(build_id, run))
+
+
+async def _show_queued(build_id: str, run: _Run) -> None:
+    while waiting := [(name, s) for name, s in run.streams.items() if s.queued]:
+        for name, state in waiting:
+            text = "".join(state.queued)
+            state.queued.clear()
+            await deliver(build_id, name, state.next_seq, text)
 
 
 async def deliver_shared(build_id: str, store: BuildStore) -> None:
