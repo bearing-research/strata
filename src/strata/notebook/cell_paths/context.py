@@ -110,7 +110,8 @@ class OutputNotSaved(RuntimeError):
 
 
 class InputNotSaved(RuntimeError):
-    """A scratchpad cell reads a value its producer kept but could not serialize."""
+    """A cell reads a value its producer's last run did not store: a scratchpad's could not be
+    serialized, or no cell read it then."""
 
 
 def output_not_saved(var_name: str, run_outputs: dict[str, Any] | None) -> OutputNotSaved:
