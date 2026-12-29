@@ -218,6 +218,7 @@ from strata.notebook.mounts import (
 from strata.notebook.process_tree import PROCESS_KILLED
 from strata.notebook.provenance import (
     compute_source_hash,
+    injected_stem,
     input_file_name,
     safe_filename_stem,
 )
@@ -3365,13 +3366,15 @@ class CellExecutor:
             sources[file_name] = self._write_ready_input_file(
                 output_dir / file_name, art_id, version, content_type, link=link, share=share
             )
-            spec = {"content_type": content_type, "file": file_name}
-            _attach_injected(file_stem, spec)
-            return spec
+            return {"content_type": content_type, "file": file_name}
 
-        def _attach_injected(file_stem: str, spec: dict[str, Any]) -> None:
+        def _attach_injected(
+            file_stem: str, spec: dict[str, Any], loaded: dict[str, dict[str, Any]] | None = None
+        ) -> None:
             """Resolve a module/cell spec's injected upstream values to files for the harness,
-            and those of each value that is itself shared code."""
+            and those of each value that is itself shared code. *loaded* holds what this
+            input has by URI, so a value two of its functions read is one file."""
+            loaded = {} if loaded is None else loaded
             if spec.get("content_type") != "module/cell":
                 return
             try:
@@ -3381,7 +3384,10 @@ class CellExecutor:
             injected = descriptor.get("injected") or {}
             resolved: dict[str, dict[str, Any]] = {}
             for name, uri in injected.items():
-                sub = _load_versioned_spec(uri, f"{file_stem}__inj__{name}")
+                if uri in loaded:
+                    resolved[name] = loaded[uri]
+                    continue
+                sub = _load_versioned_spec(uri, injected_stem(file_stem, uri))
                 if sub is None:
                     logger.error(
                         "Injected value '%s' for module export '%s' could not be resolved (%s).",
@@ -3390,7 +3396,8 @@ class CellExecutor:
                         uri,
                     )
                     continue
-                resolved[name] = sub
+                resolved[name] = loaded[uri] = sub
+                _attach_injected(file_stem, sub, loaded)
             if resolved:
                 spec["injected"] = resolved
 
@@ -3478,15 +3485,16 @@ class CellExecutor:
                             continue
                         items = {}
                         for key, instance_id, version in refs:
+                            stem = f"{var_name}__{each.instance_name(key)}"
                             item_spec = _load_versioned_spec(
-                                f"strata://artifact/{instance_id}@v={version}",
-                                f"{var_name}__{each.instance_name(key)}",
+                                f"strata://artifact/{instance_id}@v={version}", stem
                             )
                             if item_spec is None:
                                 raise each.EachError(
                                     f"`{var_name}`: item {key!r} is {instance_id}@v={version}, "
                                     "which is gone"
                                 )
+                            _attach_injected(stem, item_spec)
                             items[key] = item_spec
                         input_specs[var_name] = {"kind": "sweep_dict", "variants": items}
                         continue

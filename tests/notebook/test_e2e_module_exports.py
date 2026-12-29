@@ -142,6 +142,40 @@ class TestLocalModuleExports:
         assert msg["type"] == "cell_output", msg["payload"]["error"]
         assert "17.0" in str(msg["payload"]["display"])
 
+    def test_a_value_read_at_every_level_of_a_long_chain_is_loaded_once(self, setup, monkeypatch):
+        """Each function reads ``base`` and calls the two before it: a file per path to a
+        value would be hundreds, and a name per level too long for one."""
+        from strata.notebook.executor import CellExecutor
+
+        client, tmp = setup
+        names = [f"a_function_with_a_long_enough_name_{n}" for n in range(10)]
+        nb = NotebookBuilder(tmp).add_cell("c0", "base = 10 + len('abc')")
+        for n, name in enumerate(names):
+            calls = " + ".join(["base", *(f"{called}()" for called in names[max(0, n - 2) : n])])
+            nb.add_cell(
+                f"f{n}", f"def {name}():\n    return {calls}", after=f"f{n - 1}" if n else "c0"
+            )
+        nb.add_cell("last", f"{names[-1]}()", after="f9")
+
+        written: list[str] = []
+        write = CellExecutor._write_ready_input_file
+
+        def spy(self, target, *args, **kwargs):
+            written.append(target.name)
+            return write(self, target, *args, **kwargs)
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                for cell_id in ("c0", *(f"f{n}" for n in range(10))):
+                    assert execute_cell_and_wait(ws, cell_id)["type"] == "cell_output"
+                monkeypatch.setattr(CellExecutor, "_write_ready_input_file", spy)
+                msg = execute_cell_and_wait(ws, "last")
+
+        assert msg["type"] == "cell_output", msg["payload"]["error"]
+        # 13 times 1, 2, 4, 7, 12 ... of base.
+        assert "1859" in str(msg["payload"]["display"])
+        assert len(written) == len(set(written)) == 11
+
     def test_the_functions_of_an_each_cell_keep_their_names(self, setup):
         client, tmp = setup
         nb = (
@@ -404,7 +438,7 @@ class TestDirectHttpModuleExports:
         nb = (
             NotebookBuilder(tmp)
             .add_cell("c1", "base = 10 + len('abc')\n\ndef addbase(y):\n    return base + y")
-            .add_cell("c2", "def addmore(y):\n    return addbase(y) + 1", after="c1")
+            .add_cell("c2", "def addmore(y):\n    return addbase(y) + base - 12", after="c1")
             .add_cell("c3", "result = addmore(5)", after="c2")
         )
 

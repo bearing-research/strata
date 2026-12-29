@@ -2219,7 +2219,7 @@ class Person:
         sample_notebook.notebook_state.worker = "gpu-http-signed"
         sources = {
             "cell1": "base = 10 + len('abc')\n\ndef addbase(y):\n    return base + y",
-            "cell2": "def addmore(y):\n    return addbase(y) + 1",
+            "cell2": "def addmore(y):\n    return addbase(y) + base - 12",
             "cell3": "result = addmore(5)",
         }
         for cell_id, source in sources.items():

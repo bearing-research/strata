@@ -547,8 +547,12 @@ async def dispatch_http(
         )
     ]
     input_file_handles: list[Any] = []
+    added: set[str] = set()
 
     def _add_file(file_name: str) -> None:
+        if file_name in added:
+            return
+        added.add(file_name)
         handle = open(output_dir / file_name, "rb")
         input_file_handles.append(handle)
         files.append((file_name, (file_name, handle, "application/octet-stream")))
@@ -1439,16 +1443,23 @@ def stage_signed_transport_inputs(
         input_artifacts.append((finalized.id, finalized.version))
         return f"strata://artifact/{finalized.id}@v={finalized.version}"
 
-    def _stage_injected(stem: str, spec: dict[str, Any], staged: dict[str, Any]) -> None:
+    def _stage_injected(
+        var_name: str,
+        spec: dict[str, Any],
+        staged: dict[str, Any],
+        done: dict[str, dict[str, Any]],
+    ) -> None:
         """Stage each value *spec*'s code reads, so the worker can fetch it by signed URL
-        and hydrate the module; and what a value that is itself code reads."""
+        and hydrate the module; and what a value that is itself code reads. *done* is what
+        *var_name* has staged, by file."""
         for inj_name, inj_spec in (spec.get("injected") or {}).items():
-            inj_stem = f"{stem}__inj__{inj_name}"
-            inj_ct = str(inj_spec.get("content_type", "pickle/object"))
-            inj_uri = _stage_blob(inj_stem, str(inj_spec["file"]), inj_ct, "")
-            inj_staged: dict[str, Any] = {"uri": inj_uri, "content_type": inj_ct}
-            _stage_injected(inj_stem, inj_spec, inj_staged)
-            staged.setdefault("injected", {})[inj_name] = inj_staged
+            inj_file = str(inj_spec["file"])
+            if inj_file not in done:
+                inj_ct = str(inj_spec.get("content_type", "pickle/object"))
+                inj_uri = _stage_blob(f"{var_name}__inj__{inj_name}", inj_file, inj_ct, "")
+                done[inj_file] = {"uri": inj_uri, "content_type": inj_ct}
+                _stage_injected(var_name, inj_spec, done[inj_file], done)
+            staged.setdefault("injected", {})[inj_name] = done[inj_file]
 
     for var_name, spec in sorted(input_specs.items()):
         file_name = str(spec.get("file", "")).strip()
@@ -1464,7 +1475,7 @@ def stage_signed_transport_inputs(
             # Otherwise the worker names it ``<var>.bin``, and a cell may go by the extension.
             staged_specs[var_name]["file"] = file_name
 
-        _stage_injected(var_name, spec, staged_specs[var_name])
+        _stage_injected(var_name, spec, staged_specs[var_name], {})
 
     return staged_specs, input_artifacts
 
