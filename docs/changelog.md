@@ -1242,14 +1242,6 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
-- **`@fetch` waits for a busy host.** A cell that reads many files from one site could fail
-  because the site limits how often it is asked. A run now asks again up to three times
-  after an HTTP 429 or 503, when the site says to, for at most a minute in all, and the
-  error says when to try again.
-- **A dict of numpy numbers no longer costs Run All its batch.** After a cell such as
-  `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
-  on its own, and the cells after it started over in a new process. The log now also
-  carries the last words of a process that ends that way.
 - **An R cell hands the next cell its values as they are.** A number was rounded to four
   decimals on the way, so a p-value of 0.00001 was 0 in the next cell, R or Python. A
   vector arrived in R as a list, whose `mean()` is `NA`, and without its names; dates and
@@ -1265,6 +1257,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   a dict of modules, one per item. (#1931)
 - **A snapshot leaves out a run's checkpoints.** Sharing a training notebook listed, and on a
   shared store copied, the model and optimizer of every epoch. (#1931)
+- **`@fetch` waits for a busy host.** A cell that reads many files from one site could fail
+  because the site limits how often it is asked. A run now asks again up to three times
+  after an HTTP 429 or 503, when the site says to, for at most a minute in all, and the
+  error says when to try again.
+- **A dict of numpy numbers no longer costs Run All its batch.** After a cell such as
+  `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
+  on its own, and the cells after it started over in a new process. The log now also
+  carries the last words of a process that ends that way.
 - **Sharing several results sends what they share once.** Each promoted result uploaded every
   step behind it again, a trained model among them, and an `@each` result did so for every
   item. Bytes the other store holds are not sent, and the promote route answers where each
