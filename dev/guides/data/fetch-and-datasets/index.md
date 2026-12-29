@@ -79,8 +79,9 @@ address.
 Personal mode allows private addresses, so `http://localhost:8000/data.csv`
 works on your own machine, and uses the proxy settings as usual. A URL that
 cannot be checked leaves the cell idle, since nothing says the result is wrong, and running
-it fails with the reason. A cell with `@fetch` runs on its own in Run All rather
-than in a batch.
+it fails with the reason. A host that is busy, or that limits how often it is asked (HTTP
+429 or 503), is asked again up to three times, after 1, 3 and 9 seconds or the longer time
+it names, for at most a minute in all. A cell with `@fetch` runs on its own in Run All rather than in a batch.
 
 On a remote worker the server does the fetching: the bytes travel with the
 cell's other inputs, uploaded on the direct transport and staged behind a

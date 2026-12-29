@@ -1736,6 +1736,26 @@ want under your storage root instead:
 
 </div>
 
+## Papers, rebuilt
+
+<div class="grid cards" markdown>
+
+-   [![Equality of Opportunity, rebuilt: how many people who would repay get a loan under each rule, and the profit each rule keeps.](https://bearingresearch.com/strata/dev/assets/examples/equal_opportunity-light.webp#only-light)![Equality of Opportunity, rebuilt: how many people who would repay get a loan under each rule, and the profit each rule keeps.](https://bearingresearch.com/strata/dev/assets/examples/equal_opportunity-dark.webp#only-dark)](https://bearingresearch.com/strata/dev/examples/equal_opportunity/)
+
+    **[equal_opportunity](https://bearingresearch.com/strata/dev/examples/equal_opportunity/)**: the credit
+    score study of Hardt, Price and Srebro (NeurIPS 2016, Test of Time award
+    2026) from the Federal Reserve's own tables, its numbers checked against
+    the paper, then the same rules on groups the paper does not try.
+
+-   [![Graph convolutional networks, rebuilt: six models on three citation networks, on the paper's split and on random ones.](https://bearingresearch.com/strata/dev/assets/examples/graph_convolution-light.webp#only-light)![Graph convolutional networks, rebuilt: six models on three citation networks, on the paper's split and on random ones.](https://bearingresearch.com/strata/dev/assets/examples/graph_convolution-dark.webp#only-dark)](https://bearingresearch.com/strata/dev/examples/graph_convolution/)
+
+    **[graph_convolution](https://bearingresearch.com/strata/dev/examples/graph_convolution/)**: Kipf and
+    Welling's network (ICLR 2017) written out in NumPy, its two main tables
+    checked against the paper, then the same seven models on other splits of
+    the data, where the best one is less clear.
+
+</div>
+
 ## Variant cells
 
 <div class="grid cards" markdown>
@@ -3240,6 +3260,1369 @@ uv run strata run examples/agent_demo --force   # run every cell
 To watch a coding agent build this notebook from scratch, see `RECORDING.md` in
 this directory: it has the exact `strata agent` command and the two prompts,
 plus the screen-capture settings.
+
+<!-- https://bearingresearch.com/strata/dev/examples/equal_opportunity/index.md -->
+
+# Equality of Opportunity, rebuilt
+
+The credit score study in *Equality of Opportunity in Supervised Learning* (Hardt, Price
+and Srebro, NeurIPS 2016,
+[arXiv:1610.02413](https://arxiv.org/abs/1610.02413)), the paper that won the NeurIPS Test
+of Time award in December 2026, rebuilt from the Federal Reserve's own tables and checked
+against the paper's numbers.
+
+The first run downloads about 2.5 MB from federalreserve.gov and takes a few seconds.
+
+---
+
+Moritz Hardt, Eric Price and Nathan Srebro, NeurIPS 2016
+([paper](https://arxiv.org/abs/1610.02413)). It won the NeurIPS Test of Time award in
+December 2026.
+
+The paper asks what it costs a lender to be fair, and gives two definitions people still
+use. **Equal opportunity**: of the people who would repay, the same share gets the loan in
+every group. **Equalized odds**: the same is also true of the people who would not repay.
+It tries both on credit scores, and reports the profit each rule keeps.
+
+This notebook rebuilds that credit score study from the tables the Federal Reserve
+published, checks the paper's numbers, and then asks two things the paper does not.
+
+**What came out**
+
+- The four profit figures come out within 0.7 of a point of the paper's, and the eight
+  statements checked here hold.
+- The paper gives its sample as 301,536 people. The curves it uses describe the 174,047 of
+  them with a score, an outcome and a known race. Counting everyone instead moves the
+  largest cost by about 3 points.
+- The cost depends on how people are grouped. When race is inferred from the neighborhood
+  instead of Social Security records, equal opportunity costs 1.9% of profit rather than
+  7.1%, and equalized odds, not demographic parity, becomes the dearest rule.
+
+Press **Run All**. The first run downloads about 2.5 MB.
+
+## Read the Federal Reserve's tables { .nb-cell }
+
+```python
+# @name Read the Federal Reserve's tables
+# @fetch below https://www.federalreserve.gov/boarddocs/RptCongress/creditscore/figtables3.htm
+# @fetch default https://www.federalreserve.gov/boarddocs/RptCongress/creditscore/figtables6.htm
+# @fetch counts https://www.federalreserve.gov/boarddocs/RptCongress/creditscore/datamodel_tables.htm
+import pandas as pd
+
+# The first six tables of each page are the TransRisk score's, one per way to split people.
+SPLITS = ["race", "race by neighborhood", "sex", "age", "marital status", "neighborhood income"]
+# Where table 9 counts the same groups, in the same order.
+COUNT_ROWS = {
+    "race": slice(1, 5),
+    "race by neighborhood": slice(8, 12),
+    "sex": slice(17, 19),
+    "age": slice(27, 32),
+    "marital status": slice(21, 25),
+    "neighborhood income": slice(35, 39),
+}
+
+below_tables = pd.read_html(below, index_col=0)[:6]
+default_tables = pd.read_html(default, index_col=0)[:6]
+table_9 = pd.read_html(counts)[2]
+
+score_parts, people_parts = [], []
+for split, cumulative, bad in zip(SPLITS, below_tables, default_tables, strict=True):
+    groups = ["White" if name.startswith("Non-") else name for name in cumulative.columns]
+    cumulative.columns = bad.columns = groups
+    long = pd.DataFrame({"below_pct": cumulative.stack(), "default_pct": bad.stack()})
+    score_parts.append(long.rename_axis(["score", "group"]).reset_index().assign(split=split))
+
+    rows = table_9.iloc[COUNT_ROWS[split]]
+    everyone, with_score, with_outcome = (rows.iloc[:, i].astype(int) for i in (1, 4, 8))
+    people_parts.append(
+        pd.DataFrame(
+            {
+                "split": split,
+                "group": groups,
+                "everyone": everyone.to_numpy(),
+                "with_score": with_score.to_numpy(),
+                "with_outcome": with_outcome.to_numpy(),
+            }
+        )
+    )
+
+scores = pd.concat(score_parts, ignore_index=True)[
+    ["split", "group", "score", "below_pct", "default_pct"]
+]
+people = pd.concat(people_parts, ignore_index=True)
+people
+```
+
+**Output**
+
+| split | group | everyone | with_score | with_outcome |
+| --- | --- | --- | --- | --- |
+| race | White | 162932 | 148568 | 133165 |
+| race | Black | 25937 | 21368 | 18274 |
+| race | Hispanic | 19446 | 16950 | 14702 |
+| race | Asian | 9675 | 8820 | 7906 |
+| race by neighborhood | White | 218053 | 174087 | 151230 |
+| race by neighborhood | Black | 35151 | 23946 | 20105 |
+| race by neighborhood | Hispanic | 34222 | 23632 | 19910 |
+| race by neighborhood | Asian | 11670 | 9016 | 7685 |
+
+*…showing 8 of 23 rows*
+
+## The rules
+
+A lender makes money on a loan if at least 82% of people like the borrower repay, the
+paper's figure for a common cutoff of 620. Each rule picks the cutoffs that earn the most:
+
+- **Max profit**: any cutoff for each group.
+- **Single cutoff**: one for everybody. The paper calls it race blind.
+- **Equal opportunity**: the same share of repayers approved in every group.
+- **Equalized odds**: the same share of repayers, and of defaulters. Between two cutoffs, a
+  coin flip decides.
+- **Demographic parity**: the same share of each group approved.
+
+## Five ways to lend { .nb-cell }
+
+```python
+# @name Five ways to lend
+# The paper's section 4 on tables instead of people: a rule is a cutoff per group, or,
+# for equalized odds, a coin flip between two.
+import numpy as np
+import pandas as pd
+
+RULES = ["Max profit", "Single cutoff", "Equal opportunity", "Equalized odds", "Demographic parity"]
+STEPS = 20001
+
+
+def curves(cumulative, bad, break_even):
+    """What lending above each cutoff gives, per group, as shares of that group.
+
+    Row k lends to every score from the k-th up; the last row lends to nobody.
+    """
+    share = cumulative.diff().fillna(cumulative.iloc[:1]) / 100
+    top = pd.DataFrame(0.0, index=[share.index[-1] + 0.5], columns=share.columns)
+
+    def above(people):
+        return pd.concat([people[::-1].cumsum()[::-1], top])
+
+    repaid, defaulted = above(share * (1 - bad / 100)), above(share * bad / 100)
+    return {
+        "approved": repaid + defaulted,
+        "good_approved": repaid / repaid.iloc[0],
+        "bad_approved": defaulted / defaulted.iloc[0],
+        # A repaid loan earns 1 - break_even, a default loses break_even.
+        "profit": (1 - break_even) * repaid - break_even * defaulted,
+    }
+
+
+def read_at(x, y, value):
+    """Curve *y* where curve *x*, which falls as the cutoff rises, equals *value*."""
+    return np.interp(value, x.to_numpy()[::-1], np.asarray(y)[::-1])
+
+
+def two_cutoffs(good, bad, approved, point):
+    """The pair of cutoffs a coin flip mixes to reach *point*, with the fewest people between.
+
+    *point* is (bad approved, good approved), under the group's curve.
+    """
+    dx, dy = bad.to_numpy() - point[0], good.to_numpy() - point[1]
+    cutoff, people = good.index.to_numpy(), approved.to_numpy()
+    pairs = []
+    for low in np.flatnonzero((dx >= 0) & (dy >= 0)):
+        # The line from the low cutoff through the point meets the curve again at the high one.
+        beyond = np.flatnonzero((dx <= 0) & (dy <= 0) & (dx[low] * dy <= dy[low] * dx))
+        if len(beyond):
+            high = beyond[0]
+            pairs.append((people[low] - people[high], cutoff[low], cutoff[high]))
+    return min(pairs)[1:]
+
+
+def lend(cumulative, bad, people, break_even=0.82):
+    """Each rule's most profitable version: one row per rule and group."""
+    c = curves(cumulative, bad, break_even)
+    weight = people / people.sum()
+    grid = np.linspace(0, 1, STEPS)
+    rows = []
+
+    def add(rule, group, cutoff, approved, good, bad_, profit):
+        rows.append((rule, group, cutoff, approved, good, bad_, profit))
+
+    def by_cutoff(rule, cutoffs):
+        for group, cutoff in cutoffs.items():
+            at = [np.interp(cutoff, c[k].index, c[k][group]) for k in c]
+            add(rule, group, cutoff, *at)
+
+    by_cutoff("Max profit", c["profit"].idxmax())
+    single = (c["profit"] * weight).sum(axis=1).idxmax()
+    by_cutoff("Single cutoff", dict.fromkeys(weight.index, single))
+
+    for rule, equal in [("Equal opportunity", "good_approved"), ("Demographic parity", "approved")]:
+        profit = sum(weight[g] * read_at(c[equal][g], c["profit"][g], grid) for g in weight.index)
+        level = grid[profit.argmax()]
+        by_cutoff(
+            rule, {g: read_at(c[equal][g], c[equal].index, level) for g in weight.index}
+        )
+
+    # Every group must sit at one point under all the curves: the lowest curve bounds it.
+    good = np.min(
+        [read_at(c["bad_approved"][g], c["good_approved"][g], grid) for g in weight.index], axis=0
+    )
+    repay = 1 - (cumulative.diff().fillna(cumulative.iloc[:1]) * bad / 1e4).sum()
+    pool = (weight * repay).sum()
+    best = ((1 - break_even) * good * pool - break_even * grid * (1 - pool)).argmax()
+    x, y = grid[best], good[best]
+    for g in weight.index:
+        profit = (1 - break_even) * y * repay[g] - break_even * x * (1 - repay[g])
+        add("Equalized odds", g, np.nan, y * repay[g] + x * (1 - repay[g]), y, x, profit)
+
+    result = pd.DataFrame(
+        rows,
+        columns=["rule", "group", "cutoff", "approved", "good_approved", "bad_approved", "profit"],
+    )
+    return result.sort_values("rule", key=lambda r: r.map(RULES.index), kind="stable", ignore_index=True)
+
+
+def share_of_max(result, people):
+    """Each rule's profit over all groups, as a percent of the most any rule can make."""
+    total = (result["profit"] * result["group"].map(people)).groupby(result["rule"]).sum()
+    return (100 * total / total["Max profit"]).reindex(RULES)
+```
+
+## The paper's figures
+
+"Repay" here means what the report measured: no debt 90 days late, on any account, over
+the next 18 to 24 months.
+
+The table compares the share of the greatest possible profit that each rule keeps with
+section 7 of the paper. The small gaps are expected: the paper does not say how it
+weighted the groups or read between the tables' rows.
+
+## The paper's four numbers { .nb-cell }
+
+```python
+# @name The paper's four numbers
+BREAK_EVEN = 0.82  # the paper's: lend where at least 82% repay
+
+
+def split_tables(split):
+    """One split's two curves, score by group, and how many people each group has."""
+    rows = scores[scores["split"] == split]
+    size = people[people["split"] == split].set_index("group")
+    below_pct, default_pct = (
+        rows.pivot(index="score", columns="group", values=column)[size.index]
+        for column in ("below_pct", "default_pct")
+    )
+    return below_pct, default_pct, size
+
+
+race_below, race_default, race_people = split_tables("race")
+race_rules = lend(race_below, race_default, race_people["with_outcome"], BREAK_EVEN)
+here = share_of_max(race_rules, race_people["with_outcome"])
+
+PAPER = {
+    "Single cutoff": 99.3,
+    "Equal opportunity": 92.8,
+    "Equalized odds": 80.2,
+    "Demographic parity": 69.8,
+}
+headline = pd.DataFrame({"paper_pct": PAPER, "here_pct": here[list(PAPER)].round(2)})
+headline["difference"] = (headline["here_pct"] - headline["paper_pct"]).round(2)
+headline = headline.rename_axis("rule").reset_index()
+headline
+```
+
+**Output**
+
+| rule | paper_pct | here_pct | difference |
+| --- | --- | --- | --- |
+| Single cutoff | 99.3 | 99.35 | 0.05 |
+| Equal opportunity | 92.8 | 92.9 | 0.1 |
+| Equalized odds | 80.2 | 80.42 | 0.22 |
+| Demographic parity | 69.8 | 70.47 | 0.67 |
+
+## Of the people who would repay, who gets the loan? { .nb-cell }
+
+```python
+# @name Of the people who would repay, who gets the loan?
+approved_repayers = (
+    (100 * race_rules.pivot(index="rule", columns="group", values="good_approved"))
+    .loc[RULES, race_people.index]
+    .round(1)
+    .reset_index()
+)
+approved_repayers
+```
+
+**Output**
+
+| rule | White | Black | Hispanic | Asian |
+| --- | --- | --- | --- | --- |
+| Max profit | 82.4 | 42.9 | 58.1 | 85 |
+| Single cutoff | 81.4 | 55.1 | 65.7 | 81.6 |
+| Equal opportunity | 76.3 | 76.3 | 76.3 | 76.3 |
+| Equalized odds | 72 | 72 | 72 | 72 |
+| Demographic parity | 67.2 | 90.4 | 79.6 | 62.9 |
+
+## The cutoffs { .nb-cell }
+
+```python
+# @name The cutoffs
+race_curves = curves(race_below, race_default, BREAK_EVEN)
+odds = race_rules[race_rules["rule"] == "Equalized odds"].iloc[0]
+odds_point = (odds["bad_approved"], odds["good_approved"])
+
+cutoffs = race_rules.pivot(index="rule", columns="group", values="cutoff").loc[
+    [rule for rule in RULES if rule != "Equalized odds"], race_people.index
+]
+pairs = {
+    group: two_cutoffs(
+        race_curves["good_approved"][group],
+        race_curves["bad_approved"][group],
+        race_curves["approved"][group],
+        odds_point,
+    )
+    for group in race_people.index
+}
+cutoffs.loc["Equalized odds, never below"] = {g: low for g, (low, high) in pairs.items()}
+cutoffs.loc["Equalized odds, always above"] = {g: high for g, (low, high) in pairs.items()}
+cutoffs = cutoffs.round(1).reset_index()
+cutoffs
+```
+
+**Output**
+
+| rule | White | Black | Hispanic | Asian |
+| --- | --- | --- | --- | --- |
+| Max profit | 40 | 48 | 45.5 | 38 |
+| Single cutoff | 41 | 41 | 41 | 41 |
+| Equal opportunity | 45.5 | 29.1 | 34.4 | 45.3 |
+| Demographic parity | 53 | 18.6 | 32.2 | 54.2 |
+| Equalized odds, never below | 27.5 | 23.5 | 37 | 46.5 |
+| Equalized odds, always above | 58 | 37.5 | 37.5 | 50 |
+
+## Figure 11, redrawn { .nb-cell }
+
+```python
+# @name Figure 11, redrawn
+import matplotlib.pyplot as plt
+
+plt.style.use("strata")
+
+sweep = pd.DataFrame(
+    {
+        percent: share_of_max(
+            lend(race_below, race_default, race_people["with_outcome"], percent / 100),
+            race_people["with_outcome"],
+        )
+        for percent in range(1, 100)
+    }
+).T
+
+
+def draw_figure_11(repayers, sweep, paper):
+    fig, (left, right) = plt.subplots(1, 2, figsize=(11, 4.2))
+    groups = [column for column in repayers.columns if column != "rule"]
+    width = 0.8 / len(groups)
+    for i, group in enumerate(groups):
+        left.bar(np.arange(len(repayers)) + (i - 1.5) * width, repayers[group], width, label=group)
+    left.set_xticks(range(len(repayers)), [rule.replace(" ", "\n") for rule in repayers["rule"]])
+    left.set_ylim(0, 100)
+    left.set_title("People who would repay: % who get the loan", pad=26)
+    left.legend(ncols=4, loc="lower left", bbox_to_anchor=(0, 1))
+
+    for i, rule in enumerate(paper):
+        right.plot(sweep.index, sweep[rule], color=f"C{i}", label=rule)
+        right.plot(100 * BREAK_EVEN, paper[rule], "o", color=f"C{i}")
+    right.set_ylim(0, 102)
+    right.set_xlabel("repayment rate at which a loan breaks even, %")
+    right.set_title("Profit, % of the most possible (dots: the paper)", pad=26)
+    right.legend(loc="lower left")
+    fig.tight_layout()
+    return fig
+
+
+draw_figure_11(approved_repayers, sweep, PAPER)
+```
+
+![cell output](https://bearingresearch.com/strata/dev/assets/examples/runs/equal_opportunity-1.webp)
+
+## The paper's sentences
+
+Eight statements from section 7. Each mark is the result of a comparison in the cell below,
+so change a number upstream and the marks follow.
+
+Not checked: that a score of 620 means 82% repay. The published tables put scores on a
+scale of 0 to 100, and do not say where 620 falls.
+
+## What the paper says, checked { .nb-cell }
+
+```python
+# @name What the paper says, checked
+cost = 100 - here
+repayers = approved_repayers.set_index("rule")
+defaulters = race_rules.pivot(index="rule", columns="group", values="bad_approved")
+at = cutoffs.set_index("rule")
+minorities = ["Black", "Hispanic", "Asian"]
+# The area under each group's curve in the paper's Figure 10: how well the score sorts it.
+sorting = {
+    g: -np.trapezoid(race_curves["good_approved"][g], race_curves["bad_approved"][g])
+    for g in race_people.index
+}
+
+
+def between(rule_cutoff, group):
+    low, high = sorted([at[group]["Max profit"], at[group]["Demographic parity"]])
+    return low <= rule_cutoff <= high
+
+
+CHECKS = [
+    (
+        "Equal opportunity costs less than a quarter of what demographic parity costs",
+        f"{cost['Equal opportunity'] / cost['Demographic parity']:.0%} of it",
+        cost["Equal opportunity"] < cost["Demographic parity"] / 4,
+    ),
+    (
+        "Equalized odds costs over twice as much as equal opportunity",
+        f"{cost['Equalized odds'] / cost['Equal opportunity']:.1f} times",
+        cost["Equalized odds"] > 2 * cost["Equal opportunity"],
+    ),
+    (
+        "Under max profit and a single cutoff, Black repayers have a harder time than others",
+        f"{repayers['Black']['Max profit']:.0f}% and {repayers['Black']['Single cutoff']:.0f}% "
+        "approved, the lowest of the four",
+        all(repayers.loc[r].idxmin() == "Black" for r in ("Max profit", "Single cutoff")),
+    ),
+    (
+        "Under demographic parity it is the other way around",
+        f"{repayers['Black']['Demographic parity']:.0f}% approved, the highest of the four",
+        repayers.loc["Demographic parity"].idxmax() == "Black",
+    ),
+    (
+        "The score sorts white borrowers best, even against Asian borrowers",
+        ", ".join(f"{group} {area:.3f}" for group, area in sorting.items()),
+        max(sorting, key=sorting.get) == "White",
+    ),
+    (
+        "In every group the equal opportunity cutoff is between max profit's and parity's",
+        "all four" if all(between(at[g]["Equal opportunity"], g) for g in at) else "not all",
+        all(between(at[g]["Equal opportunity"], g) for g in at),
+    ),
+    (
+        "Equal opportunity makes loans easier to get for minority borrowers who will default",
+        f"{min(defaulters.loc['Equal opportunity', minorities]):.1%} or more approved, "
+        f"white {defaulters['White']['Equal opportunity']:.1%}",
+        min(defaulters.loc["Equal opportunity", minorities])
+        > defaulters["White"]["Equal opportunity"],
+    ),
+    (
+        "Equalized odds makes it slightly harder for repayers of every group",
+        f"{repayers['White']['Equalized odds']}% approved, "
+        f"against {repayers['White']['Equal opportunity']}%",
+        repayers["White"]["Equalized odds"] < repayers["White"]["Equal opportunity"],
+    ),
+]
+claims = pd.DataFrame(CHECKS, columns=["the paper says", "here", "holds"])
+claims
+```
+
+**Output**
+
+| the paper says | here | holds |
+| --- | --- | --- |
+| Equal opportunity costs less than a quarter of what demographic parity costs | 24% of it | True |
+| Equalized odds costs over twice as much as equal opportunity | 2.8 times | True |
+| Under max profit and a single cutoff, Black repayers have a harder time than others | 43% and 55% approved, the lowest of the four | True |
+| Under demographic parity it is the other way around | 90% approved, the highest of the four | True |
+| The score sorts white borrowers best, even against Asian borrowers | White 0.925, Black 0.898, Hispanic 0.894, Asian 0.899 | True |
+| In every group the equal opportunity cutoff is between max profit's and parity's | all four | True |
+| Equal opportunity makes loans easier to get for minority borrowers who will default | 11.6% or more approved, white 8.7% | True |
+| Equalized odds makes it slightly harder for repayers of every group | 72.0% approved, against 76.3% | True |
+
+## Which people count?
+
+The groups are combined by size, and the report's table 9 gives three sizes: everyone in
+the sample, people with a score, and people with a score and a known outcome. The curves
+describe the last. The order of the rules is the same with all three.
+
+## Which people count? { .nb-cell }
+
+```python
+# @name Which people count?
+by_count = pd.DataFrame(
+    {
+        count: share_of_max(
+            lend(race_below, race_default, race_people[count], BREAK_EVEN), race_people[count]
+        )
+        for count in ("with_outcome", "with_score", "everyone")
+    }
+).loc[list(PAPER)]
+by_count.insert(0, "paper", PAPER)
+by_count = by_count.round(1).reset_index()
+by_count
+```
+
+**Output**
+
+| rule | paper | with_outcome | with_score | everyone |
+| --- | --- | --- | --- | --- |
+| Single cutoff | 99.3 | 99.4 | 99.3 | 99.3 |
+| Equal opportunity | 92.8 | 92.9 | 92.7 | 92.2 |
+| Equalized odds | 80.2 | 80.4 | 80.2 | 79.8 |
+| Demographic parity | 69.8 | 70.5 | 69.6 | 67.7 |
+
+## Other groups
+
+The report publishes the same two curves for people split in five other ways, which the
+paper does not use. The rules are the same; only the groups change.
+
+Two rows are both about race. **race** comes from Social Security records. **race by
+neighborhood** is estimated from where a person lives, a common stand-in when race cannot
+be asked. An estimate mixes the groups and brings their curves closer together, the likely
+reason every rule looks cheaper with it. The two rows do not cover quite the same people:
+records leave race unknown for 26,024 of the 200,437 with a score and an outcome.
+
+## The same rules on other groups { .nb-cell }
+
+```python
+# @name The same rules on other groups
+split_costs = []
+for split in people["split"].unique():
+    split_below, split_default, split_people = split_tables(split)
+    size = split_people["with_outcome"]
+    split_costs.append(
+        (100 - share_of_max(lend(split_below, split_default, size, BREAK_EVEN), size)).rename(split)
+    )
+split_costs = pd.DataFrame(split_costs)[list(PAPER)].round(2).rename_axis("groups").reset_index()
+split_costs
+```
+
+**Output**
+
+| groups | Single cutoff | Equal opportunity | Equalized odds | Demographic parity |
+| --- | --- | --- | --- | --- |
+| race | 0.65 | 7.1 | 19.58 | 29.53 |
+| race by neighborhood | 0.23 | 1.86 | 9.82 | 8.64 |
+| sex | 0.01 | 0.05 | 1.9 | 0.05 |
+| age | 0.07 | 4.39 | 12.61 | 14.29 |
+| marital status | 0.21 | 2.38 | 6.12 | 8.38 |
+| neighborhood income | 0.45 | 3.14 | 6.77 | 12.03 |
+
+## What each rule costs, by how people are grouped { .nb-cell }
+
+```python
+# @name What each rule costs, by how people are grouped
+def draw_costs(costs):
+    rules = ["Equal opportunity", "Equalized odds", "Demographic parity"]
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    rows = np.arange(len(costs))
+    for i, rule in enumerate(rules):
+        ax.barh(rows + (i - 1) * 0.26, costs[rule], 0.26, label=rule, color=f"C{i + 1}")
+    ax.set_yticks(rows, costs["groups"])
+    ax.invert_yaxis()
+    ax.set_title("Profit given up, % of the most possible")
+    ax.legend(loc="lower right")
+    fig.tight_layout()
+    return fig
+
+
+draw_costs(split_costs)
+```
+
+![cell output](https://bearingresearch.com/strata/dev/assets/examples/runs/equal_opportunity-2.webp)
+
+## Use it
+
+- **Your own scores.** `lend` takes three tables: the percent of each group at or below
+  each score, the percent of them who default, and the size of each group. Replace what
+  `split_tables` returns.
+- **Another lender.** Change `BREAK_EVEN` and everything after it runs again; the Federal
+  Reserve's pages are not downloaded again.
+- **Cite the paper** for the ideas: Hardt, Price and Srebro, *Equality of Opportunity in
+  Supervised Learning*, NeurIPS 2016. Cite this notebook for the check.
+
+*Data: Board of Governors of the Federal Reserve System, Report to the Congress on Credit
+Scoring and Its Effects on the Availability and Affordability of Credit, August 2007,
+tables for figures 3.A and 6.A and table 9. The scores are from 2003. The groups differ in
+how often they default in this data; the data does not say why.*
+
+---
+
+## About this example
+
+### What came out
+
+| Share of the greatest possible profit | Paper | Here |
+|---|---|---|
+| Single cutoff (race blind) | 99.3% | 99.35% |
+| Equal opportunity | 92.8% | 92.90% |
+| Equalized odds | 80.2% | 80.42% |
+| Demographic parity | 69.8% | 70.47% |
+
+Eight statements from the paper's section 7 are computed too, and all eight hold. Two
+things the paper does not cover:
+
+- **Which people count.** The paper gives its sample as 301,536 people. The published
+  curves describe the 174,047 with a score, an outcome and a known race. The order of the
+  rules is the same either way; demographic parity's cost moves by about 3 points.
+- **How people are grouped.** The same report splits people by sex, age, marital status
+  and neighborhood, and by race inferred from the neighborhood. With inferred race, equal
+  opportunity costs 1.9% of profit instead of 7.1%, and equalized odds becomes the dearest
+  rule.
+
+### What it shows
+
+- **`# @fetch`.** The data comes from three pages of a 2007 report to Congress. Each
+  stored result records the address and digest of the bytes it was built from.
+- **A cell of functions.** `lending.py` holds the paper's method, and every later cell
+  calls it.
+- **Caching.** Change `BREAK_EVEN` and the rules run again; the tables are not downloaded
+  again.
+
+### Data
+
+Board of Governors of the Federal Reserve System, *Report to the Congress on Credit
+Scoring and Its Effects on the Availability and Affordability of Credit*, August 2007:
+<https://www.federalreserve.gov/boarddocs/rptcongress/creditscore/>. The scores are
+TransUnion TransRisk scores from 2003, on a scale of 0 to 100.
+
+<!-- https://bearingresearch.com/strata/dev/examples/graph_convolution/index.md -->
+
+# Graph convolutional networks, rebuilt
+
+*Semi-Supervised Classification with Graph Convolutional Networks* (Kipf and Welling, ICLR
+2017, [arXiv:1609.02907](https://arxiv.org/abs/1609.02907)), written out in NumPy, trained on
+the same three citation networks, and checked against the paper's two main tables.
+
+The first run downloads about 10 MB from GitHub. Training takes about four minutes on four
+cores.
+
+---
+
+Thomas Kipf and Max Welling, ICLR 2017 ([paper](https://arxiv.org/abs/1609.02907)).
+
+Say you have thousands of papers, know the subject of 20 from each field, and know who cites
+whom. What are the others about? The paper's answer is a small neural network in which every
+paper looks at its own words and those of the papers it is linked to. Most later work on
+learning from graphs builds on it or compares with it.
+
+This notebook writes that network out in NumPy, trains it on the same three citation
+networks, checks the paper's two main tables, and then asks how much they depend on which
+papers were chosen for training and testing.
+
+**What came out**
+
+- The paper's scores come out within half a point. For the six other models in its Table 3,
+  17 of 18 scores come out within one point.
+- The split of the papers it uses, which later work kept using, is a kind one: on Cora, 90
+  of 100 random splits give a lower score.
+- The paper's own way to use the links leads on all three networks in its Table 3. Here it
+  has a clear lead on Pubmed, and on Citeseer and Cora another model does as well.
+- Citeseer and Cora have 3 to 4% fewer links than the paper's table says, because its count
+  takes in repeats and papers that cite themselves.
+
+That a single split can mislead is known:
+[Shchur et al. (2018)](https://arxiv.org/abs/1811.05868) showed it for four later models.
+Here it is on this one.
+
+Press **Run All**. The first run downloads about 10 MB. Training takes about four minutes on
+four cores.
+
+## Open the authors' files safely { .nb-cell }
+
+```python
+# @name Open the authors' files safely
+# The data comes as Python pickles, and a pickle can run code as it opens. These hold sparse
+# matrices, arrays and lists, so this reads those and refuses anything else.
+import pickle
+from collections import defaultdict
+
+import numpy as np
+import scipy.sparse as sp
+from numpy._core.multiarray import _reconstruct
+
+ALLOWED = {
+    ("scipy.sparse.csr", "csr_matrix"): sp.csr_matrix,
+    ("numpy.core.multiarray", "_reconstruct"): _reconstruct,
+    ("numpy", "ndarray"): np.ndarray,
+    ("numpy", "dtype"): np.dtype,
+    ("collections", "defaultdict"): defaultdict,
+    ("__builtin__", "list"): list,
+}
+
+
+class DataUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        if (module, name) not in ALLOWED:
+            raise pickle.UnpicklingError(f"this file asks for {module}.{name}")
+        return ALLOWED[module, name]
+
+
+def unpickle(path):
+    with open(path, "rb") as file:
+        return DataUnpickler(file, encoding="latin1").load()
+
+
+def read_graph(papers, classes, test_papers, test_classes, links, test_index):
+    """One citation network: every paper's words and class, who cites whom, and the split."""
+    x, tx, neighbors = unpickle(papers), unpickle(test_papers), unpickle(links)
+    place = np.loadtxt(test_index, dtype=int)
+    n = len(neighbors)
+    # Some of Citeseer's test papers are in the links only: no words, and no class (-1).
+    words = sp.lil_matrix((n, x.shape[1]), dtype=np.float32)
+    words[: x.shape[0]], words[place] = x, tx
+    label = np.full(n, -1)
+    label[: x.shape[0]] = unpickle(classes).argmax(1)
+    label[place] = unpickle(test_classes).argmax(1)
+    pairs = {(min(a, b), max(a, b)) for a, others in neighbors.items() for b in others}
+    a, b = np.array(sorted(pairs)).T
+    one_way = sp.csr_matrix((np.ones(len(a), np.float32), (a, b)), (n, n))
+    count = np.asarray(words.sum(1)).ravel()
+    share = np.divide(1, count, out=np.zeros_like(count), where=count > 0)
+    train = 20 * (label.max() + 1)
+    return {
+        "words": sp.csr_matrix(sp.diags(share) @ words.tocsr(), dtype=np.float32),
+        "links": one_way.maximum(one_way.T).tocsr(),
+        "label": label,
+        # How often a link is listed, over two: from either side, repeats and all.
+        "listed": sum(len(others) for others in neighbors.values()) // 2,
+        "train": np.arange(train),
+        "validation": np.arange(train, train + 500),
+        "test": np.sort(place),
+    }
+```
+
+## Read the three citation networks { .nb-cell }
+
+```python
+# @name Read the three citation networks
+# @fetch citeseer_papers https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.citeseer.allx
+# @fetch citeseer_classes https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.citeseer.ally
+# @fetch citeseer_test_papers https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.citeseer.tx
+# @fetch citeseer_test_classes https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.citeseer.ty
+# @fetch citeseer_links https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.citeseer.graph
+# @fetch citeseer_test_index https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.citeseer.test.index
+# @fetch cora_papers https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.cora.allx
+# @fetch cora_classes https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.cora.ally
+# @fetch cora_test_papers https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.cora.tx
+# @fetch cora_test_classes https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.cora.ty
+# @fetch cora_links https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.cora.graph
+# @fetch cora_test_index https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.cora.test.index
+# @fetch pubmed_papers https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.pubmed.allx
+# @fetch pubmed_classes https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.pubmed.ally
+# @fetch pubmed_test_papers https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.pubmed.tx
+# @fetch pubmed_test_classes https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.pubmed.ty
+# @fetch pubmed_links https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.pubmed.graph
+# @fetch pubmed_test_index https://raw.githubusercontent.com/kimiyoung/planetoid/master/data/ind.pubmed.test.index
+import pandas as pd
+
+graphs = {
+    "Citeseer": read_graph(
+        citeseer_papers,
+        citeseer_classes,
+        citeseer_test_papers,
+        citeseer_test_classes,
+        citeseer_links,
+        citeseer_test_index,
+    ),
+    "Cora": read_graph(
+        cora_papers,
+        cora_classes,
+        cora_test_papers,
+        cora_test_classes,
+        cora_links,
+        cora_test_index,
+    ),
+    "Pubmed": read_graph(
+        pubmed_papers,
+        pubmed_classes,
+        pubmed_test_papers,
+        pubmed_test_classes,
+        pubmed_links,
+        pubmed_test_index,
+    ),
+}
+PAPER_LINKS = {"Citeseer": 4732, "Cora": 5429, "Pubmed": 44338}
+statistics = pd.DataFrame(
+    [
+        {
+            "dataset": name,
+            "papers": len(g["label"]),
+            "words": g["words"].shape[1],
+            "classes": g["label"].max() + 1,
+            "links": sp.triu(g["links"], 1).nnz,
+            "links_listed": g["listed"],
+            "links_in_paper": PAPER_LINKS[name],
+            "to_itself": int(g["links"].diagonal().sum()),
+            "without_words": int((np.asarray(g["words"].sum(1)).ravel() == 0).sum()),
+            "labels_to_train": len(g["train"]),
+        }
+        for name, g in graphs.items()
+    ]
+)
+statistics
+```
+
+**Output**
+
+| dataset | papers | words | classes | links | links_listed | links_in_paper | to_itself | without_words | labels_to_train |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Citeseer | 3327 | 3703 | 6 | 4552 | 4732 | 4732 | 124 | 15 | 120 |
+| Cora | 2708 | 1433 | 7 | 5278 | 5429 | 5429 | 0 | 0 | 140 |
+| Pubmed | 19717 | 500 | 3 | 44324 | 44338 | 44338 | 3 | 0 | 60 |
+
+## The data
+
+Each paper is a node: which words it holds, its field, and its citations, read as links that
+go both ways. The training set has 20 papers a field. Another 500 say when to stop, and
+1,000 are the test.
+
+The paper takes its table of link counts from an earlier one. Half the length of the
+published lists gives exactly those counts. The lists name some links twice, and some papers
+as citing themselves; `links` counts each pair of different papers once.
+
+## The model
+
+A layer replaces what each paper holds with an average over itself and its neighbors, and
+then mixes the result with weights it learns. Two layers let a paper see two links away. The
+seven models below differ in that average alone, and the last of them has no links at all.
+
+## The model { .nb-cell }
+
+```python
+# @name The model
+# Two layers of "average what your neighbors hold, then mix": equation 9 of the paper, with
+# its gradient written out, so that NumPy and SciPy are all it takes.
+from scipy.sparse.linalg import eigsh
+
+KEEP = 0.5  # dropout keeps half
+HIDDEN = 16
+DECAY = 5e-4  # L2, on the first layer
+STEP = 0.01  # Adam's
+
+
+def normalized(links):
+    """D^-1/2 A D^-1/2: a link counts for less between papers with many."""
+    degree = np.asarray(links.sum(1)).ravel()
+    scale = sp.diags(np.divide(1, np.sqrt(degree), out=np.zeros_like(degree), where=degree > 0))
+    return sp.csr_matrix(scale @ links @ scale, dtype=np.float32)
+
+
+def propagation(links, model):
+    """The matrices each layer multiplies by: the rows of the paper's Table 3."""
+    own = sp.identity(links.shape[0], dtype=np.float32, format="csr")
+    if model == "Renormalization trick":
+        return [normalized(links + own)]
+    if model == "Multi-layer perceptron":
+        return [own]
+    neighbors = normalized(links)
+    if model == "1st-order term only":
+        return [neighbors]
+    if model == "Single parameter":
+        return [sp.csr_matrix(own + neighbors)]
+    if model == "1st-order model":
+        return [own, neighbors]
+    # Chebyshev polynomials of the graph's Laplacian, scaled to lie in [-1, 1].
+    laplacian = own - neighbors
+    top = eigsh(laplacian, 1, which="LM", return_eigenvectors=False)[0]
+    scaled = sp.csr_matrix(2 / top * laplacian - own, dtype=np.float32)
+    terms = [own, scaled]
+    for _ in range(2, int(model[-1]) + 1):
+        terms.append(sp.csr_matrix(2 * scaled @ terms[-1] - terms[-2]))
+    return terms
+
+
+def reach(matrices, words, papers):
+    """What the answer for *papers* depends on: two steps of links, and no further."""
+    near = np.unique(np.concatenate([m[papers].indices for m in matrices]))
+    far = np.unique(np.concatenate([m[near].indices for m in matrices]))
+    return [m[near][:, far] for m in matrices], [m[papers][:, near] for m in matrices], words[far]
+
+
+def softmax(z):
+    z = np.exp(z - z.max(1, keepdims=True))
+    return z / z.sum(1, keepdims=True)
+
+
+def layer(matrices, values, weights):
+    return sum(m @ (values @ w) for m, w in zip(matrices, weights, strict=True))
+
+
+def train(words, matrices, label, split, seed):
+    """Train once: the percent of the test papers it gets right, and the epochs it took."""
+    random = np.random.default_rng(seed)
+    n, classes = len(matrices), label.max() + 1
+    shapes = [(words.shape[1], HIDDEN)] * n + [(HIDDEN, classes)] * n
+    weights = [
+        random.uniform(-1, 1, s).astype(np.float32) * np.float32(np.sqrt(6 / sum(s)))
+        for s in shapes
+    ]
+    mean, square = ([np.zeros_like(w) for w in weights] for _ in range(2))
+    learn, check, test = (reach(matrices, words, papers) for papers in split)
+    truth, held = label[split[0]], label[split[1]]
+
+    def dropout(shape):
+        return (random.random(shape, dtype=np.float32) < KEEP) / np.float32(KEEP)
+
+    def answer(first, second, inputs):
+        return layer(second, np.maximum(layer(first, inputs, weights[:n]), 0), weights[n:])
+
+    losses = []
+    for epoch in range(1, 201):
+        first, second, inputs = learn
+        kept = inputs.copy()
+        kept.data = kept.data * dropout(kept.nnz)
+        hidden = np.maximum(layer(first, kept, weights[:n]), 0)
+        mask = dropout(hidden.shape)
+        error = softmax(layer(second, hidden * mask, weights[n:]))
+        error[np.arange(len(truth)), truth] -= 1
+        sent = [m.T @ (error / len(truth)) for m in second]
+        back = sum(s @ w.T for s, w in zip(sent, weights[n:], strict=True)) * mask * (hidden > 0)
+        slopes = [kept.T @ (m.T @ back) + DECAY * w for m, w in zip(first, weights, strict=False)]
+        slopes += [(hidden * mask).T @ s for s in sent]
+        rate = np.float32(STEP * np.sqrt(1 - 0.999**epoch) / (1 - 0.9**epoch))
+        for i, slope in enumerate(slopes):
+            mean[i] = 0.9 * mean[i] + 0.1 * slope
+            square[i] = 0.999 * square[i] + 0.001 * slope**2
+            weights[i] = weights[i] - rate * mean[i] / (np.sqrt(square[i]) + 1e-8)
+
+        chance = softmax(answer(*check))[np.arange(len(held)), held]
+        decay = DECAY / 2 * sum((w**2).sum() for w in weights[:n])
+        losses.append(decay - np.log(chance + 1e-30).mean())
+        # As in the authors' code. The paper's text says it a little differently.
+        if epoch > 11 and losses[-1] > np.mean(losses[-11:-1]):
+            break
+    return 100 * (answer(*test).argmax(1) == label[split[2]]).mean(), epoch
+```
+
+## Seven models, three networks, two ways to split
+
+Every model trains ten times on the paper's split and ten times on random ones of the same
+size. The paper's own model gets 100 random splits.
+
+Training stops early by the rule in the
+[authors' code](https://github.com/tkipf/gcn): when the validation loss is above its average
+over the last ten epochs. The paper says it in other words, "if the validation loss does not
+decrease for 10 consecutive epochs". On Citeseer the rule now and then stops a run after a
+dozen epochs, before it has learned anything. *Runs that gave up* counts them.
+
+## Train the seven models { .nb-cell }
+
+```python
+# @name Train the seven models
+# @timeout 1800
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+RUNS = 10  # for each model, network and way to split
+SPLITS = 100  # random splits for the paper's own model, which the headline rests on
+GCN = "Renormalization trick"
+MODELS = [
+    "Chebyshev filter, K=3",
+    "Chebyshev filter, K=2",
+    "1st-order model",
+    "Single parameter",
+    "Renormalization trick",
+    "1st-order term only",
+    "Multi-layer perceptron",
+]
+
+
+def random_split(label, seed):
+    """As many papers as the paper's split has, drawn at random: 20 a class, 500, and 1,000."""
+    order = np.random.default_rng([seed, 1]).permutation(np.flatnonzero(label >= 0))
+    learn = np.concatenate([order[label[order] == c][:20] for c in range(label.max() + 1)])
+    others = order[~np.isin(order, learn)]
+    return learn, others[:500], others[500:1500]
+
+
+def one_run(job):
+    model, name, split, seed = job
+    g = graphs[name]
+    papers = (
+        random_split(g["label"], seed)
+        if split == "random"
+        else (g["train"], g["validation"], g["test"])
+    )
+    return *job, *train(g["words"], matrices[name, model], g["label"], papers, seed)
+
+
+matrices = {(d, m): propagation(g["links"], m) for d, g in graphs.items() for m in MODELS}
+jobs = [
+    (model, name, split, seed)
+    for seed in range(RUNS)
+    for split in ("the paper's", "random")
+    for name in graphs
+    for model in MODELS
+]
+jobs += [(GCN, name, "random", seed) for seed in range(RUNS, SPLITS) for name in graphs]
+with ThreadPoolExecutor(os.cpu_count()) as pool:
+    results = list(pool.map(one_run, jobs))
+runs = pd.DataFrame(results, columns=["model", "dataset", "split", "seed", "accuracy", "epochs"])
+runs
+```
+
+**Output**
+
+| model | dataset | split | seed | accuracy | epochs |
+| --- | --- | --- | --- | --- | --- |
+| Chebyshev filter, K=3 | Citeseer | the paper's | 0 | 70.1 | 104 |
+| Chebyshev filter, K=2 | Citeseer | the paper's | 0 | 69.1 | 129 |
+| 1st-order model | Citeseer | the paper's | 0 | 71.1 | 200 |
+| Single parameter | Citeseer | the paper's | 0 | 69.7 | 125 |
+| Renormalization trick | Citeseer | the paper's | 0 | 71.5 | 192 |
+| 1st-order term only | Citeseer | the paper's | 0 | 68.5 | 200 |
+| Multi-layer perceptron | Citeseer | the paper's | 0 | 35.3 | 25 |
+| Chebyshev filter, K=3 | Cora | the paper's | 0 | 77.6 | 61 |
+
+*…showing 8 of 690 rows*
+
+## Table 2: the model's scores { .nb-cell }
+
+```python
+# @name Table 2: the model's scores
+PAPER_TABLE_2 = pd.DataFrame(
+    {
+        "paper": {"Citeseer": 70.3, "Cora": 81.5, "Pubmed": 79.0},
+        "paper_random": {"Citeseer": 67.9, "Cora": 80.1, "Pubmed": 78.9},
+        "paper_give_or_take": {"Citeseer": 0.5, "Cora": 0.5, "Pubmed": 0.7},
+        # The best of the six methods the paper compares with.
+        "best_before": {"Citeseer": 69.1, "Cora": 75.7, "Pubmed": 77.2},
+    }
+)
+gcn_runs = runs[runs["model"] == GCN].set_index("dataset")
+same_split, any_split = (
+    gcn_runs.loc[gcn_runs["split"] == split, "accuracy"] for split in ("the paper's", "random")
+)
+here = same_split.groupby("dataset").mean()
+headline = PAPER_TABLE_2.assign(
+    here=here,
+    here_random=any_split.groupby("dataset").mean(),
+    here_give_or_take=any_split.groupby("dataset").sem(),
+    lowest_random=any_split.groupby("dataset").min(),
+    highest_random=any_split.groupby("dataset").max(),
+    random_below_here_pct=100
+    * (any_split < here.reindex(any_split.index)).groupby("dataset").mean(),
+)[
+    [
+        "best_before",
+        "paper",
+        "here",
+        "paper_random",
+        "paper_give_or_take",
+        "here_random",
+        "here_give_or_take",
+        "lowest_random",
+        "highest_random",
+        "random_below_here_pct",
+    ]
+].round(1)
+headline = headline.rename_axis("dataset").reset_index()
+headline
+```
+
+**Output**
+
+| dataset | best_before | paper | here | paper_random | paper_give_or_take | here_random | here_give_or_take | lowest_random | highest_random | random_below_here_pct |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Citeseer | 69.1 | 70.3 | 70.7 | 67.9 | 0.5 | 67.3 | 0.7 | 19.4 | 72.7 | 87 |
+| Cora | 75.7 | 81.5 | 81.6 | 80.1 | 0.5 | 79.6 | 0.2 | 75.2 | 84.5 | 90 |
+| Pubmed | 77.2 | 79 | 78.9 | 78.9 | 0.7 | 77.8 | 0.2 | 71.4 | 82.7 | 68 |
+
+## Runs that gave up { .nb-cell }
+
+```python
+# @name Runs that gave up
+stalled = (
+    runs.assign(gave_up=runs["epochs"] < 20)
+    .groupby("dataset")
+    .agg(runs=("gave_up", "size"), gave_up=("gave_up", "sum"))
+    .join(
+        runs[runs["epochs"] < 20]
+        .groupby("dataset")["accuracy"]
+        .mean()
+        .round(1)
+        .rename("their_score")
+    )
+    .reset_index()
+)
+stalled
+```
+
+**Output**
+
+| dataset | runs | gave_up | their_score |
+| --- | --- | --- | --- |
+| Citeseer | 230 | 3 | 32.6 |
+| Cora | 230 | 0 |  |
+| Pubmed | 230 | 0 |  |
+
+## Table 3: seven ways to pass words along links { .nb-cell }
+
+```python
+# @name Table 3: seven ways to pass words along links
+PAPER_TABLE_3 = pd.DataFrame(
+    {
+        "Citeseer": [69.8, 69.6, 68.3, 69.3, 70.3, 68.7, 46.5],
+        "Cora": [79.5, 81.2, 80.0, 79.2, 81.5, 80.5, 55.1],
+        "Pubmed": [74.4, 73.8, 77.5, 77.4, 79.0, 77.8, 71.4],
+    },
+    index=[
+        "Chebyshev filter, K=3",
+        "Chebyshev filter, K=2",
+        "1st-order model",
+        "Single parameter",
+        "Renormalization trick",
+        "1st-order term only",
+        "Multi-layer perceptron",
+    ],
+).reindex(MODELS)  # a model of your own has no score in the paper
+averages = (
+    runs[runs["split"] == "the paper's"]
+    .pivot_table(index="model", columns="dataset", values="accuracy")
+    .loc[MODELS]
+)
+columns = {}
+for name in PAPER_TABLE_3:
+    columns[f"{name}_paper"] = PAPER_TABLE_3[name]
+    columns[f"{name}_here"] = averages[name].round(1)
+table_3 = pd.DataFrame(columns).rename_axis("model").reset_index()
+table_3
+```
+
+**Output**
+
+| model | Citeseer_paper | Citeseer_here | Cora_paper | Cora_here | Pubmed_paper | Pubmed_here |
+| --- | --- | --- | --- | --- | --- | --- |
+| Chebyshev filter, K=3 | 69.8 | 69.7 | 79.5 | 79.2 | 74.4 | 74.1 |
+| Chebyshev filter, K=2 | 69.6 | 69.5 | 81.2 | 81.8 | 73.8 | 74.6 |
+| 1st-order model | 68.3 | 70.6 | 80 | 80 | 77.5 | 78 |
+| Single parameter | 69.3 | 69.4 | 79.2 | 79.2 | 77.4 | 77.4 |
+| Renormalization trick | 70.3 | 70.7 | 81.5 | 81.6 | 79 | 78.9 |
+| 1st-order term only | 68.7 | 68.7 | 80.5 | 80.4 | 77.8 | 77.7 |
+| Multi-layer perceptron | 46.5 | 45.8 | 55.1 | 55.8 | 71.4 | 71.5 |
+
+## Which papers you train on
+
+The paper's 100 runs differ in their random starting weights, and all use one split. That
+says how much the start matters, and nothing about the split. The same model on random
+splits varies about three times as much, so a lead of a point on one split may belong to the
+split.
+
+Below, all models get the same ten random splits, and each split is a contest between them.
+`give_or_take` is two standard errors: where it is larger than `ahead_by`, ten splits do not
+settle which model is better. More splits can: over 100 of them on Cora, the
+renormalization trick is 1.1 points ahead of the Chebyshev filter with K=2, give or take
+0.4, though on the paper's split the two are even.
+
+## Does the best model stay the best on other splits? { .nb-cell }
+
+```python
+# @name Does the best model stay the best on other splits?
+by_split = runs[(runs["split"] == "random") & (runs["seed"] < RUNS)].pivot(
+    index=["dataset", "seed"], columns="model", values="accuracy"
+)
+# Every model gets the same splits, so what a split does to all of them drops out.
+ahead = -by_split.drop(columns=GCN).sub(by_split[GCN], axis=0)
+leads = pd.concat(
+    {
+        "ahead_by": ahead.groupby("dataset").mean().round(1).stack(),
+        "give_or_take": (2 * ahead.groupby("dataset").sem()).round(1).stack(),
+        "splits_won": (ahead > 0).groupby("dataset").sum().stack(),
+    },
+    axis=1,
+).reset_index()
+leads
+```
+
+**Output**
+
+| dataset | model | ahead_by | give_or_take | splits_won |
+| --- | --- | --- | --- | --- |
+| Citeseer | 1st-order model | -0.1 | 0.9 | 4 |
+| Citeseer | 1st-order term only | 1 | 0.4 | 9 |
+| Citeseer | Chebyshev filter, K=2 | -0.2 | 0.6 | 4 |
+| Citeseer | Chebyshev filter, K=3 | 0.3 | 0.6 | 6 |
+| Citeseer | Multi-layer perceptron | 22 | 7.4 | 10 |
+| Citeseer | Single parameter | 1.3 | 0.5 | 9 |
+| Cora | 1st-order model | 2.2 | 0.8 | 10 |
+| Cora | 1st-order term only | 1.5 | 0.6 | 9 |
+
+*…showing 8 of 18 rows*
+
+## The paper's split, and any other { .nb-cell }
+
+```python
+# @name The paper's split, and any other
+import matplotlib.pyplot as plt
+
+plt.style.use("strata")
+
+
+def draw_models(runs, paper):
+    shown = [m for m in MODELS if m != "Multi-layer perceptron"]
+    fig, axes = plt.subplots(1, 3, figsize=(11, 3.9), sharey=True)
+    rows = np.arange(len(shown))
+    for ax, name in zip(axes, paper, strict=True):
+        here = runs[(runs["dataset"] == name) & (runs["seed"] < RUNS)].groupby(["split", "model"])[
+            "accuracy"
+        ]
+        mean, spread = here.mean(), here.std()
+        for split, color, shift in (("the paper's", "C0", -0.14), ("random", "C1", 0.14)):
+            ax.errorbar(
+                mean[split][shown],
+                rows + shift,
+                xerr=spread[split][shown],
+                fmt="o",
+                color=color,
+                label="the paper's split" if split == "the paper's" else "random splits",
+            )
+        ring = {"mfc": "none", "mec": "C3", "ms": 11, "label": "the paper"}
+        ax.plot(paper[name][shown], rows - 0.14, "o", **ring)
+        ax.set_title(name)
+        ax.set_xlabel("test papers right, %")
+    axes[0].set_yticks(rows, shown)
+    axes[0].invert_yaxis()
+    fig.legend(*axes[0].get_legend_handles_labels(), ncols=3, loc="upper center")
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    return fig
+
+
+draw_models(runs, PAPER_TABLE_3)
+```
+
+![cell output](https://bearingresearch.com/strata/dev/assets/examples/runs/graph_convolution-1.webp)
+
+## The paper's sentences
+
+Each verdict is the result of a comparison in the cell below, so it follows the numbers
+upstream. "In part" means on some of the three networks, or by one of two ways to count.
+
+Not checked: the fourth data set, NELL, whose files are not in the same place; training
+times; and the paper's appendix on deeper networks.
+
+## What the paper says, checked { .nb-cell }
+
+```python
+# @name What the paper says, checked
+VERDICTS = {True: "holds", None: "in part", False: "does not hold"}
+
+
+def verdict(marks):
+    """One mark for each network, as one word."""
+    return VERDICTS[True if all(marks) else None if any(marks) else False]
+
+
+def each(values, digits=1):
+    return ", ".join(f"{name} {value:,.{digits}f}" for name, value in values.items())
+
+
+scores = headline.set_index("dataset")
+error = np.hypot(scores["here_give_or_take"], scores["paper_give_or_take"])
+lead = averages.loc[GCN] - averages.drop(index=GCN).max()
+links_help = averages.loc[GCN] - averages.loc["Multi-layer perceptron"]
+links = statistics.set_index("dataset")
+
+claims = pd.DataFrame(
+    [
+        (
+            "It gets 70.3% of Citeseer, 81.5% of Cora and 79.0% of Pubmed right",
+            each(scores["here"]),
+            verdict((scores["here"] - scores["paper"]).abs() < 1),
+        ),
+        (
+            "On random splits it gets 67.9%, 80.1% and 78.9%",
+            each(scores["here_random"]),
+            verdict((scores["here_random"] - scores["paper_random"]).abs() < 2 * error),
+        ),
+        (
+            "It beats the earlier methods by a significant margin",
+            each(scores["here"] - scores["best_before"]) + " points ahead of the best of them",
+            verdict(scores["here"] - scores["best_before"] > 1),
+        ),
+        (
+            "The renormalization trick does best of the seven models",
+            each(lead) + " points ahead of the next",
+            # Half a point is what ten runs on one split can tell apart.
+            verdict(lead > 0.5),
+        ),
+        (
+            "Without the links, the same network does far worse",
+            each(links_help) + " points",
+            verdict(links_help > 5),
+        ),
+        (
+            "The networks have 4,732, 5,429 and 44,338 links",
+            each(links["links"], 0) + " once repeats and papers citing themselves are left out",
+            verdict(
+                [(links[c] == links["links_in_paper"]).all() for c in ("links", "links_listed")]
+            ),
+        ),
+    ],
+    columns=["the paper says", "here", "verdict"],
+)
+claims
+```
+
+**Output**
+
+| the paper says | here | verdict |
+| --- | --- | --- |
+| It gets 70.3% of Citeseer, 81.5% of Cora and 79.0% of Pubmed right | Citeseer 70.7, Cora 81.6, Pubmed 78.9 | holds |
+| On random splits it gets 67.9%, 80.1% and 78.9% | Citeseer 67.3, Cora 79.6, Pubmed 77.8 | holds |
+| It beats the earlier methods by a significant margin | Citeseer 1.6, Cora 5.9, Pubmed 1.7 points ahead of the best of them | holds |
+| The renormalization trick does best of the seven models | Citeseer 0.1, Cora -0.1, Pubmed 1.0 points ahead of the next | in part |
+| Without the links, the same network does far worse | Citeseer 24.9, Cora 25.9, Pubmed 7.5 points | holds |
+| The networks have 4,732, 5,429 and 44,338 links | Citeseer 4,552, Cora 5,278, Pubmed 44,324 once repeats and papers citing themselves are left out | in part |
+
+## Use it
+
+- **Your own graph.** `train` takes a sparse matrix of what each node holds, the matrices
+  from `propagation`, a label for each node, and three lists of nodes: training, validation
+  and test.
+- **Another model.** Add a branch to `propagation` and its name to `MODELS`.
+- **More splits.** Raise `RUNS` for a closer contest between the models.
+- **Cite the paper** for the ideas: Kipf and Welling, *Semi-Supervised Classification with
+  Graph Convolutional Networks*, ICLR 2017. Cite this notebook for the check.
+
+*Data: the Citeseer, Cora and Pubmed networks of Sen et al. (2008), as prepared by Yang,
+Cohen and Salakhutdinov for* Revisiting Semi-Supervised Learning with Graph Embeddings
+*(ICML 2016) and published in their [planetoid](https://github.com/kimiyoung/planetoid)
+repository.*
+
+---
+
+## About this example
+
+### What came out
+
+| Test papers right | Citeseer | Cora | Pubmed |
+|---|---|---|---|
+| The paper | 70.3% | 81.5% | 79.0% |
+| Here, same split | 70.7% | 81.6% | 78.9% |
+| The paper, 10 random splits | 67.9% | 80.1% | 78.9% |
+| Here, 100 random splits | 67.3% | 79.6% | 77.8% |
+
+- **The split is a kind one.** Later work kept using this paper's split. On Cora, 90 of 100
+  random splits give a lower score; on Citeseer 87 and on Pubmed 68. That one split can
+  mislead is known ([Shchur et al., 2018](https://arxiv.org/abs/1811.05868)); this shows it
+  on the paper itself.
+- **The best of seven models is less clear than it looks.** The paper's renormalization
+  trick leads its Table 3 on all three networks. Here it leads on Pubmed, and another model
+  does as well on Citeseer and Cora.
+- **The link counts take in repeats.** Citeseer has 4,552 links between two different
+  papers, and the paper's table says 4,732.
+
+### What it shows
+
+- **`# @fetch`.** Eighteen files, each recorded by address and digest.
+- **Opening someone else's pickles.** A pickle can run code as it opens. `planetoid.py`
+  reads sparse matrices, arrays and lists, and refuses anything else.
+- **Caching.** The 690 training runs are one stored result. Change a table or the figure and
+  nothing trains again.
+
+### Data
+
+The Citeseer, Cora and Pubmed networks of Sen et al. (2008), as prepared by Yang, Cohen and
+Salakhutdinov (ICML 2016): <https://github.com/kimiyoung/planetoid>.
 
 <!-- https://bearingresearch.com/strata/dev/examples/model_variants/index.md -->
 
@@ -10175,8 +11558,9 @@ address.
 Personal mode allows private addresses, so `http://localhost:8000/data.csv`
 works on your own machine, and uses the proxy settings as usual. A URL that
 cannot be checked leaves the cell idle, since nothing says the result is wrong, and running
-it fails with the reason. A cell with `@fetch` runs on its own in Run All rather
-than in a batch.
+it fails with the reason. A host that is busy, or that limits how often it is asked (HTTP
+429 or 503), is asked again up to three times, after 1, 3 and 9 seconds or the longer time
+it names, for at most a minute in all. A cell with `@fetch` runs on its own in Run All rather than in a batch.
 
 On a remote worker the server does the fetching: the bytes travel with the
 cell's other inputs, uploaded on the direct transport and staged behind a
