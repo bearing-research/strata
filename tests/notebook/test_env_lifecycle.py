@@ -382,13 +382,23 @@ class TestDependencyChangeRefresh:
         mock_update_metadata.assert_called_once_with(nb_dir)
 
     @pytest.mark.asyncio
-    async def test_submit_environment_job_runs_to_completion(self, tmp_path: Path, monkeypatch):
+    @pytest.mark.parametrize(
+        ("asked", "argv"),
+        [
+            ({"package": "six"}, ["add", "six"]),
+            ({"packages": ["scipy", "matplotlib"]}, ["add", "scipy", "matplotlib"]),
+        ],
+    )
+    async def test_submit_environment_job_runs_to_completion(
+        self, tmp_path: Path, monkeypatch, asked, argv
+    ):
         """Background dependency jobs should stream, finalize, and clear active state."""
         nb_dir = create_notebook(tmp_path, "dependency_job")
         from strata.notebook.parser import parse_notebook
 
         state = parse_notebook(nb_dir)
         session = NotebookSession(state, nb_dir)
+        ran: list[list[str]] = []
 
         async def fake_run_uv_command_streaming(
             notebook_dir: Path,
@@ -401,6 +411,7 @@ class TestDependencyChangeRefresh:
             del notebook_dir
             del timeout
             del display_name
+            ran.append(args)
             if on_update is not None:
                 await on_update("stdout", "resolving\n", False)
             return SimpleNamespace(
@@ -436,9 +447,11 @@ class TestDependencyChangeRefresh:
             lambda path: None,
         )
 
-        job = await session.environment_jobs.submit(action="add", package="six")
+        job = await session.environment_jobs.submit(action="add", **asked)
         assert job.status == "running"
+        assert job.package == " ".join(argv[1:])
         await session.environment_jobs.wait()
+        assert ran == [argv]
         assert session.environment_job is None
         assert session.environment_jobs.current_task() is None
         history_path = nb_dir / ".strata" / "environment_jobs.json"

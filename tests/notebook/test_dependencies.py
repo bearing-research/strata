@@ -608,10 +608,26 @@ class TestPackageSpecifierValidation:
         with pytest.raises(ValidationError):
             AddDependencyRequest(package=package)
 
+    def test_an_add_job_takes_several_packages(self):
+        from pydantic import ValidationError
+
+        from strata.notebook.routes import EnvironmentJobRequest
+
+        both = ["scipy", "matplotlib>=3"]
+        assert EnvironmentJobRequest(action="add", packages=both).packages == both
+        for refused in (
+            {"action": "add", "packages": ["scipy matplotlib"]},
+            {"action": "add", "packages": both, "package": "six"},
+            {"action": "remove", "packages": both},
+            {"action": "sync", "packages": both},
+        ):
+            with pytest.raises(ValidationError):
+                EnvironmentJobRequest(**refused)
+
     def test_names_typed_together_are_said_to_be_several(self):
         from strata.notebook.routes import validate_package_name
 
-        with pytest.raises(ValueError, match="is several; add them one at a time"):
+        with pytest.raises(ValueError, match="is several; send them as `packages`"):
             validate_package_name("scipy matplotlib")
 
 

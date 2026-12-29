@@ -801,7 +801,7 @@ function downloadRequirements() {
           <input
             v-model="newPackage"
             type="text"
-            placeholder="Add package (e.g. pandas)"
+            placeholder="Add packages (e.g. pandas scipy)"
             class="dep-input"
             :disabled="
               !connected || environmentMutationActive || dependencyLoading || environmentLoading

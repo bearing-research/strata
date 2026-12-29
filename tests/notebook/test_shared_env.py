@@ -46,14 +46,14 @@ def _notebook(parent: Path, name: str, extra: str = "") -> Path:
     return notebook
 
 
-def _package(parent: Path) -> Path:
+def _package(parent: Path, name: str = "tinydep") -> Path:
     """A local package, so adding a dependency needs no index."""
-    package = parent / "tinydep"
-    (package / "tinydep").mkdir(parents=True)
-    (package / "tinydep" / "__init__.py").write_text("def main():\n    print('tinydep ran')\n")
+    package = parent / name
+    (package / name).mkdir(parents=True)
+    (package / name / "__init__.py").write_text(f"def main():\n    print('{name} ran')\n")
     (package / "pyproject.toml").write_text(
-        '[project]\nname = "tinydep"\nversion = "0.1.0"\n'
-        '[project.scripts]\ntinydep = "tinydep:main"\n'
+        f'[project]\nname = "{name}"\nversion = "0.1.0"\n'
+        f'[project.scripts]\n{name} = "{name}:main"\n'
     )
     return package
 
@@ -64,8 +64,8 @@ def _linked(notebook: Path) -> Path:
     return Path(os.readlink(venv))
 
 
-def _has_tinydep(env: Path) -> bool:
-    return any(env.glob("lib/python*/site-packages/tinydep-*.dist-info"))
+def _has_tinydep(env: Path, name: str = "tinydep") -> bool:
+    return any(env.glob(f"lib/python*/site-packages/{name}-*.dist-info"))
 
 
 @pytest.fixture
@@ -132,6 +132,18 @@ def test_adding_a_package_to_one_notebook_leaves_the_other_untouched(tmp_path, s
     assert _linked(second) == before
     assert not _has_tinydep(before), "the shared environment was changed in place"
     assert (second / "uv.lock").read_bytes() == lock_before
+
+
+async def test_an_add_job_installs_several_packages_at_once(tmp_path, shared):
+    notebook = _notebook(tmp_path, "first")
+    backend = get_backend(notebook)
+
+    added = await backend.add_streaming(
+        str(_package(tmp_path)), str(_package(tmp_path, "other")), timeout=180, on_update=None
+    )
+
+    assert added.success, added.error
+    assert _has_tinydep(_linked(notebook)) and _has_tinydep(_linked(notebook), "other")
 
 
 def test_a_notebook_s_own_venv_is_replaced_by_the_link(tmp_path, shared):

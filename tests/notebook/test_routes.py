@@ -914,10 +914,12 @@ def test_submit_environment_job_endpoint(client, monkeypatch, tmp_path):
         *,
         action: str,
         package: str | None = None,
+        packages: list[str],
         requirements_text: str | None = None,
         environment_yaml_text: str | None = None,
     ):
         del requirements_text, environment_yaml_text
+        package = package or " ".join(packages)
         job = EnvironmentJobSnapshot(
             id="job-123",
             action=action,
@@ -959,6 +961,7 @@ def test_submit_environment_import_job_endpoint(client, monkeypatch, tmp_path):
         *,
         action: str,
         package: str | None = None,
+        packages: list[str],
         requirements_text: str | None = None,
         environment_yaml_text: str | None = None,
     ):

@@ -350,7 +350,7 @@ def validate_package_name(package: str) -> str:
         words = package.replace(",", " ").split()
         if len(words) > 1 and all(re.fullmatch(r"[A-Za-z0-9._-]+", word) for word in words):
             raise ValueError(
-                f"Not a single package requirement: {package!r} is several; add them one at a time"
+                f"Not a single package requirement: {package!r} is several; send them as `packages`"
             ) from exc
         raise ValueError(f"Not a single package requirement: {exc}") from exc
     return package
@@ -816,6 +816,8 @@ class EnvironmentJobRequest(BaseModel):
 
     action: str = Field(..., max_length=32)
     package: str | None = Field(default=None, max_length=200)
+    # ``add`` takes several in one resolve.
+    packages: list[str] = Field(default_factory=list, max_length=100)
     requirements: str | None = Field(default=None, max_length=500_000)
     environment_yaml: str | None = Field(default=None, max_length=500_000)
 
@@ -845,6 +847,17 @@ class EnvironmentJobRequest(BaseModel):
         if value is None:
             return None
         return validate_package_name(value)
+
+    @field_validator("packages")
+    @classmethod
+    def validate_packages_field(cls, value: list[str]) -> list[str]:
+        return [validate_package_name(package) for package in value]
+
+    @model_validator(mode="after")
+    def packages_only_to_add(self) -> EnvironmentJobRequest:
+        if self.packages and (self.action != "add" or self.package is not None):
+            raise ValueError("`packages` is for `add`, in place of `package`")
+        return self
 
 
 class ImportRequirementsRequest(BaseModel):
@@ -1952,7 +1965,7 @@ async def submit_environment_job(
 ) -> JSONResponse:
     """Submit a background notebook environment job."""
 
-    if req.action in {"add", "remove"} and not req.package:
+    if req.action in {"add", "remove"} and not (req.package or req.packages):
         raise HTTPException(
             status_code=400,
             detail=f"Package is required for {req.action} environment jobs",
@@ -2006,6 +2019,7 @@ async def submit_environment_job(
         await session.environment_jobs.submit(
             action=req.action,
             package=req.package,
+            packages=req.packages,
             requirements_text=req.requirements,
             environment_yaml_text=req.environment_yaml,
         )

@@ -79,6 +79,7 @@ import {
   startsRun,
   syncConsole,
 } from '../utils/consoleChunk'
+import { packageNames } from '../utils/packageNames'
 import { nameOf, peopleFromMessage, type PeopleNames } from '../utils/people'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
@@ -3056,18 +3057,26 @@ async function updatePythonVersionAction(
   }
 }
 
-async function addDependencyAction(pkg: string) {
+async function addDependencyAction(typed: string) {
   const sid = sessionId()
   if (!sid) return
+  let packages: string[]
+  try {
+    packages = packageNames(typed)
+  } catch (err: any) {
+    dependencyError.value = err.message
+    return
+  }
   dependencyLoading.value = true
   dependencyError.value = null
   environmentError.value = null
   environmentWarnings.value = []
   environmentImportPreview.value = null
+  const pkg = packages.join(' ')
   beginEnvironmentOperation('add', `uv add ${pkg}`, pkg)
   const strata = useStrata()
   try {
-    const data = await strata.addDependency(sid, pkg)
+    const data = await strata.addDependency(sid, packages)
     syncEnvironmentPayloadFromBackend(data)
     if (data.cells && Array.isArray(data.cells)) {
       syncCellsFromBackend(data.cells)

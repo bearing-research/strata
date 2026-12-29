@@ -36,6 +36,12 @@ test('a Python requirement matches by its name: no version or extras, PEP 503 fo
   ])
 })
 
+test('an install of several packages answers the offer of each', () => {
+  const cells = [asking('pandas'), asking('scipy'), asking('torch')]
+  clearInstalledSuggestions(cells, 'add', 'pandas scipy>=1.11')
+  assert.deepEqual(cells, [installed('pandas'), installed('scipy'), asking('torch')])
+})
+
 test('an R install matches R offers only, case and all', () => {
   const cells = [asking('data.table', 'r'), asking('Data.Table', 'r'), asking('data.table')]
   clearInstalledSuggestions(cells, 'r_add', 'data.table')
