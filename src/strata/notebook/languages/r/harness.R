@@ -498,7 +498,7 @@ write_value <- function(value, output_dir, var_name) {
   if (!small || !gives_it_back(json)) {
     json <- json_of(17)
     if (!small || !gives_it_back(json)) {
-      return(write_rds(value, output_dir, var_name, json = json))
+      return(write_rds(value, output_dir, var_name, json = json, same_bytes = small))
     }
   }
   filename <- paste0(var_name, ".json")
@@ -513,10 +513,18 @@ write_value <- function(value, output_dir, var_name) {
 }
 
 # `json` goes after the RDS, then its size and a mark: `serializer.json_beside_rds`.
-write_rds <- function(value, output_dir, var_name, json = NULL) {
+write_rds <- function(value, output_dir, var_name, json = NULL, same_bytes = FALSE) {
   filename <- paste0(var_name, ".rds")
   filepath <- file.path(output_dir, filename)
-  saveRDS(value, filepath)
+  if (same_bytes) {
+    # The same value is the same bytes on any machine: without compression, and with
+    # 3.5.0 for the version of R that bytes 7 to 10 name.
+    rds <- serialize(value, NULL, version = 2L)
+    rds[7:10] <- as.raw(c(0L, 3L, 5L, 0L))
+    writeBin(rds, filepath)
+  } else {
+    saveRDS(value, filepath)
+  }
   if (!is.null(json)) {
     bytes <- charToRaw(enc2utf8(as.character(json)))
     end <- file(filepath, open = "ab")
