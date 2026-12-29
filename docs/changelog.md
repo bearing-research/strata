@@ -23,14 +23,14 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **Writing the next cell does not repeat a long run.** A cell that ran for ten seconds or
   more keeps every variable it defines, not only those a cell reads already, so the cell
   written next to evaluate a trained model loads it. Before, the model was trained again.
-  It keeps up to 20 MB for each second it ran, and 2 GB. (#PRNUM)
+  It keeps up to 20 MB for each second it ran, and 2 GB. (#1931)
 - **"Run this only" in the cell's gutter.** Adding a package marks every Python cell stale, and
   the next cell then trained the model again before it ran. While a cell above is out of
-  date, this runs the cell on what the ones above last stored. (#PRNUM)
+  date, this runs the cell on what the ones above last stored. (#1931)
 - **A sweep's runs are named by their settings.** An `@each` cell over a list of settings
   calls the run of `{"noise": 0.1, "seed": 1}` `noise=0.1, seed=1`, in its progress, its
   console and the dict the next cell reads, where it showed a hash. An existing sweep keeps
-  its names until something it reads changes. (#PRNUM)
+  its names until something it reads changes. (#1931)
 - **A cell on this machine shows what it prints while it runs.** Its output came only with
   its result, so a long cell looked stuck, and one that was killed or timed out showed
   nothing of it. Loop and R cells, and the instances of an `@each` or `@per_variant` cell,
@@ -1204,13 +1204,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **What an `@each` cell saves and imports reaches the rest of the notebook.** Its
   displays, an `@output_dir` listing among them, left the page once another cell ran.
   Listing its folders over REST failed. A module it imports was read by the next cell as
-  a dict of modules, one per item. (#PRNUM)
+  a dict of modules, one per item. (#1931)
 - **A snapshot leaves out a run's checkpoints.** Sharing a training notebook listed, and on a
-  shared store copied, the model and optimizer of every epoch. (#PRNUM)
+  shared store copied, the model and optimizer of every epoch. (#1931)
 - **Sharing several results sends what they share once.** Each promoted result uploaded every
   step behind it again, a trained model among them, and an `@each` result did so for every
   item. Bytes the other store holds are not sent, and the promote route answers where each
-  step landed (`landed`). (#PRNUM)
+  step landed (`landed`). (#1931)
 - **A training cell is not refused over a number beside its loop.** A cell that reassigned a
   constant (`epoch = 0` before `for epoch in ...`) could share neither its functions and classes
   nor a plain `noise = 0.2`: once a cell below read one, it ran to its end and then failed. The
