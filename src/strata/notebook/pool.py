@@ -26,7 +26,9 @@ from strata.notebook.harness_user import (
 from strata.notebook.lifeline import lifeline_command, lifeline_handoff
 from strata.notebook.local_runs import RunFenced
 from strata.notebook.process_tree import (
+    HARNESS_DIED,
     SUBPROCESS_LINE_LIMIT,
+    ended_early_message,
     is_a_deadline,
     kill_subprocess_tree_nowait,
     subprocess_kwargs_for_new_group,
@@ -307,15 +309,26 @@ class WarmProcessPool:
 _INTERRUPT_EXITS = {-signal.SIGINT, 128 + signal.SIGINT, 0xC000013A}
 
 
-async def _died_of_an_interrupt(process: Any) -> bool:
-    """Whether a worker whose protocol ended was killed by Ctrl-C. It is exiting by then:
-    the wait is past the cell's deadline only when it was all but up, and a pool miss
-    instead would run the cell twice."""
+async def _dead_worker_result(process: Any) -> dict[str, Any]:
+    """The result of a cell whose worker ended its protocol. It had the cell, so a cold run
+    would run it twice: a training run the OOM killer ended would train, and be killed,
+    again. The worker is exiting by then: the wait is past the cell's deadline only when it
+    was all but up."""
     try:
         returncode = await asyncio.wait_for(process.wait(), timeout=5)
     except TimeoutError:
-        return False
-    return returncode in _INTERRUPT_EXITS
+        returncode = None
+    if returncode in _INTERRUPT_EXITS:
+        return _interrupted_result()
+    return {
+        HARNESS_DIED: True,
+        "success": False,
+        "error": ended_early_message(returncode),
+        "variables": {},
+        "stdout": "",
+        "stderr": "",
+        "mutation_warnings": [],
+    }
 
 
 def _oversized_result() -> dict[str, Any]:
@@ -419,12 +432,9 @@ class PooledCellExecutor:
                     # Past the line limit. The cell ran, so not a miss.
                     return _oversized_result()
                 if not result_json:
-                    if await _died_of_an_interrupt(warm_proc.process):
-                        # Wherever it landed (a torn line, the worker's own report): the
-                        # cell ran, so a cold run would run it twice.
-                        return _interrupted_result()
-                    logger.warning("Warm process returned empty result")
-                    return None
+                    # Wherever it ended (a torn line, the worker's own report).
+                    logger.warning("Warm process ended before its result")
+                    return await _dead_worker_result(warm_proc.process)
                 text = result_json.decode(errors="replace")
                 if not text.strip():
                     # The worker starts each line on its own, after any an interrupt tore.

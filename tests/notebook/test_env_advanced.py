@@ -24,6 +24,9 @@ class TestDetectMissingModule:
     """detect_missing_module extracts (language, package) from cell errors."""
 
     def test_simple_module(self):
+        # torch warns that numpy is missing, which is not what ended a killed process.
+        killed = "The cell's process was killed (SIGKILL), probably for running out of memory"
+        assert detect_missing_module(killed, "UserWarning: No module named 'numpy'") is None
         assert detect_missing_module("ModuleNotFoundError: No module named 'requests'", "") == (
             "python",
             "requests",

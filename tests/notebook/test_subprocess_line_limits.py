@@ -231,6 +231,27 @@ async def test_a_worker_that_never_got_the_manifest_is_a_pool_miss(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_worker_that_died_waiting_is_a_pool_miss(tmp_path):
+    """The kernel can kill an idle one: it had no cell, which runs cold."""
+    worker = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import time; time.sleep(60)", stdin=-1, stdout=-1
+    )
+    worker.kill()
+    await worker.wait()
+    pool = _FakePool(None)
+
+    async def acquire():
+        return SimpleNamespace(process=worker)
+
+    pool.acquire = acquire
+
+    assert (
+        await PooledCellExecutor.execute_with_pool(pool, tmp_path / "manifest.json", tmp_path)
+        is None
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_line_past_the_limit_is_a_failed_cell_not_a_pool_miss(tmp_path):
     class _Overrun:
         async def readline(self):
@@ -284,30 +305,31 @@ async def test_a_line_a_child_wrote_is_dropped_never_the_result(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("returncode", "interrupted"),
+    ("returncode", "error"),
     # A kill as itself and under the lifeline wrapper; SIGKILL is 9, which Windows' signal
     # module does not name.
     [
-        (-signal.SIGINT, True),
-        (128 + signal.SIGINT, True),
-        (0, False),
-        (1, False),
-        (-9, False),
-        (137, False),
+        (-signal.SIGINT, "KeyboardInterrupt"),
+        (128 + signal.SIGINT, "KeyboardInterrupt"),
+        (0, "exited (code 0) before the cell finished"),
+        (1, "exited (code 1) before the cell finished"),
+        pytest.param(
+            -9,
+            "killed (SIGKILL), probably for running out of memory",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="no SIGKILL there"),
+        ),
+        (137, "exited (code 137) before the cell finished"),
     ],
 )
-async def test_a_worker_an_interrupt_ended_is_a_failed_cell_not_a_pool_miss(
-    tmp_path, returncode, interrupted
+async def test_a_worker_that_died_with_the_cell_is_a_failed_cell_not_a_pool_miss(
+    tmp_path, returncode, error
 ):
+    """A pool miss runs the cell cold: a training run out of memory trained again."""
     result = await _pooled(tmp_path, b'{"success": true, "va', returncode)
 
-    if interrupted:
-        assert result is not None
-        assert result["success"] is False
-        assert "KeyboardInterrupt" in result["error"]
-    else:
-        # Died some other way (a crash, a kill): the pool is unavailable, run it cold.
-        assert result is None
+    assert result is not None
+    assert result["success"] is False
+    assert error in result["error"]
 
 
 def test_an_uncaught_interrupt_ends_python_with_the_status_the_pool_reads():

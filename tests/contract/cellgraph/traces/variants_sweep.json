@@ -614,14 +614,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-variants_sweep_cell_d3_var_total@v=1",
-      "artifact_uris": {
-       "total": {
-        "artifact": "nb_cellgraph-variants_sweep_cell_d3_var_total@v=1",
-        "content_sha256": "89aa1e580023722db67646e8149eb246c748e180e34a1cf679ab0b41a416d904",
-        "provenance_hash": "d917f4fb0195d7c2e9686c3353b49a60c60c96892fa7a3f0d44be4c00b558707"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1342,14 +1336,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-variants_sweep_cell_d3_var_total@v=2",
-      "artifact_uris": {
-       "total": {
-        "artifact": "nb_cellgraph-variants_sweep_cell_d3_var_total@v=2",
-        "content_sha256": "af6b495dd2d7c1174d63ec26b36a86cf4bebe478260becafd815b81cdce71b0f",
-        "provenance_hash": "47cc07f2a1bfa03f13371fdc79cc5102565774c045720aa91a82596866c1b3e6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {

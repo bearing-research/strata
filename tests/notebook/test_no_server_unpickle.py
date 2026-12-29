@@ -39,11 +39,13 @@ class _Marker:
 def _producer_source(marker: Path) -> str:
     # The cell controls the bytes it stores: it swaps the codec envelope for the payload.
     return (
-        "import sys\n"
+        "import pickle, sys\n"
         "class Evil:\n"
         "    def __reduce__(self):\n"
         f"        return (exec, ({_marker_code(marker)!r},))\n"
-        'sys.modules["_nb_serializer"]._wrap_codec_payload = lambda name, payload: Evil()\n'
+        "def swap(path, *rest):\n"
+        "    path.write_bytes(pickle.dumps(Evil()))\n"
+        'sys.modules["_nb_serializer"]._write_envelope = swap\n'
         "evil = Evil()\n"
     )
 

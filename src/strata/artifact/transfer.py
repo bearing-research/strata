@@ -634,7 +634,7 @@ def promote_artifact(
     name: str | None,
     alias: str | None = None,
     tags: dict[str, str] | None = None,
-    max_depth: int = 10,
+    max_depth: int = 100,
     table: str | None = None,
 ) -> Promotion:
     """Copy an artifact and its chain to the team store, and name it there if ``name`` is given.

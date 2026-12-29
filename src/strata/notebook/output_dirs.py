@@ -472,11 +472,11 @@ def listing(name: str, manifest: bytes) -> str:
     files = json.loads(manifest)["files"]
     total = sum(int(entry["size"]) for entry in files.values())
     noun = "file" if len(files) == 1 else "files"
-    lines = [f"**{name}**: {len(files)} {noun}, {_size(total)}"]
+    lines = [f"**{name}**: {len(files)} {noun}, {size_text(total)}"]
     if files:
         lines += ["", "| File | Size |", "| --- | ---: |"]
         for rel in sorted(files)[:_LISTED]:
-            lines.append(f"| {_code(rel)} | {_size(int(files[rel]['size']))} |")
+            lines.append(f"| {_code(rel)} | {size_text(int(files[rel]['size']))} |")
         if len(files) > _LISTED:
             lines += ["", f"... and {len(files) - _LISTED} more"]
     return "\n".join(lines)
@@ -488,7 +488,7 @@ def _code(path: str) -> str:
     return f"`` {path} ``" if "`" in path else f"`{path}`"
 
 
-def _size(n: int) -> str:
+def size_text(n: int) -> str:
     if n < 1024:
         return f"{n} B"
     scaled = n / 1024
