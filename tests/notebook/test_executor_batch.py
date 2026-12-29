@@ -911,3 +911,71 @@ def test_keying_a_cell_with_no_table_leaves_the_catalog_unimported(tmp_path: Pat
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
 
     assert out.stdout.split() == ["BatchKeyed", "False"]
+
+
+_REWIRED_CELLS = [
+    ("c1", "x = 1\n"),
+    ("c2", "# @after c1\nx = 2\n"),
+    ("c3", "y = 3\n"),
+    ("c4", "z = x + 1\n"),
+    ("c5", "z\n"),
+]
+
+
+async def _run_edited(tmp_path: Path, monkeypatch, during: str, edit):
+    """Run the cells as one batch, with *edit* landing while c4 waits in *during*."""
+    session = _make_session_with_cells(tmp_path, _REWIRED_CELLS)
+    specs = _populate_consumed_vars([_cell_spec(c, s) for c, s in _REWIRED_CELLS], session)
+    executor = CellExecutor(session)
+    waited = getattr(executor, during)
+
+    async def edited_meanwhile(*args, **kwargs):
+        done = await waited(*args, **kwargs)
+        # A key's cell, or the source whose tables are weighed.
+        if getattr(args[0], "cell_id", None) == "c4" or args[-1] == "z = x + 1\n":
+            edit(session)
+        return done
+
+    monkeypatch.setattr(executor, during, edited_meanwhile)
+    outcome = await executor.execute_batch(specs)
+    return {result.cell_id: result for result in outcome.cell_results}["c4"]
+
+
+def _write(cell_id: str, source: str):
+    def edit(session: NotebookSession) -> None:
+        write_cell(session.path, cell_id, source)
+        session.reload()
+
+    return edit
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("during", "edit"),
+    [
+        ("_weigh_tables", _write("c2", "q = 2\n")),  # while it is keyed
+        ("_mount_batch_cell", _write("c2", "q = 2\n")),  # keyed, its mounts being fetched
+        (
+            "_weigh_tables",
+            lambda session: (
+                _write("c1", "# @variant g one\nx = 1\n")(session),
+                _write("c3", "# @variant g one\ny = 3\n")(session),
+            ),
+        ),  # the notebook has no graph: nothing is keyed upstream
+    ],
+)
+async def test_a_batched_cell_whose_input_moves_as_it_starts_does_not_run(
+    tmp_path: Path, monkeypatch, during, edit
+):
+    result = await _run_edited(tmp_path, monkeypatch, during, edit)
+    assert (result.status, "deleted or changed" in (result.error or "")) == ("cell_error", True)
+
+
+@pytest.mark.asyncio
+async def test_a_batched_cell_runs_when_the_cell_it_reads_gets_an_error(
+    tmp_path: Path, monkeypatch
+):
+    """It reads the same value from the same cell, whose annotation is wrong now."""
+    edit = _write("c2", "# @after nowhere\nx = 2\n")
+    result = await _run_edited(tmp_path, monkeypatch, "_weigh_tables", edit)
+    assert (result.status, result.error) == ("ok", None)
