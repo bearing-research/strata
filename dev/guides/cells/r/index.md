@@ -57,6 +57,12 @@ and machines without `Rscript` never start one.
 
 R execution and display are complete; remaining R polish is tracked on GitHub: [#84](https://github.com/bearing-research/strata/issues/84) (cross-language run-all batching).
 
+## Random seeds
+
+Call `set.seed()` in each cell that draws. A cell is a fresh R session, so a seed set in one
+does not reach the next; a cell that draws where only a cell above has a seed is told so in
+its header pill.
+
 ## Functions
 
 A cell can call a function another cell defined, or pass it by name to `sapply` and the like. The function travels with what it names from its own cell, and the rest of that cell stays behind, so a function beside a large data frame stays small.

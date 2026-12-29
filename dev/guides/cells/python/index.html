@@ -2232,6 +2232,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#random-seeds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Random seeds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reads-the-cell-does-not-declare" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4574,6 +4585,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#random-seeds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Random seeds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reads-the-cell-does-not-declare" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4875,6 +4897,22 @@ that is where they arrive as copies. The cell that made them is not warned, so
 <code>fig, ax = plt.subplots()</code> in a cell that only draws warns nowhere. In Run All's batch, a
 reader of a cell that ran there gets the values themselves, still shared, and is not warned;
 one whose producer was a cache hit loads them from the store, as copies, and is.</p>
+<h2 id="random-seeds">Random seeds<a class="headerlink" href="#random-seeds" title="Permanent link">&para;</a></h2>
+<p>A seed holds in the cell that sets it. Each cell runs in a process of its own, so
+<code>np.random.seed(0)</code> in a setup cell does not reach the cells after it, and their numbers
+change on a rerun. A cell that draws from a library's own generator, where only a cell above
+seeds it, is told so in its header pill (<code>seed_in_another_cell</code>).</p>
+<p>Seed the cell that draws, or give it a generator of its own:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">sample</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">choice</span><span class="p">(</span><span class="n">patients</span><span class="p">,</span> <span class="n">size</span><span class="o">=</span><span class="mi">100</span><span class="p">)</span>
+</code></pre></div>
+<p>In a <code>@loop</code> or <code>@each</code> cell, make the seed the step's or the item's own: the same one
+repeats the same draws every time.</p>
+<p>NumPy, <code>random</code>, PyTorch, TensorFlow and scikit-learn's common functions are recognized, and
+<code>set.seed</code> in <a href="../r/">R cells</a>. A draw the cell's source does not show, such as one inside a
+package, is not seen. Under <a href="../../../reference/annotations/python/#stochastic"><code>@stochastic</code></a>
+new numbers are the point, and nothing is said. In Run All's batch the cells share a
+process, so a seed there does carry over until one of them runs alone.</p>
 <h2 id="reads-the-cell-does-not-declare">Reads the cell does not declare<a class="headerlink" href="#reads-the-cell-does-not-declare" title="Permanent link">&para;</a></h2>
 <p>A cell's key holds what it declares: its source, upstream values, the lockfile, its mounts,
 <code>@table</code>, <code>@fetch</code> and <code>@dataset</code>. A file it opens around them is not in the key, so its
@@ -4921,8 +4959,8 @@ imported, and says which of those nothing declares, with the fix:</p>
 </tr>
 </tbody>
 </table>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>This cell read `/data/events.csv`, which no mount covers, so its cached result will not
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>change when the file does. Add `# @mount data /data ro` and read `data / "events.csv"`.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>This cell read `/data/events.csv`, which no mount covers, so its cached result will not
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>change when the file does. Add `# @mount data /data ro` and read `data / "events.csv"`.
 </code></pre></div>
 <p>The mount is named after its folder, never with a name the cell already uses, and a
 folder in or beside the notebook is written as a <a href="../../data/mounts/">relative path</a>

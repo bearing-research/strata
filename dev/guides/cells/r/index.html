@@ -2243,6 +2243,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#random-seeds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Random seeds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#functions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4478,6 +4489,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#random-seeds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Random seeds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#functions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4617,6 +4639,10 @@ respawns the pool. Adding the first R cell starts the pool, so a notebook
 that began as pure Python does not need reopening. Pure-Python notebooks
 and machines without <code>Rscript</code> never start one.</p>
 <p>R execution and display are complete; remaining R polish is tracked on GitHub: <a href="https://github.com/bearing-research/strata/issues/84">#84</a> (cross-language run-all batching).</p>
+<h2 id="random-seeds">Random seeds<a class="headerlink" href="#random-seeds" title="Permanent link">&para;</a></h2>
+<p>Call <code>set.seed()</code> in each cell that draws. A cell is a fresh R session, so a seed set in one
+does not reach the next; a cell that draws where only a cell above has a seed is told so in
+its header pill.</p>
 <h2 id="functions">Functions<a class="headerlink" href="#functions" title="Permanent link">&para;</a></h2>
 <p>A cell can call a function another cell defined, or pass it by name to <code>sapply</code> and the like. The function travels with what it names from its own cell, and the rest of that cell stays behind, so a function beside a large data frame stays small.</p>
 <p>Two limits:</p>

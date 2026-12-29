@@ -283,6 +283,29 @@ that is where they arrive as copies. The cell that made them is not warned, so
 reader of a cell that ran there gets the values themselves, still shared, and is not warned;
 one whose producer was a cache hit loads them from the store, as copies, and is.
 
+## Random seeds
+
+A seed holds in the cell that sets it. Each cell runs in a process of its own, so
+`np.random.seed(0)` in a setup cell does not reach the cells after it, and their numbers
+change on a rerun. A cell that draws from a library's own generator, where only a cell above
+seeds it, is told so in its header pill (`seed_in_another_cell`).
+
+Seed the cell that draws, or give it a generator of its own:
+
+```python
+rng = np.random.default_rng(0)
+sample = rng.choice(patients, size=100)
+```
+
+In a `@loop` or `@each` cell, make the seed the step's or the item's own: the same one
+repeats the same draws every time.
+
+NumPy, `random`, PyTorch, TensorFlow and scikit-learn's common functions are recognized, and
+`set.seed` in [R cells](https://bearingresearch.com/strata/dev/guides/cells/r/). A draw the cell's source does not show, such as one inside a
+package, is not seen. Under [`@stochastic`](https://bearingresearch.com/strata/dev/reference/annotations/python/#stochastic)
+new numbers are the point, and nothing is said. In Run All's batch the cells share a
+process, so a seed there does carry over until one of them runs alone.
+
 ## Reads the cell does not declare
 
 A cell's key holds what it declares: its source, upstream values, the lockfile, its mounts,
