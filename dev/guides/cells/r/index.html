@@ -2061,6 +2061,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#values-that-are-not-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Values that are not tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#r-environments" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4263,6 +4274,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#values-that-are-not-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Values that are not tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#r-environments" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4370,7 +4392,45 @@
 </button>
 
 <h1 id="r-cells">R cells<a class="headerlink" href="#r-cells" title="Permanent link">&para;</a></h1>
-<p>R is a first-class notebook language alongside Python. R cells run R source via the system <code>Rscript</code>, with the same provenance + caching + Arrow-IPC artifact pipeline as Python cells. Data crosses the language boundary as <code>arrow/ipc</code>: a <code>pandas.DataFrame</code> produced by a Python cell becomes a <code>data.frame</code> in the next R cell; an R <code>data.frame</code> (or <code>tibble</code>) becomes a <code>pandas.DataFrame</code> in the next Python cell. Non-tabular R values (S3 objects, lists with classes, environments) are stored as RDS and tagged <code>r_only=true</code> - a downstream Python cell that consumes one fails with a structured <code>StrataRArtifactError</code> rather than a confusing <code>NameError</code>.</p>
+<p>R is a first-class notebook language alongside Python. R cells run R source via the system <code>Rscript</code>, with the same provenance + caching + Arrow-IPC artifact pipeline as Python cells. Data crosses the language boundary as <code>arrow/ipc</code>: a <code>pandas.DataFrame</code> produced by a Python cell becomes a <code>data.frame</code> in the next R cell; an R <code>data.frame</code> (or <code>tibble</code>) becomes a <code>pandas.DataFrame</code> in the next Python cell. Models, matrices, functions and other R objects are stored as RDS and tagged <code>r_only=true</code> - a downstream Python cell that consumes one fails with a structured <code>StrataRArtifactError</code> rather than a confusing <code>NameError</code>.</p>
+<h2 id="values-that-are-not-tables">Values that are not tables<a class="headerlink" href="#values-that-are-not-tables" title="Permanent link">&para;</a></h2>
+<p>The next R cell gets a vector or a list as it was: every digit, <code>NA</code>, names, dates, factors, and a <code>data.frame</code> inside a list.</p>
+<p>Python, SQL and prompt cells get the plain form of the same value:</p>
+<table>
+<thead>
+<tr>
+<th>In R</th>
+<th>In Python</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a vector of one</td>
+<td>a scalar</td>
+</tr>
+<tr>
+<td>a longer vector, an unnamed list</td>
+<td>a list</td>
+</tr>
+<tr>
+<td>a named vector, a named list</td>
+<td>a dict</td>
+</tr>
+<tr>
+<td>a date, a time, a factor</td>
+<td>its text</td>
+</tr>
+<tr>
+<td><code>NA</code>, <code>NaN</code>, <code>Inf</code>, <code>NULL</code></td>
+<td><code>None</code></td>
+</tr>
+<tr>
+<td>a <code>data.frame</code> in a list</td>
+<td>a list of rows</td>
+</tr>
+</tbody>
+</table>
+<p>From Python, a list of numbers, strings or booleans is a vector in R, <code>None</code> among them is <code>NA</code>, and a dict is a named list.</p>
 <h2 id="r-environments">R environments<a class="headerlink" href="#r-environments" title="Permanent link">&para;</a></h2>
 <p>R environments are managed from the <strong>Environment</strong> panel, at parity with Python's uv-backed venv:</p>
 <ul>

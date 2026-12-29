@@ -8687,7 +8687,24 @@ See [Cell Annotations][a] for the full reference.
 
 # R cells
 
-R is a first-class notebook language alongside Python. R cells run R source via the system `Rscript`, with the same provenance + caching + Arrow-IPC artifact pipeline as Python cells. Data crosses the language boundary as `arrow/ipc`: a `pandas.DataFrame` produced by a Python cell becomes a `data.frame` in the next R cell; an R `data.frame` (or `tibble`) becomes a `pandas.DataFrame` in the next Python cell. Non-tabular R values (S3 objects, lists with classes, environments) are stored as RDS and tagged `r_only=true` - a downstream Python cell that consumes one fails with a structured `StrataRArtifactError` rather than a confusing `NameError`.
+R is a first-class notebook language alongside Python. R cells run R source via the system `Rscript`, with the same provenance + caching + Arrow-IPC artifact pipeline as Python cells. Data crosses the language boundary as `arrow/ipc`: a `pandas.DataFrame` produced by a Python cell becomes a `data.frame` in the next R cell; an R `data.frame` (or `tibble`) becomes a `pandas.DataFrame` in the next Python cell. Models, matrices, functions and other R objects are stored as RDS and tagged `r_only=true` - a downstream Python cell that consumes one fails with a structured `StrataRArtifactError` rather than a confusing `NameError`.
+
+## Values that are not tables
+
+The next R cell gets a vector or a list as it was: every digit, `NA`, names, dates, factors, and a `data.frame` inside a list.
+
+Python, SQL and prompt cells get the plain form of the same value:
+
+| In R | In Python |
+| --- | --- |
+| a vector of one | a scalar |
+| a longer vector, an unnamed list | a list |
+| a named vector, a named list | a dict |
+| a date, a time, a factor | its text |
+| `NA`, `NaN`, `Inf`, `NULL` | `None` |
+| a `data.frame` in a list | a list of rows |
+
+From Python, a list of numbers, strings or booleans is a vector in R, `None` among them is `NA`, and a dict is a named list.
 
 ## R environments
 
