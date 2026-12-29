@@ -18,6 +18,7 @@ import itertools
 import json
 import signal
 import sys
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -188,6 +189,21 @@ def _with_fields(result: dict[str, Any], fields: dict[str, Any]) -> dict[str, An
     return {**result, "structuredContent": structured, "content": [{"type": "text", "text": text}]}
 
 
+def _waited(params: types.CallToolRequestParams, seconds: float) -> dict[str, Any]:
+    """The call's arguments, a `run`'s ``wait_seconds`` less the *seconds* its scratchpad took
+    to start: the client counts both against the call."""
+    arguments = dict(params.arguments or {})
+    if params.name != "run":
+        return arguments
+    [run] = [tool for tool in listed_tools() if tool["name"] == "run"]
+    wait = arguments.get(
+        "wait_seconds", run["inputSchema"]["properties"]["wait_seconds"]["default"]
+    )
+    if isinstance(wait, int | float):
+        arguments["wait_seconds"] = max(wait - seconds, 0)
+    return arguments
+
+
 def _failure(error: str, fix: str) -> types.CallToolResult:
     value = {"status": "error", "error": error, "fix": fix}
     return types.CallToolResult(
@@ -273,6 +289,7 @@ def build_server(root: Path) -> Server:
         return setup_ms
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
+        started = time.monotonic()
         arguments = dict(params.arguments or {})
         setup_ms: dict[str, int] = {}
         unreachable: scratch.Daemon | None = None
@@ -280,6 +297,8 @@ def build_server(root: Path) -> Server:
             for attempt in range(2):
                 try:
                     setup_ms = await connect(ctx, unreachable) or setup_ms
+                    if found[0].version == current:
+                        arguments = _waited(params, time.monotonic() - started)
                     result = await upstream.call_tool(params.name, arguments)
                     break
                 except (httpx.ConnectError, httpx.ConnectTimeout):

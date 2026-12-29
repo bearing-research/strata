@@ -11,6 +11,7 @@ import threading
 import time
 
 import httpx
+import mcp_types as types
 import pytest
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
@@ -366,6 +367,19 @@ async def test_later_calls_do_not_probe_the_daemon_again(project, monkeypatch):
             _value(await client.call_tool("run", {"source": source}))
     # A busy daemon is never probed (and taken for gone) per call.
     assert found == [1]
+
+
+def test_a_runs_wait_leaves_out_what_the_start_took():
+    """The client times the whole call, the scratchpad's start included."""
+
+    def waited(tool: str, **arguments: object) -> dict[str, object]:
+        params = types.CallToolRequestParams(name=tool, arguments=arguments)
+        return mcp_bridge._waited(params, 20.0)
+
+    assert waited("run", source="1") == {"source": "1", "wait_seconds": 30.0}
+    assert waited("run", source="1", wait_seconds=10)["wait_seconds"] == 0
+    assert waited("run", source="1", wait_seconds=None)["wait_seconds"] is None
+    assert waited("scratchpad") == {}
 
 
 def _another_version(project) -> None:
