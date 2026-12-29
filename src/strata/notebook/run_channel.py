@@ -266,8 +266,9 @@ def over_pipe(
     serialize: Callable[[Any, Path, str], dict[str, Any]],
     deserialize: Callable[[str, Path], Any],
 ) -> RunChannel | None:
-    """A cold harness's channel over its event *pipe*, or None without one."""
-    if pipe is None:
+    """A cold harness's channel over its event *pipe*, or None when the host reads no
+    checkpoints on it: a loop's carries its console alone."""
+    if pipe is None or not manifest.get("events"):
         return None
     return RunChannel(
         pipe.write,

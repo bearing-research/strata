@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import anyio.to_thread
 from vestigo.provenance import derive_subkey
 
-from strata.notebook import output_dirs, runs
+from strata.notebook import console_relay, output_dirs, runs
 from strata.notebook.annotations import LoopAnnotation, parse_annotations
 from strata.notebook.artifact_integration import (
     RunFile,
@@ -38,9 +38,10 @@ from strata.notebook.harness_user import (
 from strata.notebook.immutability import MutationWarning
 from strata.notebook.models import CellLanguage, MountSpec, TableWriteSpec
 from strata.notebook.mounts import moved_key, moved_line, moved_parts
-from strata.notebook.process_tree import is_a_deadline
+from strata.notebook.process_tree import HARNESS_DIED, is_a_deadline
 from strata.notebook.provenance import input_file_name
 from strata.notebook.read_audit import ReadFinding, merge
+from strata.notebook.run_channel import CONSOLE_EVENT, EVENT_KEY
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import in_thread
 from strata.notebook.table_writes import StagedOutput, TableWriteError
@@ -211,6 +212,32 @@ class _LoopRun:
     keep_failed: Callable[[], None] | None = None
     # Directories held until the loop returns, as the one its final outputs wait in.
     held: ExitStack = field(default_factory=ExitStack)
+    # The loop's one console on the page, whichever iteration prints.
+    relay_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    # What the iteration under way has printed so far, by stream.
+    _printed: dict[str, list[str]] = field(default_factory=dict)
+
+    async def on_event(self, event: dict[str, Any]) -> None:
+        """Show what the iteration under way just printed."""
+        if event.get(EVENT_KEY) == CONSOLE_EVENT:
+            self._printed.setdefault(event["stream"], []).append(event["text"])
+            console_relay.feed(self.relay_id, event["stream"], event["text"])
+
+    def iteration_ended(self, result: dict[str, Any] | None) -> None:
+        """Take the iteration's console from its *result*, and show what is left of it: the
+        next one's follows it. With none (stopped, or lost) what it printed so far stands."""
+        printed = {name: "".join(texts) for name, texts in self._printed.items()}
+        self._printed.clear()
+        result = {} if result is None else result
+        # A harness that died left what its process wrote past the capture.
+        died = result.pop(HARNESS_DIED, False)
+        for name, kept in (("stdout", self.stdout), ("stderr", self.stderr)):
+            shown, text = printed.get(name, ""), result.get(name, "")
+            if died or (not text and not result.get("success")):
+                text = shown + text
+            kept.append(text)
+            if len(text) > len(shown):
+                console_relay.feed(self.relay_id, name, text[len(shown) :])
 
 
 async def run_loop_cell(
@@ -236,21 +263,23 @@ async def run_loop_cell(
     """
     run = _LoopRun()
     try:
-        return await _run_loop(
-            host,
-            context,
-            run,
-            cell_id,
-            source,
-            loop,
-            timeout_seconds,
-            start_time,
-            materialize_upstreams=materialize_upstreams,
-            use_cache=use_cache,
-            folders=folders,
-        )
+        async with console_relay.relaying(run.relay_id, host.id, cell_id):
+            return await _run_loop(
+                host,
+                context,
+                run,
+                cell_id,
+                source,
+                loop,
+                timeout_seconds,
+                start_time,
+                materialize_upstreams=materialize_upstreams,
+                use_cache=use_cache,
+                folders=folders,
+            )
     except Exception as exc:
         logger.exception("Loop cell %s failed", cell_id)
+        run.iteration_ended(None)
         if run.keep_failed is not None:
             run.keep_failed()
         return CellExecutionResult(
@@ -270,6 +299,7 @@ async def run_loop_cell(
 async def _warm_iteration(
     host: ExecutorHost,
     context: LoopContext,
+    run: _LoopRun,
     manifest_path: Path,
     venv_path: Path | None,
     runtime_env: dict[str, str],
@@ -288,7 +318,12 @@ async def _warm_iteration(
     from strata.notebook.pool import PooledCellExecutor
 
     return await PooledCellExecutor.execute_with_pool(
-        context.pool, manifest_path, host.path, timeout_seconds, run_token=run_token
+        context.pool,
+        manifest_path,
+        host.path,
+        timeout_seconds,
+        run_token=run_token,
+        on_event=run.on_event,
     )
 
 
@@ -567,6 +602,7 @@ async def _run_loop(
                         cell_id=cell_id,
                         folder_mounts=folder_mounts,
                         run_token=run_token,
+                        live_console=True,
                     )
                 )
 
@@ -576,6 +612,7 @@ async def _run_loop(
                         result = await _warm_iteration(
                             host,
                             context,
+                            run,
                             manifest_path,
                             venv_path,
                             runtime_env,
@@ -592,8 +629,10 @@ async def _run_loop(
                                     venv_path,
                                     timeout_seconds,
                                     run_token=cold_token,
+                                    on_event=run.on_event,
                                 )
                 except TimeoutError as exc:
+                    run.iteration_ended(None)
                     keep_failed()
                     duration_ms = (time.time() - start_time) * 1000
                     return CellExecutionResult(
@@ -612,8 +651,7 @@ async def _run_loop(
                         mutation_warnings=all_mutation_warnings,
                     )
 
-            combined_stdout.append(result.get("stdout", ""))
-            combined_stderr.append(result.get("stderr", ""))
+            run.iteration_ended(result)
             all_mutation_warnings.extend(result.get("mutation_warnings", []))
             iteration_audits.append(result.get("read_audit") or [])
             if result.get("code_reads") is not None:
