@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tracemalloc
 from datetime import date
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -799,9 +800,63 @@ class TestPickleSerialization:
         with serializer_module.resolving_code(scope):
             loaded = deserialize_value(meta["content_type"], tmp_path / meta["file"])
         assert loaded == _PickleTestMyModel("test", 123)
-        # The envelope and the payload each load in it; the codec's import outside it.
-        assert log == [("scope", False), ("codec", False), ("scope", False)], log
+        # The payload loads in it; the codec's import outside it.
+        assert log == [("codec", False), ("scope", False)], log
         assert serializer_module._code_scope.get() is contextlib.nullcontext
+
+    def test_a_large_value_is_never_held_twice(self, tmp_path):
+        """A model that fits in memory beside its gradients is stored in what is left."""
+        size = 32 * 1024 * 1024
+        value = _PickleTestMyModel(np.arange(size, dtype=np.uint8), 123)
+        tracemalloc.start()
+        try:
+            meta = serialize_value(value, tmp_path, "model")
+            _, saving = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+            loaded = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+            _, loading = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert meta["content_type"] == ContentType.PICKLE_OBJECT
+        assert np.array_equal(loaded.name, value.name)
+        assert saving < size / 2
+        assert loading < size * 1.5
+
+    def test_a_torch_model_is_never_held_twice(self, tmp_path):
+        """The same of torch's tensors, which its own pickling copies."""
+        torch = pytest.importorskip("torch")
+        size = 32 * 1024 * 1024
+        weights = torch.arange(size // 4, dtype=torch.float32).reshape(2048, -1)
+        model = torch.nn.Linear(4096, 2048, bias=False)
+        model.weight = torch.nn.Parameter(weights)
+        tracemalloc.start()
+        try:
+            meta = serialize_value([model, weights[3], model.weight], tmp_path, "model")
+            _, saving = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert saving < size / 2
+        loaded, row, tied = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+        assert torch.equal(loaded.weight, weights) and torch.equal(row, weights[3])
+        assert tied is loaded.weight and tied.requires_grad
+        loaded(torch.ones(1, 4096)).sum().backward()
+        torch.optim.SGD(loaded.parameters(), lr=1.0).step()
+        assert not torch.equal(loaded.weight, weights)
+
+    def test_a_value_that_does_not_pickle_leaves_no_file(self, tmp_path):
+        with pytest.raises(TypeError, match="generator"):
+            serialize_value([b"x" * 100_000, (i for i in range(3))], tmp_path, "rows")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_the_envelope_is_the_same_pickle_either_way(self, tmp_path):
+        """A worker on another version of Strata reads this one's file, and this one its."""
+        meta = serialize_value(_PickleTestMyModel("test", 123), tmp_path, "model")
+        path = tmp_path / meta["file"]
+        envelope = pickle.loads(path.read_bytes())
+        assert set(envelope) == {serializer_module._TAG_OBJECT_CODEC, "codec", "payload"}
+        assert pickle.loads(envelope["payload"]) == _PickleTestMyModel("test", 123)
+        path.write_bytes(pickle.dumps(envelope, protocol=5))
+        assert deserialize_value(meta["content_type"], path) == _PickleTestMyModel("test", 123)
 
     def test_the_code_scope_is_the_loading_threads_alone(self, tmp_path):
         """Another thread unpickling meanwhile (one an earlier cell left on a warm worker)
@@ -905,9 +960,11 @@ class TestPickleSerialization:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
             meta = serialize_value(person, tmpdir, "p")
-            loaded = deserialize_value(meta["content_type"], tmpdir / meta["file"])
-
-            assert str(loaded) == "Ada:10"
+            path = tmpdir / meta["file"]
+            assert str(deserialize_value(meta["content_type"], path)) == "Ada:10"
+            # As an older version of Strata wrote it.
+            path.write_bytes(pickle.dumps(pickle.loads(path.read_bytes()), protocol=5))
+            assert str(deserialize_value(meta["content_type"], path)) == "Ada:10"
 
     def test_roundtrip_cell_instance_with_inherited_slots(self):
         person = _SerializerDerivedSlotPerson("Grace", 30)

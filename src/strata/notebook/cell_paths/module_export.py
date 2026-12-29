@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -28,14 +29,14 @@ logger = logging.getLogger(__name__)
 
 _CODE_KINDS = ("function", "async function", "class")
 
-# What a long run may keep of what no cell reads: 20 MB a second, 2 GB.
-_KEPT_BYTES_PER_MS = 20_000
-_KEPT_BYTES_MAX = 2_000_000_000
+# What a long run may keep of what no cell reads: 100 MB for each second it ran.
+_KEPT_BYTES_PER_MS = 100_000
 
 
-def kept_bytes(ran_ms: float) -> float:
-    """The most a run of *ran_ms* keeps of what no cell reads."""
-    return min(ran_ms * _KEPT_BYTES_PER_MS, _KEPT_BYTES_MAX)
+def kept_bytes(ran_ms: float, output_dir: Path) -> float:
+    """The most a run of *ran_ms* keeps of what no cell reads. Its files are in
+    *output_dir*, and as much disk as they take is left free."""
+    return min(ran_ms * _KEPT_BYTES_PER_MS, shutil.disk_usage(output_dir).free)
 
 
 def kept_unread(host: ExecutorHost, cell_id: str, ran_ms: float = 0.0) -> set[str]:
@@ -179,7 +180,7 @@ def write_module_export_outputs(
     if not code_exports and not host.notebook_state.scratchpad:
         # Only unread code, whose values are stored with it: as much as any unread value may.
         size = sum(outputs.get(name, {}).get("bytes", 0) for name in export_plan.injected_inputs)
-        if size > kept_bytes(ran_ms):
+        if size > kept_bytes(ran_ms, output_dir):
             return None
 
     # Pin each injected name to the upstream variable's versioned artifact URI. If one

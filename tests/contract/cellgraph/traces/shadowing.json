@@ -696,14 +696,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-shadowing_cell_c3_var_out@v=1",
-      "artifact_uris": {
-       "out": {
-        "artifact": "nb_cellgraph-shadowing_cell_c3_var_out@v=1",
-        "content_sha256": "6b51d431df5d7f141cbececcf79edf3dd861c3b4069f0b11661a3eefacbba918",
-        "provenance_hash": "7f9b80a487094bbb7d9dac4fe8b9ccb21be1ac949b59e803a74de38ad2696329"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1269,14 +1263,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-shadowing_cell_b4_var_input@v=1",
-      "artifact_uris": {
-       "input": {
-        "artifact": "nb_cellgraph-shadowing_cell_b4_var_input@v=1",
-        "content_sha256": "9789043d10c9528b2ea52bf9e1a6c7b242c3c3966434ca3f35fe9e7b94f06424",
-        "provenance_hash": "a03c2b9e1b80c111c6727c700b16bee42d6a211641b48b8fa3ace3e458dcf3ca"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {

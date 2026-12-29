@@ -823,7 +823,12 @@ class NotebookSession:
 
         A ``# @per_variant`` cell stores one artifact per variant, which its run runs in
         the order of the group's tabs, so it ends pointing at the last one stored.
+
+        Of a cell that stores what is read, only that, as its run leaves it: a long run
+        keeps more, and its readers' keys and lineage are over what the cell points at.
         """
+        from strata.notebook.languages import get_language_executor
+
         manager = self.get_artifact_manager()
         variants: tuple[str | None, ...] = (None,)
         dag = self.dag
@@ -831,7 +836,10 @@ class NotebookSession:
         if dag is not None and fanout is not None:
             group = next(g for g in dag.variant_groups if g.group == fanout.group)
             variants = tuple(name for _, name in group.members)
-        for name in cell.defines:
+        names = cell.defines
+        if dag is not None and not get_language_executor(cell.language).has_alternate_cache_scheme:
+            names = [n for n in names if n in dag.consumed_variables.get(cell.id, set())]
+        for name in names:
             for variant in variants:
                 artifact = manager.artifact_store.get_latest_version(
                     manager.cell_artifact_id(cell.id, name, variant=variant)
@@ -857,9 +865,6 @@ class NotebookSession:
         loop = parse_annotations(cell.source, cell.language).loop
         if loop is None:
             return
-        consumed = self.dag.consumed_variables.get(cell.id, set()) if self.dag else set()
-        if loop.carry not in consumed:
-            cell.artifact_uris.pop(loop.carry, None)
         manager = self.get_artifact_manager()
         carry = manager.artifact_store.get_latest_version(
             manager.cell_artifact_id(cell.id, loop.carry)
@@ -1718,6 +1723,11 @@ class NotebookSession:
             notebook_dir=self.path,
             taken=taken,
             shared_reads=shared_reads,
+            not_kept={
+                name: output["not_kept"]
+                for name, output in result.outputs.items()
+                if isinstance(output, dict) and "not_kept" in output
+            },
         )
         by_code = {f["code"]: f.get("fingerprints", {}) for f in result.read_audit}
         fingerprints = dict(

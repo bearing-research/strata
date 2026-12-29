@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import contextvars
+import ctypes
 import functools
 import hashlib
 import heapq
@@ -35,7 +36,7 @@ import types
 from collections.abc import Callable, Iterable
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NamedTuple, NotRequired, Protocol, TypedDict, cast
+from typing import IO, Any, NamedTuple, NotRequired, Protocol, TypedDict, cast
 
 logger = logging.getLogger(__name__)
 
@@ -212,11 +213,11 @@ class ObjectCodec(Protocol):
 
     name: str
 
-    def dumps(self, value: Any) -> bytes:
-        """Serialize *value* to backend-specific bytes."""
+    def dump(self, value: Any, file: IO[bytes]) -> None:
+        """Serialize *value* into *file*, as backend-specific bytes."""
 
-    def loads(self, data: bytes) -> Any:
-        """Deserialize backend-specific bytes to a Python object."""
+    def load(self, file: IO[bytes]) -> Any:
+        """Deserialize the backend-specific bytes *file* is at to a Python object."""
 
 
 # Set while a scratchpad's inputs load, on that thread alone: a value's own code (the
@@ -275,18 +276,56 @@ def _load_client_module() -> None:
         raise
 
 
-def _unpickle(data: bytes) -> Any:
-    return _Unpickler(io.BytesIO(data)).load()
+# A tensor smaller than this is pickled as torch does it.
+_STREAMED_STORAGE_BYTES = 1 << 20
+
+
+class _FromBuffer:
+    """Pickled as the uint8 torch tensor over *buffer*, by torch's own names, so it loads
+    where this module is not."""
+
+    def __init__(self, torch: Any, buffer: pickle.PickleBuffer) -> None:
+        self._torch = torch
+        self._buffer = buffer
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return functools.partial(self._torch.frombuffer, dtype=self._torch.uint8), (self._buffer,)
+
+
+def _streamed_storage(obj: Any) -> tuple[Any, ...] | None:
+    """How a large tensor's memory is pickled: straight into the file, and read back into
+    the memory the tensor then uses. torch copies it twice each way, so a model that fits
+    beside its gradients in training ran out of memory as it was stored. ``None`` for
+    anything else."""
+    torch = sys.modules.get("torch")
+    if torch is None or "torch.storage" not in sys.modules:
+        return None
+    if type(obj) is torch.storage.TypedStorage:
+        storage = obj._untyped_storage
+        if storage.device.type != "cpu" or storage.nbytes() < _STREAMED_STORAGE_BYTES:
+            return None
+        typed = functools.partial(
+            torch.storage.TypedStorage, wrap_storage=storage, dtype=obj.dtype, _internal=True
+        )
+        return operator.call, (typed,)
+    if type(obj) is torch.UntypedStorage:
+        size = obj.nbytes()
+        if obj.device.type != "cpu" or size < _STREAMED_STORAGE_BYTES:
+            return None
+        memory = (ctypes.c_char * size).from_address(obj.data_ptr())
+        buffer = _FromBuffer(torch, pickle.PickleBuffer(memory))
+        return operator.methodcaller("untyped_storage"), (buffer,)
+    return None
 
 
 class _PickleObjectCodec:
     name = "pickle"
 
-    def dumps(self, value: Any) -> bytes:
-        return pickle.dumps(value, protocol=5)
+    def dump(self, value: Any, file: IO[bytes]) -> None:
+        pickle.dump(value, file, protocol=5)
 
-    def loads(self, data: bytes) -> Any:
-        return _unpickle(data)
+    def load(self, file: IO[bytes]) -> Any:
+        return _Unpickler(file).load()
 
 
 def _cell_named_pickler(cloudpickle: Any) -> type:
@@ -304,6 +343,8 @@ def _cell_named_pickler(cloudpickle: Any) -> type:
                 named = functools.partial(types.CodeType.replace, co_filename=obj.co_filename)
                 # Renamed, or this override would take the copy too.
                 return named, (obj.replace(co_filename="<dynamic-code>"),)
+            if (streamed := _streamed_storage(obj)) is not None:
+                return streamed
             return super().reducer_override(obj)
 
     return Pickler
@@ -321,13 +362,11 @@ class _CloudPickleObjectCodec:
             ) from exc
         self._pickler = _cell_named_pickler(cloudpickle)
 
-    def dumps(self, value: Any) -> bytes:
-        buffer = io.BytesIO()
-        self._pickler(buffer, protocol=5).dump(value)
-        return buffer.getvalue()
+    def dump(self, value: Any, file: IO[bytes]) -> None:
+        self._pickler(file, protocol=5).dump(value)
 
-    def loads(self, data: bytes) -> Any:
-        return _unpickle(data)
+    def load(self, file: IO[bytes]) -> Any:
+        return _Unpickler(file).load()
 
 
 def _resolve_object_codec(codec_name: str | None = None) -> ObjectCodec:
@@ -350,12 +389,49 @@ def _resolve_object_codec(codec_name: str | None = None) -> ObjectCodec:
     )
 
 
-def _wrap_codec_payload(codec_name: str, payload: bytes) -> dict[str, Any]:
-    return {
-        _TAG_OBJECT_CODEC: _CODEC_ENVELOPE_TAG,
-        "codec": codec_name,
-        "payload": payload,
-    }
+# An envelope's start: a pickle of a dict, as ``pickle`` never begins one (it frames it).
+_ENVELOPE_START = b"\x80\x05}("
+_BINUNICODE, _BINBYTES8 = b"X", b"\x8e"
+
+
+def _write_envelope(
+    file_path: Path, fields: dict[str, str], key: str, codec: ObjectCodec, value: Any
+) -> None:
+    """Write the pickle of ``{**fields, key: <codec's bytes of value>}``, its bytes written
+    as the codec makes them: a model's are too many to hold beside it."""
+    try:
+        with open(file_path, "wb") as f:
+            f.write(_ENVELOPE_START)
+            for text in [part for item in fields.items() for part in item] + [key]:
+                encoded = text.encode("utf-8", "surrogatepass")
+                f.write(_BINUNICODE + struct.pack("<I", len(encoded)) + encoded)
+            f.write(_BINBYTES8)
+            at = f.tell()
+            f.write(struct.pack("<Q", 0))
+            codec.dump(value, f)
+            end = f.tell()
+            f.seek(at)
+            f.write(struct.pack("<Q", end - at - 8))
+            f.seek(end)
+            f.write(pickle.SETITEMS + pickle.STOP)
+    except BaseException:
+        # What does not pickle is found out part way, and half a file is not an output.
+        file_path.unlink()
+        raise
+
+
+def _read_envelope(f: IO[bytes]) -> dict[str, Any] | None:
+    """The fields of an envelope :func:`_write_envelope` wrote, *f* left where the value's
+    bytes start; ``None``, *f* at its start, for one an older version did."""
+    if f.read(len(_ENVELOPE_START)) != _ENVELOPE_START:
+        f.seek(0)
+        return None
+    texts: list[str] = []
+    while f.read(1) == _BINUNICODE:
+        (size,) = struct.unpack("<I", f.read(4))
+        texts.append(f.read(size).decode("utf-8", "surrogatepass"))
+    f.seek(8, io.SEEK_CUR)
+    return dict(zip(texts[::2], texts[1::2], strict=False))
 
 
 def _unwrap_codec_payload(obj: Any) -> tuple[str, bytes] | None:
@@ -1446,18 +1522,15 @@ def _serialize_cell_instance(value: Any, output_dir: Path, variable_name: str) -
 
     state = _extract_cell_instance_state(value)
     codec = _resolve_object_codec()
-    state_bytes = codec.dumps(state)
     filename = f"{_safe_filename_stem(variable_name)}.cell_instance.pickle"
     filepath = output_dir / filename
-    payload = {
+    fields = {
         "module_name": type(value).__module__,
         "class_name": type(value).__name__,
         "source": module_source,
         "state_codec": codec.name,
-        "state_payload": state_bytes,
     }
-    with open(filepath, "wb") as f:
-        pickle.dump(payload, f, protocol=5)
+    _write_envelope(filepath, fields, "state_payload", codec, state)
 
     type_name = type(value).__name__
     return {
@@ -1676,10 +1749,8 @@ def _serialize_pickle(value: Any, output_dir: Path, variable_name: str) -> Seria
     filename = f"{_safe_filename_stem(variable_name)}.pickle"
     filepath = output_dir / filename
     codec = _resolve_object_codec()
-    payload = codec.dumps(value)
-    envelope = _wrap_codec_payload(codec.name, payload)
-    with open(filepath, "wb") as f:
-        pickle.dump(envelope, f, protocol=5)
+    fields = {_TAG_OBJECT_CODEC: _CODEC_ENVELOPE_TAG, "codec": codec.name}
+    _write_envelope(filepath, fields, "payload", codec, value)
     return {
         "content_type": ContentType.PICKLE_OBJECT,
         "file": filename,
@@ -2289,6 +2360,8 @@ def _deserialize_rds(file_path: Path) -> Any:
 
 def _deserialize_pickle(file_path: Path) -> Any:
     with open(file_path, "rb") as f:
+        if (fields := _read_envelope(f)) is not None:
+            return _resolve_object_codec(fields["codec"]).load(f)
         data = _Unpickler(f).load()
 
     codec_payload = _unwrap_codec_payload(data)
@@ -2297,8 +2370,7 @@ def _deserialize_pickle(file_path: Path) -> Any:
         return data
 
     codec_name, payload = codec_payload
-    codec = _resolve_object_codec(codec_name)
-    return codec.loads(payload)
+    return _resolve_object_codec(codec_name).load(io.BytesIO(payload))
 
 
 def _deserialize_module(file_path: Path) -> Any:
@@ -2392,7 +2464,9 @@ def deserialize_cell_module_with_injection(file_path: Path, injected: dict[str, 
 
 def _deserialize_cell_instance(file_path: Path) -> Any:
     with open(file_path, "rb") as f:
-        data = _Unpickler(f).load()
+        fields = _read_envelope(f)
+        state_at = f.tell()
+        data = fields if fields is not None else _Unpickler(f).load()
 
     if not isinstance(data, dict):
         raise ValueError("Invalid notebook-exported instance payload")
@@ -2413,16 +2487,20 @@ def _deserialize_cell_instance(file_path: Path) -> Any:
             f"Exported notebook module '{module_name}' does not define class '{class_name}'"
         ) from exc
 
-    if "state_payload" in data and "state_codec" in data:
+    if fields is not None:
+        with open(file_path, "rb") as f:
+            f.seek(state_at)
+            state = _resolve_object_codec(fields["state_codec"]).load(f)
+    elif "state_payload" in data and "state_codec" in data:
         state_codec = data["state_codec"]
         state_payload = data["state_payload"]
         if not isinstance(state_codec, str) or not isinstance(state_payload, bytes):
             raise ValueError("Invalid notebook-exported instance state payload")
-        state = _resolve_object_codec(state_codec).loads(state_payload)
+        state = _resolve_object_codec(state_codec).load(io.BytesIO(state_payload))
     else:
         # The first module/cell-instance format.
         state_pickle = data["state_pickle"]
-        state = _unpickle(state_pickle)
+        state = _Unpickler(io.BytesIO(state_pickle)).load()
     with _code_scope.get()():
         instance = cls.__new__(cls)
         setstate = getattr(instance, "__setstate__", None)

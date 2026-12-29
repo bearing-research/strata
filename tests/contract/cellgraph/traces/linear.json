@@ -517,14 +517,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-linear_cell_c3_var_z@v=1",
-      "artifact_uris": {
-       "z": {
-        "artifact": "nb_cellgraph-linear_cell_c3_var_z@v=1",
-        "content_sha256": "f5ca38f748a1d6eaf726b8a42fb575c3c71f1864a8143301782de13da2d9202b",
-        "provenance_hash": "23924a8bc8632cdc035750ce635360cb7c1bde8f9b45f066285e1b85eb4a678b"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {

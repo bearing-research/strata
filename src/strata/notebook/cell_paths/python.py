@@ -71,7 +71,7 @@ from strata.notebook.mounts import (
     moved_line,
     moved_parts,
 )
-from strata.notebook.process_tree import ended_early_message, is_a_deadline
+from strata.notebook.process_tree import HARNESS_DIED, ended_early_message, is_a_deadline
 from strata.notebook.provenance import safe_filename_stem
 from strata.notebook.quiesce import NotebookQuiesced
 from strata.notebook.read_audit import UNDECLARED_IMPORT, UNDECLARED_LISTING, UNDECLARED_READ
@@ -205,10 +205,6 @@ def _add_fetch_inputs(
         except OSError:
             shutil.copyfile(path, target)
         input_specs[name] = {"content_type": ContentType.FILE_PATH.value, "file": file_name}
-
-
-# On the result made up for a harness that left none.
-_HARNESS_DIED = "harness_died"
 
 
 def _fenced_result(exc: RunFenced) -> dict[str, Any]:
@@ -1258,8 +1254,8 @@ async def dispatch_local(
                 )
 
     if result is None:
-        # A token of its own: a warm process that died late in the cell spent the first
-        # one's time, and anything it left running keeps no live token.
+        # A token of its own: a warm process that could not take the cell may have spent
+        # some of the first one's time, and anything it left running keeps no live token.
         with context.run_token(timeout_seconds) as run_token:
             async with _showing(host, cell_id or "", live_run):
                 result = await context.run_harness(
@@ -1270,7 +1266,7 @@ async def dispatch_local(
                     on_event=on_event,
                 )
 
-    harness_died = result.pop(_HARNESS_DIED, False)
+    harness_died = result.pop(HARNESS_DIED, False)
     if not result.get("success") and live_run is not None:
         for stream, text in live_run.console.items():
             # A result with no console is of a run that was stopped. A harness that died left
@@ -1422,7 +1418,7 @@ async def run_harness(
             error = stderr_text.strip() or "Harness exited without producing a result manifest"
             console = ""
         return {
-            _HARNESS_DIED: True,
+            HARNESS_DIED: True,
             "success": False,
             "error": error,
             "stderr": console,

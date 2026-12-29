@@ -201,14 +201,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=1",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=1",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "a7d50b7d7b2e7afd4c45bafa316cef9cad6da28362c3bb7d66710b9aad8696f3"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -341,14 +335,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=1",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=1",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "a7d50b7d7b2e7afd4c45bafa316cef9cad6da28362c3bb7d66710b9aad8696f3"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -482,14 +470,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=2",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=2",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "a7d50b7d7b2e7afd4c45bafa316cef9cad6da28362c3bb7d66710b9aad8696f3"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -622,14 +604,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=2",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=2",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "a7d50b7d7b2e7afd4c45bafa316cef9cad6da28362c3bb7d66710b9aad8696f3"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -763,14 +739,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=3",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=3",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "a7d50b7d7b2e7afd4c45bafa316cef9cad6da28362c3bb7d66710b9aad8696f3"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -928,14 +898,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=3",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=3",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "a7d50b7d7b2e7afd4c45bafa316cef9cad6da28362c3bb7d66710b9aad8696f3"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1071,14 +1035,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1211,14 +1169,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1388,14 +1340,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1615,14 +1561,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1862,14 +1802,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -2132,14 +2066,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -2385,14 +2313,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -2634,14 +2556,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -2904,14 +2820,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -3157,14 +3067,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -3406,14 +3310,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -3653,14 +3551,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -3939,14 +3831,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -4240,14 +4126,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -4526,14 +4406,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -4827,14 +4701,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -5113,14 +4981,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -5405,14 +5267,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -5730,14 +5586,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -6080,14 +5930,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -6405,14 +6249,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -6760,14 +6598,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -7085,14 +6917,8 @@
      },
      "language": "r",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-      "artifact_uris": {
-       "y": {
-        "artifact": "nb_cellgraph-r_directives_cell_r2_var_y@v=4",
-        "content_sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
-        "provenance_hash": "3ddc2f868e75ad66aac30295525480f2c14ceb7e9f30f9413b2760b95e3987b6"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
