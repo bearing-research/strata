@@ -60,7 +60,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A sweep shows what each run prints while it runs.** The instances of an `@each` or
   `@per_variant` cell print in turn under `[item=…]` or `[variant=…]`, as the finished
   console has them, and one that is killed keeps what it printed. On a signed worker each
-  instance's prints took the place of the last one's. (#PRNO)
+  instance's prints took the place of the last one's. (#1939)
 - **A published folder can be archived without its files.** `GET /p/<token>/archive.zip?files=listed`
   holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
   for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
