@@ -93,6 +93,8 @@ nav:
       - examples/titanic_ml.md
       - examples/data_viewer.md
       - examples/agent_demo.md
+    - Papers, rebuilt:
+      - examples/equal_opportunity.md
     - Variant cells:
       - examples/model_variants.md
       - examples/model_variants_sweep.md

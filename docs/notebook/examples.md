@@ -66,6 +66,19 @@ want under your storage root instead:
 
 </div>
 
+## Papers, rebuilt
+
+<div class="grid cards" markdown>
+
+-   [![Equality of Opportunity, rebuilt: how many people who would repay get a loan under each rule, and the profit each rule keeps.](../assets/examples/equal_opportunity-light.webp#only-light)![Equality of Opportunity, rebuilt: how many people who would repay get a loan under each rule, and the profit each rule keeps.](../assets/examples/equal_opportunity-dark.webp#only-dark)](../examples/equal_opportunity.md)
+
+    **[equal_opportunity](../examples/equal_opportunity.md)**: the credit
+    score study of Hardt, Price and Srebro (NeurIPS 2016, Test of Time award
+    2026) from the Federal Reserve's own tables, its numbers checked against
+    the paper, then the same rules on groups the paper does not try.
+
+</div>
+
 ## Variant cells
 
 <div class="grid cards" markdown>
