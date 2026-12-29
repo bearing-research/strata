@@ -57,6 +57,11 @@ async def test_an_environment_job_has_half_an_hour(session, monkeypatch, asked):
     assert set(allowed) == {HALF_AN_HOUR}
 
 
+def _install_by_hand(notebook_dir: Path) -> None:
+    [packages] = (notebook_dir / ".venv").glob("**/site-packages")
+    (packages / "installed.pth").write_text(sysconfig.get_path("platlib"), encoding="utf-8")
+
+
 async def _a_sync_that_fails(session, monkeypatch) -> None:
     async def uv(notebook_dir: Path, args: list[str], *, timeout: int, **_kwargs):
         return _UvCommandResult(
@@ -79,11 +84,17 @@ async def test_a_first_sync_that_fails_is_why_no_cell_runs(session, monkeypatch)
     assert blocked is not None
     assert "no route to host" in blocked
 
+    # As the refusal tells an agent: `uv sync` in a terminal, then run again.
+    await session.sync_a_moved_lock()
+    assert session.environment_execution_block_message() == blocked
+    _install_by_hand(session.path)
+    await session.sync_a_moved_lock()
+    assert session.environment_execution_block_message() is None
+
 
 async def test_a_later_sync_that_fails_leaves_the_packages_usable(session, monkeypatch):
     venv.create(session.path / ".venv")
-    [packages] = (session.path / ".venv").glob("**/site-packages")
-    (packages / "installed.pth").write_text(sysconfig.get_path("platlib"), encoding="utf-8")
+    _install_by_hand(session.path)
 
     await _a_sync_that_fails(session, monkeypatch)
 

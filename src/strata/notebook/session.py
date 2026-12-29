@@ -3311,13 +3311,18 @@ class NotebookSession:
     def _moved_lock(self) -> str | None:
         """The hash of a lock (``uv.lock``, or ``renv.lock``, whose restore the sync runs
         too) that is not the one last installed, else ``None``. ``None`` too when no sync
-        was recorded: an open's own sync sees to that."""
+        was recorded: an open's own sync sees to that, unless it failed and the environment
+        was then installed by hand."""
         from strata.notebook.env import renv_lockfile_hash
 
         installed = self._read_persisted_environment_metadata().synced_lockfile_hash
         current = compute_lockfile_hash(self.path)
         if installed and installed != current:
             return current
+        if not installed and self.environment_sync_state == "failed" and self.venv_python is None:
+            python = self.backend.python_executable()
+            if python.exists() and self._can_start_a_cell(python):
+                return current
         restored = load_runtime_state(self.path).r.lock_hash
         current = renv_lockfile_hash(self.path)
         return f"renv:{current}" if restored and restored != current else None
@@ -3384,9 +3389,8 @@ class NotebookSession:
             self.venv_python = None
             self.environment_interpreter_source = "unknown"
             self.environment_sync_state = "failed"
-            self.environment_sync_error = (
-                f"Its packages could not be installed: {error or 'uv sync failed'}"
-            )
+            error = error or "uv sync failed; the server's log has its output"
+            self.environment_sync_error = f"Its packages could not be installed: {error}"
             self.environment_sync_notice = None
             logger.warning("uv sync left an empty venv in %s: %s", self.path, error)
             return
