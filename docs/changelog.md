@@ -1240,8 +1240,6 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   because the site limits how often it is asked. A run now asks again up to three times
   after an HTTP 429 or 503, when the site says to, for at most a minute in all, and the
   error says when to try again.
-- **A cell can be deleted as soon as Run All is done with it.** Between its result and the
-  next cell's start, the server still took it for running and refused.
 - **A dict of numpy numbers no longer costs Run All its batch.** After a cell such as
   `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
   on its own, and the cells after it started over in a new process. The log now also

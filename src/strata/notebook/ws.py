@@ -2944,9 +2944,6 @@ async def _run_partition_batch(
                 ),
             )
 
-        # Done before anyone hears it is: told so, they may delete it at once.
-        execution_state.running_cell = in_flight[-1] if in_flight else None
-
         synthetic = run_all.as_execution_result(result)
 
         session.record_execution(
