@@ -389,25 +389,26 @@ def service_auth(mode: str = "service") -> dict[str, str]:
     return {"auth_mode": "trusted_proxy", "proxy_token": SERVICE_PROXY_TOKEN}
 
 
-_port_offsets = itertools.cycle(range(1000))
+_port_tries = itertools.count()
 
 
 def find_free_port() -> int:
     """Find an available port on localhost, for a server to bind a moment later.
 
-    Out of a thousand of this xdist worker's own, below those the OS hands out: one of
-    the OS's could go to another worker, or to a connection, before the server had it.
+    Out of this xdist worker's own share of the ports below those the OS hands out: one
+    of the OS's could go to another worker, or to a connection, before the server had it.
     """
     worker = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw"))
-    for offset in itertools.islice(_port_offsets, 1000):
-        port = 10_000 + worker * 1000 + offset
+    share = 22_000 // int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1"))
+    for attempt in itertools.islice(_port_tries, share):
+        port = 10_000 + worker * share + attempt % share
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
                 s.bind(("127.0.0.1", port))
             except OSError:
                 continue
             return port
-    raise RuntimeError(f"no free port among worker {worker}'s thousand")
+    raise RuntimeError(f"no free port among worker {worker}'s {share}")
 
 
 def wait_for_server(

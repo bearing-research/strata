@@ -13,6 +13,7 @@ from pyiceberg.types import DoubleType, LongType, NestedField
 from strata_client.client import StrataClient
 
 from strata.config import StrataConfig
+from tests.conftest import find_free_port
 
 
 @pytest.fixture
@@ -90,12 +91,7 @@ class TestServerResourceLimits:
     @pytest.fixture
     def server_with_client(self, temp_warehouse, tmp_path):
         """A server with custom limits, and a client for it."""
-        import socket
-
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         config = StrataConfig(
             host="127.0.0.1",
