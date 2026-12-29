@@ -57,9 +57,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   its names until something it reads changes. (#1931)
 - **A cell on this machine shows what it prints while it runs.** Its output came only with
   its result, so a long cell looked stuck, and one that was killed or timed out showed
-  nothing of it. Loop and R cells, and the instances of an `@each` or `@per_variant` cell,
-  still show theirs at the end. A running cell's folded console is its last lines, and a
+  nothing of it. A running cell's folded console is its last lines, and a
   progress bar shows its latest state. (#1925)
+- **Loop and R cells show what they print while they run**, as a Python cell does: a
+  loop's console goes on from one iteration to the next, and an R cell that quits, is
+  stopped or times out keeps what it printed. (#1937)
+- **A sweep shows what each run prints while it runs.** The instances of an `@each` or
+  `@per_variant` cell print in turn under `[item=…]` or `[variant=…]`, as the finished
+  console has them, and one that is killed keeps what it printed. On a signed worker each
+  instance's prints took the place of the last one's. (#1939)
 - **A published folder can be archived without its files.** `GET /p/<token>/archive.zip?files=listed`
   holds a `# @output_dir` folder's list, with each file's size and SHA-256, and none of the files,
   for a folder too large to pack or kept elsewhere. Asking `/verify` which file of a folder a
@@ -1242,6 +1248,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   `scores = {"auc": np.float64(0.9)}`, the shared process ended, the cell ran a second time
   on its own, and the cells after it started over in a new process. The log now also
   carries the last words of a process that ends that way.
+- **An R cell hands the next cell its values as they are.** A number was rounded to four
+  decimals on the way, so a p-value of 0.00001 was 0 in the next cell, R or Python. A
+  vector arrived in R as a list, whose `mean()` is `NA`, and without its names; dates and
+  factors arrived as text, and `NA` as the text "NA" or nothing. A list of numbers or
+  strings from Python is a vector in R too, and a named R vector is a dict in Python. A value stored before keeps
+  its rounding until its cell runs again. (#1940)
 - **A running cell keeps its running mark while you edit the notebook.** During Run All, an
   edit of another cell, or adding or moving one, could show the running cell as idle or
   stale, without its stop button, until it finished. (#1936)

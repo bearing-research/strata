@@ -14,13 +14,14 @@ import anyio
 from vestigo.provenance import derive_subkey
 from vestigo.store import StagedVersion
 
-from strata.notebook import each, output_dirs, runs
+from strata.notebook import console_relay, each, output_dirs, runs
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.cell_paths.context import _writes_entry
 from strata.notebook.execution_result import CellExecutionResult, hit_console
 from strata.notebook.models import CellLanguage, MountMode, TableWriteSpec, WorkerBackendType
 from strata.notebook.mounts import MountWrite, moved_key, moved_parts
 from strata.notebook.read_audit import merge
+from strata.notebook.serializer import json_beside_rds
 from strata.notebook.table_writes import StagedOutput, TableWriteError, write_back_failed
 from strata.notebook.workers import resolve_worker_spec
 
@@ -159,6 +160,11 @@ async def run_fanout_cell(
     )
 
 
+def _heading(noun: str, name: str) -> str:
+    """The console line above what instance *name* printed."""
+    return f"[{noun}={name}]"
+
+
 async def _run_fanout_instances(
     host: ExecutorHost,
     context: FanoutContext,
@@ -170,50 +176,59 @@ async def _run_fanout_instances(
     use_cache: bool,
     base: _CellProvenance,
     instances: list[tuple[str, str]],
+    noun: str = "variant",
 ) -> list[tuple[str, CellExecutionResult]]:
-    """Run each ``(instance name, what to call it)`` in sequence; report as each completes."""
+    """Run each ``(instance name, what to call it)`` in sequence; report as each completes.
+    *noun* names one in the console (``_heading``)."""
     results: list[tuple[str, CellExecutionResult]] = []
     context.variant_writes[cell_id] = []
     total = len(instances)
-    for index, (name, label) in enumerate(instances):
-        variant_start = time.time()
-        try:
-            res = await context.execute_python_cell(
-                cell_id,
-                source,
-                timeout_seconds,
-                start_time,
-                materialize_upstreams=False,
-                use_cache=use_cache,
-                fanout_variant=name,
-                cell_provenance=base,
-            )
-        finally:
-            # A failed instance leaves its run open, and runs are kept by cell id: the
-            # next instance's replaced it, still renewing a lease that refused reruns.
-            # Shielded, or a cancel would skip settling the build.
-            with anyio.CancelScope(shield=True):
-                await context.close_open_run(cell_id)
-        results.append((label, res))
-        if context.on_variant_complete is not None:
+    async with console_relay.in_parts(host.id, cell_id) as console:
+        for index, (name, label) in enumerate(instances):
+            variant_start = time.time()
+            console.begin(_heading(noun, label))
             try:
-                await context.on_variant_complete(
-                    {
-                        "cell_id": cell_id,
-                        "variant": label,
-                        "index": index,
-                        "total": total,
-                        "success": res.success,
-                        "duration_ms": int((time.time() - variant_start) * 1000),
-                        "error": res.error,
-                    }
-                )
-            except Exception:
-                logger.exception(
-                    "on_variant_complete callback failed for cell %s variant %s",
+                res = await context.execute_python_cell(
                     cell_id,
-                    label,
+                    source,
+                    timeout_seconds,
+                    start_time,
+                    materialize_upstreams=False,
+                    use_cache=use_cache,
+                    fanout_variant=name,
+                    cell_provenance=base,
                 )
+            finally:
+                # A failed instance leaves its run open, and runs are kept by cell id: the
+                # next instance's replaced it, still renewing a lease that refused reruns.
+                # Shielded, or a cancel would skip settling the build.
+                with anyio.CancelScope(shield=True):
+                    await context.close_open_run(cell_id)
+            res = replace(
+                res,
+                stdout=console.end("stdout", res.stdout),
+                stderr=console.end("stderr", res.stderr),
+            )
+            results.append((label, res))
+            if context.on_variant_complete is not None:
+                try:
+                    await context.on_variant_complete(
+                        {
+                            "cell_id": cell_id,
+                            "variant": label,
+                            "index": index,
+                            "total": total,
+                            "success": res.success,
+                            "duration_ms": int((time.time() - variant_start) * 1000),
+                            "error": res.error,
+                        }
+                    )
+                except Exception:
+                    logger.exception(
+                        "on_variant_complete callback failed for cell %s variant %s",
+                        cell_id,
+                        label,
+                    )
     return results
 
 
@@ -259,8 +274,9 @@ def _finish_fanout(
     # Each instance reads its own files; the cell's result depends on all of them.
     read_audit = merge([r.read_audit for _, r in results])
     mutation_warnings = [w for _, r in results for w in r.mutation_warnings]
-    stdout = "\n".join(f"[{label}={name}]\n{r.stdout}" for name, r in results if r.stdout)
-    stderr = "\n".join(f"[{label}={name}]\n{r.stderr}" for name, r in results if r.stderr)
+    joined = console_relay.Parts.joined
+    stdout = joined([(_heading(label, name), r.stdout) for name, r in results])
+    stderr = joined([(_heading(label, name), r.stderr) for name, r in results])
     failure_traceback = None
     failure_traceback_full = None
     if failures:
@@ -422,6 +438,7 @@ async def run_each_cell(
                 use_cache=use_cache,
                 base=base,
                 instances=[(each.instance_name(item.key), item.key) for item in items],
+                noun="item",
             )
         finally:
             context.each_items.pop(cell_id, None)
@@ -636,6 +653,8 @@ def _each_items_of_variable(
         raise each.EachError(f"@each over `{source}`: its cell has not stored it")
     blob = manager.load_artifact_data(artifact.id, artifact.version)
     content_type = artifact.params.get("content_type")
+    if content_type == "application/x-r-rds" and (beside := json_beside_rds(blob)) is not None:
+        blob, content_type = beside, "json/object"
     if content_type == "json/object":
         return each.items_of_json(json.loads(blob), source)
     if content_type == "arrow/ipc":

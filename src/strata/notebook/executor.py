@@ -232,6 +232,7 @@ from strata.notebook.read_confirm import (
 from strata.notebook.read_confirm import asks as read_confirm_asks
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import in_thread
+from strata.notebook.serializer import has_json_beside_rds
 from strata.notebook.table_writes import (
     StagedOutput,
     TableWriteError,
@@ -2482,8 +2483,12 @@ class CellExecutor:
                 is None
             ):
                 continue
+            content_type = dataset.content_type
+            # An R value Python reads too, which its record cannot tell from an R model.
+            if content_type == "file/path" and has_json_beside_rds(output_dir / file_name):
+                content_type = "application/x-r-rds"
             input_specs[name] = {
-                "content_type": dataset.content_type,
+                "content_type": content_type,
                 "file": file_name,
                 "uri": f"strata://artifact/{dataset.local_ref}",
             }

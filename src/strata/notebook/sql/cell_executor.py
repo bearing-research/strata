@@ -35,6 +35,7 @@ from strata.notebook.serializer import (
     _SHAPE_SCALAR,
     _extract_scalar_from_table,
     _table_from_pyarrow,
+    json_beside_rds,
 )
 from strata.notebook.sql.adapter import FreshnessToken, QualifiedTable
 from strata.notebook.sql.analyzer import (
@@ -1504,6 +1505,9 @@ class PickledObject:
 
 def _deserialize_blob(blob: bytes, content_type: str) -> Any:
     """Decode just enough of an artifact for a SQL bind: the scalar and Arrow paths."""
+    if content_type == "application/x-r-rds":
+        beside = json_beside_rds(blob)
+        return blob if beside is None else json.loads(beside)
     if content_type == "json/object":
         try:
             return json.loads(blob)

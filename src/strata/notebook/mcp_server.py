@@ -94,6 +94,7 @@ _OUTPUT_EXTENSIONS = {
     "json/object": ".json",
     "arrow/ipc": ".arrow",
     "pickle/object": ".pickle",
+    "application/x-r-rds": ".rds",
 }
 
 
@@ -1726,7 +1727,7 @@ def build_mcp_app(
 
         For a cell that is running, waits up to ``wait_seconds`` for it to finish. One
         still running after that has status ``running`` and what it has printed so far
-        (loop and R cells, and workers that do not stream, show theirs at the end). Errors
+        (workers that do not stream show theirs at the end). Errors
         if the notebook session or the cell id does not exist.
         """
         if wait_seconds > 0:

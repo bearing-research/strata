@@ -1193,8 +1193,6 @@ async def dispatch_local(
     execution_method = "cold"
     if resolved_mounts is None:
         resolved_mounts = await context.prepare_mounts(mount_specs, cell_id)
-    # An instance's console is a part of its cell's, which says whose each part is.
-    live_run = local_run if local_run is not None and local_run.variant is None else None
     on_event = None
     if local_run is not None:
         publish = context.local_runs().event_handler(local_run, output_dir)
@@ -1222,7 +1220,7 @@ async def dispatch_local(
                 run_token=run_token,
                 restore=restore,
                 events=on_event is not None,
-                live_console=live_run is not None,
+                live_console=local_run is not None,
             )
         )
 
@@ -1234,7 +1232,7 @@ async def dispatch_local(
             from strata.notebook.pool import PooledCellExecutor
 
             try:
-                async with _showing(host, cell_id or "", live_run):
+                async with _showing(host, cell_id or "", local_run):
                     pool_result = await PooledCellExecutor.execute_with_pool(
                         context.pool,
                         manifest_path,
@@ -1257,7 +1255,7 @@ async def dispatch_local(
         # A token of its own: a warm process that could not take the cell may have spent
         # some of the first one's time, and anything it left running keeps no live token.
         with context.run_token(timeout_seconds) as run_token:
-            async with _showing(host, cell_id or "", live_run):
+            async with _showing(host, cell_id or "", local_run):
                 result = await context.run_harness(
                     manifest_path,
                     venv_path,
@@ -1267,8 +1265,8 @@ async def dispatch_local(
                 )
 
     harness_died = result.pop(HARNESS_DIED, False)
-    if not result.get("success") and live_run is not None:
-        for stream, text in live_run.console.items():
+    if not result.get("success") and local_run is not None:
+        for stream, text in local_run.console.items():
             # A result with no console is of a run that was stopped. A harness that died left
             # what its process wrote past the capture, a library's or a child's.
             if harness_died or not result.get(stream):

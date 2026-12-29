@@ -139,10 +139,10 @@ class TestRunRHarnessMissingRscript:
 class TestExecuteSimpleRCell:
     @pytest.mark.asyncio
     async def test_simple_assignment_emits_json_artifact(self, tmp_path):
-        _, session = _make_r_notebook(tmp_path, cells=[("c1", None, "x <- 1 + 2")])
+        _, session = _make_r_notebook(tmp_path, cells=[("c1", None, "x <- 1 / 2")])
         executor = CellExecutor(session)
 
-        result = await executor.execute_cell("c1", "x <- 1 + 2")
+        result = await executor.execute_cell("c1", "x <- 1 / 2")
 
         assert result.success is True, result.error
         assert "x" in result.outputs

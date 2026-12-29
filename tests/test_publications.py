@@ -2073,6 +2073,8 @@ def _setting_chain(artifact_dir: Path):
         ("start", b"1995", "json/object", True, 1995),
         ("regions", b'["eu", "us"]', "json/object", True, '["eu", "us"]'),
         ("seed", b"7", "json/object", False, 7),
+        ("cut", b"RDS0.05%016dSTRATAJSON" % 4, "application/x-r-rds", False, 0.05),
+        ("fit", b"RDS", "application/x-r-rds", False, None),
         # Another cell's string may be a secret, or a model's answer.
         ("token", b'"sk-not-for-the-page"', "json/object", False, None),
         ("ratio", b"NaN", "json/object", False, None),
@@ -2129,7 +2131,7 @@ class TestInputValues:
             record = httpx.get(f"{ctx.base_url}/v1/publications/{token}", timeout=10).json()
 
         values = re.findall(r"<td class='k'>Value</td><td><code>(.*?)</code></td>", page)
-        assert values == ["1995", "[&quot;eu&quot;, &quot;us&quot;]", "7"]
+        assert values == ["1995", "[&quot;eu&quot;, &quot;us&quot;]", "7", "0.05"]
         assert "sk-not-for-the-page" not in page
         assert {e["@id"]: e["value"] for e in crate["@graph"] if "value" in e} == shown
         assert all(

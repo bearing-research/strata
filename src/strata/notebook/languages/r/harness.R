@@ -115,15 +115,29 @@ input_warnings <- character(0)
 # Content types we know about:
 #
 #   arrow/ipc              → tibble / data.frame via `arrow::read_ipc_stream`
-#   json/object            → R list via `jsonlite::fromJSON`
-#   application/x-r-rds    → arbitrary R value via `readRDS` (R-only, the
-#                             fast path for round-tripping objects
-#                             between R cells without an Arrow detour)
+#   json/object            → `from_json`: vectors and lists
+#   application/x-r-rds    → arbitrary R value via `readRDS`, which stops
+#                             before the JSON `write_rds` may put after it
 #   pickle/object          → unreadable from R, raise with a clear message
 #                             so the user knows to re-export from Python as
 #                             a DataFrame for Arrow handoff
 #   dir/manifest           → another cell's output folder: not readable yet
 #   *                      → unknown: raise
+
+# An array of scalars of one kind is a vector, null among them NA; the rest a list.
+from_json <- function(parsed) {
+  if (!is.list(parsed)) {
+    return(parsed)
+  }
+  if (is.null(names(parsed)) && all(lengths(parsed) <= 1L)) {
+    kinds <- setdiff(unique(vapply(parsed, typeof, character(1))), "NULL")
+    if (length(kinds) == 1L && kinds != "list" || setequal(kinds, c("integer", "double"))) {
+      parsed[vapply(parsed, is.null, logical(1))] <- NA
+      return(unlist(parsed))
+    }
+  }
+  lapply(parsed, from_json)
+}
 
 deserialize_input <- function(name, spec, output_dir) {
   ct <- spec$content_type
@@ -157,7 +171,7 @@ deserialize_input <- function(name, spec, output_dir) {
     return(as.data.frame(tbl))
   }
   if (identical(ct, "json/object")) {
-    return(jsonlite::fromJSON(full_path, simplifyVector = FALSE))
+    return(from_json(jsonlite::fromJSON(full_path, simplifyVector = FALSE)))
   }
   if (identical(ct, "application/x-r-rds")) {
     return(readRDS(full_path))
@@ -261,16 +275,19 @@ if (!is.null(manifest$work_dir)) {
 # Cell execution
 # ---------------------------------------------------------------------------
 #
-# Capture stdout/stderr via `sink()` into temp files. Native code that
+# Capture stdout/stderr via `sink()` into files of the run directory, which
+# `cell_paths/r.py` reads while the cell runs (`_CONSOLE_FILES`). Native code that
 # writes directly to the C-level stderr bypasses R's sink. Accept
 # that limitation for Phase 1; the Python harness has the same issue
 # (PR-b3 in #26 mitigated it for batching but single-cell still has
 # the gap).
 
-stdout_path <- tempfile(fileext = ".out")
-stderr_path <- tempfile(fileext = ".err")
+stdout_path <- file.path(output_dir, "console.out")
+stderr_path <- file.path(output_dir, "console.err")
 stdout_conn <- file(stdout_path, open = "wt")
 stderr_conn <- file(stderr_path, open = "wt")
+# Raised before the sinks were installed.
+writeLines(input_warnings, stderr_conn)
 
 sink(stdout_conn, type = "output")
 sink(stderr_conn, type = "message")
@@ -370,12 +387,6 @@ stderr_text <- paste(readLines(stderr_path, warn = FALSE), collapse = "\n")
 unlink(stdout_path)
 unlink(stderr_path)
 
-# Surface input-deserialization warnings (raised before the sinks were
-# installed) in the cell's stderr console.
-if (length(input_warnings) > 0L) {
-  stderr_text <- paste(c(input_warnings, stderr_text), collapse = "\n")
-}
-
 # ---------------------------------------------------------------------------
 # Output serialization
 # ---------------------------------------------------------------------------
@@ -383,9 +394,11 @@ if (length(input_warnings) > 0L) {
 # Three content-type tiers, all matching the Python harness wire shape:
 #
 #   data.frame / tibble  → arrow/ipc          (cross-language readable)
-#   atomic scalar/vector → json/object        (cross-language readable)
-#   anything else        → application/x-r-rds  (R-only, Python consumers
-#                                                error in #58)
+#   vector / plain list  → json/object        (cross-language readable) when
+#                          JSON gives an R cell the same value back, else
+#                          application/x-r-rds with that JSON after it, for
+#                          the readers that are not R
+#   anything else        → application/x-r-rds  (Python cells refuse it)
 #
 # Each SerializedPayload has {content_type, file, bytes, preview}.
 
@@ -414,39 +427,120 @@ write_arrow <- function(value, output_dir, var_name) {
   )
 }
 
-write_json <- function(value, output_dir, var_name) {
-  filename <- paste0(var_name, ".json")
-  filepath <- file.path(output_dir, filename)
-  # `auto_unbox = TRUE` makes scalar atomic vectors come out as JSON
-  # scalars rather than 1-element arrays, matching the Python side's
-  # JSON tier.
-  jsonlite::write_json(value, filepath, auto_unbox = TRUE)
-  preview_text <- if (length(value) == 1L && is.atomic(value)) {
+# Doubles with every digit: jsonlite's own four decimals make a small p-value 0.
+# Scalars come out as scalars, as Python's do.
+to_json <- function(value, digits, auto_unbox = TRUE) {
+  jsonlite::toJSON(value,
+    auto_unbox = auto_unbox, digits = I(digits), na = "null", null = "null",
+    json_verbatim = TRUE
+  )
+}
+
+# Each element's JSON. `","` is never inside a string, whose own quotes are escaped.
+json_elements <- function(value, digits) {
+  out <- rep("null", length(value))
+  present <- !is.na(value)
+  array <- to_json(value[present], digits, auto_unbox = FALSE)
+  if (is.character(value)) {
+    inner <- substr(array, 3L, nchar(array) - 2L)
+    # The end is marked, since strsplit drops an empty last one.
+    split <- strsplit(paste0(inner, '","'), '","', fixed = TRUE)[[1L]]
+    out[present] <- paste0('"', split, '"')
+  } else {
+    out[present] <- strsplit(substr(array, 2L, nchar(array) - 1L), ",", fixed = TRUE)[[1L]]
+  }
+  out
+}
+
+# jsonlite drops a vector's names. A list keeps them, at a call for each element.
+names_kept <- function(value, digits) {
+  if (is.object(value) || is.array(value)) {
+    return(value)
+  }
+  if (is.list(value)) {
+    return(lapply(value, names_kept, digits))
+  }
+  keys <- names(value)
+  if (!(is.numeric(value) || is.logical(value) || is.character(value)) || length(keys) == 0L ||
+    anyDuplicated(keys) || anyNA(keys) || !all(nzchar(keys))) {
+    return(value)
+  }
+  pairs <- paste(json_elements(keys, digits), json_elements(unname(value), digits), sep = ":")
+  structure(paste0("{", paste(pairs, collapse = ","), "}"), class = "json")
+}
+
+
+preview_of <- function(value) {
+  if (is.null(value)) {
+    "NULL"
+  } else if (length(value) == 1L && is.atomic(value)) {
     format(value)
   } else if (is.list(value)) {
     sprintf("list of length %d", length(value))
   } else {
     sprintf("%s of length %d", class(value)[[1]], length(value))
   }
+}
+
+write_value <- function(value, output_dir, var_name) {
+  json_of <- function(digits) {
+    json <- tryCatch(to_json(names_kept(value, digits), digits), error = function(e) NULL)
+    # Text read in another encoding has none that a reader could decode.
+    if (is.null(json) || !validUTF8(json)) NULL else json
+  }
+  gives_it_back <- function(json) {
+    !is.null(json) && identical(from_json(jsonlite::parse_json(json)), value)
+  }
+  # 15 digits read better; 17 hold every double. Asking takes longer than storing both
+  # forms once a value is large.
+  small <- utils::object.size(value) < 1e5
+  json <- if (small) json_of(15)
+  if (!small || !gives_it_back(json)) {
+    json <- json_of(17)
+    if (!small || !gives_it_back(json)) {
+      return(write_rds(value, output_dir, var_name, json = json, same_bytes = small))
+    }
+  }
+  filename <- paste0(var_name, ".json")
+  filepath <- file.path(output_dir, filename)
+  writeBin(charToRaw(enc2utf8(as.character(json))), filepath)
   list(
     content_type = "json/object",
     file = filename,
     bytes = file.info(filepath)$size,
-    preview = preview_text
+    preview = preview_of(value)
   )
 }
 
-write_rds <- function(value, output_dir, var_name) {
+# `json` goes after the RDS, then its size and a mark: `serializer.json_beside_rds`.
+write_rds <- function(value, output_dir, var_name, json = NULL, same_bytes = FALSE) {
   filename <- paste0(var_name, ".rds")
   filepath <- file.path(output_dir, filename)
-  saveRDS(value, filepath)
+  if (same_bytes) {
+    # The same value is the same bytes on any machine: without compression, and with
+    # 3.5.0 for the version of R that bytes 7 to 10 name.
+    rds <- serialize(value, NULL, version = 2L)
+    rds[7:10] <- as.raw(c(0L, 3L, 5L, 0L))
+    writeBin(rds, filepath)
+  } else {
+    saveRDS(value, filepath)
+  }
+  if (!is.null(json)) {
+    bytes <- charToRaw(enc2utf8(as.character(json)))
+    end <- file(filepath, open = "ab")
+    writeBin(c(bytes, charToRaw(sprintf("%016.0fSTRATAJSON", length(bytes)))), end)
+    close(end)
+  }
   list(
     content_type = "application/x-r-rds",
     file = filename,
     bytes = file.info(filepath)$size,
-    preview = sprintf("R-only %s (use #58 once it ships for Python consumption)",
-                      paste(class(value), collapse = "/")),
-    r_only = TRUE
+    preview = if (is.null(json)) {
+      sprintf("R-only %s", paste(class(value), collapse = "/"))
+    } else {
+      preview_of(value)
+    },
+    r_only = is.null(json)
   )
 }
 
@@ -487,15 +581,13 @@ serialize_value <- function(value, output_dir, var_name) {
   if (inherits(value, "data.frame")) {
     return(write_arrow(value, output_dir, var_name))
   }
-  if (is.atomic(value) && !is.matrix(value) && !is.array(value)) {
-    return(write_json(value, output_dir, var_name))
+  # NULL is atomic only before R 4.4.
+  if (is.null(value) || (is.atomic(value) && !is.matrix(value) && !is.array(value))) {
+    return(write_value(value, output_dir, var_name))
   }
   # JSON would turn a function into its source text.
   if (is.list(value) && !is.object(value) && !holds_function(value)) {
-    return(tryCatch(
-      write_json(value, output_dir, var_name),
-      error = function(e) write_rds(value, output_dir, var_name)
-    ))
+    return(write_value(value, output_dir, var_name))
   }
   write_rds(value, output_dir, var_name)
 }

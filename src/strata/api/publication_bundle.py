@@ -29,6 +29,7 @@ BUNDLE_EXTENSIONS = {
     "json/object": ".json",
     "arrow/ipc": ".arrow",
     "pickle/object": ".pickle",
+    "application/x-r-rds": ".rds",
 }
 
 

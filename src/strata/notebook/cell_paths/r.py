@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
+import contextlib
 import functools
+import io
 import json
 import logging
 import shutil
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 import anyio.to_thread
 
-from strata.notebook import runs
+from strata.notebook import console_relay, runs
 from strata.notebook.cell_paths.context import (
     OutputNotSaved,
     RemoteExecutionError,
@@ -34,6 +37,7 @@ from strata.notebook.harness_user import (
     UnsafeRunFile,
     hand_over,
     identity_env,
+    open_run_file,
     read_run_file,
     resolve_harness_user,
     spawn_kwargs,
@@ -41,7 +45,7 @@ from strata.notebook.harness_user import (
 from strata.notebook.lifeline import lifeline_command, lifeline_handoff
 from strata.notebook.models import MountMode, MountSpec, WorkerBackendType
 from strata.notebook.mounts import moved_key, moved_line, moved_parts
-from strata.notebook.process_tree import is_a_deadline
+from strata.notebook.process_tree import HARNESS_DIED, is_a_deadline
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import in_thread
 from strata.notebook.table_writes import TableWriteError
@@ -112,6 +116,7 @@ async def run_r_cell(
     """
     remote_metadata: dict[str, str] = {}
     exec_result: CellExecutionResult | None = None
+    live: console_relay._Run | None = None
     # Nothing a worker uploaded for an earlier run belongs to this one.
     context.received_output_files.pop(cell_id, None)
     context.folder_listings.pop(cell_id, None)
@@ -450,7 +455,10 @@ async def run_r_cell(
                 execution_method = "cold"
                 r_pool = host.r_warm_pool
                 # Around its code, warm or cold (``runs``).
-                async with runs.running(host.path, cell_id):
+                async with (
+                    runs.running(host.path, cell_id),
+                    _showing(host, cell_id, output_dir) as live,
+                ):
                     if r_pool is not None:
                         from strata.notebook.pool import PooledCellExecutor
 
@@ -465,6 +473,13 @@ async def run_r_cell(
                             execution_method = "warm"
                     if result is None:
                         result = await context.run_r_harness(manifest_path, timeout_seconds)
+                harness_died = result.pop(HARNESS_DIED, False)
+                if not result.get("success"):
+                    for stream, text in live.received().items():
+                        # A run that was stopped, or ended its own process, has no console
+                        # in its result, or only what went past R's.
+                        if harness_died or not result.get(stream):
+                            result[stream] = text + result.get(stream, "")
 
             duration_ms = (time.time() - start_time) * 1000
             exec_result = context.parse_result(
@@ -643,10 +658,13 @@ async def run_r_cell(
         if context.received_output_files.get(cell_id):
             # No result came back, so what the worker uploaded is all there is.
             context.keep_failed_output_dirs(cell_id, source, None, provenance_hash, env_hash)
+        shown = live.received() if live is not None else {}
         if isinstance(e, TimeoutError) and is_a_deadline(e):
             timeout_result = CellExecutionResult(
                 cell_id=cell_id,
                 success=False,
+                stdout=shown.get("stdout", ""),
+                stderr=shown.get("stderr", ""),
                 duration_ms=duration_ms,
                 error=context.timeout_message(cell_id, timeout_seconds),
             ).apply_remote_metadata(**remote_metadata)
@@ -657,8 +675,8 @@ async def run_r_cell(
         error_result = CellExecutionResult(
             cell_id=cell_id,
             success=False,
-            stdout=exec_result.stdout if exec_result is not None else "",
-            stderr=exec_result.stderr if exec_result is not None else "",
+            stdout=exec_result.stdout if exec_result is not None else shown.get("stdout", ""),
+            stderr=exec_result.stderr if exec_result is not None else shown.get("stderr", ""),
             duration_ms=duration_ms,
             error=f"R execution failed: {e}",
             mutation_warnings=exec_result.mutation_warnings if exec_result is not None else [],
@@ -671,6 +689,73 @@ async def run_r_cell(
         if landing:
             with anyio.CancelScope(shield=True):
                 await runs.mint_after(host.path, cell_id)
+
+
+# Where harness.R sinks a cell's console, in its run directory; it flushes every print.
+_CONSOLE_FILES = {"stdout": "console.out", "stderr": "console.err"}
+_CONSOLE_INTERVAL_SECONDS = 0.2
+
+
+class _ConsoleFile:
+    """One of R's console files, read as it grows."""
+
+    def __init__(self, run_dir: Path, name: str) -> None:
+        self._run_dir = run_dir
+        self._name = name
+        self._file: BinaryIO | None = None
+        # As R's readLines takes them into the result: every line ending a newline.
+        self._decoder = io.IncrementalNewlineDecoder(
+            codecs.getincrementaldecoder("utf-8")(errors="replace"), translate=True
+        )
+
+    def read(self) -> str:
+        """What was written since the last read; nothing before R makes the file, or when it
+        cannot be read: the result has it all, and showing it early costs the cell nothing."""
+        try:
+            if self._file is None:
+                self._file = open_run_file(self._run_dir, self._name)
+            return self._decoder.decode(self._file.read())
+        except (OSError, UnsafeRunFile):
+            return ""
+
+    def close(self) -> None:
+        if self._file is not None:
+            self._file.close()
+
+
+@contextlib.asynccontextmanager
+async def _showing(
+    host: ExecutorHost, cell_id: str, run_dir: Path
+) -> AsyncGenerator[console_relay._Run]:
+    """Show what an R cell prints while it runs; the run yielded keeps the end of it."""
+    relay_id = uuid.uuid4().hex
+    files = {stream: _ConsoleFile(run_dir, name) for stream, name in _CONSOLE_FILES.items()}
+
+    async def show() -> None:
+        for stream, file in files.items():
+            text = await in_thread(file.read)
+            if text:
+                console_relay.feed(relay_id, stream, text)
+
+    ended = asyncio.Event()
+
+    async def follow() -> None:
+        while not ended.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(ended.wait(), _CONSOLE_INTERVAL_SECONDS)
+            # Once more as it ends: a stopped run's last lines.
+            await show()
+
+    async with console_relay.relaying(relay_id, host.id, cell_id) as run:
+        follower = asyncio.create_task(follow())
+        try:
+            yield run
+        finally:
+            ended.set()
+            with anyio.CancelScope(shield=True):
+                await follower
+            for file in files.values():
+                file.close()
 
 
 async def run_r_harness(
@@ -754,5 +839,6 @@ async def run_r_harness(
             "stderr": "",
             "stdout": stdout.decode("utf-8", errors="replace") if stdout else "",
             "variables": {},
+            HARNESS_DIED: True,
         }
     return json.loads(read_run_file(result_path.parent, result_path.name))
