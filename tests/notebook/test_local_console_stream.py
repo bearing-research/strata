@@ -248,11 +248,27 @@ async def test_a_workers_chunks_are_shown_as_their_instances_part(seen):
                 await asyncio.wait_for(_until(lambda: f"{name}2" in _shown(seen, "stdout")), 5)
                 live = console_relay.live_console("nb", "train")
                 assert live == {"stdout": _shown(seen, "stdout")}, "with the headings"
-            console.end(f"{name}1\n{name}2\n{name}3\n", "")
+            console.end("stdout", f"{name}1\n{name}2\n{name}3\n")
         await asyncio.wait_for(_until(lambda: "b3" in _shown(seen, "stdout")), 5)
     assert _shown(seen, "stdout") == "[item=a]\na1\na2\na3\n\n[item=b]\nb1\nb2\nb3\n"
     # The next plain run of the cell is on its own again.
     assert console_relay.register("later", "nb", "train").part_of is None
+
+
+@pytest.mark.asyncio
+async def test_a_lost_instances_last_words_follow_a_long_console(seen):
+    """Its result has only the end of what it printed, then what its process wrote."""
+    epochs = "".join(f"epoch {n}\n" for n in range(20_000))
+    async with console_relay.in_parts("nb", "train") as console:
+        console.begin("[item=a]")
+        async with console_relay.relaying("build", "nb", "train") as run:
+            console_relay.feed("build", "stderr", epochs)
+            kept = run.received()["stderr"]
+        assert len(kept) < len(epochs)
+        whole = console.end("stderr", kept + "Fatal\n")
+        await asyncio.wait_for(_until(lambda: "Fatal" in _shown(seen, "stderr")), 5)
+    assert whole == epochs + "Fatal\n"
+    assert _shown(seen, "stderr") == f"[item=a]\n{whole}"
 
 
 async def _until(done) -> None:

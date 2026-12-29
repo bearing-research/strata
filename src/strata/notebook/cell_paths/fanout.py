@@ -203,7 +203,11 @@ async def _run_fanout_instances(
                 # Shielded, or a cancel would skip settling the build.
                 with anyio.CancelScope(shield=True):
                     await context.close_open_run(cell_id)
-            console.end(res.stdout, res.stderr)
+            res = replace(
+                res,
+                stdout=console.end("stdout", res.stdout),
+                stderr=console.end("stderr", res.stderr),
+            )
             results.append((label, res))
             if context.on_variant_complete is not None:
                 try:

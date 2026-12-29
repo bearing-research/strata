@@ -83,8 +83,8 @@ class Parts:
 
     relay_id: str
     _heading: str = ""
-    # Chars of the instance under way handed on so far, by stream.
-    _said: dict[str, int] = field(default_factory=dict)
+    # What the instance under way has printed so far, by stream.
+    _printed: dict[str, list[str]] = field(default_factory=dict)
     # Streams that have a part already.
     _begun: set[str] = field(default_factory=set)
 
@@ -95,25 +95,27 @@ class Parts:
 
     def begin(self, heading: str) -> None:
         self._heading = heading
-        self._said.clear()
+        self._printed.clear()
 
     def say(self, stream: str, text: str) -> None:
         """Show what the instance under way just printed."""
         if not text:
             return
-        said = self._said.get(stream, 0)
-        self._said[stream] = said + len(text)
-        if not said:
-            text = f"{self._heading}\n{text}"
-            if stream in self._begun:
-                text = "\n" + text
+        if stream not in self._printed:
+            heading = f"{self._heading}\n"
+            feed(self.relay_id, stream, f"\n{heading}" if stream in self._begun else heading)
             self._begun.add(stream)
+        self._printed.setdefault(stream, []).append(text)
         feed(self.relay_id, stream, text)
 
-    def end(self, stdout: str, stderr: str) -> None:
-        """Show what is left of the instance's console, now that its result has it all."""
-        for stream, text in (("stdout", stdout), ("stderr", stderr)):
-            self.say(stream, text[self._said.get(stream, 0) :])
+    def end(self, stream: str, text: str) -> str:
+        """Show what is left of the instance's console, *text* in its result; the whole of it."""
+        shown = "".join(self._printed.get(stream, []))
+        if not text.startswith(shown) and text.startswith(shown[-_TAIL_CHARS:]):
+            # A lost run's result starts at the end it kept (:meth:`_Run.received`).
+            text = shown + text[_TAIL_CHARS:]
+        self.say(stream, text[len(shown) :])
+        return text
 
 
 # build_id -> the run it belongs to
