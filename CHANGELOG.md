@@ -17,7 +17,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
-  /environment/jobs` takes `packages` for `add`. (#1926)
+  /environment/jobs` takes `packages` for `add`. (#1929)
 - **A cell on this machine shows what it prints while it runs.** Its output came only with
   its result, so a long cell looked stuck, and one that was killed or timed out showed
   nothing of it. Loop and R cells, and the instances of an `@each` or `@per_variant` cell,
