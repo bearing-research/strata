@@ -43,6 +43,8 @@ When a cell's upstream dependencies aren't ready, the **cascade planner** genera
 
 This means you can edit an early cell and run a downstream cell, and Strata will re-execute the pipeline up to it. Within one run each cell executes at most once, even when two branches of the DAG both need it.
 
+**Run this only**, in the cell's gutter while a cell above is out of date, skips the cascade: the cell runs on what the cells above last stored. It is for when repeating them costs more than it tells you, such as a finished training run after a package was added. The result stays marked stale, since it was computed from older inputs, until a normal run.
+
 ## Run All
 
 Run All runs every cell in notebook order. Consecutive plain Python cells that run locally share one harness process (a batch); a cell with a worker, a timeout (its own or the notebook's), a read-write mount, `@loop`, `@each`, `@fetch`, `@dataset` or `@output_dir`, a sweep variant or a consumer of one, a consumer of an `@each` output, a cell an annotation error keeps from running, and every non-Python cell runs on its own. In a scratchpad notebook every cell runs on its own.

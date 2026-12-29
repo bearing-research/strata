@@ -433,7 +433,7 @@ to one item in each instance. What `<source>` is decides what an item is:
 | --------------------------- | ------------ | ---------------- | ----------------------- |
 | a mount, with an optional `glob=` | file   | its relative path | its content changes (a remote file: its listed version) |
 | a dict from another cell    | entry        | its key          | its value changes       |
-| a list from another cell    | value        | the value itself | an edit is a new item   |
+| a list from another cell    | value        | the value itself, or its fields | an edit is a new item   |
 | a table from another cell, with `key=` | row | the `key=` column | the row changes       |
 
 With `glob=`, a remote mount downloads only the files the pattern names, and the
@@ -445,9 +445,10 @@ A file is bound as a `pathlib.Path`, and a link to a file counts as a file. A mo
 that is itself one file is refused. A row is bound as a dict of JSON-safe values, with
 a null as `None`. A list
 item is named by its content, so inserting one does not run the ones after it, and a
-repeated value runs once. A table's key must not be null or repeat. The collection
-has to be a dict, a list or a table as stored: a pickled one is refused, because the
-server does not unpickle.
+repeated value runs once. A list of settings makes a sweep: `{"noise": 0.1, "seed": 1}`
+is named `noise=0.1, seed=1`, and an item too long or nested for that by a hash. A
+table's key must not be null or repeat. The collection has to be a dict, a list or a
+table as stored: a pickled one is refused, because the server does not unpickle.
 
 **What a cell downstream sees.** Each output variable reads as a `{item: value}` dict
 of the items now in the source:
@@ -457,7 +458,8 @@ of the items now in the source:
 report = {name: s.loc["mean"] for name, s in summary.items()}
 ```
 
-An item removed from the source leaves the dict. When every instance has succeeded,
+A module the cell imports is the module itself. An item removed from the source leaves
+the dict. When every instance has succeeded,
 the cell stores one manifest per output, naming the value each item produced; a run
 with a failed item stores none, so downstream cells keep reading the last good one,
 and the items that succeeded stay cached for the next run.

@@ -8038,7 +8038,7 @@ Strata analyzes each cell's AST to extract:
 
 The DAG builder links references back to the **last** cell that defined each name (shadowing is handled by order). Edges flow producer → consumer. When you edit an upstream cell, every downstream cell that depends on it becomes stale automatically.
 
-Only variables that a downstream cell references get stored as artifacts. Intermediate scratch variables stay in the subprocess and are discarded when the cell finishes.
+Only variables that a downstream cell references get stored as artifacts. Intermediate scratch variables stay in the subprocess and are discarded when the cell finishes. A run of ten seconds or more keeps them all (up to 20 MB for each second it took, and 2 GB, the smallest first), so writing the cell that evaluates a model does not train it again.
 
 ## The ambient `strata` client
 
@@ -14035,7 +14035,8 @@ Practical consequences for generated code:
   definer isn't an error at validate time (it could be an import or a
   builtin), but it will `NameError` at run time.
 - Variables that downstream cells reference are stored as artifacts. The
-  server's interactive runs store nothing else; `strata run` also stores leaf
+  server's interactive runs store nothing else, unless the cell ran for ten
+  seconds or more; `strata run` also stores leaf
   cells' variables, best-effort, so the final results have digests.
 - Re-running with unchanged source + inputs + environment is a cache hit;
   cells re-execute only when something upstream changed.
@@ -14972,6 +14973,8 @@ When a cell's upstream dependencies aren't ready, the **cascade planner** genera
 3. The frontend auto-accepts the cascade and executes cells sequentially
 
 This means you can edit an early cell and run a downstream cell, and Strata will re-execute the pipeline up to it. Within one run each cell executes at most once, even when two branches of the DAG both need it.
+
+**Run this only**, in the cell's gutter while a cell above is out of date, skips the cascade: the cell runs on what the cells above last stored. It is for when repeating them costs more than it tells you, such as a finished training run after a package was added. The result stays marked stale, since it was computed from older inputs, until a normal run.
 
 ## Run All
 
@@ -16103,7 +16106,7 @@ to one item in each instance. What `<source>` is decides what an item is:
 | --------------------------- | ------------ | ---------------- | ----------------------- |
 | a mount, with an optional `glob=` | file   | its relative path | its content changes (a remote file: its listed version) |
 | a dict from another cell    | entry        | its key          | its value changes       |
-| a list from another cell    | value        | the value itself | an edit is a new item   |
+| a list from another cell    | value        | the value itself, or its fields | an edit is a new item   |
 | a table from another cell, with `key=` | row | the `key=` column | the row changes       |
 
 With `glob=`, a remote mount downloads only the files the pattern names, and the
@@ -16115,9 +16118,10 @@ A file is bound as a `pathlib.Path`, and a link to a file counts as a file. A mo
 that is itself one file is refused. A row is bound as a dict of JSON-safe values, with
 a null as `None`. A list
 item is named by its content, so inserting one does not run the ones after it, and a
-repeated value runs once. A table's key must not be null or repeat. The collection
-has to be a dict, a list or a table as stored: a pickled one is refused, because the
-server does not unpickle.
+repeated value runs once. A list of settings makes a sweep: `{"noise": 0.1, "seed": 1}`
+is named `noise=0.1, seed=1`, and an item too long or nested for that by a hash. A
+table's key must not be null or repeat. The collection has to be a dict, a list or a
+table as stored: a pickled one is refused, because the server does not unpickle.
 
 **What a cell downstream sees.** Each output variable reads as a `{item: value}` dict
 of the items now in the source:
@@ -16127,7 +16131,8 @@ of the items now in the source:
 report = {name: s.loc["mean"] for name, s in summary.items()}
 ```
 
-An item removed from the source leaves the dict. When every instance has succeeded,
+A module the cell imports is the module itself. An item removed from the source leaves
+the dict. When every instance has succeeded,
 the cell stores one manifest per output, naming the value each item produced; a run
 with a failed item stores none, so downstream cells keep reading the last good one,
 and the items that succeeded stay cached for the next run.
@@ -19138,15 +19143,17 @@ and files. `name` must be one of the cell's current `# @output_dir` names, or
 the answer is `404`; neither route takes an artifact URI.
 
 - The first lists every version of the folder, newest first, a failed run's
-  included: `{ "cell_id", "name", "versions": [{ "variant", "version",
-  "created_at", "principal", "failed", "files": [{ "path", "size", "sha256" }],
+  included: `{ "cell_id", "name", "versions": [{ "variant", "item",
+  "version", "created_at", "principal", "failed", "files": [{ "path", "size", "sha256" }],
   "file_count", "total_bytes" }] }`. `failed` is `true` for what a failed run
   kept. A run still writing, or a crash's version with no manifest, is not
   listed, nor is a loop cell's per-iteration `@iter=k` version: the loop's
   last iteration is the cell's own version. A
   [`# @per_variant`](https://bearingresearch.com/strata/dev/guides/cells/loops-and-variants/#fan-out-run-a-downstream-cell-once-per-variant) cell keeps a
   folder per variant, each numbered on its own: `variant` names the instance,
-  and is `null` for a cell that does not fan out.
+  and is `null` for a cell that does not fan out. So does an
+  [`# @each`](https://bearingresearch.com/strata/dev/reference/annotations/python/#each) cell per item: `item` is its name, or
+  `null` for an item its last good run did not have.
 - The second streams one file of that version (of that `variant`'s folder
   when given) as
   `application/octet-stream`, with `Content-Length` and its sha256 as
@@ -19548,8 +19555,9 @@ the team store and names it there. `name` is optional: without it the chain is
 copied and nothing is named or stamped with the promotion tag, which is what a
 platform publishing the result needs; an `alias` without a `name` is refused
 with `400`. `table` also writes it into that Iceberg table in the team store's
-catalog. Returns `name`, `artifact_uri`, `copied`,
-`alias`, `alias_pending`, `table`, `table_snapshot` and `store`. `409` when no
+catalog. Returns `name`, `artifact_uri`, `copied`, `landed`, `alias`,
+`alias_pending`, `table`, `table_snapshot` and `store`; `landed` maps each version
+of the chain to the one that holds it in the team store. `409` when no
 team store is configured, `404` for an artifact the notebook's store does not
 hold, `502` when the team store refuses or cannot be reached.
 
@@ -21637,6 +21645,7 @@ collapsed cell, an open panel) is on:
 |--------|--------|
 | **Run** | Run cell |
 | **Rerun** | Rerun cell, bypassing the cache |
+| **Run this only** | Run the cell on what the cells above last stored, without running them again; there while one of them is out of date |
 | **Cancel running cell** | Cancel the running cell (replaces **Run** and **Rerun** while it runs) |
 | **Move up** / **Move down** | Move cell up / down |
 | **Add cell below** | Add cell below, with the cursor in it |

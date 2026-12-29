@@ -4594,7 +4594,8 @@ value is an immutable, content-addressed artifact.</p>
   definer isn't an error at validate time (it could be an import or a
   builtin), but it will <code>NameError</code> at run time.</li>
 <li>Variables that downstream cells reference are stored as artifacts. The
-  server's interactive runs store nothing else; <code>strata run</code> also stores leaf
+  server's interactive runs store nothing else, unless the cell ran for ten
+  seconds or more; <code>strata run</code> also stores leaf
   cells' variables, best-effort, so the final results have digests.</li>
 <li>Re-running with unchanged source + inputs + environment is a cache hit;
   cells re-execute only when something upstream changed.</li>

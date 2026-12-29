@@ -4940,7 +4940,7 @@ to one item in each instance. What <code>&lt;source&gt;</code> is decides what a
 <tr>
 <td>a list from another cell</td>
 <td>value</td>
-<td>the value itself</td>
+<td>the value itself, or its fields</td>
 <td>an edit is a new item</td>
 </tr>
 <tr>
@@ -4959,15 +4959,17 @@ public bucket and syncs a table in a REST catalog.</p>
 that is itself one file is refused. A row is bound as a dict of JSON-safe values, with
 a null as <code>None</code>. A list
 item is named by its content, so inserting one does not run the ones after it, and a
-repeated value runs once. A table's key must not be null or repeat. The collection
-has to be a dict, a list or a table as stored: a pickled one is refused, because the
-server does not unpickle.</p>
+repeated value runs once. A list of settings makes a sweep: <code>{"noise": 0.1, "seed": 1}</code>
+is named <code>noise=0.1, seed=1</code>, and an item too long or nested for that by a hash. A
+table's key must not be null or repeat. The collection has to be a dict, a list or a
+table as stored: a pickled one is refused, because the server does not unpickle.</p>
 <p><strong>What a cell downstream sees.</strong> Each output variable reads as a <code>{item: value}</code> dict
 of the items now in the source:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="c1"># In a later cell: {"a.csv": &lt;DataFrame&gt;, "b.csv": &lt;DataFrame&gt;}</span>
 <a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="n">report</span> <span class="o">=</span> <span class="p">{</span><span class="n">name</span><span class="p">:</span> <span class="n">s</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="s2">"mean"</span><span class="p">]</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">summary</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
 </code></pre></div>
-<p>An item removed from the source leaves the dict. When every instance has succeeded,
+<p>A module the cell imports is the module itself. An item removed from the source leaves
+the dict. When every instance has succeeded,
 the cell stores one manifest per output, naming the value each item produced; a run
 with a failed item stores none, so downstream cells keep reading the last good one,
 and the items that succeeded stay cached for the next run.</p>

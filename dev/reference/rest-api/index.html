@@ -7119,15 +7119,17 @@ and files. <code>name</code> must be one of the cell's current <code># @output_d
 the answer is <code>404</code>; neither route takes an artifact URI.</p>
 <ul>
 <li>The first lists every version of the folder, newest first, a failed run's
-  included: <code>{ "cell_id", "name", "versions": [{ "variant", "version",
-  "created_at", "principal", "failed", "files": [{ "path", "size", "sha256" }],
+  included: <code>{ "cell_id", "name", "versions": [{ "variant", "item",
+  "version", "created_at", "principal", "failed", "files": [{ "path", "size", "sha256" }],
   "file_count", "total_bytes" }] }</code>. <code>failed</code> is <code>true</code> for what a failed run
   kept. A run still writing, or a crash's version with no manifest, is not
   listed, nor is a loop cell's per-iteration <code>@iter=k</code> version: the loop's
   last iteration is the cell's own version. A
   <a href="../../guides/cells/loops-and-variants/#fan-out-run-a-downstream-cell-once-per-variant"><code># @per_variant</code></a> cell keeps a
   folder per variant, each numbered on its own: <code>variant</code> names the instance,
-  and is <code>null</code> for a cell that does not fan out.</li>
+  and is <code>null</code> for a cell that does not fan out. So does an
+  <a href="../annotations/python/#each"><code># @each</code></a> cell per item: <code>item</code> is its name, or
+  <code>null</code> for an item its last good run did not have.</li>
 <li>The second streams one file of that version (of that <code>variant</code>'s folder
   when given) as
   <code>application/octet-stream</code>, with <code>Content-Length</code> and its sha256 as
@@ -7382,8 +7384,9 @@ the team store and names it there. <code>name</code> is optional: without it the
 copied and nothing is named or stamped with the promotion tag, which is what a
 platform publishing the result needs; an <code>alias</code> without a <code>name</code> is refused
 with <code>400</code>. <code>table</code> also writes it into that Iceberg table in the team store's
-catalog. Returns <code>name</code>, <code>artifact_uri</code>, <code>copied</code>,
-<code>alias</code>, <code>alias_pending</code>, <code>table</code>, <code>table_snapshot</code> and <code>store</code>. <code>409</code> when no
+catalog. Returns <code>name</code>, <code>artifact_uri</code>, <code>copied</code>, <code>landed</code>, <code>alias</code>,
+<code>alias_pending</code>, <code>table</code>, <code>table_snapshot</code> and <code>store</code>; <code>landed</code> maps each version
+of the chain to the one that holds it in the team store. <code>409</code> when no
 team store is configured, <code>404</code> for an artifact the notebook's store does not
 hold, <code>502</code> when the team store refuses or cannot be reached.</p>
 <h2 id="export">Export<a class="headerlink" href="#export" title="Permanent link">&para;</a></h2>
