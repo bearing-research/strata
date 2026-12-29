@@ -17,6 +17,7 @@ import asyncio
 import inspect
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 from weakref import WeakKeyDictionary
@@ -1066,32 +1067,75 @@ class _GoingOn:
     """A scratchpad run whose caller stopped waiting before it ended."""
 
     source: str
+    fresh: bool
     task: asyncio.Task[CellExecutionResult | None]
     reran: list[dict[str, str]]
+    # What it computed from, as the run left it (``_computed_from``).
+    left: dict[str, tuple[str, str]] | None = None
 
 
-# By cell, until its result is asked for.
+# By cell, until its result is asked for or the cell runs again.
 _going_on: WeakKeyDictionary[NotebookSession, dict[str, _GoingOn]] = WeakKeyDictionary()
+
+
+def _computed_from(session: NotebookSession, cell: str) -> dict[str, tuple[str, str]]:
+    """The source and last-run token of *cell* and of every cell above it."""
+    from strata.notebook import runs
+
+    upstream = session.dag.cell_upstream if session.dag is not None else {}
+    tokens = runs.read(session.path)
+    found: dict[str, tuple[str, str]] = {}
+    ahead = [cell]
+    while ahead:
+        cell_id = ahead.pop()
+        state = session.notebook_state.get_cell(cell_id)
+        if cell_id in found or state is None:
+            continue
+        found[cell_id] = (state.source, tokens.get(cell_id, ""))
+        ahead.extend(upstream.get(cell_id, ()))
+    return found
+
+
+def _keep_going(session: NotebookSession, cell: str, going: _GoingOn) -> None:
+    def ended(_task: asyncio.Task[CellExecutionResult | None]) -> None:
+        going.left = _computed_from(session, cell)
+
+    _going_on.setdefault(session, {})[cell] = going
+    going.task.add_done_callback(ended)
+
+
+def _forget(session: NotebookSession, cell: str, going: _GoingOn) -> None:
+    runs = _going_on.get(session, {})
+    if runs.get(cell) is going:
+        del runs[cell]
 
 
 def _run_to_join(
     session: NotebookSession, source: str | None, cell: str | None, fresh: bool
 ) -> tuple[str, _GoingOn] | None:
-    """The run that a `run` with these arguments waits for instead of starting one: of that
-    cell, or of the one *source* would run again, as it was when it began."""
-    if cell is None and source is not None:
-        cell = _same_cell(session, source, False)
-    runs = _going_on.get(session, {})
-    if cell is None or cell not in runs:
+    """The run that a `run` with these arguments waits for instead of starting one: the one
+    going on for that cell, or for the cell *source* would run again. One that has ended is
+    for the cell alone to ask for, while nothing it computed from has changed or run since."""
+    asked = cell or (_same_cell(session, source, False) if source is not None else None)
+    going = _going_on.get(session, {}).get(asked or "")
+    if asked is None or going is None:
         return None
-    going = runs[cell]
-    current = session.notebook_state.get_cell(cell)
-    if current is None or current.source != going.source or (fresh and going.task.done()):
-        del runs[cell]
+    if going.task.done():
+        if source is not None or fresh:
+            return None
+        if going.left is not None and going.left != _computed_from(session, asked):
+            return None
+    elif (source is not None and _as_stored(source) != going.source) or (fresh and not going.fresh):
         return None
-    if source is not None and _as_stored(source) != going.source:
-        return None
-    return cell, going
+    return asked, going
+
+
+def _server_failed(cell: str) -> _Refused:
+    return _Refused(
+        f"the server failed running cell {cell!r}",
+        f"call `run` again with cell={cell!r} and fresh=True; "
+        "if it fails again, the server log has the cause",
+    )
 
 
 def _still_running(
@@ -1101,10 +1145,12 @@ def _still_running(
     out: dict[str, Any] = {"cell": cell, "status": "running"}
     if reran:
         out["reran"] = reran
-    if view["console_stdout"]:
-        out["stdout"] = view["console_stdout"]
-    if view["console_stderr"]:
-        out["stderr"] = view["console_stderr"]
+    # Until the cell is marked running, the console is the run's before.
+    if view["status"] == "running":
+        if view["console_stdout"]:
+            out["stdout"] = view["console_stdout"]
+        if view["console_stderr"]:
+            out["stderr"] = view["console_stderr"]
     out["next"] = (
         f"the run goes on; call `run` with cell={cell!r} and no source to wait for its "
         "result, or with stop=True to end it"
@@ -1133,6 +1179,12 @@ async def _scratch_run(
         run_cells,
     )
 
+    # From here: what comes before the cell counts against the client's patience too.
+    deadline = None if wait_seconds is None else time.monotonic() + wait_seconds
+
+    def left_to_wait() -> float | None:
+        return None if deadline is None else max(deadline - time.monotonic(), 0.0)
+
     try:
         if cell is None and (source is None or stop):
             raise _Refused(
@@ -1157,19 +1209,26 @@ async def _scratch_run(
                     "leave out `cell` to add a Python cell",
                 )
             if stop:
-                ended = await _cancel_cell(session_manager, session_id, cell)
-                _going_on.get(session, {}).pop(cell, None)
-                if not ended["cancelled"]:
+                if (await _cancel_cell(session_manager, session_id, cell))["cancelled"]:
+                    _going_on.get(session, {}).pop(cell, None)
+                    return {"cell": cell, "status": "cancelled", "url": _notebook_url(session_id)}
+                if _run_to_join(session, None, cell, False) is None:
                     raise _Refused(f"cell {cell!r} is not running", "there is nothing to stop")
-                return {"cell": cell, "status": "cancelled", "url": _notebook_url(session_id)}
+                # It ended first: its result, below.
+                source, fresh = None, False
         joined = _run_to_join(session, source, cell, fresh)
         if joined is not None:
             cell, going = joined
-            await asyncio.wait({going.task}, timeout=wait_seconds)
+            await asyncio.wait({going.task}, timeout=left_to_wait())
             if not going.task.done():
                 return _still_running(session_manager, session_id, cell, going.reran)
-            _going_on[session].pop(cell, None)
-            run = await _narrated(session_id, cell, await finished_run(cell, going.task))
+            if source is None:
+                # Whoever sent the source was not told to come back; the one who was may yet.
+                _forget(session, cell, going)
+            try:
+                run = await _narrated(session_id, cell, await finished_run(cell, going.task))
+            except NotebookOpsError:
+                raise _server_failed(cell)
             return _scratch_result(session_manager, session_id, session, cell, run, going.reran)
         # A project whose files or packages changed is detected and probed again first.
         await session.refresh_project_environment()
@@ -1193,6 +1252,7 @@ async def _scratch_run(
 
         async def edit_and_run(execution_state: Any) -> Any:
             # Under the reservation, so a busy refusal leaves an edited cell as it was.
+            _going_on.get(session, {}).pop(target, None)
             if edited and source is not None:
                 await _edit_cell(session_manager, session_id, target, source, by_its_run=True)
             elif reused and source is not None and _same_cell(session, source, fresh) != target:
@@ -1209,14 +1269,18 @@ async def _scratch_run(
 
         try:
             run = await _execute(
-                session, session_id, cell, mode, operation=edit_and_run, wait_seconds=wait_seconds
+                session,
+                session_id,
+                cell,
+                mode,
+                operation=edit_and_run,
+                wait_seconds=left_to_wait(),
             )
         except RunGoesOn as goes_on:
-            started = session.notebook_state.get_cell(cell)
-            if started is not None:
-                _going_on.setdefault(session, {})[cell] = _GoingOn(
-                    started.source, goes_on.task, reran
-                )
+            if source is None:
+                started = session.notebook_state.get_cell(cell)
+                source = started.source if started is not None else ""
+            _keep_going(session, cell, _GoingOn(_as_stored(source), fresh, goes_on.task, reran))
             await _agent_note(session_id, "mcp", f"started cell {cell}")
             return _still_running(session_manager, session_id, cell, reran)
         except NotebookBusyError as exc:
@@ -1226,11 +1290,7 @@ async def _scratch_run(
                 raise _Refused(str(exc), "call `run` again once that run finishes")
             raise _Refused(str(exc), f"call `run` again with cell={cell!r} once that run finishes")
         except NotebookOpsError:
-            raise _Refused(
-                f"the server failed running cell {cell!r}",
-                f"call `run` again with cell={cell!r} and fresh=True; "
-                "if it fails again, the server log has the cause",
-            )
+            raise _server_failed(cell)
     except _Refused as refused:
         return refused.view()
     return _scratch_result(session_manager, session_id, session, cell, run, reran)

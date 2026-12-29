@@ -589,6 +589,9 @@ async def test_a_long_run_goes_on_and_its_cell_waits_for_it(scratch, tmp_path):
     # Asked for by its source, it is the same run; another has to wait its turn.
     assert (await _scratch_run(sm, source, wait_seconds=0.1))["status"] == "running"
     assert "run finishes" in (await _scratch_run(sm, "y = 1", wait_seconds=0.1))["fix"]
+    # Nor does a run past the cache pass for this one, which may have come from it.
+    fresh = await _scratch_run(sm, cell=cell, fresh=True, wait_seconds=0.1)
+    assert "run finishes" in fresh["fix"]
     # Whoever gives up on waiting for it leaves it going.
     waiting = asyncio.create_task(_scratch_run(sm, cell=cell, wait_seconds=600))
     await asyncio.sleep(0.1)
@@ -625,6 +628,71 @@ async def test_a_long_run_that_ended_unwatched_tells_how_it_failed(scratch, tmp_
 
     failed = await _scratch_run(sm, cell=cell)
     assert failed["status"] == "error" and "ZeroDivisionError" in failed["traceback"]
+
+
+async def _ended_unwatched(sm, session_id, go, source):
+    """A run of *source* its caller stopped waiting for, which then ended."""
+    waits = f"import time\nfrom pathlib import Path\nwhile not Path({str(go)!r}).exists():\n"
+    started = await _scratch_run(sm, f"{waits}    time.sleep(0.05)\n{source}", wait_seconds=0.2)
+    assert started["status"] == "running", started
+    go.touch()
+    async with asyncio.timeout(60):
+        while await ws.cells_under_run(session_id) != (set(), set()):
+            await asyncio.sleep(0.05)
+    return started["cell"]
+
+
+@pytest.mark.asyncio
+async def test_a_long_run_out_of_date_when_asked_for_runs_again(scratch, tmp_path):
+    sm, session_id = scratch
+    base = (await _scratch_run(sm, "base = 1"))["cell"]
+    cell = await _ended_unwatched(sm, session_id, tmp_path / "go", "total = base + 1\ntotal")
+    await _scratch_run(sm, "base = 10", cell=base)
+
+    assert (await _scratch_run(sm, cell=cell))["value"] == 11
+
+
+@pytest.mark.asyncio
+async def test_a_stop_too_late_gives_the_result(scratch, tmp_path):
+    sm, session_id = scratch
+    cell = await _ended_unwatched(sm, session_id, tmp_path / "go", "7")
+
+    late = await _scratch_run(sm, cell=cell, stop=True)
+    assert (late["status"], late["value"]) == ("ok", 7)
+    assert "not running" in (await _scratch_run(sm, cell=cell, stop=True))["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_long_run_the_server_failed_says_what_to_do(scratch, tmp_path, monkeypatch):
+    sm, _ = scratch
+
+    async def fails(*_args, **_kwargs):
+        await asyncio.sleep(0.5)
+
+    monkeypatch.setattr(ws, "execute_cell_and_broadcast", fails)
+    cell = (await _scratch_run(sm, "x = 1", wait_seconds=0.1))["cell"]
+    failed = await _scratch_run(sm, cell=cell)
+    assert "the server failed" in failed["error"] and "fresh=True" in failed["fix"]
+
+
+@pytest.mark.asyncio
+async def test_a_wait_counts_what_comes_before_the_cell(scratch, monkeypatch):
+    sm, session_id = scratch
+    session = sm.get_session(session_id)
+    waited = []
+    execute = ws.execute_cell_exclusive
+
+    async def slow():
+        await asyncio.sleep(0.5)
+
+    async def recorded(*args, **kwargs):
+        waited.append(kwargs["wait_seconds"])
+        return await execute(*args, **kwargs)
+
+    monkeypatch.setattr(session, "refresh_project_environment", slow)
+    monkeypatch.setattr(ws, "execute_cell_exclusive", recorded)
+    assert (await _scratch_run(sm, "x = 1", wait_seconds=30))["status"] == "ok"
+    assert 0 < waited[0] <= 29.5
 
 
 @pytest.mark.asyncio
