@@ -998,14 +998,15 @@ class NotebookArtifactManager:
     def list_cell_artifacts(self, cell_id: str) -> list[tuple[str, ArtifactVersion]]:
         """List a cell's canonical artifacts: one ``(variable_name, latest version)`` per variable.
 
-        Loop-iteration ids (``...@iter=k``) are excluded; use ``list_iterations``.
+        Loop-iteration ids (``...@iter=k``) are excluded; use ``list_iterations``. So are
+        checkpoints (``...@ckpt=n``): a run's parts on the way, not what it produced.
         """
         prefix = f"nb_{self.notebook_id}_cell_{cell_id}_var_"
         artifacts = self.artifact_store.list_latest_by_id_prefix(prefix)
         results: list[tuple[str, ArtifactVersion]] = []
         for artifact in artifacts:
             suffix = artifact.id[len(prefix) :]
-            if "@iter=" in suffix:
+            if "@iter=" in suffix or "@ckpt=" in suffix:
                 continue
             results.append((suffix, artifact))
         return results

@@ -89,6 +89,7 @@ const {
   duplicateCell,
   executeCellWebSocket,
   executeNotebookRunAllWebSocket,
+  executeForceWebSocket,
   executeRerunWebSocket,
   executeNotebookRerunAllWebSocket,
   cleanupWebSocket,
@@ -628,6 +629,15 @@ async function rerunCell(cellId: string) {
   executeRerunWebSocket(cellId)
 }
 
+/** Run a cell on what its upstreams last stored, though it is out of date. */
+async function runCellOnly(cellId: string) {
+  if (readOnly.value) return
+  if (environmentMutationActive.value) return
+  const cell = orderedCells.value.find((c) => c.id === cellId)
+  if (!cell || !cell.source.trim()) return
+  executeForceWebSocket(cellId)
+}
+
 // Keyboard moves between the cells on screen, in their order.
 const renderedIds = computed(() => renderedCells.value.map((c) => c.id))
 
@@ -980,6 +990,7 @@ function goHome() {
             :is-last="index === renderedCells.length - 1"
             @run="runCell"
             @rerun="rerunCell"
+            @run-only="runCellOnly"
             @run-advance="runAndAdvance"
             @run-insert="runAndInsert"
             @go="goToCell"

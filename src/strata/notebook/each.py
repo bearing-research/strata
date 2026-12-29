@@ -33,6 +33,8 @@ from strata.notebook.serializer import to_serialization_safe
 
 CONTENT_TYPE = "each/manifest"
 _INSTANCE_PREFIX = "each-"
+# A list item's label no longer than this (``_label``); past it, a hash reads as well.
+_LABEL_CHARS = 80
 
 
 class EachError(ValueError):
@@ -79,6 +81,26 @@ def _item(key: str, value: Any) -> EachItem:
     return EachItem(key=key, digest=hashlib.sha256(encoded).hexdigest(), value=encoded)
 
 
+def _label(entry: Any) -> str | None:
+    """What a list item is called: a number itself, a flat dict its fields, as
+    ``noise=0.3, seed=1``. ``None`` for anything longer, which goes by its content's hash.
+    No two values share one: strings are quoted, and a field's name is an identifier."""
+    if isinstance(entry, dict):
+        if not entry or any(
+            isinstance(value, (dict, list)) or not key.isidentifier()
+            for key, value in entry.items()
+        ):
+            return None
+        label = ", ".join(
+            f"{key}={json.dumps(value, ensure_ascii=False)}" for key, value in sorted(entry.items())
+        )
+    elif isinstance(entry, (int, float)):
+        label = json.dumps(entry)
+    else:
+        return None
+    return label if len(label) <= _LABEL_CHARS else None
+
+
 def items_of_json(value: Any, name: str) -> list[EachItem]:
     """A dict's entries by key; a list's values by content, so an insert moves nothing."""
     if isinstance(value, dict):
@@ -88,7 +110,10 @@ def items_of_json(value: Any, name: str) -> list[EachItem]:
     items: dict[str, EachItem] = {}
     for entry in value:
         item = _item("", entry)
-        key = entry if isinstance(entry, str) else item.digest[:16]
+        key = entry if isinstance(entry, str) else _label(entry) or item.digest[:16]
+        if key in items and items[key].digest != item.digest:
+            # A string spelled as another item's label.
+            key = item.digest[:16]
         items[key] = EachItem(key=key, digest=item.digest, value=item.value)
     return list(items.values())
 

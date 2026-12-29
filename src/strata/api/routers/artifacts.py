@@ -675,6 +675,15 @@ def _same_folder(ours: bytes | None, theirs: bytes) -> bool:
         return False
 
 
+def _sourceless(held: ArtifactVersion, record: ArtifactVersion) -> bool:
+    """Whether *held* is a cache publish of what *record* brings with its source."""
+    return (
+        record.state == "ready"
+        and bool(record.params.get("source"))
+        and not held.params.get("source")
+    )
+
+
 def _retire_sourceless_copy(store: ArtifactStore, record: ArtifactVersion, blob: Path) -> None:
     """Let *record* take its key over from a cache publish of the same result.
 
@@ -687,12 +696,10 @@ def _retire_sourceless_copy(store: ArtifactStore, record: ArtifactVersion, blob:
     """
     from strata.notebook import output_dirs
 
-    if record.state != "ready" or not record.params.get("source"):
-        return
     held = store.find_by_provenance(record.provenance_hash, tenant=record.tenant)
     if (
         held is None
-        or held.params.get("source")
+        or not _sourceless(held, record)
         # Here already, so the import writes no row that could answer in its place.
         or store.get_artifact(record.id, record.version) is not None
     ):
@@ -748,11 +755,17 @@ def _land_import(
 
     if staged and blob is None:
         # Nothing uploaded, which is right only for a record this store already
-        # holds with its bytes: a retry after an import that went through.
+        # holds with its bytes: a retry after an import that went through, or a chain
+        # another result brought. Not for a cache publish, which has no source to show.
         already = store.get_artifact(record.id, record.version)
         same = store.find_by_provenance(record.provenance_hash, tenant_id)
         complete = already is not None and store.blob_exists(already.id, already.version)
-        if not complete and same is None:
+        usable = (
+            same is not None
+            and not _sourceless(same, record)
+            and store.blob_exists(same.id, same.version)
+        )
+        if not complete and not usable:
             raise HTTPException(
                 status_code=400,
                 detail=(

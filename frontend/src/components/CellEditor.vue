@@ -19,6 +19,7 @@ import {
   Send,
   Settings,
   Square,
+  StepForward,
   TriangleAlert,
   X,
   Zap,
@@ -64,6 +65,7 @@ const props = defineProps<{ cell: Cell; isFirst?: boolean; isLast?: boolean }>()
 const emit = defineEmits<{
   run: [cellId: string]
   rerun: [cellId: string]
+  runOnly: [cellId: string]
   delete: [cellId: string]
   addBelow: [cellId: string]
   addAbove: [cellId: string]
@@ -77,6 +79,7 @@ const emit = defineEmits<{
 
 const {
   notebook,
+  cellMap,
   dagEdges,
   connected,
   environmentMutationActive,
@@ -259,6 +262,17 @@ const gutterActions = computed<GutterAction[]>(() => {
         run: () => emit('rerun', id),
       },
     )
+    if (props.cell.upstreamIds.some((up) => cellMap.value.get(up)?.status !== 'ready')) {
+      actions.push({
+        key: 'run-only',
+        label: 'Run this only',
+        title: 'Run this only: read what the cells above last stored, and do not run them again',
+        icon: StepForward,
+        testid: 'cell-run-only-button',
+        disabled: blocked,
+        run: () => emit('runOnly', id),
+      })
+    }
   } else if (props.cell.language !== 'markdown') {
     actions.push({
       key: 'cancel',
@@ -1509,7 +1523,7 @@ function outputKey(output: CellOutput, index: number): string {
         v-if="!folded && isStale && (cell.output || cellConsoleText(cell))"
         class="previous-run-note"
       >
-        Output from the previous run
+        Output from the last run
       </div>
 
       <!-- Console output (stdout/stderr) -->

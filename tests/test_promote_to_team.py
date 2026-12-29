@@ -10,13 +10,14 @@ import argparse
 import asyncio
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
 import pytest
 from vestigo.store import ArtifactStore
 
-from strata.artifact.transfer import PROMOTION_TAG
+from strata.artifact.transfer import PROMOTION_TAG, RemoteStore, promote_artifact
 from strata.notebook.artifact_integration import NotebookArtifactManager
 
 
@@ -526,6 +527,82 @@ class TestTwoImportsOfTheSameBytes:
                 RemoteStore(team_store).import_artifact(chain["upstream"], blob)
 
         assert len(posts) == tries
+
+
+class TestAStepTwoResultsShare:
+    """A trained model is behind every score and figure made from it."""
+
+    @pytest.fixture
+    def uploads(self, monkeypatch):
+        """The digest of every upload of bytes."""
+        sent = []
+        put = httpx.put
+
+        def _put(url, **kwargs):
+            if "/import/blobs/" in url:
+                sent.append(url.rpartition("/")[2])
+            return put(url, **kwargs)
+
+        monkeypatch.setattr(httpx, "put", _put)
+        return sent
+
+    def test_its_bytes_are_uploaded_once(self, team_store, team_dir, chain, uploads):
+        manager = NotebookArtifactManager("nb", artifact_dir=chain["dir"])
+        ref = f"{chain['upstream'].id}@v={chain['upstream'].version}"
+        score = manager.store_cell_output(
+            cell_id="c3",
+            variable_name="score",
+            blob_data=b"0.9",
+            content_type="json/object",
+            provenance_hash="c3" * 32,
+            input_versions={f"strata://artifact/{ref}": ref},
+            source="score = evaluate(rows)",
+        )
+
+        assert _promote(chain, team_store) == 0
+        assert _promote(chain, team_store, ref=score.id, name="taxi/score") == 0
+
+        assert len(uploads) == len(set(uploads)) == 3
+        landed = ArtifactStore(team_dir).get_artifact(score.id, score.version)
+        assert landed is not None and landed.input_versions == score.input_versions
+
+    def test_one_the_team_cache_holds_brings_its_source(self, team_store, team_dir, chain):
+        """A cache publish of the same bytes has no code to show, so they are sent again."""
+        figure = chain["figure"]
+        response = httpx.put(
+            f"{team_store}/v1/artifacts/by-provenance/{figure.provenance_hash}",
+            files={
+                "metadata": ("m.json", json.dumps({"content_type": "pickle/object"})),
+                "data": ("data", b"MODEL"),
+            },
+            timeout=10,
+        )
+        assert response.status_code == 200, response.text
+
+        assert _promote(chain, team_store) == 0
+
+        named = ArtifactStore(team_dir).resolve_name("taxi/model")
+        assert named is not None and named.params["source"] == "model = fit(rows)"
+
+    def test_one_the_team_store_lost_the_bytes_of_is_sent_again(self, team_store, team_dir, chain):
+        """Held there under another id, which a retry of the promotion then repairs."""
+        figure = chain["figure"]
+        remote = RemoteStore(team_store)
+        remote.import_artifact(replace(figure, id="elsewhere", input_versions=None), b"MODEL")
+        theirs = ArtifactStore(team_dir)
+        assert theirs.blob_store.delete_blob(*theirs._blob_key("elsewhere", figure.version))
+
+        assert _promote(chain, team_store) == 0
+
+        named = theirs.resolve_name("taxi/model")
+        assert named is not None and theirs.read_blob(named.id, named.version) == b"MODEL"
+
+    def test_a_promotion_says_where_the_whole_chain_landed(self, team_store, chain):
+        store = ArtifactStore(chain["dir"])
+        promotion = promote_artifact(store, RemoteStore(team_store), chain["figure"], name=None)
+
+        refs = {f"{a.id}@v={a.version}" for a in (chain["upstream"], chain["figure"])}
+        assert promotion.landed == {ref: ref for ref in refs}
 
 
 class TestRefusals:

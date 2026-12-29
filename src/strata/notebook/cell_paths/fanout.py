@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import anyio
 from vestigo.provenance import derive_subkey
-from vestigo.store import ArtifactVersion, StagedVersion
+from vestigo.store import StagedVersion
 
 from strata.notebook import each, output_dirs, runs
 from strata.notebook.annotations import parse_annotations
@@ -553,7 +553,9 @@ def _each_cached(
     if cell is not None:
         cell.cache_hit = True
     # Every manifest names the same displays.
-    displays = _each_displays(host, manifests[0]) if manifests else []
+    displays = (
+        [shown.model_dump() for shown in host.each_displays(manifests[0])] if manifests else []
+    )
     host.record_successful_execution_provenance(
         cell_id,
         base.provenance_hash,
@@ -576,22 +578,6 @@ def _each_cached(
     host.persist_display_outputs(cell_id, displays)
     host.apply_execution_result_metadata(cell_id, result)
     return result
-
-
-def _each_displays(host: ExecutorHost, manifest: ArtifactVersion) -> list[dict[str, Any]]:
-    """What the items a manifest names displayed, each naming its item."""
-    manager = host.get_artifact_manager()
-    store = manager.artifact_store
-    shown = []
-    for key, artifact_id, version in each.manifest_displays(
-        manager.load_artifact_data(manifest.id, manifest.version)
-    ):
-        artifact = store.get_artifact(artifact_id, version)
-        if artifact is None:
-            continue
-        for output in host.stored_display_outputs([artifact]):
-            shown.append({**output.model_dump(), "item": key})
-    return shown
 
 
 async def _list_each_items(

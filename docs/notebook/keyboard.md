@@ -62,6 +62,7 @@ collapsed cell, an open panel) is on:
 |--------|--------|
 | **Run** | Run cell |
 | **Rerun** | Rerun cell, bypassing the cache |
+| **Run this only** | Run the cell on what the cells above last stored, without running them again; there while one of them is out of date |
 | **Cancel running cell** | Cancel the running cell (replaces **Run** and **Rerun** while it runs) |
 | **Move up** / **Move down** | Move cell up / down |
 | **Add cell below** | Add cell below, with the cursor in it |

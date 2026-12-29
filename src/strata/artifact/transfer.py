@@ -13,7 +13,7 @@ import json
 import tempfile
 import time
 from collections.abc import Collection, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -119,7 +119,6 @@ class RemoteStore:
         """
         del requires
         import httpx
-        from vestigo.store import ImportedArtifact
 
         metadata = record_metadata(record)
         params = {"remap": "true"} if self._remap else None
@@ -156,6 +155,32 @@ class RemoteStore:
                 # stages anew.
                 if NOTHING_STAGED_HEADER not in response.headers:
                     break
+        return self._landed(record, response)
+
+    def import_held(self, record: ArtifactVersion) -> ImportedArtifact | None:
+        """Import *record* onto bytes the far side already holds; ``None`` when it needs them.
+
+        A chain is sent again for each result made from it, so a trained model would be
+        uploaded once per result.
+        """
+        import httpx
+
+        response = httpx.post(
+            f"{self.base_url}/v1/artifacts/import",
+            json=record_metadata(record) | {"content_sha256": record.content_sha256},
+            params={"remap": "true"} if self._remap else None,
+            headers=self._headers,
+            timeout=REMOTE_TIMEOUT_SECONDS,
+        )
+        if NOTHING_STAGED_HEADER in response.headers:
+            return None
+        return self._landed(record, response)
+
+    @staticmethod
+    def _landed(record: ArtifactVersion, response: httpx.Response) -> ImportedArtifact:
+        """Where an import landed *record*."""
+        from vestigo.store import ImportedArtifact
+
         if response.status_code >= 400:
             raise RuntimeError(
                 f"Import of {record.id}@v={record.version} was refused with "
@@ -371,7 +396,11 @@ def remap_input_versions(record: ArtifactVersion, remap: dict[str, str]) -> Arti
 
 
 def copy_chain(
-    source: ArtifactStore, target: PublicationTarget, artifact: ArtifactVersion, max_depth: int
+    source: ArtifactStore,
+    target: PublicationTarget,
+    artifact: ArtifactVersion,
+    max_depth: int,
+    landed: dict[str, str] | None = None,
 ) -> tuple[list[str], str]:
     """Copy an artifact and its whole ancestry into the served store.
 
@@ -381,6 +410,9 @@ def copy_chain(
     rewritten to where each ancestor landed (possibly an existing row with the same
     computation under another id). A ``# @output_dir`` folder in the chain goes with
     every file it names, before its manifest.
+
+    *landed* names where each version sent so far landed; none of them is sent again. The
+    instances of an ``# @each`` cell share it, since each has the same steps behind it.
 
     Returns the refs newly written on the target, in landing order, and the ref the
     artifact itself landed on, which differs from the caller's when it deduplicated.
@@ -400,34 +432,31 @@ def copy_chain(
         max_depth=max_depth,
     )
     written: list[str] = []
-    remap: dict[str, str] = {}
+    landed = {} if landed is None else landed
     published_ref = f"{artifact.id}@v={artifact.version}"
-    landed_ref = published_ref
     for node in _ancestors_first(lineage):
         # Table nodes are leaves naming an external source, not artifacts this
         # store holds; there is nothing to copy and nothing to serve.
         if node.type != "artifact" or node.artifact_id is None or node.version is None:
             continue
 
+        source_ref = f"{node.artifact_id}@v={node.version}"
+        if source_ref in landed:
+            continue
         record = source.get_artifact(node.artifact_id, node.version)
         if record is None:
             continue
-        record = remap_input_versions(record, remap)
+        record = remap_input_versions(record, landed)
         manifest = None
         if record.params.get("content_type") == output_dirs.CONTENT_TYPE:
             manifest = _copy_folder_files(source, target, record, written)
         elif record.params.get("content_type") == each.CONTENT_TYPE:
-            manifest = _copy_each_instances(source, target, record, written, max_depth)
+            manifest = _copy_each_instances(source, target, record, written, max_depth, landed)
         imported = _copy_record(source, target, record, manifest)
         if imported.written:
             written.append(imported.ref)
-
-        source_ref = f"{node.artifact_id}@v={node.version}"
-        if imported.ref != source_ref:
-            remap[source_ref] = imported.ref
-            if source_ref == published_ref:
-                landed_ref = imported.ref
-    return written, landed_ref
+        landed[source_ref] = imported.ref
+    return written, landed.get(published_ref, published_ref)
 
 
 def _copy_record(
@@ -445,6 +474,10 @@ def _copy_record(
             blob,
             requires=requirements(record.id, content_type, blob),
         )
+    if isinstance(target, RemoteStore) and record.content_sha256:
+        held = target.import_held(record)
+        if held is not None:
+            return held
     with tempfile.TemporaryDirectory(prefix="strata_copy_") as workdir:
         # Spooled to disk, so an artifact never sits whole in memory.
         reader_cm = source.open_blob_reader(record.id, record.version)
@@ -512,6 +545,7 @@ def _copy_each_instances(
     manifest_record: ArtifactVersion,
     written: list[str],
     max_depth: int,
+    landed: dict[str, str],
 ) -> bytes:
     """Copy each value an ``# @each`` manifest names; return the manifest naming where they
     landed.
@@ -535,13 +569,13 @@ def _copy_each_instances(
         ):
             raise ValueError(f"{ref} names {artifact_id}@v={version}, which is gone")
         records.append(record)
-    landed: dict[tuple[str, int], tuple[str, int]] = {}
+    instances: dict[tuple[str, int], tuple[str, int]] = {}
     for record in records:
-        sent, landed_ref = copy_chain(source, target, record, max_depth)
+        sent, landed_ref = copy_chain(source, target, record, max_depth, landed)
         written.extend(sent)
         landed_id, _, landed_version = landed_ref.rpartition("@v=")
-        landed[(record.id, record.version)] = (landed_id, int(landed_version))
-    return each.relocate(manifest, manifest_record.id, landed)
+        instances[(record.id, record.version)] = (landed_id, int(landed_version))
+    return each.relocate(manifest, manifest_record.id, instances)
 
 
 def _ancestors_first(lineage: ArtifactLineageResponse) -> list[LineageNode]:
@@ -584,6 +618,9 @@ class Promotion:
     # A protected alias lands in the pending queue instead of moving. The caller has to say so:
     # plain success would leave someone believing the champion moved.
     alias_pending: bool = False
+    # Where each version of its chain landed, by its ref in the source: a caller sending several
+    # results need not send what they share again.
+    landed: dict[str, str] = field(default_factory=dict)
     # The Iceberg table it was also written to, and the snapshot that holds it.
     table: str | None = None
     table_snapshot: int | None = None
@@ -618,7 +655,8 @@ def promote_artifact(
         # An alias is an alias of a name; there is nothing for it to hang on.
         raise ValueError("An alias needs a name to be an alias of")
 
-    written, landed_ref = copy_chain(source, target, artifact, max_depth)
+    landed: dict[str, str] = {}
+    written, landed_ref = copy_chain(source, target, artifact, max_depth, landed)
     landed_id, _, landed_version = landed_ref.partition("@v=")
     version = int(landed_version)
 
@@ -656,6 +694,7 @@ def promote_artifact(
         name=name,
         ref=landed_ref,
         copied=len(written),
+        landed=landed,
         alias=alias,
         alias_pending=alias_pending,
         table=table,

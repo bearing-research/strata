@@ -128,7 +128,12 @@ from strata.notebook.cell_paths.fanout import _merge_variant_writes as _merge_va
 from strata.notebook.cell_paths.loop import LoopContext, run_loop_cell
 from strata.notebook.cell_paths.loop import _loop_folders as _loop_folders
 from strata.notebook.cell_paths.loop import _loop_run_token as _loop_run_token
-from strata.notebook.cell_paths.module_export import export_refusal, kept_unread, unshared_code
+from strata.notebook.cell_paths.module_export import (
+    export_refusal,
+    kept_bytes,
+    kept_unread,
+    unshared_code,
+)
 from strata.notebook.cell_paths.prompt import run_prompt_cell
 from strata.notebook.cell_paths.python import _OUTPUT_VARIABLE as _OUTPUT_VARIABLE
 from strata.notebook.cell_paths.python import (
@@ -184,6 +189,7 @@ from strata.notebook.models import (
     TableWriteSpec,
     WorkerBackendType,
 )
+from strata.notebook.module_export import runtime_binding_names
 from strata.notebook.mount_cache import MountCache
 from strata.notebook.mounts import (
     STALENESS_READ_BYTES,
@@ -2880,15 +2886,20 @@ class CellExecutor:
             }
         return tables
 
-    def _unread_kept(self, cell_id: str, *, variant: str | None, stochastic: bool) -> set[str]:
+    def _unread_kept(
+        self, cell_id: str, *, variant: str | None, stochastic: bool, ran_ms: float = 0.0
+    ) -> set[str]:
         """What a run of *cell_id* keeps that no cell reads: a scratchpad's unread
-        defines, best-effort, or a leaf's every define under ``store_leaf_outputs``.
+        defines or a long run's (*ran_ms*), best-effort, or a leaf's every define under
+        ``store_leaf_outputs``.
         Only the cell's own key: an instance's, a variant's or a stochastic run's are
         found through what is read."""
         cell = self.session.notebook_state.get_cell(cell_id)
         if cell is None or self.session.dag is None:
             return set()
-        kept = kept_unread(self.session, cell_id) if variant is None and not stochastic else set()
+        kept: set[str] = set()
+        if variant is None and not stochastic:
+            kept = kept_unread(self.session, cell_id, ran_ms)
         if not kept and self.store_leaf_outputs:
             if not self.session.dag.consumed_variables.get(cell_id):
                 kept = set(cell.defines)
@@ -3369,8 +3380,21 @@ class CellExecutor:
                     ):
                         # An @each cell's output: the {key: value} dict of its manifest's items.
                         blob = artifact_mgr.load_artifact_data(artifact_id, latest.version)
+                        refs = each.manifest_refs(artifact_id, blob)
+                        only_imported = imported_names(
+                            upstream_cell.source
+                        ) - runtime_binding_names(upstream_cell.source)
+                        if var_name in only_imported and refs:
+                            # Each item imported the same thing: that, not a dict of it.
+                            _, instance_id, version = refs[0]
+                            spec = _load_versioned_spec(
+                                f"strata://artifact/{instance_id}@v={version}", var_name
+                            )
+                            if spec is not None:
+                                input_specs[var_name] = spec
+                            continue
                         items = {}
-                        for key, instance_id, version in each.manifest_refs(artifact_id, blob):
+                        for key, instance_id, version in refs:
                             item_spec = _load_versioned_spec(
                                 f"strata://artifact/{instance_id}@v={version}",
                                 f"{var_name}__{each.instance_name(key)}",
@@ -3456,22 +3480,27 @@ class CellExecutor:
         source: str,
         variant: str | None,
         stochastic: bool,
+        ran_ms: float,
     ) -> _ToStore | None:
-        """What a run of *cell_id* stores (:meth:`_stage_outputs`); ``None`` without the
-        cell or a DAG. Reads session state, so on the loop."""
+        """What a run of *cell_id* that took *ran_ms* stores (:meth:`_stage_outputs`);
+        ``None`` without the cell or a DAG. Reads session state, so on the loop."""
         cell = self.session.notebook_state.get_cell(cell_id)
         if cell is None or self.session.dag is None:
             return None
         # Nothing reads them yet, so a value that did not serialize is skipped rather than
         # failing the cell; one stored is what a later reader loads. A def or class goes only
         # as its module export: pickled, a reader would get a copy of the class.
-        leaf_vars = self._unread_kept(cell_id, variant=variant, stochastic=stochastic)
+        leaf_vars = self._unread_kept(
+            cell_id, variant=variant, stochastic=stochastic, ran_ms=ran_ms
+        )
         if leaf_vars:
             leaf_vars -= {
                 name
                 for name in unshared_code(source or cell.source)
                 if not (output_dir / f"{safe_filename_stem(name)}.cell_module.json").exists()
             }
+        if not self.session.notebook_state.scratchpad and not self.store_leaf_outputs:
+            leaf_vars = _worth_keeping(output_dir, leaf_vars, ran_ms)
         return _ToStore(
             consumed=self.session.dag.consumed_variables.get(cell_id, set()),
             leaf=leaf_vars,
@@ -3524,6 +3553,7 @@ class CellExecutor:
         variant: str | None = None,
         stochastic: bool = False,
         inputs: Mapping[str, Any] | None = None,
+        build_duration_ms: float = 0.0,
         **kwargs: Any,
     ) -> bool:
         """:meth:`_stage_outputs`; True iff all were stored. Unless *finalize_later* takes
@@ -3540,7 +3570,12 @@ class CellExecutor:
         # On the loop: it reads session state. Staged as listed here, whatever changes
         # while the files are copied.
         to_store = self._vars_to_store(
-            cell_id, output_dir, source=source, variant=variant, stochastic=stochastic
+            cell_id,
+            output_dir,
+            source=source,
+            variant=variant,
+            stochastic=stochastic,
+            ran_ms=build_duration_ms,
         )
         finals: list[PendingFinal] = []
         with contextlib.ExitStack() as copies:
@@ -3578,6 +3613,7 @@ class CellExecutor:
                 source=source,
                 variant=variant,
                 stochastic=stochastic,
+                build_duration_ms=build_duration_ms,
                 **kwargs,
             )
         if uris is None:
@@ -3632,7 +3668,7 @@ class CellExecutor:
         display reuses (*displayed*, staged after) stays.
 
         With ``store_leaf_outputs``, a leaf cell's variables are stored too, best-effort, as
-        are a scratchpad cell's unread ones (``kept_unread``).
+        are a scratchpad cell's unread ones, and a long run's (``kept_unread``).
         *collected* holds folders already collected by :meth:`_collect_output_dirs`.
         *run_outputs* is what the harness reported, which says why a value left no file.
 
@@ -5058,6 +5094,22 @@ class _ToStore(NamedTuple):
     def files(self) -> set[str]:
         """The variables stored from a file each."""
         return (self.consumed | self.leaf) - self.folders
+
+
+def _worth_keeping(output_dir: Path, unread: set[str], ran_ms: float) -> set[str]:
+    """The *unread* values of a run of *ran_ms* that are cheap beside it, the smallest
+    first, up to :func:`kept_bytes`. The rest are made again if a cell reads them."""
+    sizes: list[tuple[int, str]] = []
+    for name in unread:
+        if (found := _output_file(output_dir, name)) is not None:
+            sizes.append((found[0].lstat().st_size, name))
+    left = kept_bytes(ran_ms)
+    kept: set[str] = set()
+    for size, name in sorted(sizes):
+        if (left := left - size) < 0:
+            break
+        kept.add(name)
+    return kept
 
 
 def _hashed_like(

@@ -20,6 +20,11 @@ from typing import Any, NamedTuple, TypedDict
 _MAX_SAMPLE = 5
 _MAX_REPR = 64
 
+# A run this long keeps every value its cell defines, not only those a cell reads: the
+# next cell written after a training run would otherwise run it again. Here because the
+# harness, which loads this file by path, and the server both go by it.
+LONG_RUN_MS = 10_000.0
+
 
 @dataclass
 class InputSnapshot:

@@ -169,7 +169,8 @@ Practical consequences for generated code:
   definer isn't an error at validate time (it could be an import or a
   builtin), but it will `NameError` at run time.
 - Variables that downstream cells reference are stored as artifacts. The
-  server's interactive runs store nothing else; `strata run` also stores leaf
+  server's interactive runs store nothing else, unless the cell ran for ten
+  seconds or more; `strata run` also stores leaf
   cells' variables, best-effort, so the final results have digests.
 - Re-running with unchanged source + inputs + environment is a cache hit;
   cells re-execute only when something upstream changed.

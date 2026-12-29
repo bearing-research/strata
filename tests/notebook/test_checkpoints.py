@@ -21,6 +21,7 @@ from vestigo.provenance import TransformSpec
 
 from strata.notebook.checkpoints import cell_checkpoints
 from strata.notebook.local_runs import LocalRun, LocalRuns
+from strata.notebook.snapshot import build_artifact_index
 from tests.notebook.e2e_fixtures import _reset_ws_globals
 from tests.notebook.test_local_runs import TRAIN, TRAIN_FILES, _ledger, _notebook, _only_build, _run
 from tests.notebook.test_ws import _drain_execution, _make_fake_ws
@@ -33,6 +34,19 @@ WHOLE = TRAIN.replace("epoch == 1", "epoch == 99")
 
 def _listed(session, cell_id: str = "train"):
     return cell_checkpoints(session.get_artifact_manager(), cell_id)
+
+
+def test_a_snapshot_names_what_a_run_produced_and_not_its_checkpoints(tmp_path: Path):
+    """Else sharing a notebook copies the model of every epoch, and its optimizer."""
+    session, executor = _notebook(tmp_path, WHOLE)
+    source = session.notebook_state.get_cell("train").source
+    assert _run(executor, "train", source).success is True
+    assert len(_listed(session)[0]["checkpoints"]) == 4
+
+    named = [entry["variable"] for entry in build_artifact_index(session)["train"]]
+
+    assert "model" in named
+    assert not [variable for variable in named if "@ckpt=" in variable]
 
 
 def test_a_runs_checkpoints_are_listed_newest_first_with_what_each_holds(
