@@ -1237,7 +1237,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   be. It now names the line and the calls, and for a function it could not find, the
   installed package that has it: `library()` in one cell attaches nothing in another. A
   warning shows when it is raised, and a visible data frame is a table with search,
-  sorting and download instead of its rows as text. (#PRNO)
+  sorting and download instead of its rows as text. (#1941)
 - **An R cell hands the next cell its values as they are.** A number was rounded to four
   decimals on the way, so a p-value of 0.00001 was 0 in the next cell, R or Python. A
   vector arrived in R as a list, whose `mean()` is `NA`, and without its names; dates and
