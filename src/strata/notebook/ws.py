@@ -2958,6 +2958,10 @@ async def _run_partition_batch(
         )
         session.apply_execution_result_metadata(result.cell_id, synthetic)
         await _broadcast_execution_result(notebook_id, result.cell_id, synthetic)
+        # Its end is told below, and the next cell's start may be a while: until then a
+        # delete of it would be refused as of a running cell.
+        if execution_state.running_cell == result.cell_id:
+            execution_state.running_cell = None
 
         if synthetic.success:
             previous_snapshot = session.capture_cell_state_snapshot()

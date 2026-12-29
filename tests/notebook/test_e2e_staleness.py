@@ -6,12 +6,15 @@ marked as stale, and re-execution should reflect the new values.
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from strata.notebook import run_all
 from tests.notebook.e2e_fixtures import (
     NotebookBuilder,
     create_test_app,
@@ -219,17 +222,32 @@ class TestARestEditDuringARun:
                 assert finished["payload"]["status"] == "ready"
                 assert "y = x + 1" in session.notebook_state.get_cell("b").source
 
-    def test_a_cell_a_run_all_is_done_with_can_be_deleted(self, setup):
+    def test_a_cell_a_run_all_is_done_with_can_be_deleted(self, setup, monkeypatch):
         """The first cell stays the requested one until the whole run ends."""
         client, tmp = setup
         release = tmp / "release"
+        deleted = threading.Event()
+        run_batch = run_all.run_batch
+
+        async def b_starts_late(*args, on_cell_start, **kwargs):
+            async def start(cell_id: str) -> None:
+                while cell_id == "b" and not deleted.is_set():
+                    await asyncio.sleep(0.01)
+                await on_cell_start(cell_id)
+
+            return await run_batch(*args, on_cell_start=start, **kwargs)
+
+        monkeypatch.setattr(run_all, "run_batch", b_starts_late)
         nb = self._chain(tmp, release)
         with open_notebook_session(client, nb.path) as (sid, session):
             with ws_connect(client, sid) as ws:
                 ws.run_all()
                 ws.receive_until("cell_status", cell_id="a", status="ready", max_messages=300)
 
-                assert client.delete(f"/v1/notebooks/{sid}/cells/a").status_code == 200
+                response = client.delete(f"/v1/notebooks/{sid}/cells/a")
+                deleted.set()
+                assert response.status_code == 200
+                ws.receive_until("cell_status", cell_id="b", status="running", max_messages=300)
                 assert session.notebook_state.get_cell("b").status.value == "running"
 
                 release.touch()
