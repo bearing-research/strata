@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import io
 import json
-import socket
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +27,7 @@ from strata.notebook.writer import (
     update_notebook_mounts,
     write_cell,
 )
-from tests.conftest import MINIO_IMAGE, make_azurite, service_auth
+from tests.conftest import MINIO_IMAGE, find_free_port, make_azurite, service_auth
 from tests.docker_helpers import (
     backend_unavailable,
     docker_daemon_reachable,
@@ -43,12 +42,6 @@ from testcontainers.core.container import DockerContainer  # noqa: E402
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
-
-
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 def _elsewhere(properties: dict[str, str]) -> str:
@@ -69,7 +62,7 @@ def rest_catalog(tmp_path):
     for directory in ("taxi", "taxi/trips", "taxi/trips/data", "taxi/trips/metadata"):
         (warehouse / directory).mkdir()
         (warehouse / directory).chmod(0o777)
-    port = _free_port()
+    port = find_free_port()
     container = DockerContainer("apache/iceberg-rest-fixture:1.9.2")
     container.with_volume_mapping(str(warehouse), str(warehouse), "rw")
     container.with_env("CATALOG_WAREHOUSE", warehouse.as_uri())

@@ -22,6 +22,7 @@ from strata_client.client import StrataClient
 from strata.cache.disk import CACHE_VERSION, CachedFetcher, DiskCache
 from strata.config import StrataConfig
 from strata.planner import ReadPlanner
+from tests.conftest import find_free_port
 
 
 def build_materialize_request(table_uri: str, columns: list[str] | None = None) -> dict:
@@ -290,15 +291,11 @@ class TestConcurrentRequestsNoThunderingHerd:
 
     def test_server_concurrent_scans_use_semaphore(self, temp_warehouse, tmp_path, serve):
         """The server limits concurrent scans with a semaphore."""
-        import socket
 
         cache_dir = tmp_path / "cache"
         table_uri = temp_warehouse["table_uri"]
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         config = StrataConfig(
             host="127.0.0.1",
@@ -461,12 +458,8 @@ class TestStreamingIntegration:
     @pytest.fixture
     def server_with_client(self, temp_warehouse, tmp_path, serve):
         """A running server and a client for it."""
-        import socket
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         cache_dir = tmp_path / "cache"
         config = StrataConfig(
@@ -717,16 +710,12 @@ class TestStreamingIntegration:
 
     def test_timeout_aborts_stream_with_error(self, temp_warehouse, tmp_path, serve):
         """A scan past its (very short) timeout errors instead of truncating silently."""
-        import socket
 
         import httpx
 
         import strata.server as server_module
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         cache_dir = tmp_path / "timeout_cache"
 
@@ -804,12 +793,8 @@ class TestStreamAbortMetrics:
     @pytest.fixture
     def server_with_metrics(self, temp_warehouse, tmp_path, serve):
         """A running server with access to its metrics."""
-        import socket
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         cache_dir = tmp_path / "cache"
         config = StrataConfig(
@@ -842,14 +827,10 @@ class TestStreamAbortMetrics:
     # test_semaphore_leak.test_concurrent_disconnects_no_leak.
 
     def test_timeout_increments_counter(self, temp_warehouse, tmp_path, serve):
-        import socket
 
         import httpx
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         cache_dir = tmp_path / "timeout_metrics_cache"
         config = StrataConfig(
@@ -901,14 +882,10 @@ class TestStreamAbortMetrics:
 
     def test_size_limit_increments_counter(self, temp_warehouse, tmp_path, serve):
         """Pre-flight size rejection increments stream_aborts_size."""
-        import socket
 
         import httpx
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         cache_dir = tmp_path / "size_metrics_cache"
         config = StrataConfig(
@@ -1049,14 +1026,10 @@ class TestActiveScanCount:
         reset_tenant_registry()
 
     def test_active_scans_released_on_completion(self, temp_warehouse, tmp_path, serve):
-        import socket
 
         import httpx
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         cache_dir = tmp_path / "cache"
         config = StrataConfig(
@@ -1102,15 +1075,11 @@ class TestConcurrentScans:
 
         A shared non-thread-safe cursor, a deadlock or a corrupted shared cache would error or hang.
         """
-        import socket
         from concurrent.futures import as_completed
 
         import httpx
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         cache_dir = tmp_path / "cache"
         config = StrataConfig(

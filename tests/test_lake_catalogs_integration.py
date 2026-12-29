@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import io
 import shutil
-import socket
 import tarfile
 import time
 import urllib.request
@@ -26,7 +25,7 @@ from strata.fetcher import create_fetcher
 from strata.notebook.models import TableSpec
 from strata.notebook.tables import resolve_table_snapshot
 from strata.planner import ReadPlanner
-from tests.conftest import MINIO_IMAGE, make_azurite
+from tests.conftest import MINIO_IMAGE, find_free_port, make_azurite
 from tests.docker_helpers import (
     backend_unavailable,
     docker_daemon_reachable,
@@ -43,12 +42,6 @@ from testcontainers.core.wait_strategies import LogMessageWaitStrategy  # noqa: 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
 SCHEMA = pa.schema([("id", pa.int64())])
-
-
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 def _rows(config: StrataConfig, uri: str, snapshot_id: int | None = None) -> list[int]:
@@ -94,7 +87,7 @@ def rest_catalog(tmp_path):
     warehouse = tmp_path / "rest-warehouse"
     warehouse.mkdir()
     warehouse.chmod(0o777)
-    port = _free_port()
+    port = find_free_port()
     container = DockerContainer("apache/iceberg-rest-fixture:1.9.2")
     # Same path inside and out: the catalog writes metadata files where the client,
     # and then the scan, reads them.
@@ -191,7 +184,7 @@ def test_a_glue_catalog_table_is_read_by_name(tmp_path, monkeypatch):
 @pytest.fixture
 def fake_gcs():
     """fake-gcs-server with a ``lake`` bucket; its endpoint."""
-    port = _free_port()
+    port = find_free_port()
     container = DockerContainer("fsouza/fake-gcs-server:1.52.2")
     # Resumable uploads redirect to the external URL, so it must be the address this
     # process reaches the container on.

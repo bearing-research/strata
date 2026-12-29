@@ -24,6 +24,7 @@ from strata.cache.disk import CachedFetcher, DiskCache
 from strata.config import StrataConfig
 from strata.planner import ReadPlanner
 from strata.types import CacheKey, Filter, FilterOp, TableIdentity
+from tests.conftest import find_free_port
 from tests.server_helpers import stop_strata_server
 
 
@@ -278,16 +279,12 @@ class TestEndToEnd:
     @pytest.fixture
     def server_with_client(self, temp_warehouse, strata_config, tmp_path):
         """A running server and a client for it."""
-        import socket
 
         from vestigo.store import reset_artifact_store
 
         from strata.cache.metadata import reset_caches
 
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-        sock.close()
+        port = find_free_port()
 
         config = StrataConfig(
             host="127.0.0.1",
@@ -560,7 +557,7 @@ class TestEndToEnd:
 
         import requests
 
-        from tests.conftest import find_free_port, run_server
+        from tests.conftest import run_server
 
         config = StrataConfig(
             host="127.0.0.1",
