@@ -958,6 +958,7 @@ class TestLoop:
             "run_harness": harness_times_out,
             "pool": None,
             "input_refs": unused,
+            "fetch_params": unused,
             "write_cell_tables": unused,
             "store_display_outputs": unused,
             "store_console_outputs": unused,

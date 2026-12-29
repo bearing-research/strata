@@ -34,6 +34,10 @@ function newDraftMount(mount?: MountSpec): DraftMount {
     uri: mount?.uri ?? '',
     mode: mount?.mode ?? 'ro',
     pin: mount?.pin ?? null,
+    // Not edited here; saving replaces the whole mount, so they are kept.
+    options: mount?.options ?? {},
+    credential: mount?.credential ?? null,
+    doi: mount?.doi ?? null,
     _key: `mount-${nextDraftMountKey++}`,
   }
 }
@@ -67,6 +71,9 @@ function save() {
         uri: mount.uri.trim(),
         mode: mount.mode,
         pin: mount.pin?.trim() || null,
+        options: mount.options,
+        credential: mount.credential,
+        doi: mount.doi,
       }))
       .filter((mount) => mount.name && mount.uri),
   )

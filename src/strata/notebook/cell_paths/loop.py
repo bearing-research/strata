@@ -79,6 +79,7 @@ class LoopContext:
     # The warm pool an iteration runs on when it has a worker ready.
     pool: WarmProcessPool | None
     input_refs: Callable[[str], dict[str, str]]
+    fetch_params: Callable[[str], dict[str, str]]
     write_cell_tables: Callable[..., None]
     store_display_outputs: Callable[..., list[dict[str, Any]]]
     store_console_outputs: Callable[..., None]
@@ -820,6 +821,7 @@ async def _run_loop(
 
     # Record inputs so a training loop's output has a lineage graph.
     loop_input_versions = context.input_refs(cell_id)
+    loop_params = context.fetch_params(cell_id)
 
     # A table write reads its value whole anyway.
     written = {write.variable for write in annotations.table_writes}
@@ -841,6 +843,7 @@ async def _run_loop(
             env_hash=env_hash,
             build_env=loop_build_env,
             build_duration_ms=loop_duration_ms,
+            extra_params=loop_params,
         )
     ]
     table_outputs: dict[str, StagedOutput] = {}
@@ -885,6 +888,7 @@ async def _run_loop(
                 env_hash=env_hash,
                 build_env=loop_build_env,
                 build_duration_ms=loop_duration_ms,
+                extra_params=loop_params,
             )
         )
         if extra_blob is not None:
@@ -915,6 +919,7 @@ async def _run_loop(
                 env_hash=env_hash,
                 build_env=loop_build_env,
                 build_duration_ms=loop_duration_ms,
+                extra_params=loop_params,
             )
         )
         context.folder_listings.setdefault(cell_id, {})[name] = output_dirs.listing(

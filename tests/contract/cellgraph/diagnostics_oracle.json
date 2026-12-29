@@ -166,7 +166,7 @@
           "mount_unreadable",
           "error",
           1,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ]
       ],
       "p": []
@@ -923,7 +923,7 @@
           "mount_unreadable",
           "error",
           4,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ],
         [
           "timeout_not_numeric",
@@ -1103,7 +1103,7 @@
           "mount_unreadable",
           "error",
           1,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ]
       ],
       "p": []
@@ -1914,7 +1914,7 @@
           "mount_unreadable",
           "error",
           4,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ],
         [
           "timeout_not_numeric",
@@ -2151,7 +2151,7 @@
           "mount_unreadable",
           "error",
           1,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ]
       ],
       "p": []
@@ -2962,7 +2962,7 @@
           "mount_unreadable",
           "error",
           4,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ],
         [
           "timeout_not_numeric",
@@ -3238,7 +3238,7 @@
           "mount_unreadable",
           "error",
           1,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ],
         [
           "sql_connection_missing",
@@ -4323,7 +4323,7 @@
           "mount_unreadable",
           "error",
           4,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ],
         [
           "timeout_not_numeric",
@@ -4516,7 +4516,7 @@
           "mount_unreadable",
           "error",
           1,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ]
       ],
       "p": []
@@ -5259,7 +5259,7 @@
           "mount_unreadable",
           "error",
           4,
-          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>]`), so the cell does not run."
+          "`@mount a` could not be read (expected `@mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`), so the cell does not run."
         ],
         [
           "timeout_not_numeric",

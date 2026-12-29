@@ -16,6 +16,9 @@ from html import escape
 from strata.api.provenance_ld import orcid_url
 from strata.url_safety import web_url_or_none
 
+# Lineage nodes read from outside any store that say more than an address.
+EXTERNAL = ("fetch", "mount")
+
 _STYLE = """
 :root { color-scheme: light dark; --fg:#12151a; --muted:#5b6472; --bg:#fbfbfd;
         --card:#fff; --line:#e3e6ec; --code:#f5f6f9; --accent:#2a5db0; }
@@ -252,8 +255,14 @@ def _artifact_label(node) -> str:
     return escape(f"{node.artifact_id}@v={node.version}")
 
 
-def _external_inputs(fetches, lineage) -> str:
-    """Render the URLs steps read from: digest, when the bytes were retrieved, and who read them.
+def _address(node) -> str:
+    if node.private:
+        return "<span class='note'>address not shown: not known to be public</span>"
+    return _code(node.uri)
+
+
+def _external_inputs(external, lineage) -> str:
+    """Render the URLs and buckets steps read from: digest, retrieval, and who read them.
 
     The URL is printed, never linked: a stored record is not trusted to hold only
     ``https``.
@@ -261,11 +270,11 @@ def _external_inputs(fetches, lineage) -> str:
     by_uri = {node.uri: node for node in lineage.nodes}
     parts = [
         "<h2>External inputs</h2><div class='card'>",
-        "<p class='note'>Read from outside any store. The digest is of the bytes "
+        "<p class='note'>Read from outside any store. A URL's digest is of the bytes "
         "the step read; the URL may serve something else now, which "
         "<code>sha256sum</code> on a fresh download will show.</p>",
     ]
-    for node in fetches:
+    for node in external:
         readers = [
             by_uri[edge.to_uri]
             for edge in lineage.edges
@@ -274,8 +283,11 @@ def _external_inputs(fetches, lineage) -> str:
         parts.append(
             _rows(
                 [
-                    ("URL", _code(node.uri)),
-                    ("Content digest (SHA-256)", _code(node.content_sha256 or "")),
+                    ("Files" if node.type == "mount" else "URL", _address(node)),
+                    (
+                        "Content digest (SHA-256)",
+                        _code(node.content_sha256) if node.content_sha256 else "",
+                    ),
                     ("Dataset DOI", _code(node.doi) if node.doi else ""),
                     ("Retrieved", escape(_when(node.created_at)) if node.created_at else ""),
                     *(
@@ -332,8 +344,8 @@ def render_publication(
         )
 
     root = next((n for n in lineage.nodes if n.artifact_id == artifact.id), None)
-    ancestors = [n for n in lineage.nodes if n is not root and n.type != "fetch"]
-    fetches = [n for n in lineage.nodes if n.type == "fetch"]
+    ancestors = [n for n in lineage.nodes if n is not root and n.type not in EXTERNAL]
+    external = [n for n in lineage.nodes if n.type in EXTERNAL]
 
     parts: list[str] = [
         f"<h1>{escape(title)}</h1>",
@@ -440,8 +452,8 @@ def render_publication(
                 parts.append(_source_block(node.source))
         parts.append("</div>")
 
-    if fetches:
-        parts.append(_external_inputs(fetches, lineage))
+    if external:
+        parts.append(_external_inputs(external, lineage))
 
     if share is not None:
         parts.append("<h2>Putting it somewhere</h2><div class='card'>")

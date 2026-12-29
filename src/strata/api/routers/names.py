@@ -26,6 +26,7 @@ from strata.api.dependencies import (
     WriteStore,
 )
 from strata.api.remote_registry import quoted, relay, remote_registry
+from strata.artifact.graph import is_mount_version
 from strata.services.materialize import input_version_changed
 from strata.types import (
     InputChangeInfo,
@@ -432,6 +433,8 @@ async def get_name_status(name: str, store: ReadStore, principal: CurrentPrincip
 
     changed_inputs: list[InputChangeInfo] = []
     for input_uri, old_version in status.input_versions.items():
+        if is_mount_version(old_version):
+            continue  # its listing is the notebook's to check, with the notebook's credentials
         try:
             current_version = await resolve_input_version_async(input_uri, tenant_id)
             if input_version_changed(old_version, current_version):
