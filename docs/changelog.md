@@ -1235,6 +1235,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **An R cell hands the next cell its values as they are.** A number was rounded to four
+  decimals on the way, so a p-value of 0.00001 was 0 in the next cell, R or Python. A
+  vector arrived in R as a list, whose `mean()` is `NA`, and without its names; dates and
+  factors arrived as text, and `NA` as the text "NA" or nothing. A list of numbers or
+  strings from Python is a vector in R too, and a named R vector is a dict in Python. A value stored before keeps
+  its rounding until its cell runs again. (#1940)
 - **A running cell keeps its running mark while you edit the notebook.** During Run All, an
   edit of another cell, or adding or moving one, could show the running cell as idle or
   stale, without its stop button, until it finished. (#1936)

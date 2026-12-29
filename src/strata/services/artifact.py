@@ -158,10 +158,17 @@ def _small_value(
     A widget control's value, or any cell's number or boolean (a threshold, a seed). A
     string from another cell may be a token or a model's answer, so it is never shown.
     """
-    if meta.content_type != "json/object" or not 0 < (artifact.byte_size or 0) <= VALUE_MAX_BYTES:
+    from_r = meta.content_type == "application/x-r-rds"
+    if not (from_r or meta.content_type == "json/object"):
+        return None
+    if not 0 < (artifact.byte_size or 0) <= VALUE_MAX_BYTES:
         return None
     # A page view is no use of the value: it must not keep it from retention.
     blob = store.read_blob(artifact.id, artifact.version, note_use=False)
+    if from_r and blob is not None:
+        from strata.notebook.serializer import json_beside_rds
+
+        blob = json_beside_rds(blob)
     if blob is None:
         return None
     try:

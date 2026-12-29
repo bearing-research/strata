@@ -21,6 +21,7 @@ from strata.notebook.execution_result import CellExecutionResult, hit_console
 from strata.notebook.models import CellLanguage, MountMode, TableWriteSpec, WorkerBackendType
 from strata.notebook.mounts import MountWrite, moved_key, moved_parts
 from strata.notebook.read_audit import merge
+from strata.notebook.serializer import json_beside_rds
 from strata.notebook.table_writes import StagedOutput, TableWriteError, write_back_failed
 from strata.notebook.workers import resolve_worker_spec
 
@@ -652,6 +653,8 @@ def _each_items_of_variable(
         raise each.EachError(f"@each over `{source}`: its cell has not stored it")
     blob = manager.load_artifact_data(artifact.id, artifact.version)
     content_type = artifact.params.get("content_type")
+    if content_type == "application/x-r-rds" and (beside := json_beside_rds(blob)) is not None:
+        blob, content_type = beside, "json/object"
     if content_type == "json/object":
         return each.items_of_json(json.loads(blob), source)
     if content_type == "arrow/ipc":

@@ -36,7 +36,12 @@ from strata.notebook.local_runs import LocalRuns
 from strata.notebook.models import CellLanguage
 from strata.notebook.prompt_analyzer import analyze_prompt_cell
 from strata.notebook.prompt_template import Placeholder, PromptTemplateError, parse_template
-from strata.notebook.serializer import _META_SHAPE, _SHAPE_SCALAR, _extract_scalar_from_table
+from strata.notebook.serializer import (
+    _META_SHAPE,
+    _SHAPE_SCALAR,
+    _extract_scalar_from_table,
+    json_beside_rds,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -867,6 +872,8 @@ def _parse_output(blob: bytes, content_type: str) -> Any:
             return blob.decode(errors="replace")
     elif content_type.startswith("text/"):
         return blob.decode(errors="replace")
+    elif content_type == "application/x-r-rds" and (beside := json_beside_rds(blob)) is not None:
+        return json.loads(beside)
     # Unpickling would run the producing cell's code as the server user.
     return ObjectInput(content_type, blob)
 

@@ -57,8 +57,8 @@ class ContentType(StrEnum):
     MODULE_IMPORT = "module/import"
     MODULE_CELL = "module/cell"
     MODULE_CELL_INSTANCE = "module/cell-instance"
-    # saveRDS() blob from harness.R for values outside the Arrow and JSON tiers.
-    # Unreadable from Python; ``_deserialize_rds`` raises ``StrataRArtifactError``.
+    # saveRDS() blob from harness.R for values outside the Arrow and JSON tiers. Python
+    # reads the JSON beside it (:func:`json_beside_rds`), or raises ``StrataRArtifactError``.
     RDS_OBJECT = "application/x-r-rds"
     # An ``@fetch`` delivered to a remote worker: written into the run directory,
     # and the cell gets the ``Path``, as locally.
@@ -2353,9 +2353,31 @@ def _deserialize_dir_tar(file_path: Path) -> Path:
     return folder
 
 
+_RDS_JSON_MARK = b"STRATAJSON"
+
+
+def json_beside_rds(blob: bytes) -> bytes | None:
+    """The JSON harness.R's ``write_rds`` puts after a value JSON cannot give R back
+    (a date, a factor, a named vector); None for one JSON cannot hold (a model)."""
+    if not blob.endswith(_RDS_JSON_MARK):
+        return None
+    end = len(blob) - len(_RDS_JSON_MARK) - 16
+    return blob[end - int(blob[end : end + 16]) : end]
+
+
+def has_json_beside_rds(file_path: Path) -> bool:
+    with open(file_path, "rb") as f:
+        size = f.seek(0, 2)
+        f.seek(max(0, size - len(_RDS_JSON_MARK)))
+        return f.read() == _RDS_JSON_MARK
+
+
 def _deserialize_rds(file_path: Path) -> Any:
     # Python has no RDS reader; raise the structured error with the suggested fix.
-    raise StrataRArtifactError(file_path)
+    beside = json_beside_rds(file_path.read_bytes())
+    if beside is None:
+        raise StrataRArtifactError(file_path)
+    return json.loads(beside)
 
 
 def _deserialize_pickle(file_path: Path) -> Any:
