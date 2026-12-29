@@ -39,6 +39,7 @@ from strata.notebook.annotations import parse_annotations
 from strata.notebook.code_keys import CodeIndex, Resolved, code_key
 from strata.notebook.dag import NotebookDag
 from strata.notebook.dependencies import (
+    UV_INSTALL_TIMEOUT,
     DependencyChangeResult,
     EnvironmentOperationLog,
     RequirementsImportResult,
@@ -3226,7 +3227,7 @@ class NotebookSession:
             # Never sync a shared environment through the notebook's link: ``uv sync``
             # would (un)install inside an env other notebooks use. The backend syncs into
             # the key and moves this notebook's link.
-            result = self.backend.sync(python_version=python_version, timeout=self.sync_timeout())
+            result = self.backend.sync(python_version=python_version, timeout=UV_INSTALL_TIMEOUT)
             ok, error = result.success, result.error
         self._apply_uv_sync_result(
             ok,
@@ -3256,12 +3257,6 @@ class NotebookSession:
         # Its identity would otherwise key the cells of the environment that replaces it.
         remove_overlay(self.path)
         self.backend = get_backend(self.path)
-
-    def sync_timeout(self) -> int:
-        """Seconds a sync may take: a project's own dependencies, on a cold cache, minutes."""
-        from strata.notebook.project_env import ProjectEnvBackend
-
-        return 600 if isinstance(self.backend, ProjectEnvBackend) else 60
 
     async def refresh_project_environment(self) -> None:
         """Sync a scratchpad in its project's environment again once the project's files or
