@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
-import sysconfig
 import venv
 from pathlib import Path
 
@@ -59,7 +58,8 @@ async def test_an_environment_job_has_half_an_hour(session, monkeypatch, asked):
 
 def _install_by_hand(notebook_dir: Path) -> None:
     [packages] = (notebook_dir / ".venv").glob("**/site-packages")
-    (packages / "installed.pth").write_text(sysconfig.get_path("platlib"), encoding="utf-8")
+    (packages / "orjson-3.11.0.dist-info").mkdir()
+    (packages / "orjson-3.11.0.dist-info" / "RECORD").write_text("", encoding="utf-8")
 
 
 async def _a_sync_that_fails(session, monkeypatch) -> None:

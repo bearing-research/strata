@@ -511,7 +511,7 @@ def local_packages(notebook_dir: Path, *, check: bool = True) -> LocalPackages:
         editable, directory = source.get("editable"), source.get("directory")
         if not isinstance(editable, str) and not isinstance(directory, str):
             continue
-        record = _installed_record(notebook_dir / ".venv", pkg["name"])
+        record = installed_record(notebook_dir / ".venv", pkg["name"])
         hasher = hashlib.sha256()
         if isinstance(editable, str):
             roots = _import_roots(*record) if record is not None else []
@@ -560,7 +560,7 @@ def _not_package_source(notebook_dir: Path) -> Callable[[Path], bool]:
     return skip
 
 
-def _installed_record(venv: Path, name: str) -> tuple[Path, bytes] | None:
+def installed_record(venv: Path, name: str) -> tuple[Path, bytes] | None:
     """The site-packages folder and ``RECORD`` of *name* installed in *venv*, or ``None``."""
     wanted = canonicalize_name(name)
     for dist_info in sorted(venv.glob("lib/python*/site-packages/*.dist-info")) + sorted(
@@ -660,7 +660,7 @@ def _read_audit_scope(notebook_dir: Path, site_dirs: list[Path]) -> dict[str, An
         editable = source.get("editable") if isinstance(source, dict) else None
         if not isinstance(editable, str) or _is_project_root(pkg):
             continue
-        record = _installed_record(notebook_dir / ".venv", pkg["name"])
+        record = installed_record(notebook_dir / ".venv", pkg["name"])
         roots = _import_roots(*record) if record is not None else []
         package_roots.extend(str(root) for root in roots or [notebook_dir / editable])
     unlocked: dict[str, str] = {}
