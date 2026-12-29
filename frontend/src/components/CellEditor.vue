@@ -28,6 +28,7 @@ import { useCodemirror } from '../composables/useCodemirror'
 import { useNotebook } from '../stores/notebook'
 import { cellReads } from '../utils/cellReads'
 import { editCell, registerCellFocus } from '../utils/cellFocus'
+import { fanoutSummary } from '../utils/variantProgress'
 import { gutterSlots, splitGutter } from '../utils/gutterActions'
 import OverflowMenu from './OverflowMenu.vue'
 import CellArtifactStrip from './CellArtifactStrip.vue'
@@ -731,8 +732,14 @@ watch(canExplainStaleness, (canExplain) => {
   }
 })
 
+// With the source's `# @mount` lines, which win over a saved mount of the same name.
+const effectiveMounts = computed(() => [
+  ...new Map(
+    [...props.cell.mounts, ...(props.cell.annotations?.mounts ?? [])].map((m) => [m.name, m]),
+  ).values(),
+])
 const mountSummary = computed(() =>
-  props.cell.mounts.map((mount) => `${mount.name}:${mount.mode}`).join(', '),
+  effectiveMounts.value.map((mount) => `${mount.name}:${mount.mode}`).join(', '),
 )
 
 const effectiveWorkerLabel = computed(
@@ -831,40 +838,7 @@ const effectiveEnvCount = computed(
     }).length,
 )
 
-const hasAnnotationOverrides = computed(() => {
-  const annotations = props.cell.annotations
-  return Boolean(
-    annotations &&
-    (annotations.mounts.length ||
-      annotations.worker ||
-      annotations.timeout != null ||
-      Object.keys(annotations.env).length),
-  )
-})
-
-const annotationSummaryChips = computed(() => {
-  const annotations = props.cell.annotations
-  if (!annotations) return []
-
-  const chips: string[] = []
-  if (annotations.worker) chips.push(`@worker ${annotations.worker}`)
-  if (annotations.timeout != null) chips.push(`@timeout ${annotations.timeout}s`)
-  const envCount = Object.keys(annotations.env).length
-  if (envCount) chips.push(`@env ${envCount}`)
-  if (annotations.mounts.length) chips.push(`@mount ${annotations.mounts.length}`)
-  return chips
-})
-
-const visibleAnnotationSummaryChips = computed(() => annotationSummaryChips.value.slice(0, 2))
-const hiddenAnnotationSummaryCount = computed(() =>
-  Math.max(0, annotationSummaryChips.value.length - visibleAnnotationSummaryChips.value.length),
-)
-const annotationSummaryTitle = computed(() => {
-  if (!annotationSummaryChips.value.length) {
-    return 'Source annotations override saved config'
-  }
-  return `Source annotations: ${annotationSummaryChips.value.join(' · ')}`
-})
+const fanout = computed(() => fanoutSummary(props.cell.variantProgress))
 
 const annotationDiagnostics = computed(() => props.cell.annotationDiagnostics ?? [])
 const annotationDiagnosticsTitle = computed(() =>
@@ -1212,8 +1186,8 @@ function outputKey(output: CellOutput, index: number): string {
               >
                 {{ workerWarning ? 'attention' : effectiveWorkerHealthLabel }}
               </span>
-              <span v-if="cell.mounts.length" class="mount-badge" :title="mountSummary">
-                mounts: {{ cell.mounts.length }}
+              <span v-if="effectiveMounts.length" class="mount-badge" :title="mountSummary">
+                mounts: {{ effectiveMounts.length }}
               </span>
               <span
                 v-if="effectiveTimeoutLabel"
@@ -1228,28 +1202,6 @@ function outputKey(output: CellOutput, index: number): string {
                 :title="`${effectiveEnvCount} env vars`"
               >
                 env: {{ effectiveEnvCount }}
-              </span>
-              <span
-                v-if="hasAnnotationOverrides"
-                class="annotation-badge"
-                :title="annotationSummaryTitle"
-              >
-                source overrides
-              </span>
-              <span
-                v-for="chip in visibleAnnotationSummaryChips"
-                :key="chip"
-                class="annotation-summary-chip"
-                :title="annotationSummaryTitle"
-              >
-                {{ chip }}
-              </span>
-              <span
-                v-if="hiddenAnnotationSummaryCount"
-                class="annotation-summary-chip"
-                :title="annotationSummaryTitle"
-              >
-                +{{ hiddenAnnotationSummaryCount }}
               </span>
               <span
                 v-if="diagnosticsLabel"
@@ -1290,21 +1242,31 @@ function outputKey(output: CellOutput, index: number): string {
                 <span class="loop-spinner" aria-hidden="true"></span>
                 {{ mountProgressLabel(String(mount), progress) }}
               </span>
-              <span
-                v-for="v in cell.variantProgress"
-                :key="v.variant"
-                class="variant-progress-chip"
-                :class="{ failed: !v.success }"
-                :title="
-                  v.error
-                    ? `${v.variant} failed: ${v.error}`
-                    : `variant ${v.variant} (${v.index + 1}/${v.total})` +
-                      (typeof v.durationMs === 'number' ? ` · ${Math.round(v.durationMs)}ms` : '')
-                "
-                data-testid="variant-progress-chip"
-              >
-                <Check v-if="v.success" /><X v-else /> {{ v.variant }}
-              </span>
+              <template v-if="fanout">
+                <span class="variant-progress-chip" :title="fanout.title" data-testid="fanout-done">
+                  <Check v-if="fanout.complete && !fanout.failed.length" /> {{ fanout.label }}
+                </span>
+                <span
+                  v-for="v in fanout.failed.slice(0, 3)"
+                  :key="v.variant"
+                  class="variant-progress-chip failed"
+                  :title="`${v.variant} failed: ${v.error}`"
+                >
+                  <X /> <span class="variant-name">{{ v.variant }}</span>
+                </span>
+                <span
+                  v-if="fanout.failed.length > 3"
+                  class="variant-progress-chip failed"
+                  :title="
+                    fanout.failed
+                      .slice(3)
+                      .map((v) => v.variant)
+                      .join('\n')
+                  "
+                >
+                  {{ fanout.failed.length - 3 }} more failed
+                </span>
+              </template>
               <span
                 v-if="cell.status === 'running' && !loopProgressLabel"
                 class="state-badge running-badge"
@@ -2154,6 +2116,12 @@ so those stand out in a page of cells. */
   font-size: 11px;
   font-weight: 600;
 }
+.variant-name {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .variant-progress-chip.failed {
   background: var(--tint-danger);
   color: var(--text-primary);
@@ -2344,21 +2312,6 @@ so those stand out in a page of cells. */
 }
 .remote-execution-summary.tone-error .remote-execution-pill {
   color: var(--accent-danger);
-}
-.annotation-badge {
-  background: var(--tint-warning);
-  color: var(--text-primary);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-}
-.annotation-summary-chip {
-  background: var(--tint-peach);
-  color: var(--text-primary);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
 }
 .annotation-diagnostic-badge {
   background: var(--tint-danger);

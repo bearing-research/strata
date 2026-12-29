@@ -2428,6 +2428,7 @@ def _make_executor_with_progress(
     async def _broadcast_variant_progress(progress: dict[str, Any]) -> None:
         seq = next_notebook_sequence(notebook_id)
         payload = CellVariantProgressPayload(**progress).model_dump(mode="json")
+        session.record_variant_progress(payload["cell_id"], payload)
         await _broadcast_message(
             notebook_id,
             _make_message(MessageType.CELL_VARIANT_PROGRESS, seq, payload),
