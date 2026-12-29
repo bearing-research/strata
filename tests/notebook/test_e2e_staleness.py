@@ -6,12 +6,15 @@ marked as stale, and re-execution should reflect the new values.
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from strata.notebook import run_all
 from tests.notebook.e2e_fixtures import (
     NotebookBuilder,
     create_test_app,
@@ -229,10 +232,42 @@ class TestARestEditDuringARun:
                 ws.run_all()
                 ws.receive_until("cell_status", cell_id="a", status="ready", max_messages=300)
 
+                # b's start is announced on its own, before or after a's result.
+                deadline = time.monotonic() + 10
+                while session.notebook_state.get_cell("b").status.value != "running":
+                    assert time.monotonic() < deadline, "b never started"
+                    time.sleep(0.01)
+
                 assert client.delete(f"/v1/notebooks/{sid}/cells/a").status_code == 200
                 assert session.notebook_state.get_cell("b").status.value == "running"
 
                 release.touch()
+                ws.receive_until("cell_output", cell_id="b", max_messages=300)
+
+    def test_a_finished_cell_can_be_deleted_before_the_next_one_starts(self, setup, monkeypatch):
+        client, tmp = setup
+        release, start_b = tmp / "release", tmp / "start_b"
+        nb = self._chain(tmp, release)
+        run_batch = run_all.run_batch
+
+        async def slow_to_start_b(*args, on_cell_start, **kwargs):
+            async def started(cell_id):
+                while cell_id == "b" and not start_b.exists():
+                    await asyncio.sleep(0.01)
+                await on_cell_start(cell_id)
+
+            return await run_batch(*args, on_cell_start=started, **kwargs)
+
+        monkeypatch.setattr(run_all, "run_batch", slow_to_start_b)
+        with open_notebook_session(client, nb.path) as (sid, _):
+            with ws_connect(client, sid) as ws:
+                ws.run_all()
+                ws.receive_until("cell_status", cell_id="a", status="ready", max_messages=300)
+
+                deleted = client.delete(f"/v1/notebooks/{sid}/cells/a")
+                start_b.touch()
+                release.touch()
+                assert deleted.status_code == 200
                 ws.receive_until("cell_output", cell_id="b", max_messages=300)
 
     def test_an_edit_of_another_cell_leaves_it_running(self, setup):
