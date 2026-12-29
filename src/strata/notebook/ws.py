@@ -2459,9 +2459,29 @@ class NotebookBusyError(RuntimeError):
 class RunGoesOn(Exception):
     """A run outlasted the wait its caller asked for, and is still going."""
 
-    def __init__(self, cell_id: str) -> None:
+    def __init__(self, cell_id: str, task: asyncio.Task[CellExecutionResult | None]) -> None:
         super().__init__(f"Cell {cell_id} is still running")
         self.cell_id = cell_id
+        self.task = task
+
+
+async def finished_run(
+    cell_id: str, task: asyncio.Task[CellExecutionResult | None]
+) -> CellExecutionResult | None:
+    """The result of a run's *task*; of one that was cancelled (cell_cancel, grace teardown),
+    a failed one with ``error_code`` ``cancelled``."""
+    try:
+        return await task
+    except asyncio.CancelledError:
+        if not task.cancelled():
+            # The caller was cancelled, and its run with it.
+            raise
+        return CellExecutionResult(
+            cell_id=cell_id,
+            success=False,
+            error="Cancelled before it finished",
+            error_code="cancelled",
+        )
 
 
 def _release_execution(execution_state: NotebookExecutionState, done: asyncio.Task[Any]) -> None:
@@ -2525,27 +2545,15 @@ async def execute_cell_exclusive(
             execution_state.unwatched_task = task
     # Not the caller's to do: it may be gone before the run has ended.
     task.add_done_callback(lambda done: _release_execution(execution_state, done))
-    try:
-        if wait_seconds is not None:
-            try:
-                await asyncio.wait({task}, timeout=wait_seconds)
-            except asyncio.CancelledError:
-                task.cancel()  # As awaiting it does.
-                raise
-            if not task.done():
-                raise RunGoesOn(cell_id)
-        return await task
-    except asyncio.CancelledError:
-        if task.cancelled():
-            # The run was cancelled (cell_cancel, grace teardown), not failed.
-            return CellExecutionResult(
-                cell_id=cell_id,
-                success=False,
-                error="Cancelled before it finished",
-                error_code="cancelled",
-            )
-        # The caller was cancelled, and its run with it.
-        raise
+    if wait_seconds is not None:
+        try:
+            await asyncio.wait({task}, timeout=wait_seconds)
+        except asyncio.CancelledError:
+            task.cancel()  # As awaiting it does.
+            raise
+        if not task.done():
+            raise RunGoesOn(cell_id, task)
+    return await finished_run(cell_id, task)
 
 
 async def execute_cell_and_broadcast(

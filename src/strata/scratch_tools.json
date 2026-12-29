@@ -1,12 +1,20 @@
 [
   {
     "name": "run",
-    "description": "Run Python in the scratchpad and return the result; it stays for later calls.\n\nWithout ``cell``, adds a cell with ``source`` and runs it, or runs the\ncell that already has exactly this source when a new one would compute\nthe same thing. With ``cell``, replaces that cell's source and runs it:\nedit a cell rather than adding a copy. A cell whose source and inputs\nare unchanged returns its stored result (``cache_hit``, ``saved_ms``).\n``fresh=True`` runs this cell again whatever its cache says; upstream\ncells still come from the cache when current.\n\nReturns ``status`` (ok / error), ``value`` (what a trailing expression\nshowed), ``stdout`` / ``stderr``, ``traceback`` when the cell raised,\n``defines``, ``reran`` (upstream cells brought up to date first, and why),\n``path`` (a file holding an image the cell showed; read it to see the\nplot), ``diagnostics`` (files it read without declaring them, values\nit mutated, or two it reads that shared an object where they were made,\neach with its fix), ``environment_note`` (the project's\nenvironment is behind what it declares, and how to sync it) and ``url``\n(the notebook, for a person).\nA failure that is not the cell's own exception carries a ``fix`` line\nsaying what to do next, and so does an import the environment lacks.",
+    "description": "Run Python in the scratchpad and return the result; it stays for later calls.\n\nWithout ``cell``, adds a cell with ``source`` and runs it, or runs the\ncell that already has exactly this source when a new one would compute\nthe same thing. With ``cell``, replaces that cell's source and runs it:\nedit a cell rather than adding a copy. A cell whose source and inputs\nare unchanged returns its stored result (``cache_hit``, ``saved_ms``).\n``fresh=True`` runs this cell again whatever its cache says; upstream\ncells still come from the cache when current.\n\nA run that takes longer than ``wait_seconds`` returns status ``running``\nwith what it printed so far, and goes on: call ``run`` with its ``cell``\nand no ``source`` to wait for the result, or with ``stop=True`` to end it.\nUntil then no other cell runs. Wait longer (null: to the end) only if your\nclient lets a tool call take that long; one it gives up on ends the run.\n\nReturns ``status`` (ok / error / running), ``value`` (what a trailing expression\nshowed), ``stdout`` / ``stderr``, ``traceback`` when the cell raised,\n``defines``, ``reran`` (upstream cells brought up to date first, and why),\n``path`` (a file holding an image the cell showed; read it to see the\nplot), ``diagnostics`` (files it read without declaring them, values\nit mutated, or two it reads that shared an object where they were made,\neach with its fix), ``environment_note`` (the project's\nenvironment is behind what it declares, and how to sync it) and ``url``\n(the notebook, for a person).\nA failure that is not the cell's own exception carries a ``fix`` line\nsaying what to do next, and so does an import the environment lacks.",
     "inputSchema": {
       "properties": {
         "source": {
-          "title": "Source",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
         },
         "cell": {
           "anyOf": [
@@ -24,9 +32,25 @@
           "default": false,
           "title": "Fresh",
           "type": "boolean"
+        },
+        "wait_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 50.0,
+          "title": "Wait Seconds"
+        },
+        "stop": {
+          "default": false,
+          "title": "Stop",
+          "type": "boolean"
         }
       },
-      "required": ["source"],
       "title": "runArguments",
       "type": "object"
     },

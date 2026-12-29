@@ -13,10 +13,13 @@ registers thin wrappers whose docstrings are the agent-facing tool descriptions.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
+from weakref import WeakKeyDictionary
 
 import anyio
 import anyio.to_thread
@@ -32,7 +35,8 @@ if TYPE_CHECKING:
 
     from starlette.applications import Starlette
 
-    from strata.notebook.session import SessionManager
+    from strata.notebook.execution_result import CellExecutionResult
+    from strata.notebook.session import NotebookSession, SessionManager
     from strata.types import Principal
 
 
@@ -312,12 +316,18 @@ async def _execute(
     ``NotebookOpsError`` when the executor itself failed (the server log has why), and
     ``RunGoesOn`` when the run outlasts *wait_seconds*.
     """
-    from strata.notebook.ops import _run_result_from_wire
     from strata.notebook.ws import execute_cell_exclusive
 
     result = await execute_cell_exclusive(
         session, cell_id, session_id, mode=mode, operation=operation, wait_seconds=wait_seconds
     )
+    return await _narrated(session_id, cell_id, result)
+
+
+async def _narrated(session_id: str, cell_id: str, result: CellExecutionResult | None) -> RunResult:
+    """What a finished run came to, said to whoever watches."""
+    from strata.notebook.ops import _run_result_from_wire
+
     if result is None:
         raise NotebookOpsError(f"cell {cell_id!r} could not be executed")
     run = _run_result_from_wire(result.to_dict())
@@ -1014,6 +1024,11 @@ def _shown(cell: dict[str, Any]) -> dict[str, Any] | None:
     return outputs[-1] if outputs else None
 
 
+def _as_stored(source: str) -> str:
+    """*source* as the cell's file reads back."""
+    return source.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _same_cell(session: Any, source: str, fresh: bool) -> str | None:
     """The cell to run again instead of adding one with *source*: the last Python cell with
     exactly this source, if a cell added after every other would define and read what it
@@ -1025,8 +1040,7 @@ def _same_cell(session: Any, source: str, fresh: bool) -> str | None:
     dag = session.dag
     if dag is None:
         return None
-    # As the cell's file reads back.
-    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    source = _as_stored(source)
     for cell in reversed(session.notebook_state.cells):
         if cell.language != "python" or cell.source != source or cell.file_missing:
             continue
@@ -1047,16 +1061,86 @@ def _same_cell(session: Any, source: str, fresh: bool) -> str | None:
     return None
 
 
+@dataclass
+class _GoingOn:
+    """A scratchpad run whose caller stopped waiting before it ended."""
+
+    source: str
+    task: asyncio.Task[CellExecutionResult | None]
+    reran: list[dict[str, str]]
+
+
+# By cell, until its result is asked for.
+_going_on: WeakKeyDictionary[NotebookSession, dict[str, _GoingOn]] = WeakKeyDictionary()
+
+
+def _run_to_join(
+    session: NotebookSession, source: str | None, cell: str | None, fresh: bool
+) -> tuple[str, _GoingOn] | None:
+    """The run that a `run` with these arguments waits for instead of starting one: of that
+    cell, or of the one *source* would run again, as it was when it began."""
+    if cell is None and source is not None:
+        cell = _same_cell(session, source, False)
+    runs = _going_on.get(session, {})
+    if cell is None or cell not in runs:
+        return None
+    going = runs[cell]
+    current = session.notebook_state.get_cell(cell)
+    if current is None or current.source != going.source or (fresh and going.task.done()):
+        del runs[cell]
+        return None
+    if source is not None and _as_stored(source) != going.source:
+        return None
+    return cell, going
+
+
+def _still_running(
+    session_manager: SessionManager, session_id: str, cell: str, reran: list[dict[str, str]]
+) -> dict[str, Any]:
+    view = _get_cell(session_manager, session_id, cell)
+    out: dict[str, Any] = {"cell": cell, "status": "running"}
+    if reran:
+        out["reran"] = reran
+    if view["console_stdout"]:
+        out["stdout"] = view["console_stdout"]
+    if view["console_stderr"]:
+        out["stderr"] = view["console_stderr"]
+    out["next"] = (
+        f"the run goes on; call `run` with cell={cell!r} and no source to wait for its "
+        "result, or with stop=True to end it"
+    )
+    out["url"] = _notebook_url(session_id)
+    return out
+
+
 async def _scratch_run(
     session_manager: SessionManager,
-    source: str,
+    source: str | None = None,
     cell: str | None = None,
     fresh: bool = False,
+    wait_seconds: float | None = None,
+    stop: bool = False,
 ) -> dict[str, Any]:
-    """Add (or, given *cell*, replace) a Python cell, run it, and return a compact result."""
-    from strata.notebook.ws import NotebookBusyError, execute_cell_and_broadcast, run_cells
+    """Add (or, given *cell*, replace) a Python cell, run it, and return a compact result.
+
+    Without *source*, *cell* runs as it is. A run still going after *wait_seconds* is left to
+    finish, and the next call for its cell waits for it. *stop* ends the cell's run instead."""
+    from strata.notebook.ws import (
+        NotebookBusyError,
+        RunGoesOn,
+        execute_cell_and_broadcast,
+        finished_run,
+        run_cells,
+    )
 
     try:
+        if cell is None and (source is None or stop):
+            raise _Refused(
+                "`run` was given no cell to stop" if stop else "`run` was given nothing to run",
+                "pass `cell`; `scratchpad` lists the cells"
+                if stop
+                else "pass `source`, or the `cell` to run or wait for",
+            )
         session_id, session = _one_session(session_manager)
         if cell is not None:
             existing = session.notebook_state.get_cell(cell)
@@ -1067,11 +1151,26 @@ async def _scratch_run(
                     f"no cell {cell!r} in the scratchpad",
                     _came_back(retired, []) if retired is not None else fix,
                 )
-            if existing.language != "python":
+            if source is not None and existing.language != "python":
                 raise _Refused(
                     f"cell {cell!r} is a {existing.language} cell, and `run` writes Python",
                     "leave out `cell` to add a Python cell",
                 )
+            if stop:
+                ended = await _cancel_cell(session_manager, session_id, cell)
+                _going_on.get(session, {}).pop(cell, None)
+                if not ended["cancelled"]:
+                    raise _Refused(f"cell {cell!r} is not running", "there is nothing to stop")
+                return {"cell": cell, "status": "cancelled", "url": _notebook_url(session_id)}
+        joined = _run_to_join(session, source, cell, fresh)
+        if joined is not None:
+            cell, going = joined
+            await asyncio.wait({going.task}, timeout=wait_seconds)
+            if not going.task.done():
+                return _still_running(session_manager, session_id, cell, going.reran)
+            _going_on[session].pop(cell, None)
+            run = await _narrated(session_id, cell, await finished_run(cell, going.task))
+            return _scratch_result(session_manager, session_id, session, cell, run, going.reran)
         # A project whose files or packages changed is detected and probed again first.
         await session.refresh_project_environment()
         await session.sync_a_moved_lock()
@@ -1079,23 +1178,24 @@ async def _scratch_run(
         block = session.environment_execution_block_message()
         if block:
             raise _Refused(block, _environment_fix(session))
-        edited = cell is not None
-        added = False
+        edited = cell is not None and source is not None
+        added = reused = False
         if cell is None:
+            assert source is not None  # refused above
             cell = _same_cell(session, source, fresh)
-        reused = not edited and cell is not None
-        if cell is None:
-            cell = (await _add_cell(session_manager, session_id, source))["id"]
-            added = True
+            reused = cell is not None
+            if cell is None:
+                cell = (await _add_cell(session_manager, session_id, source))["id"]
+                added = True
         target: str = cell
         mode: Literal["normal", "rerun"] = "rerun" if fresh else "normal"
         reran: list[dict[str, str]] = []
 
         async def edit_and_run(execution_state: Any) -> Any:
             # Under the reservation, so a busy refusal leaves an edited cell as it was.
-            if edited:
+            if edited and source is not None:
                 await _edit_cell(session_manager, session_id, target, source, by_its_run=True)
-            elif reused and _same_cell(session, source, fresh) != target:
+            elif reused and source is not None and _same_cell(session, source, fresh) != target:
                 # Edited, moved or removed while the run waited for the notebook.
                 raise _Refused(f"cell {target!r} changed while this run waited", "call `run` again")
             # The plan lists the target too.
@@ -1108,7 +1208,17 @@ async def _scratch_run(
             )
 
         try:
-            run = await _execute(session, session_id, cell, mode, operation=edit_and_run)
+            run = await _execute(
+                session, session_id, cell, mode, operation=edit_and_run, wait_seconds=wait_seconds
+            )
+        except RunGoesOn as goes_on:
+            started = session.notebook_state.get_cell(cell)
+            if started is not None:
+                _going_on.setdefault(session, {})[cell] = _GoingOn(
+                    started.source, goes_on.task, reran
+                )
+            await _agent_note(session_id, "mcp", f"started cell {cell}")
+            return _still_running(session_manager, session_id, cell, reran)
         except NotebookBusyError as exc:
             if added:
                 # Not left behind for a retry without `cell` to duplicate.
@@ -1123,7 +1233,18 @@ async def _scratch_run(
             )
     except _Refused as refused:
         return refused.view()
+    return _scratch_result(session_manager, session_id, session, cell, run, reran)
 
+
+def _scratch_result(
+    session_manager: SessionManager,
+    session_id: str,
+    session: NotebookSession,
+    cell: str,
+    run: RunResult,
+    reran: list[dict[str, str]],
+) -> dict[str, Any]:
+    """A finished run, compactly: what it showed and printed, or what to do about its failure."""
     view = _get_cell(session_manager, session_id, cell)
     out: dict[str, Any] = {
         "cell": cell,
@@ -1544,9 +1665,9 @@ def build_mcp_app(
         """Return one cell's full curated view: source, status, and outputs.
 
         For a cell that is running, waits up to ``wait_seconds`` for it to finish. One
-        still running after that has status ``running``, and on a worker that streams
-        its console, what it has printed so far. Errors if the notebook session or the
-        cell id does not exist.
+        still running after that has status ``running`` and what it has printed so far
+        (loop and R cells, and workers that do not stream, show theirs at the end). Errors
+        if the notebook session or the cell id does not exist.
         """
         if wait_seconds > 0:
             from strata.notebook.ws import wait_for_cell
@@ -1956,7 +2077,13 @@ def build_mcp_app(
         always_load = {"anthropic/alwaysLoad": True}
 
         @mcp.tool(meta=always_load)
-        async def run(source: str, cell: str | None = None, fresh: bool = False) -> dict[str, Any]:
+        async def run(
+            source: str | None = None,
+            cell: str | None = None,
+            fresh: bool = False,
+            wait_seconds: float | None = RUN_WAIT_SECONDS,
+            stop: bool = False,
+        ) -> dict[str, Any]:
             """Run Python in the scratchpad and return the result; it stays for later calls.
 
             Without ``cell``, adds a cell with ``source`` and runs it, or runs the
@@ -1967,7 +2094,13 @@ def build_mcp_app(
             ``fresh=True`` runs this cell again whatever its cache says; upstream
             cells still come from the cache when current.
 
-            Returns ``status`` (ok / error), ``value`` (what a trailing expression
+            A run that takes longer than ``wait_seconds`` returns status ``running``
+            with what it printed so far, and goes on: call ``run`` with its ``cell``
+            and no ``source`` to wait for the result, or with ``stop=True`` to end it.
+            Until then no other cell runs. Wait longer (null: to the end) only if your
+            client lets a tool call take that long; one it gives up on ends the run.
+
+            Returns ``status`` (ok / error / running), ``value`` (what a trailing expression
             showed), ``stdout`` / ``stderr``, ``traceback`` when the cell raised,
             ``defines``, ``reran`` (upstream cells brought up to date first, and why),
             ``path`` (a file holding an image the cell showed; read it to see the
@@ -1979,7 +2112,7 @@ def build_mcp_app(
             A failure that is not the cell's own exception carries a ``fix`` line
             saying what to do next, and so does an import the environment lacks.
             """
-            return await _scratch_run(session_manager, source, cell, fresh)
+            return await _scratch_run(session_manager, source, cell, fresh, wait_seconds, stop)
 
         @mcp.tool(meta=always_load)
         async def scratchpad(name: str | None = None) -> dict[str, Any]:

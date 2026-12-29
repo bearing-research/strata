@@ -1014,7 +1014,12 @@ def _dispatch_scratch_call(args: argparse.Namespace) -> int:
         else:
             source = Path(args.file).read_text(encoding="utf-8")
         name = "run"
-        arguments: dict[str, object] = {"source": source, "fresh": args.fresh}
+        # To the end: the shell, or whoever holds it, has its own say on how long that may be.
+        arguments: dict[str, object] = {
+            "source": source,
+            "fresh": args.fresh,
+            "wait_seconds": None,
+        }
         if args.cell:
             arguments["cell"] = args.cell
     else:

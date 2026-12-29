@@ -564,6 +564,89 @@ async def test_a_busy_notebook_leaves_the_cells_as_they_were(scratch, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_a_long_run_goes_on_and_its_cell_waits_for_it(scratch, tmp_path):
+    """Several MCP clients cancel a call after 60 seconds, and the run with it."""
+    sm, session_id = scratch
+    go, runs = tmp_path / "go", tmp_path / "runs"
+    source = (
+        "# @nocache\n"
+        "import time\nfrom pathlib import Path\n"
+        f"with Path({str(runs)!r}).open('a') as ran:\n    ran.write('x')\n"
+        "print('epoch 1', flush=True)\n"
+        f"while not Path({str(go)!r}).exists():\n    time.sleep(0.05)\n"
+        "total = 7\ntotal"
+    )
+
+    started = await _scratch_run(sm, source, wait_seconds=0.2)
+    cell = started["cell"]
+    assert started["status"] == "running"
+    assert f"cell={cell!r}" in started["next"] and "stop=True" in started["next"]
+    async with asyncio.timeout(60):
+        while "epoch 1" not in (await _scratch_run(sm, cell=cell, wait_seconds=0.1)).get(
+            "stdout", ""
+        ):
+            pass
+    # Asked for by its source, it is the same run; another has to wait its turn.
+    assert (await _scratch_run(sm, source, wait_seconds=0.1))["status"] == "running"
+    assert "run finishes" in (await _scratch_run(sm, "y = 1", wait_seconds=0.1))["fix"]
+    # Whoever gives up on waiting for it leaves it going.
+    waiting = asyncio.create_task(_scratch_run(sm, cell=cell, wait_seconds=600))
+    await asyncio.sleep(0.1)
+    waiting.cancel()
+    await asyncio.gather(waiting, return_exceptions=True)
+
+    go.touch()
+    async with asyncio.timeout(60):
+        done = await _scratch_run(sm, cell=cell)
+    assert (done["status"], done["value"]) == ("ok", 7)
+    assert "epoch 1" in done["stdout"]
+    assert runs.read_text() == "x"
+    assert [c.id for c in sm.get_session(session_id).notebook_state.cells] == [cell]
+
+    # Its result was given: the cell runs again.
+    assert (await _scratch_run(sm, cell=cell))["status"] == "ok"
+    assert runs.read_text() == "xx"
+
+
+@pytest.mark.asyncio
+async def test_a_long_run_that_ended_unwatched_tells_how_it_failed(scratch, tmp_path):
+    sm, session_id = scratch
+    go = tmp_path / "go"
+    source = (
+        "import time\nfrom pathlib import Path\n"
+        f"while not Path({str(go)!r}).exists():\n    time.sleep(0.05)\n"
+        "1 / 0"
+    )
+    cell = (await _scratch_run(sm, source, wait_seconds=0.2))["cell"]
+    go.touch()
+    async with asyncio.timeout(60):
+        while await ws.cells_under_run(session_id) != (set(), set()):
+            await asyncio.sleep(0.05)
+
+    failed = await _scratch_run(sm, cell=cell)
+    assert failed["status"] == "error" and "ZeroDivisionError" in failed["traceback"]
+
+
+@pytest.mark.asyncio
+async def test_a_long_run_can_be_stopped(scratch):
+    sm, _ = scratch
+    cell = (await _scratch_run(sm, "import time\ntime.sleep(600)", wait_seconds=0.2))["cell"]
+
+    stopped = await _scratch_run(sm, cell=cell, stop=True)
+    assert (stopped["cell"], stopped["status"]) == (cell, "cancelled")
+
+    assert "not running" in (await _scratch_run(sm, cell=cell, stop=True))["error"]
+    assert (await _scratch_run(sm, "x = 1"))["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_a_run_of_nothing_is_refused(scratch):
+    sm, _ = scratch
+    assert "`source`" in (await _scratch_run(sm))["fix"]
+    assert "`cell`" in (await _scratch_run(sm, "x = 1", stop=True))["fix"]
+
+
+@pytest.mark.asyncio
 async def test_a_failed_upstream_is_named_as_failed(scratch):
     sm, _ = scratch
     upstream = await _scratch_run(sm, "x = 1 / 0")
