@@ -5044,6 +5044,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <li><strong>A fetch can name the dataset it reads.</strong> <code># @fetch zones &lt;url&gt; doi=10.5061/dryad.8515</code>
   records the DOI with the result, so its lineage, publication page and RO-Crate lead to
   the published dataset and not only to a download address. Adding one re-runs nothing. (#1922)</li>
+<li><strong>What a cell reads from a bucket is in its results' lineage.</strong> A read-only <code>@mount</code> of
+  <code>s3://</code>, <code>gs://</code> or <code>az://</code> is recorded as an input, with a fingerprint of its listing, and
+  <code># @mount raw s3://noaa-ghcn-pds/csv doi=10.7289/V5D21VHZ</code> names the dataset its files are
+  from. A publication shows both; it leaves the address out unless the mount was read
+  anonymously from the provider's own service. Results stored before gain it when their cell runs again. (#1926)</li>
 <li><strong>A worker can install from a private package index.</strong> <code>STRATA_WORKER_PACKAGE_LOGINS</code>
   holds the index's address with its login, and the worker fetches the packages a notebook's
   lock has there itself, so neither uv, a package's build nor a cell is given the login. (#1914)</li>
@@ -6214,6 +6219,8 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <li><strong>A cell whose agent stopped waiting can run again at once.</strong> When an MCP client gave up
   on a <code>run_cell</code>, the cell stopped but was refused as already running for up to a
   minute. (#1917)</li>
+<li><strong>Saving the Mounts panel keeps what it does not edit.</strong> A mount's <code>options</code> and
+  <code>credential</code> were removed from <code>notebook.toml</code> by saving any mount there. (#1926)</li>
 <li><strong>A table shows the labels its rows have.</strong> What <code>describe()</code>, <code>corr()</code> or a frame indexed
   by dates or names gives was shown without its unnamed index, so its rows could not be told
   apart. Such an index now leads as <code>index</code>, the name <code>reset_index</code> gives it, and can be

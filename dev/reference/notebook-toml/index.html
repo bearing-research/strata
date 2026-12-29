@@ -4808,6 +4808,11 @@ empty field removes its key, and the other keys stay as written.</p>
 <td>string | absent</td>
 <td>Name of a server-defined credential (<a href="#named-credentials">Named credentials</a>) whose fields become fsspec storage options, so no secret lives in this file. <code>options</code> still win on a shared key.</td>
 </tr>
+<tr>
+<td><code>doi</code></td>
+<td>string | absent</td>
+<td>The published dataset the files are from, bare (<code>10.5061/dryad.8515</code>). Recorded with each result that reads the mount; changing it reruns nothing.</td>
+</tr>
 </tbody>
 </table>
 <p>Cell-level mounts (<code>[[mounts]]</code> in a <a href="#cellsidtoml-a-cells-entry">cell's entry</a>) supplement notebook-level ones.</p>

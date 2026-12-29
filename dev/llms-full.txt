@@ -9699,7 +9699,23 @@ cell's entry lists every variant's files, merged per mount, once every variant h
 succeeded; a path two variants wrote keeps the later one's. Loop, SQL and prompt
 cells do not record writes, so a successful run of one drops the entry too.
 
-Format: `# @mount <name> <uri> [ro|rw] [credential=<name>]`. Defaults to `ro` (read-only) if the mode is omitted. `credential=` names a [server-defined credential](https://bearingresearch.com/strata/dev/reference/notebook-toml/#named-credentials) instead of putting a secret in the cell. On a server that sets `STRATA_NOTEBOOK_CREDENTIAL_WRITERS`, an `rw` mount of `s3://`, `gs://` or `az://` must write through credentials its run's principal is listed for (its `credential=` and the server's default for that scheme, each when set), or the cell fails before it runs; a remote `rw` mount with neither is refused; a credential that `STRATA_NOTEBOOK_CREDENTIAL_PATHS` restricts fails in any notebook outside its directories. The mount name must be a valid Python identifier (it's an injected variable).
+Format: `# @mount <name> <uri> [ro|rw] [credential=<name>] [doi=<doi>]`. Defaults to `ro` (read-only) if the mode is omitted. `credential=` names a [server-defined credential](https://bearingresearch.com/strata/dev/reference/notebook-toml/#named-credentials) instead of putting a secret in the cell. On a server that sets `STRATA_NOTEBOOK_CREDENTIAL_WRITERS`, an `rw` mount of `s3://`, `gs://` or `az://` must write through credentials its run's principal is listed for (its `credential=` and the server's default for that scheme, each when set), or the cell fails before it runs; a remote `rw` mount with neither is refused; a credential that `STRATA_NOTEBOOK_CREDENTIAL_PATHS` restricts fails in any notebook outside its directories. The mount name must be a valid Python identifier (it's an injected variable).
+
+`doi=<doi>` says which published dataset the files are from, such as
+`doi=10.5061/dryad.8515` (a `doi:` or `https://doi.org/` in front is dropped). It is
+recorded, not checked: adding one reruns nothing, and a result stored before has it
+once its cell runs again.
+
+**What a cell reads through a mount is in its results' lineage.** Each result names the
+`s3://`, `gs://` or `az://` address of every `ro` mount its cell read, with a fingerprint
+of the listing (or the `pin`) and the dataset's DOI. A local folder is named only when
+its line has a `doi=`. On a [publication](https://bearingresearch.com/strata/dev/notebook/publishing/) the address is
+shown only when the mount was read anonymously (`anon = true`, or `token = "anon"` on
+`gs://`, in its options or its credential) from the provider's own service, not another
+`endpoint_url`. Any other bucket, and a local folder, reads
+"address not shown", with its DOI if it has one. The cell's source is published as
+written, so an address in a `# @mount` line is visible there: name a private bucket in
+`notebook.toml`, not in the cell.
 
 The annotation takes nothing else. A mount every cell can name, a `pin` and fsspec
 `options` (such as `anon` or `endpoint_url`) go in `notebook.toml` under
@@ -12313,6 +12329,13 @@ crate it is a `File` whose `@id` is the URL, with that `sha256` and the
 retrieval time as `sdDatePublished`. The digest describes what was read, and
 the URL may serve something else now. A step stored before retrieval times were
 recorded shows only when it ran.
+
+A bucket a step read through [`@mount`](https://bearingresearch.com/strata/dev/guides/data/mounts/) is an external input
+too, with the dataset's DOI when its line names one. Its address is shown only when the
+step read it anonymously; any other bucket, or a local folder, reads "address not shown".
+In the crate it is a `Dataset`, and one whose address is left out is
+`#private-files-<n>`. The source of a step is published as written, so an address in
+its own `# @mount` line is there to read.
 
 A Snowflake or BigQuery cell with [`-- @cache snapshot`](https://bearingresearch.com/strata/dev/reference/annotations/sql/#cache),
 published or upstream of what is, shows the moment of the warehouse state it
@@ -17278,6 +17301,7 @@ Each mount becomes a `pathlib.Path` variable in the cell namespace. Cells access
 | `pin` | string \| absent | Pinned version/etag - disables auto-fingerprinting. |
 | `options` | table | Backend storage options passed through to fsspec. Common keys: `anon`, `endpoint_url`, `profile`. On a service-mode server and on a remote worker only a few keys are allowed ([below](#mount-options-on-a-shared-server)). |
 | `credential` | string \| absent | Name of a server-defined credential ([Named credentials](#named-credentials)) whose fields become fsspec storage options, so no secret lives in this file. `options` still win on a shared key. |
+| `doi` | string \| absent | The published dataset the files are from, bare (`10.5061/dryad.8515`). Recorded with each result that reads the mount; changing it reruns nothing. |
 
 Cell-level mounts (`[[mounts]]` in a [cell's entry](#cellsidtoml-a-cells-entry)) supplement notebook-level ones.
 
@@ -19586,6 +19610,12 @@ serves at the next run, so a preflight can flag them from this list. A pinned
 or `refetch=never` fetch carried under `include=all` runs on the importing side
 without its URL.
 
+`mount_datasets` lists each read-only mount a cell reads that names a dataset, with its
+cell, name and `doi`. It leaves out the address. That is in the notebook's own files, and in
+`artifacts.json` in each result's `records` (`input_versions`, and the `mounts_read`
+param) and `key_parts`, so a host that shares a snapshot and keeps a bucket's address
+back removes it from all of them.
+
 The same bundle offline: `strata export <path> --to snapshot --out snap.zip
 --include all`.
 
@@ -19820,7 +19850,7 @@ by that team store, after this server's own gate.
 | --- | --- | --- | --- |
 | `GET` | `/v1/artifacts/{id}/v/{n}` | read | An artifact version's metadata, including `input_versions` |
 | `DELETE` | `/v1/artifacts/{id}/v/{n}` | personal | Delete a version, its blob and its name pointers; a published version is a `409` until withdrawn |
-| `GET` | `/v1/artifacts/{id}/v/{n}/lineage` | read | The transitive input graph (artifacts and tables), up to `max_depth` |
+| `GET` | `/v1/artifacts/{id}/v/{n}/lineage` | read | The transitive input graph (artifacts, tables, fetched URLs and mounts), up to `max_depth` |
 | `GET` | `/v1/artifacts/{id}/v/{n}/dependents` | read | Ready artifacts that take this one as a direct input |
 | `GET` | `/v1/artifacts/{id}/v/{n}/files` | read | An `# @output_dir` folder's files, by path: each one's `size`, `sha256`, and the `artifact_id` and `version` whose `/data` serves its bytes. Not a folder is a `400`; a manifest that cannot be read, a path that leaves the folder, or a file the folder's tenant does not hold is a `404` |
 | `GET` | `/v1/artifacts/{id}/v/{n}/tags` | read | The version's tags |

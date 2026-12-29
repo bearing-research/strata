@@ -4260,7 +4260,21 @@ hit or a run-all batch too), or the cell's deletion, drops it. A <code># @per_va
 cell's entry lists every variant's files, merged per mount, once every variant has
 succeeded; a path two variants wrote keeps the later one's. Loop, SQL and prompt
 cells do not record writes, so a successful run of one drops the entry too.</p>
-<p>Format: <code># @mount &lt;name&gt; &lt;uri&gt; [ro|rw] [credential=&lt;name&gt;]</code>. Defaults to <code>ro</code> (read-only) if the mode is omitted. <code>credential=</code> names a <a href="../../../reference/notebook-toml/#named-credentials">server-defined credential</a> instead of putting a secret in the cell. On a server that sets <code>STRATA_NOTEBOOK_CREDENTIAL_WRITERS</code>, an <code>rw</code> mount of <code>s3://</code>, <code>gs://</code> or <code>az://</code> must write through credentials its run's principal is listed for (its <code>credential=</code> and the server's default for that scheme, each when set), or the cell fails before it runs; a remote <code>rw</code> mount with neither is refused; a credential that <code>STRATA_NOTEBOOK_CREDENTIAL_PATHS</code> restricts fails in any notebook outside its directories. The mount name must be a valid Python identifier (it's an injected variable).</p>
+<p>Format: <code># @mount &lt;name&gt; &lt;uri&gt; [ro|rw] [credential=&lt;name&gt;] [doi=&lt;doi&gt;]</code>. Defaults to <code>ro</code> (read-only) if the mode is omitted. <code>credential=</code> names a <a href="../../../reference/notebook-toml/#named-credentials">server-defined credential</a> instead of putting a secret in the cell. On a server that sets <code>STRATA_NOTEBOOK_CREDENTIAL_WRITERS</code>, an <code>rw</code> mount of <code>s3://</code>, <code>gs://</code> or <code>az://</code> must write through credentials its run's principal is listed for (its <code>credential=</code> and the server's default for that scheme, each when set), or the cell fails before it runs; a remote <code>rw</code> mount with neither is refused; a credential that <code>STRATA_NOTEBOOK_CREDENTIAL_PATHS</code> restricts fails in any notebook outside its directories. The mount name must be a valid Python identifier (it's an injected variable).</p>
+<p><code>doi=&lt;doi&gt;</code> says which published dataset the files are from, such as
+<code>doi=10.5061/dryad.8515</code> (a <code>doi:</code> or <code>https://doi.org/</code> in front is dropped). It is
+recorded, not checked: adding one reruns nothing, and a result stored before has it
+once its cell runs again.</p>
+<p><strong>What a cell reads through a mount is in its results' lineage.</strong> Each result names the
+<code>s3://</code>, <code>gs://</code> or <code>az://</code> address of every <code>ro</code> mount its cell read, with a fingerprint
+of the listing (or the <code>pin</code>) and the dataset's DOI. A local folder is named only when
+its line has a <code>doi=</code>. On a <a href="../../../notebook/publishing/">publication</a> the address is
+shown only when the mount was read anonymously (<code>anon = true</code>, or <code>token = "anon"</code> on
+<code>gs://</code>, in its options or its credential) from the provider's own service, not another
+<code>endpoint_url</code>. Any other bucket, and a local folder, reads
+"address not shown", with its DOI if it has one. The cell's source is published as
+written, so an address in a <code># @mount</code> line is visible there: name a private bucket in
+<code>notebook.toml</code>, not in the cell.</p>
 <p>The annotation takes nothing else. A mount every cell can name, a <code>pin</code> and fsspec
 <code>options</code> (such as <code>anon</code> or <code>endpoint_url</code>) go in <code>notebook.toml</code> under
 <a href="../../../reference/notebook-toml/#mounts-filesystem-mounts"><code>[[mounts]]</code></a>. A pinned

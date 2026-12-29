@@ -7465,6 +7465,11 @@ is the input a snapshot cannot vouch for, since its bytes are whatever the URL
 serves at the next run, so a preflight can flag them from this list. A pinned
 or <code>refetch=never</code> fetch carried under <code>include=all</code> runs on the importing side
 without its URL.</p>
+<p><code>mount_datasets</code> lists each read-only mount a cell reads that names a dataset, with its
+cell, name and <code>doi</code>. It leaves out the address. That is in the notebook's own files, and in
+<code>artifacts.json</code> in each result's <code>records</code> (<code>input_versions</code>, and the <code>mounts_read</code>
+param) and <code>key_parts</code>, so a host that shares a snapshot and keeps a bucket's address
+back removes it from all of them.</p>
 <p>The same bundle offline: <code>strata export &lt;path&gt; --to snapshot --out snap.zip
 --include all</code>.</p>
 <h2 id="runtime">Runtime<a class="headerlink" href="#runtime" title="Permanent link">&para;</a></h2>
@@ -7659,7 +7664,7 @@ by that team store, after this server's own gate.</p>
 <td><code>GET</code></td>
 <td><code>/v1/artifacts/{id}/v/{n}/lineage</code></td>
 <td>read</td>
-<td>The transitive input graph (artifacts and tables), up to <code>max_depth</code></td>
+<td>The transitive input graph (artifacts, tables, fetched URLs and mounts), up to <code>max_depth</code></td>
 </tr>
 <tr>
 <td><code>GET</code></td>

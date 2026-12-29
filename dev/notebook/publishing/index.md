@@ -228,6 +228,13 @@ retrieval time as `sdDatePublished`. The digest describes what was read, and
 the URL may serve something else now. A step stored before retrieval times were
 recorded shows only when it ran.
 
+A bucket a step read through [`@mount`](https://bearingresearch.com/strata/dev/guides/data/mounts/) is an external input
+too, with the dataset's DOI when its line names one. Its address is shown only when the
+step read it anonymously; any other bucket, or a local folder, reads "address not shown".
+In the crate it is a `Dataset`, and one whose address is left out is
+`#private-files-<n>`. The source of a step is published as written, so an address in
+its own `# @mount` line is there to read.
+
 A Snowflake or BigQuery cell with [`-- @cache snapshot`](https://bearingresearch.com/strata/dev/reference/annotations/sql/#cache),
 published or upstream of what is, shows the moment of the warehouse state it
 read ("Warehouse state as of") and how long the warehouse keeps that state

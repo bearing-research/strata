@@ -100,6 +100,7 @@ Each mount becomes a `pathlib.Path` variable in the cell namespace. Cells access
 | `pin` | string \| absent | Pinned version/etag - disables auto-fingerprinting. |
 | `options` | table | Backend storage options passed through to fsspec. Common keys: `anon`, `endpoint_url`, `profile`. On a service-mode server and on a remote worker only a few keys are allowed ([below](#mount-options-on-a-shared-server)). |
 | `credential` | string \| absent | Name of a server-defined credential ([Named credentials](#named-credentials)) whose fields become fsspec storage options, so no secret lives in this file. `options` still win on a shared key. |
+| `doi` | string \| absent | The published dataset the files are from, bare (`10.5061/dryad.8515`). Recorded with each result that reads the mount; changing it reruns nothing. |
 
 Cell-level mounts (`[[mounts]]` in a [cell's entry](#cellsidtoml-a-cells-entry)) supplement notebook-level ones.
 
