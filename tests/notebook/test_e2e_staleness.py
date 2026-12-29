@@ -189,6 +189,7 @@ class TestARestEditDuringARun:
             .add_cell(
                 "b",
                 "import pathlib, time\n"
+                f"pathlib.Path({str(self._started(release))!r}).touch()\n"
                 f"while not pathlib.Path({str(release)!r}).exists():\n"
                 "    time.sleep(0.05)\n"
                 "y = x + 1",
@@ -197,10 +198,14 @@ class TestARestEditDuringARun:
             .add_cell("c", "z = y * 10\nz", "b")
         )
 
-    def _wait_for_b(self, session):
-        """Until b takes over as the running cell, which is told before or after a's result."""
-        deadline = time.monotonic() + 10
-        while session.notebook_state.get_cell("b").status.value != "running":
+    def _started(self, release: Path) -> Path:
+        return release.with_name("b_started")
+
+    def _wait_for_b(self, release: Path):
+        """Until b's code runs. Its status says running a moment before, while Run All still
+        checks what b reads: a deleted before that check is b's own input gone."""
+        deadline = time.monotonic() + 60
+        while not self._started(release).exists():
             assert time.monotonic() < deadline, "b never started"
             time.sleep(0.01)
 
@@ -237,7 +242,7 @@ class TestARestEditDuringARun:
                 ws.run_all()
                 ws.receive_until("cell_status", cell_id="a", status="ready", max_messages=300)
 
-                self._wait_for_b(session)
+                self._wait_for_b(release)
 
                 assert client.delete(f"/v1/notebooks/{sid}/cells/a").status_code == 200
                 assert session.notebook_state.get_cell("b").status.value == "running"
@@ -262,7 +267,7 @@ class TestARestEditDuringARun:
             with ws_connect(client, sid) as ws:
                 ws.run_all()
                 ws.receive_until("cell_status", cell_id=giver, status="ready", max_messages=300)
-                self._wait_for_b(session)
+                self._wait_for_b(release)
                 url = f"/v1/notebooks/{sid}/cells/{giver}"
                 if change.startswith("delete"):
                     changed = client.delete(url)
