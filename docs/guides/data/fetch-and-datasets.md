@@ -27,7 +27,7 @@ Format:
 - **`doi=<doi>` says which published dataset the bytes are from**, such as
   `doi=10.5061/dryad.8515` (a `doi:` or `https://doi.org/` in front is dropped).
   A download address often does not name its dataset, and the DOI is what a paper
-  cites. The lineage carries it, a [publication](../../notebook/publishing.md) page
+  cites. A result's Lineage links to it, a [publication](../../notebook/publishing.md) page
   shows it beside the URL, and the RO-Crate links the file to the dataset. It
   changes nothing about the run, so adding one leaves the cell's result current; a
   result stored before is without it until you rerun the cell (`↻`), since a normal run

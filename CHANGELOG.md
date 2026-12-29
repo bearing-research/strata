@@ -562,6 +562,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   a download. One that loads from other hosts (plotly's and altair's CDNs) names them
   and waits for the reader to load it, so opening the link still contacts no one else.
   (#1736)
+- **Lineage links a fetch or a mount to the dataset its cell names.** (#1927)
+- **An `@each` or `@per_variant` cell says how many of its runs are done.** "3 of 10 done"
+  and the ones that failed, also on a page opened mid-run, in place of a chip for each. A
+  cell's header no longer repeats its annotations, and a long line of code no longer slides
+  over the line numbers. (#1927)
 
 ### Changed
 

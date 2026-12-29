@@ -95,6 +95,28 @@ def test_reload_preserves_ready_leaf_runtime_state(tmp_path: Path):
     assert cell.status == "ready"
 
 
+def test_a_running_fan_out_keeps_what_failed_and_its_latest(tmp_path: Path):
+    """A page opened mid-run learns how far it is, however many instances there are."""
+    notebook_dir = create_notebook(tmp_path, "fan_out")
+    add_cell_to_notebook(notebook_dir, "c1")
+    write_cell(notebook_dir, "c1", "x = 1")
+    session = SessionManager().open_notebook(notebook_dir)
+
+    def indexes() -> list[int]:
+        cell = session.notebook_state.get_cell("c1")
+        assert cell is not None
+        return [p["index"] for p in session.serialize_cell(cell).get("variant_progress", [])]
+
+    session.mark_cell_running("c1")
+    for index in range(5):
+        session.record_variant_progress("c1", {"index": index, "success": index != 1})
+    assert indexes() == [1, 4]
+    session.reload()
+    assert indexes() == [1, 4]
+    session.mark_cell_running("c1")
+    assert indexes() == []
+
+
 def test_cold_open_restores_a_leaf_whose_only_product_is_stdout(tmp_path: Path):
     """A leaf stores its console under a provenance subkey; a cold open must find it."""
     notebook_dir = create_notebook(tmp_path, "cold_open_leaf")
