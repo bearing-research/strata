@@ -7191,7 +7191,8 @@ endpoint blocks the request until the sync finishes.</p>
 <a id="__codelineno-56-4" name="__codelineno-56-4" href="#__codelineno-56-4"></a><span class="p">}</span>
 </code></pre></div>
 <p>Actions: <code>add</code>, <code>remove</code> and <code>r_add</code> (each needs <code>package</code>), <code>sync</code>, <code>import</code>,
-<code>r_init</code>. A Python version change goes through
+<code>r_init</code>. <code>add</code> takes <code>"packages": ["scipy", "matplotlib"]</code> in place of <code>package</code> to add
+several in one resolve. A Python version change goes through
 <a href="#change-python-version">Change Python Version</a>. Returns <strong>202</strong> with the job.</p>
 <p>For <code>import</code>, send exactly one of <code>requirements</code> or <code>environment_yaml</code>.</p>
 <h3 id="change-python-version">Change Python version<a class="headerlink" href="#change-python-version" title="Permanent link">&para;</a></h3>
