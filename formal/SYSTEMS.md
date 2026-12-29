@@ -22,7 +22,9 @@ Findings 1–12 are in [`FINDINGS.md`](FINDINGS.md). The ledger's own systems
 the `bearing-research/vestigo` repository, under `formal/`; section 7 says
 which of their properties Strata relies on.
 
-Reviewed against `main` on 2026-11-22.
+Reviewed against `main` on 2026-11-22. On 2026-12-28 the changes since were read against
+sections 1, 2, 8 and 10, whose models mirror code, and sections 13 to 15 were added for
+systems new since. The others stand as their own pull requests left them.
 
 ## 1. Stream admission (QoS)
 
@@ -169,19 +171,28 @@ edit's recompute leaves the running cell's status alone.
 
 **Actors.** One execution per notebook (`NotebookExecutionState`, shared by
 the WebSocket, REST and MCP), but one execution runs several cells: a target
-runs its stale upstreams inline, and Run All batches cells. Edits arrive from
+runs its stale upstreams inline, and Run All batches cells. In a batch the next
+cell's code starts while the outputs of the one before it are made final, so two
+cells run at once (`NotebookExecutionState.in_flight`). Edits arrive from
 the WebSocket, REST (`PUT /cells/{id}`) and MCP (`ops.edit_cell`, which
-reloads the session).
+reloads the session, as adding, moving and configuring cells does). An edit's walk
+runs in a thread, and so do those after a mount is hashed, a secret is fetched and
+the periodic look at declared inputs: runs start and end under it.
 
 | ID | Property | Checked by |
 | --- | --- | --- |
 | NB-1 | A cell shown ready holds the result its current key names. | model `Staleness_Patched` (findings 11 and 14; `Staleness_BatchEdit` shows 14); test `tests/notebook/test_batch_running_status.py::test_a_batched_cell_edited_while_it_waits_is_not_shown_ready` |
-| NB-2 | The executing cell is shown running, and no edit changes the source its run has. | model `Staleness_Patched` (findings 11 and 15; `Staleness_ApiEdit` shows 15); tests `tests/notebook/test_e2e_staleness.py::TestAnEditDuringARun` (WebSocket), `::TestARestEditDuringARun` (REST), `tests/notebook/test_mcp_server.py::test_an_agent_edit_of_the_running_cell_is_refused` (MCP) |
+| NB-2 | Every executing cell is shown running, and no edit changes the source its run has. | model `Staleness_Patched` (findings 11, 15, 37 and 38; `Staleness_ApiEdit` shows 15, `Staleness_EditWalk` 37, `Staleness_ReloadOverlap` 38); tests `tests/notebook/test_batch_running_status.py::test_a_cell_that_starts_during_a_walk_stays_running`, `::test_a_reload_leaves_every_batched_cell_running`, `tests/notebook/test_e2e_staleness.py::TestAnEditDuringARun` (WebSocket), `::TestARestEditDuringARun` (REST), `tests/notebook/test_mcp_server.py::test_an_agent_edit_of_the_running_cell_is_refused` (MCP) |
 | NB-3 | Sequential edits and runs keep statuses and values consistent. | property `test_staleness_properties.py` (diamond of plain Python cells, through the real WebSocket) |
 
-**What `Staleness.tla` leaves out.** It models the three edit paths, single
-runs that start on a ready upstream, and Run All with its frozen sources, over
-a chain of three cells. It leaves out: upstreams run inline (and "run this
+**What `Staleness.tla` leaves out.** It models the three edit paths, the walk
+off the loop, single runs that start on a ready upstream, and Run All with its
+frozen sources and overlapping cells, over a chain of three cells. The thread
+writes all its verdicts in one step there; in the code it asks which cells run,
+then writes, one cell at a time, so a run that starts between the two (a few
+instructions) is still shown its old status until it ends. The frames are not
+modelled: `_broadcast_staleness_updates` drops a verdict its cell no longer has
+(test `test_a_verdict_is_not_sent_once_its_cell_runs`). It also leaves out: upstreams run inline (and "run this
 only" on stale ones); readiness by content key, under which an edit back to
 an old source is ready again once that result is latest (the model's source
 versions only grow); uncached leaves, which the walk calls idle after a run
@@ -261,3 +272,41 @@ it (`notebook/each.py`, `cell_paths/fanout.py`).
 | PROV-2 | `CacheKey.to_hex`'s `\|` separator cannot be forged. | construction: a collision needs a file path starting with digits and `\|` |
 | PROV-3 | Equal transform specs serialize to the same bytes, and different ones differ; so do `scan@v1` scans. | property `test_encoding_properties.py`: the canonical JSON reads back as the spec, with each value's type, whatever order `params` was built in; and two scans share an identity hash only when they are one scan (the oracle compares fields with their types and filters as a multiset). Finding 34: the `scan@v1` identity hash joined labelled fields with no separator, so one field's text could run into the next's, and the filter fingerprint encoded a value only as its wire spelling, so a string spelling a date was that date; both pinned as examples. The identity is now canonical JSON over named fields; the filter fingerprint carries each value's type, and it, the projection and the reading fingerprints are full SHA-256 digests (were 64-bit prefixes). |
 | PROV-4 | Signed URLs sign a canonical encoding. | construction: `json.dumps(…, sort_keys=True)` |
+
+## 13. What a lost remote run left
+
+**What it is.** A run with `# @output_dir` folders on an HTTP worker is recorded in
+`.strata/remote_runs.json` from its dispatch until its result arrives
+(`notebook/left_runs.py`). When the result never comes, the worker keeps the run's
+directory, and a collection (in a thread after the failure, or when the SSH worker is
+added again) stores its files as a failed version, asks the worker to remove them and
+drops the record. A run's directory is live while its lock is held (`run_dirs.py`).
+
+| ID | Property | Checked by |
+| --- | --- | --- |
+| LEFT-1 | A run still going, here or on its worker, is never collected or dropped. | test `tests/notebook/test_left_runs.py::TestTracking::test_a_dispatch_is_underway_before_it_is_recorded`, `::TestCollecting::test_a_run_still_going_stays_recorded`, `::TestWhatTheWorkerKeeps::test_a_live_run_is_running_and_none_of_its_files_is_served` |
+| LEFT-2 | A lost run is kept once. | test `tests/notebook/test_left_runs.py::TestCollectingSafely::test_a_collection_waits_for_one_underway`, `::test_a_lost_signed_run_is_kept_once`. Lead: a process that dies after a run is kept and before its record is dropped keeps it a second time, as another failed version of the same files. |
+
+## 14. Cell order keys
+
+**What it is.** Each cell's entry holds a fractional `order` key, and cells sort by it
+(`notebook/order_keys.py`), so placing or moving a cell writes that cell's file alone.
+A placed key ends in random digits, so two branches that add a cell at one place
+merge with distinct keys.
+
+| ID | Property | Checked by |
+| --- | --- | --- |
+| ORD-1 | Whatever keys the entries hold, new keys leave the cells in the order asked for, and as many keys as can stay do. | property `test_order_key_properties.py`: keys at both ends of the range and beside each other, missing and broken ones, against string order and a brute-force search |
+| ORD-2 | Two branches that each place a cell keep each where it was put after a merge. | property `test_order_key_properties.py`. Distinct keys rest on the random digits (about 36 bits). A move on each branch is not checked. |
+
+## 15. A worker's input cache
+
+**What it is.** A signed worker keeps the inputs its runs were sent, by sha256, in a
+`recondo.Cache` shared by its processes, each sealed with a key derived from that sha256
+(`notebook/worker_inputs.py`). A cell runs as the worker's own user, so it can write any
+entry.
+
+| ID | Property | Checked by |
+| --- | --- | --- |
+| WIN-1 | A cell reads the bytes its manifest names, whatever was done to the cache. | construction: `fetch` hashes what it opened against the manifest's sha256 and downloads on a mismatch; test `tests/notebook/test_worker_inputs.py::test_an_entry_that_was_changed_is_downloaded_again` |
+| WIN-2 | A cell cannot read an input it was not sent. | test `tests/notebook/test_worker_inputs.py::test_a_cell_cannot_read_an_input_it_was_not_sent`. Rests on the sha256 staying off the disk. |

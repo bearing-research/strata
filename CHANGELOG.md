@@ -1227,6 +1227,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A running cell keeps its running mark while you edit the notebook.** During Run All, an
+  edit of another cell, or adding or moving one, could show the running cell as idle or
+  stale, without its stop button, until it finished. (#1936)
 - **What an `@each` cell saves and imports reaches the rest of the notebook.** Its
   displays, an `@output_dir` listing among them, left the page once another cell ran.
   Listing its folders over REST failed. A module it imports was read by the next cell as

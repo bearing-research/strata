@@ -37,6 +37,8 @@ the replay becomes the fix's regression test.
 | `tla/Staleness_EditDuringRun.cfg` | An upstream edited while a downstream runs. Violates `RunningShown` (finding 11) |
 | `tla/Staleness_ApiEdit.cfg` | A REST or MCP edit during a run. Violates `RunningShown` (finding 15) |
 | `tla/Staleness_BatchEdit.cfg` | A Run All cell edited while it waits. Violates `ReadyMeansCurrent` (finding 14) |
+| `tla/Staleness_EditWalk.cfg` | A cell starts while an edit's walk is in its thread. Violates `RunningShown` (finding 37) |
+| `tla/Staleness_ReloadOverlap.cfg` | The session reloads while two batched cells run. Violates `RunningShown` (finding 38) |
 | `tla/Staleness_Patched.cfg` | The code as it is. All invariants hold |
 | `tla/LocalRun.tla` | A local cell run holding its build's lease: releases, the renewal task, lapses, a rival process that resumes the build, the run's close (SYSTEMS 10) |
 | `tla/LocalRun_Lapse.cfg` | The code before the fix. Violates `NoNeedlessFence` (finding 13) |
@@ -55,6 +57,7 @@ the replay becomes the fix's regression test.
 | `test_run_all_properties.py` | Differential property: random notebooks (in-place mutation, failures, functions and modules, `@nocache`, `@loop`, cells Run All runs on their own) run with Run All and cell by cell, fresh and after an edit, leave the same statuses and stored values (BAT-1); Run All runs a counted `@nocache` cell once (BAT-2) |
 | `test_bounds_pruning_properties.py` | Pruning by truncated string bounds and NaN-bearing doubles, files, row groups and equality deletes, keeps every live row (PR-2) |
 | `test_encoding_properties.py` | Transform specs read back from their canonical JSON, and two `scan@v1` scans share an identity hash only when they are one scan (PROV-3); a deny on any name of a table refuses every URI that loads it (ACL-2) |
+| `test_order_key_properties.py` | New order keys leave cells in the order asked for and keep every key they can (ORD-1), and two branches' cells merge where each was put (ORD-2) |
 | `test_cache_soundness_properties.py` | Stateful property: a long-lived planner and row-group cache serve exactly the live rows of a real Iceberg table under writes, deletes, schema evolution and recreation (CK-1, PR-2, MD-2) |
 
 The artifact lifecycle and build lease models live in the

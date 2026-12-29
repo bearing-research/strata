@@ -88,6 +88,14 @@ in [`README.md`](README.md).
   no separator, and the filter fingerprint could not tell a string spelling a date from
   the date. Random scans never build a boundary collision, so the property pins both
   pairs as examples; a "spelled" pair mode finds the second unaided.
+- **2026-12-28 review:** `main` had moved 204 commits since the last one, and CI ran the
+  models and properties green all along. Reading the changes against the models found
+  that `Staleness.tla` no longer had two of the code's steps: a batched cell starts while
+  the one before it settles (#1799), and an edit's walk runs off the loop. With
+  both in, it shows findings 37 and 38, fixed. `Admission.tla`, `Streams.tla`,
+  `LocalRun.tla` and `LocalOpen.tla` still match what they mirror. A green model says
+  nothing of steps the code has gained since: read the diff of what it mirrors.
+  SYSTEMS 13 to 15 are new; the open lead is in LEFT-2.
 
 ## Conventions
 

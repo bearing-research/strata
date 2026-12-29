@@ -239,3 +239,125 @@ async def test_a_batch_that_raises_leaves_no_cell_in_flight(tmp_path, monkeypatc
 
     assert state.in_flight == []
     assert state.executing() == set()
+
+
+def _run_begins_during_the_walk(monkeypatch, session, state, cell_id: str) -> None:
+    """The next staleness walk off the loop meets a run of *cell_id* that starts under it."""
+    fingerprints = session._outside_world_fingerprints
+    loop = asyncio.get_running_loop()
+
+    async def start() -> None:
+        state.running_cell = cell_id
+        session.mark_cell_running(cell_id)
+
+    def walk():
+        gathered = fingerprints()
+        asyncio.run_coroutine_threadsafe(start(), loop).result(30)
+        return gathered
+
+    monkeypatch.setattr(session, "_outside_world_fingerprints", walk)
+
+
+async def _ws_edit(session, state) -> None:
+    from strata.notebook.ws import _handle_cell_source_update
+    from tests.notebook.e2e_fixtures import FakeNotebookWebSocket
+
+    payload = {"cell_id": "sink", "source": "w = y * 10\n"}
+    await _handle_cell_source_update(FakeNotebookWebSocket(), session, payload, state, session.id)
+
+
+async def _rest_edit(session, state) -> None:
+    from strata.notebook.routes import UpdateCellSourceRequest, update_cell_source
+
+    await update_cell_source(
+        session.id, session, "sink", UpdateCellSourceRequest(source="w = y * 10\n")
+    )
+
+
+async def _mount_hashed(session, state) -> None:
+    from strata.notebook.ws import refresh_staleness
+
+    await refresh_staleness(session)
+
+
+async def _secret_fetched(session, state) -> None:
+    def merge() -> None:
+        for cell in session.notebook_state.cells:
+            cell.env = {"FETCHED": "now"}
+
+    session._merge_secrets = merge
+    await session.refresh_secrets_async()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recompute", [_ws_edit, _rest_edit, _mount_hashed, _secret_fetched])
+async def test_a_cell_that_starts_during_a_walk_stays_running(tmp_path, monkeypatch, recompute):
+    """The walk is off the loop, so a Run All goes on to its next cell under it.
+
+    Finding 37 (formal/tla/Staleness.tla).
+    """
+    from strata.notebook import ws
+
+    session = _session(tmp_path, [*_TWO, ("sink", "w = y\n", "second")])
+    state = ws.NotebookExecutionState()
+    monkeypatch.setitem(ws._notebook_execution_state, session.id, state)
+    sent = _capture(monkeypatch)
+    _run_begins_during_the_walk(monkeypatch, session, state, "second")
+
+    await recompute(session, state)
+
+    assert session.notebook_state.get_cell("second").status == CellStatus.RUNNING
+    assert _statuses(sent, "second") == []
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_is_not_sent_once_its_cell_runs(tmp_path, monkeypatch):
+    """A cell that starts between an edit's walk and its frames says so itself."""
+    from strata.notebook import ws
+
+    session = _session(tmp_path, [*_TWO, ("sink", "w = y\n", "second")])
+    state = ws.NotebookExecutionState()
+    monkeypatch.setitem(ws._notebook_execution_state, session.id, state)
+    sent: list[dict[str, Any]] = []
+
+    async def record(notebook_id: str, message: dict[str, Any], **kwargs: Any) -> None:
+        sent.append(message)
+        if message["type"] == "dag_update":
+            session.mark_cell_running("second")
+
+    monkeypatch.setattr(ws, "_broadcast_message", record)
+
+    await _ws_edit(session, state)
+
+    assert _statuses(sent, "first") == ["idle"]
+    assert _statuses(sent, "second") == []
+
+
+@pytest.mark.asyncio
+async def test_a_reload_leaves_every_batched_cell_running(tmp_path, monkeypatch):
+    """The second starts while the first's outputs settle, so a reload meets both.
+
+    Finding 38 (formal/tla/Staleness.tla).
+    """
+    from strata.notebook.ops import LocalNotebookOps
+    from strata.notebook.ws import NotebookExecutionState, _execute_run_all
+
+    session = _session(tmp_path, [*_TWO, ("other", "z = 3\n", "second")])
+    after_edit: dict[str, CellStatus] = {}
+
+    async def run(on_cell_start):
+        await on_cell_start("first")
+        await on_cell_start("second")
+        LocalNotebookOps.from_session(session).edit_cell("other", "z = 4\n")
+        after_edit.update({c.id: c.status for c in session.notebook_state.cells})
+        return BatchExecutionResult(cell_results=[], completed=True)
+
+    _fake_batch(monkeypatch, run)
+    _capture(monkeypatch)
+    await _execute_run_all(None, session, ["first", "second"], NotebookExecutionState(), session.id)
+
+    assert after_edit == {
+        "first": CellStatus.RUNNING,
+        "second": CellStatus.RUNNING,
+        "other": CellStatus.IDLE,
+    }
