@@ -5023,6 +5023,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A cell on this machine shows what it prints while it runs.</strong> Its output came only with
+  its result, so a long cell looked stuck, and one that was killed or timed out showed
+  nothing of it. Loop and R cells, and the instances of an <code>@each</code> or <code>@per_variant</code> cell,
+  still show theirs at the end. A running cell's folded console is its last lines, and a
+  progress bar shows its latest state. (#1925)</li>
 <li><strong>A published folder can be archived without its files.</strong> <code>GET /p/&lt;token&gt;/archive.zip?files=listed</code>
   holds a <code># @output_dir</code> folder's list, with each file's size and SHA-256, and none of the files,
   for a folder too large to pack or kept elsewhere. Asking <code>/verify</code> which file of a folder a
@@ -6199,6 +6204,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A running cell's clock survives a reload.</strong> It started again from zero for whoever
+  opened the notebook mid-run, and a cell that had failed kept its old traceback under the
+  new run. (#1925)</li>
+<li><strong>A package name that is refused no longer locks the package box.</strong> It stayed disabled
+  until the page was reloaded. (#1925)</li>
 <li><strong>A running cell can no longer be deleted.</strong> It is refused until the cell is cancelled, as
   over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)</li>
 <li><strong>A cell whose agent stopped waiting can run again at once.</strong> When an MCP client gave up
