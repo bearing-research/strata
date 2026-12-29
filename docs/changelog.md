@@ -30,7 +30,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A random seed in another cell is pointed out.** Each cell runs in its own process, so
   `np.random.seed(0)` or `set.seed(1)` in a setup cell never reached the cells after it, and
   their numbers changed on a rerun with nothing said. A cell that draws random numbers
-  where only a cell above has the seed now shows a warning. (#PRNO)
+  where only a cell above has the seed now shows a warning. (#1943)
 - **Writing the next cell does not repeat a long run.** A cell that ran for ten seconds or
   more keeps every variable it defines, not only those a cell reads already, so the cell
   written next to evaluate a trained model loads it. Before, the model was trained again.
