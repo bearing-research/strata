@@ -12,7 +12,6 @@ import type {
   DependencyInfo,
   EnvironmentImportPreview,
   LoopProgress,
-  VariantProgress,
   Notebook,
   WsMessage,
   ImpactPreview,
@@ -81,6 +80,7 @@ import {
 import { nameOf, peopleFromMessage, type PeopleNames } from '../utils/people'
 import { othersOnCell as othersOnCellIn } from '../utils/presence'
 import { runningSince } from '../utils/runningSince'
+import { addVariantProgress, parseVariantProgress } from '../utils/variantProgress'
 import { flattenLineage, lineageToTree, type LineageTreeNode } from '../utils/lineage'
 import { refusalNotice } from '../utils/refusal'
 import { clearInstalledSuggestions } from '../utils/installSuggestion'
@@ -1015,6 +1015,9 @@ function applyBackendCellState(localCell: Cell, serverCell: any) {
   localCell.updatedBy = typeof serverCell.updated_by === 'string' ? serverCell.updated_by : null
   localCell.status = serverCell.status || 'idle'
   localCell.runningSinceMs = runningSince(serverCell)
+  if (Array.isArray(serverCell.variant_progress)) {
+    localCell.variantProgress = serverCell.variant_progress.map(parseVariantProgress)
+  }
   localCell.worker = serverCell.worker ?? null
   localCell.workerOverride = serverCell.worker_override ?? null
   localCell.timeout = serverCell.timeout ?? null
@@ -1323,6 +1326,9 @@ function parseBackendCellPayload(raw: any): Cell {
     order: raw.order ?? 0,
     status: (raw.status || 'idle') as CellStatus,
     runningSinceMs: runningSince(raw),
+    variantProgress: Array.isArray(raw.variant_progress)
+      ? raw.variant_progress.map(parseVariantProgress)
+      : undefined,
     worker: raw.worker ?? null,
     workerOverride: raw.worker_override ?? null,
     timeout: raw.timeout ?? null,
@@ -2114,6 +2120,7 @@ function initializeWebSocket() {
         cell.streamAttempt = undefined
         cell.installedPackage = undefined
         cell.runningSinceMs = Date.now()
+        cell.variantProgress = undefined
         startConsoleRun(cell)
       }
 
@@ -2270,18 +2277,7 @@ function initializeWebSocket() {
       const cellId = p.cell_id as CellId
       const cell = cellMap.value.get(cellId)
       if (!cell) return
-      const entry: VariantProgress = {
-        variant: String(p.variant),
-        index: Number(p.index),
-        total: Number(p.total),
-        success: Boolean(p.success),
-        durationMs:
-          typeof p.duration_ms === 'number' ? p.duration_ms : Number(p.duration_ms) || undefined,
-        error: typeof p.error === 'string' ? p.error : undefined,
-      }
-      // index 0 begins a fresh fan-out run; later frames accumulate.
-      const existing = entry.index === 0 ? [] : (cell.variantProgress ?? [])
-      cell.variantProgress = [...existing.filter((e) => e.variant !== entry.variant), entry]
+      cell.variantProgress = addVariantProgress(cell.variantProgress, parseVariantProgress(p))
     })
 
     wsInstance.onMessage('cell_console', (msg: WsMessage) => {

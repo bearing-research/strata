@@ -197,7 +197,8 @@ What this means for a client:
   streamed so far, and the `cell_console` frames after it append. A running
   local or `direct` remote cell's console is empty there; it arrives with the result.
   A running cell's `running_for_ms` is how long its run has gone on, so a clock
-  counts on from there and not from when the page was opened. The full
+  counts on from there and not from when the page was opened. A running
+  fan-out's `variant_progress` holds its failed instances so far and its latest. The full
   console rules are in [WebSocket protocol](websocket.md#console).
 - **Sequence numbers continue across reconnects.** Every server-to-client
   message carries a `seq` from a per-notebook counter. The counter doesn't

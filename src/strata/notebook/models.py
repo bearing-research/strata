@@ -944,6 +944,14 @@ class CellState(BaseModel):
         exclude=True,
         description="Runtime-only monotonic clock reading when the current run started",
     )
+    fanout_progress: list[dict[str, Any]] = Field(
+        default_factory=list,
+        exclude=True,
+        description=(
+            "Runtime-only ``cell_variant_progress`` payloads of the current run's failed "
+            "instances and its latest, for a page opened mid-run"
+        ),
+    )
     last_source_hash: str | None = Field(
         default=None,
         exclude=True,
