@@ -239,9 +239,7 @@ def build_module_export_plan(
                 f"this cell: {', '.join(sorted(module_load_hard))}"
             )
         # A default, a decorator or a class body read the constant before it was reassigned.
-        read_at_load = module_load_unresolved.union(
-            *(_class_body_reads(child) for child in module_table.get_children())
-        )
+        read_at_load = module_load_unresolved | _reads_at_load(module_table, set(kind_map))
         if early := read_at_load & rebound:
             module_load_hard |= early
             unsupported_reasons.append(
@@ -371,6 +369,22 @@ def _scope_unresolved(scope: symtable.SymbolTable, module_locals: set[str]) -> s
         if inner.get_type() in ("function", "class"):
             missing.update(_scope_unresolved(inner, module_locals))
     return missing
+
+
+def _reads_at_load(module: symtable.SymbolTable, defined: set[str]) -> set[str]:
+    """Module globals read as the slice loads: by its top-level expressions and class bodies,
+    and by any def or class of the cell (*defined*) those name, since they may call it."""
+    reads = {s.get_name() for s in module.get_symbols() if s.is_referenced()}
+    bodies: dict[str, set[str]] = {}
+    for child in module.get_children():
+        reads |= _class_body_reads(child)
+        if child.get_name() in defined:
+            bodies.setdefault(child.get_name(), set()).update(_scope_unresolved(child, set()))
+        elif child.get_type() == "function":  # a lambda or a comprehension in a default
+            reads |= _scope_unresolved(child, set())
+    while called := reads & bodies.keys():
+        reads = reads.union(*(bodies.pop(name) for name in called))
+    return reads
 
 
 def _class_body_reads(scope: symtable.SymbolTable) -> set[str]:

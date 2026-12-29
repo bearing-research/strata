@@ -340,6 +340,9 @@ def test_a_rebound_constant_hides_no_later_binding() -> None:
         "class f:\n    rate = n",
         "class f:\n    def m(self, x=n):\n        return x",
         "class f:\n    class Inner:\n        rate = n",
+        "def deco(g):\n    g.n = n\n    return g\n@deco\ndef f():\n    return 1",
+        "def rate():\n    return n\ndef two():\n    return rate()\ndef f(x=two()):\n    return x",
+        "def f(x=sum(n for _ in 'ab')):\n    return x",
     ],
 )
 def test_code_that_read_a_constant_before_it_was_rebound_blocks_export(code) -> None:
