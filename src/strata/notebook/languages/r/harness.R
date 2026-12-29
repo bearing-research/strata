@@ -115,15 +115,34 @@ input_warnings <- character(0)
 # Content types we know about:
 #
 #   arrow/ipc              → tibble / data.frame via `arrow::read_ipc_stream`
-#   json/object            → R list via `jsonlite::fromJSON`
-#   application/x-r-rds    → arbitrary R value via `readRDS` (R-only, the
-#                             fast path for round-tripping objects
-#                             between R cells without an Arrow detour)
+#   json/object            → `from_json`: vectors and lists
+#   application/x-r-rds    → arbitrary R value via `readRDS`, which stops
+#                             before the JSON `write_rds` may put after it
 #   pickle/object          → unreadable from R, raise with a clear message
 #                             so the user knows to re-export from Python as
 #                             a DataFrame for Arrow handoff
 #   dir/manifest           → another cell's output folder: not readable yet
 #   *                      → unknown: raise
+
+# An array of scalars of one kind is a vector, null among them NA; the rest a list.
+# A number is a double: `n <- 100000` read back as an integer would overflow in `n * n`.
+from_json <- function(parsed) {
+  if (is.integer(parsed)) {
+    return(as.double(parsed))
+  }
+  if (!is.list(parsed)) {
+    return(parsed)
+  }
+  if (is.null(names(parsed)) && all(lengths(parsed) <= 1L)) {
+    kinds <- setdiff(unique(vapply(parsed, typeof, character(1))), "NULL")
+    kinds <- unique(replace(kinds, kinds == "integer", "double"))
+    if (length(kinds) == 1L && kinds != "list") {
+      parsed[vapply(parsed, is.null, logical(1))] <- NA
+      return(as.vector(unlist(parsed), kinds))
+    }
+  }
+  lapply(parsed, from_json)
+}
 
 deserialize_input <- function(name, spec, output_dir) {
   ct <- spec$content_type
@@ -157,7 +176,7 @@ deserialize_input <- function(name, spec, output_dir) {
     return(as.data.frame(tbl))
   }
   if (identical(ct, "json/object")) {
-    return(jsonlite::fromJSON(full_path, simplifyVector = FALSE))
+    return(from_json(jsonlite::fromJSON(full_path, simplifyVector = FALSE)))
   }
   if (identical(ct, "application/x-r-rds")) {
     return(readRDS(full_path))
@@ -380,9 +399,11 @@ unlink(stderr_path)
 # Three content-type tiers, all matching the Python harness wire shape:
 #
 #   data.frame / tibble  → arrow/ipc          (cross-language readable)
-#   atomic scalar/vector → json/object        (cross-language readable)
-#   anything else        → application/x-r-rds  (R-only, Python consumers
-#                                                error in #58)
+#   vector / plain list  → json/object        (cross-language readable) when
+#                          JSON gives an R cell the same value back, else
+#                          application/x-r-rds with that JSON after it, for
+#                          the readers that are not R
+#   anything else        → application/x-r-rds  (Python cells refuse it)
 #
 # Each SerializedPayload has {content_type, file, bytes, preview}.
 
@@ -411,39 +432,128 @@ write_arrow <- function(value, output_dir, var_name) {
   )
 }
 
-write_json <- function(value, output_dir, var_name) {
-  filename <- paste0(var_name, ".json")
-  filepath <- file.path(output_dir, filename)
-  # `auto_unbox = TRUE` makes scalar atomic vectors come out as JSON
-  # scalars rather than 1-element arrays, matching the Python side's
-  # JSON tier.
-  jsonlite::write_json(value, filepath, auto_unbox = TRUE)
-  preview_text <- if (length(value) == 1L && is.atomic(value)) {
+# Doubles with every digit: jsonlite's own four decimals make a small p-value 0.
+# Scalars come out as scalars, as Python's do.
+to_json <- function(value, digits, auto_unbox = TRUE) {
+  jsonlite::toJSON(value,
+    auto_unbox = auto_unbox, digits = I(digits), na = "null", null = "null",
+    json_verbatim = TRUE
+  )
+}
+
+# Each element's JSON. `","` is never inside a string, whose own quotes are escaped.
+json_elements <- function(value, digits) {
+  out <- rep("null", length(value))
+  present <- !is.na(value)
+  array <- to_json(value[present], digits, auto_unbox = FALSE)
+  if (is.character(value)) {
+    inner <- substr(array, 3L, nchar(array) - 2L)
+    # The end is marked, since strsplit drops an empty last one.
+    split <- strsplit(paste0(inner, '","'), '","', fixed = TRUE)[[1L]]
+    out[present] <- paste0('"', split, '"')
+  } else {
+    out[present] <- strsplit(substr(array, 2L, nchar(array) - 1L), ",", fixed = TRUE)[[1L]]
+  }
+  out
+}
+
+# jsonlite drops a vector's names. A list keeps them, at a call for each element.
+names_kept <- function(value, digits) {
+  if (is.object(value) || is.array(value)) {
+    return(value)
+  }
+  if (is.list(value)) {
+    return(lapply(value, names_kept, digits))
+  }
+  keys <- names(value)
+  if (!(is.numeric(value) || is.logical(value) || is.character(value)) || length(keys) == 0L ||
+    anyDuplicated(keys) || anyNA(keys) || !all(nzchar(keys))) {
+    return(value)
+  }
+  pairs <- paste(json_elements(keys, digits), json_elements(unname(value), digits), sep = ":")
+  structure(paste0("{", paste(pairs, collapse = ","), "}"), class = "json")
+}
+
+# A class, names on a vector, dimensions: what no JSON gives back.
+has_attributes <- function(value) {
+  if (is.list(value) && !is.object(value)) {
+    return(any(vapply(value, has_attributes, logical(1))))
+  }
+  !is.null(attributes(value))
+}
+
+# What `from_json` should give for `value`: an integer as a double, and a list of
+# scalars of one kind as a vector, but nothing of a NULL in one.
+as_json_has_it <- function(value) {
+  if (is.integer(value)) {
+    return(as.double(value))
+  }
+  if (!is.list(value)) {
+    return(value)
+  }
+  if (any(vapply(value, is.null, logical(1)))) lapply(value, as_json_has_it) else from_json(value)
+}
+
+preview_of <- function(value) {
+  if (is.null(value)) {
+    "NULL"
+  } else if (length(value) == 1L && is.atomic(value)) {
     format(value)
   } else if (is.list(value)) {
     sprintf("list of length %d", length(value))
   } else {
     sprintf("%s of length %d", class(value)[[1]], length(value))
   }
+}
+
+write_value <- function(value, output_dir, var_name) {
+  exact <- FALSE
+  # 15 digits read better; 17 hold every double.
+  for (digits in if (has_attributes(value)) 17 else c(15, 17)) {
+    json <- tryCatch(to_json(names_kept(value, digits), digits), error = function(e) NULL)
+    if (is.null(json)) {
+      return(write_rds(value, output_dir, var_name))
+    }
+    if (!has_attributes(value)) {
+      exact <- identical(from_json(jsonlite::parse_json(json)), as_json_has_it(value))
+      if (exact) break
+    }
+  }
+  if (!exact) {
+    return(write_rds(value, output_dir, var_name, json = json))
+  }
+  filename <- paste0(var_name, ".json")
+  filepath <- file.path(output_dir, filename)
+  writeBin(charToRaw(enc2utf8(as.character(json))), filepath)
   list(
     content_type = "json/object",
     file = filename,
     bytes = file.info(filepath)$size,
-    preview = preview_text
+    preview = preview_of(value)
   )
 }
 
-write_rds <- function(value, output_dir, var_name) {
+# `json` goes after the RDS, then its size and a mark: `serializer.json_beside_rds`.
+write_rds <- function(value, output_dir, var_name, json = NULL) {
   filename <- paste0(var_name, ".rds")
   filepath <- file.path(output_dir, filename)
   saveRDS(value, filepath)
+  if (!is.null(json)) {
+    bytes <- charToRaw(enc2utf8(as.character(json)))
+    end <- file(filepath, open = "ab")
+    writeBin(c(bytes, charToRaw(sprintf("%016.0fSTRATAJSON", length(bytes)))), end)
+    close(end)
+  }
   list(
     content_type = "application/x-r-rds",
     file = filename,
     bytes = file.info(filepath)$size,
-    preview = sprintf("R-only %s (use #58 once it ships for Python consumption)",
-                      paste(class(value), collapse = "/")),
-    r_only = TRUE
+    preview = if (is.null(json)) {
+      sprintf("R-only %s", paste(class(value), collapse = "/"))
+    } else {
+      preview_of(value)
+    },
+    r_only = is.null(json)
   )
 }
 
@@ -484,15 +594,13 @@ serialize_value <- function(value, output_dir, var_name) {
   if (inherits(value, "data.frame")) {
     return(write_arrow(value, output_dir, var_name))
   }
-  if (is.atomic(value) && !is.matrix(value) && !is.array(value)) {
-    return(write_json(value, output_dir, var_name))
+  # NULL is atomic only before R 4.4.
+  if (is.null(value) || (is.atomic(value) && !is.matrix(value) && !is.array(value))) {
+    return(write_value(value, output_dir, var_name))
   }
   # JSON would turn a function into its source text.
   if (is.list(value) && !is.object(value) && !holds_function(value)) {
-    return(tryCatch(
-      write_json(value, output_dir, var_name),
-      error = function(e) write_rds(value, output_dir, var_name)
-    ))
+    return(write_value(value, output_dir, var_name))
   }
   write_rds(value, output_dir, var_name)
 }
