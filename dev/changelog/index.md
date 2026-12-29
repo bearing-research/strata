@@ -23,7 +23,26 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **Writing the next cell does not repeat a long run.** A cell that ran for ten seconds or
   more keeps every variable it defines, not only those a cell reads already, so the cell
   written next to evaluate a trained model loads it. Before, the model was trained again.
-  It keeps up to 20 MB for each second it ran, and 2 GB. (#1931)
+  It keeps up to 100 MB for each second it ran while the disk has room, the smallest
+  first, and a warning names what it did not keep. (#1931, #1932)
+- **A model as large as half the memory can be stored.** Saving a value held up to three
+  copies of it, so a training run that fit in memory was killed at its last step, and
+  the model was lost. A value is now written straight to its file, and read back into the
+  memory it then uses: a 1.1 GB PyTorch model takes nothing beside itself to save and 1.1 GB
+  to load, where it took 2.4 and 3.6 GB. (#1932)
+- **A cell that ran out of memory is not run a second time.** A warm worker that died with
+  a cell was taken for one that never had it, so the training ran again from its start and
+  was killed again. The cell now says at once that its process was killed, and no longer
+  offers to install a package that a library's warning named. (#1932)
+- **"Run this only" reads the run the cell above shows.** After an edit was undone it could
+  read the later run's value, a larger model beside a cell that says otherwise. It now
+  refuses where the last run did not keep the value, instead of reading an older one. (#1932)
+- **A notebook opens after its older values were cleaned up.** A cell reopened while out of
+  date pointed at everything its last run had kept, and once `strata gc` had dropped one of
+  those the notebook answered with an error. Its readers no longer turn stale on the next
+  open either. (#1932)
+- **Promoting a result sends its whole chain.** From a notebook or an agent it stopped ten steps
+  back, and the team store held a step without what it was made from. (#1932)
 - **"Run this only" in the cell's gutter.** Adding a package marks every Python cell stale, and
   the next cell then trained the model again before it ran. While a cell above is out of
   date, this runs the cell on what the ones above last stored. (#1931)

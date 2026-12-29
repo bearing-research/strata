@@ -32,7 +32,7 @@ Strata analyzes each cell's AST to extract:
 
 The DAG builder links references back to the **last** cell that defined each name (shadowing is handled by order). Edges flow producer → consumer. When you edit an upstream cell, every downstream cell that depends on it becomes stale automatically.
 
-Only variables that a downstream cell references get stored as artifacts. Intermediate scratch variables stay in the subprocess and are discarded when the cell finishes. A run of ten seconds or more keeps them all (up to 20 MB for each second it took, and 2 GB, the smallest first), so writing the cell that evaluates a model does not train it again.
+Only variables that a downstream cell references get stored as artifacts. Intermediate scratch variables stay in the subprocess and are discarded when the cell finishes. A run of ten seconds or more keeps them all (up to 100 MB for each second it took, while the disk has room, the smallest first), so writing the cell that evaluates a model does not train it again. What it did not keep is named in a `not_kept` warning: the first cell that reads it runs this one again, so write that cell before the next long run, or save the value in an [`# @output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) folder.
 
 ## The ambient `strata` client
 
