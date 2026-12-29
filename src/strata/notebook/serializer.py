@@ -2365,6 +2365,13 @@ def json_beside_rds(blob: bytes) -> bytes | None:
     return blob[end - int(blob[end : end + 16]) : end]
 
 
+def has_json_beside_rds(file_path: Path) -> bool:
+    with open(file_path, "rb") as f:
+        size = f.seek(0, 2)
+        f.seek(max(0, size - len(_RDS_JSON_MARK)))
+        return f.read() == _RDS_JSON_MARK
+
+
 def _deserialize_rds(file_path: Path) -> Any:
     # Python has no RDS reader; raise the structured error with the suggested fix.
     beside = json_beside_rds(file_path.read_bytes())

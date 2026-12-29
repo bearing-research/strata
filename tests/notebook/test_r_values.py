@@ -9,7 +9,7 @@ import pytest
 
 from strata.notebook.executor import CellExecutor
 from strata.notebook.prompt_executor import _parse_output
-from strata.notebook.serializer import deserialize_value, json_beside_rds
+from strata.notebook.serializer import deserialize_value, has_json_beside_rds, json_beside_rds
 from strata.notebook.sql.cell_executor import _deserialize_blob
 
 pytestmark = pytest.mark.r
@@ -46,6 +46,10 @@ async def _r_reads(r_notebook, define: str, ask: str) -> str:
         "list(table = data.frame(p = c(1e-9, 1)), on = TRUE)",
         "list(NULL, 1)",
         'list(1, "a")',
+        "list(1, 2, 3)",
+        "3L",
+        "50000",
+        "seq(0, 1, length.out = 20000)",
     ],
 )
 async def test_the_next_r_cell_gets_the_value_itself(r_notebook, value):
@@ -56,17 +60,17 @@ async def test_the_next_r_cell_gets_the_value_itself(r_notebook, value):
 
 @pytest.mark.asyncio
 async def test_a_list_from_python_is_a_vector_in_r(r_notebook):
-    ask = "cat(mean(xs), cfg$cols[2], is.list(mixed), is.null(none), n * n)"
+    ask = "cat(mean(xs), cfg$cols[2], is.list(mixed), is.null(none), n)"
     define = (
-        "xs = [1, 2.5, 4]\ncfg = {'cols': ['a', 'b']}\nmixed = [1, 'a']\nnone = None\nn = 50000"
+        "xs = [1, 2.5, 4]\ncfg = {'cols': ['a', 'b']}\nmixed = [1, 'a']\nnone = None\nn = 100000"
     )
     _, session = r_notebook(cells=[("c1", None, define, "python"), ("c2", "c1", ask, "r")])
 
     result = await CellExecutor(session).execute_cell("c2", ask)
 
     assert result.success, result.error
-    # As an integer, n * n would overflow to NA.
-    assert result.stdout.strip() == "2.5 b TRUE TRUE 2.5e+09"
+    # As a double, n would print as 1e+05.
+    assert result.stdout.strip() == "2.5 b TRUE TRUE 100000"
 
 
 @pytest.mark.asyncio
@@ -104,7 +108,21 @@ def test_every_reader_that_is_not_r_takes_the_json_beside_an_rds(tmp_path):
     assert deserialize_value(rds, path) == ["2026-12-29"]
     assert _parse_output(blob, rds) == ["2026-12-29"]
     assert _deserialize_blob(blob, rds) == ["2026-12-29"]
+    assert has_json_beside_rds(path)
     assert json_beside_rds(b"\x1f\x8bno json") is None
+    path.write_bytes(b"\x1f\x8b")
+    assert not has_json_beside_rds(path)
+
+
+@pytest.mark.asyncio
+async def test_text_in_another_encoding_is_kept_for_r_alone(r_notebook):
+    define = 'x <- c("caf\\xe9", "b")\nn <- 1'
+    _, session = r_notebook(cells=[("c1", None, define, "r"), ("c2", "c1", "cat(x[2])", "r")])
+
+    result = await CellExecutor(session).execute_cell("c2", "cat(x[2])")
+
+    assert result.success, result.error
+    assert result.stdout.strip() == "b"
 
 
 @pytest.mark.asyncio

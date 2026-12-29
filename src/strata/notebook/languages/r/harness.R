@@ -125,20 +125,15 @@ input_warnings <- character(0)
 #   *                      → unknown: raise
 
 # An array of scalars of one kind is a vector, null among them NA; the rest a list.
-# A number is a double: `n <- 100000` read back as an integer would overflow in `n * n`.
 from_json <- function(parsed) {
-  if (is.integer(parsed)) {
-    return(as.double(parsed))
-  }
   if (!is.list(parsed)) {
     return(parsed)
   }
   if (is.null(names(parsed)) && all(lengths(parsed) <= 1L)) {
     kinds <- setdiff(unique(vapply(parsed, typeof, character(1))), "NULL")
-    kinds <- unique(replace(kinds, kinds == "integer", "double"))
-    if (length(kinds) == 1L && kinds != "list") {
+    if (length(kinds) == 1L && kinds != "list" || setequal(kinds, c("integer", "double"))) {
       parsed[vapply(parsed, is.null, logical(1))] <- NA
-      return(as.vector(unlist(parsed), kinds))
+      return(unlist(parsed))
     }
   }
   lapply(parsed, from_json)
@@ -474,25 +469,6 @@ names_kept <- function(value, digits) {
   structure(paste0("{", paste(pairs, collapse = ","), "}"), class = "json")
 }
 
-# A class, names on a vector, dimensions: what no JSON gives back.
-has_attributes <- function(value) {
-  if (is.list(value) && !is.object(value)) {
-    return(any(vapply(value, has_attributes, logical(1))))
-  }
-  !is.null(attributes(value))
-}
-
-# What `from_json` should give for `value`: an integer as a double, and a list of
-# scalars of one kind as a vector, but nothing of a NULL in one.
-as_json_has_it <- function(value) {
-  if (is.integer(value)) {
-    return(as.double(value))
-  }
-  if (!is.list(value)) {
-    return(value)
-  }
-  if (any(vapply(value, is.null, logical(1)))) lapply(value, as_json_has_it) else from_json(value)
-}
 
 preview_of <- function(value) {
   if (is.null(value)) {
@@ -507,20 +483,23 @@ preview_of <- function(value) {
 }
 
 write_value <- function(value, output_dir, var_name) {
-  exact <- FALSE
-  # 15 digits read better; 17 hold every double.
-  for (digits in if (has_attributes(value)) 17 else c(15, 17)) {
+  json_of <- function(digits) {
     json <- tryCatch(to_json(names_kept(value, digits), digits), error = function(e) NULL)
-    if (is.null(json)) {
-      return(write_rds(value, output_dir, var_name))
-    }
-    if (!has_attributes(value)) {
-      exact <- identical(from_json(jsonlite::parse_json(json)), as_json_has_it(value))
-      if (exact) break
-    }
+    # Text read in another encoding has none that a reader could decode.
+    if (is.null(json) || !validUTF8(json)) NULL else json
   }
-  if (!exact) {
-    return(write_rds(value, output_dir, var_name, json = json))
+  gives_it_back <- function(json) {
+    !is.null(json) && identical(from_json(jsonlite::parse_json(json)), value)
+  }
+  # 15 digits read better; 17 hold every double. Asking takes longer than storing both
+  # forms once a value is large.
+  small <- utils::object.size(value) < 1e5
+  json <- if (small) json_of(15)
+  if (!small || !gives_it_back(json)) {
+    json <- json_of(17)
+    if (!small || !gives_it_back(json)) {
+      return(write_rds(value, output_dir, var_name, json = json))
+    }
   }
   filename <- paste0(var_name, ".json")
   filepath <- file.path(output_dir, filename)

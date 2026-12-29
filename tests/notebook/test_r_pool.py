@@ -191,12 +191,12 @@ class TestRPoolExecutorDispatch:
         from strata.notebook.executor import CellExecutor
         from tests.notebook.test_language_r_executor import _make_r_notebook
 
-        _, session = _make_r_notebook(tmp_path, cells=[("c1", None, "x <- 1 + 2")])
+        _, session = _make_r_notebook(tmp_path, cells=[("c1", None, "x <- 1 / 2")])
         session.r_warm_pool = _r_pool(session.path)
         await session.r_warm_pool.start()
 
         executor = CellExecutor(session)
-        result = await executor.execute_cell("c1", "x <- 1 + 2")
+        result = await executor.execute_cell("c1", "x <- 1 / 2")
         await session.r_warm_pool.drain()
 
         assert result.success is True, result.error

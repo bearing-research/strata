@@ -4,7 +4,7 @@ R is a first-class notebook language alongside Python. R cells run R source via 
 
 ## Values that are not tables
 
-The next R cell gets a vector or a list as it was: every digit, `NA`, names, dates, factors, and a `data.frame` inside a list. One thing changes: a whole number on its own arrives as a double, so test `x == 3`, not `identical(x, 3L)`.
+The next R cell gets a vector or a list as it was: every digit, `NA`, names, dates, factors, and a `data.frame` inside a list.
 
 Python, SQL and prompt cells get the plain form of the same value:
 

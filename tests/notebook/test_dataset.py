@@ -14,6 +14,8 @@ from vestigo.provenance import TransformSpec
 from strata.notebook import datasets as datasets_module
 from strata.notebook.annotations import parse_annotations
 
+_NAMED_IN_R = b'RDS{"low": 1.5}' + b"%016dSTRATAJSON" % len(b'{"low": 1.5}')
+
 
 def _outputs(manager, cell_id):
     """A cell's stored variables, without the record of what its run printed."""
@@ -231,6 +233,9 @@ class TestInACell:
             ("pickle/object", None, "type(model).__name__", "Fraction"),
             (None, None, "type(model).__name__ + str(len(model))", "DataFrame2"),
             ("image/png", b"\x89PNG-bytes", "model.read_bytes().decode('latin-1')", None),
+            # R's own file, and one with the JSON an R cell put after a named vector.
+            ("application/x-r-rds", b"RDS", "model.read_bytes().decode()", "RDS"),
+            ("application/x-r-rds", _NAMED_IN_R, "model['low']", 1.5),
         ],
     )
     async def test_the_value_is_bound_by_its_content_type(
