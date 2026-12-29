@@ -3057,12 +3057,18 @@ async function updatePythonVersionAction(
 async function addDependencyAction(typed: string) {
   const sid = sessionId()
   if (!sid) return
+  let packages: string[]
+  try {
+    packages = packageNames(typed)
+  } catch (err: any) {
+    dependencyError.value = err.message
+    return
+  }
   dependencyLoading.value = true
   dependencyError.value = null
   environmentError.value = null
   environmentWarnings.value = []
   environmentImportPreview.value = null
-  const packages = packageNames(typed)
   const pkg = packages.join(' ')
   beginEnvironmentOperation('add', `uv add ${pkg}`, pkg)
   const strata = useStrata()

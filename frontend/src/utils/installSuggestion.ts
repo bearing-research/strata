@@ -1,3 +1,5 @@
+import { splitRequirements } from './packageNames.ts'
+
 // A cell's "Missing package" offer, against the environment's installs.
 
 export function normalizePackageName(pkg: string | null | undefined): string {
@@ -28,13 +30,13 @@ export function clearInstalledSuggestions(
 ): void {
   const language = action === 'add' ? 'python' : action === 'r_add' ? 'r' : null
   if (language === null) return
-  const installed = packageKey(packageName, language)
-  if (!installed) return
+  const names = language === 'python' ? splitRequirements(packageName ?? '') : [packageName]
+  const installed = new Set(names.map((name) => packageKey(name, language)).filter((key) => key))
   for (const cell of cells) {
     if (
       cell.suggestInstall &&
       cell.suggestInstallLanguage === language &&
-      packageKey(cell.suggestInstall, language) === installed
+      installed.has(packageKey(cell.suggestInstall, language))
     ) {
       cell.installedPackage = cell.suggestInstall
       cell.suggestInstall = undefined
