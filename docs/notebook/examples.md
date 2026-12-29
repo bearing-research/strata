@@ -84,6 +84,13 @@ want under your storage root instead:
     checked against the paper, then the same seven models on other splits of
     the data, where the best one is less clear.
 
+-   [![On calibration of modern neural networks, rebuilt: eight networks on ImageNet, how much too sure or not sure enough each is, and what two fixes leave.](../assets/examples/network_calibration-light.webp#only-light)![On calibration of modern neural networks, rebuilt: eight networks on ImageNet, how much too sure or not sure enough each is, and what two fixes leave.](../assets/examples/network_calibration-dark.webp#only-dark)](../examples/network_calibration.md)
+
+    **[network_calibration](../examples/network_calibration.md)**: Guo, Pleiss,
+    Sun and Weinberger (ICML 2017) on whether a network is right as often as
+    it says. The paper's six fixes checked against its main table, then the
+    same check on eight ImageNet networks from up to 2023.
+
 </div>
 
 ## Variant cells

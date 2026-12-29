@@ -414,7 +414,10 @@ def _on_event(event: str, args: tuple[Any, ...]) -> None:
         elif event in ("os.scandir", "os.listdir"):
             observed.listing(args[0])
         elif event == "subprocess.Popen":
-            observed.program(args[0] if args[0] is not None else args[1])
+            # How ``platform.uname()`` asks for the processor's name (importing h5py is
+            # enough). It reads no file, so there is nothing to declare.
+            if args[1] != ["uname", "-p"]:
+                observed.program(args[0] if args[0] is not None else args[1])
         elif event == "os.system":
             observed.program(args[0])
         elif event in ("os.posix_spawn", "os.exec", "os.spawn"):

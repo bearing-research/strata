@@ -1,0 +1,4 @@
+# @live
+# @name Set the temperature yourself
+network = dropdown(["Birds, ResNet-50", "CIFAR-10, ResNet-110", "CIFAR-10, ResNet-110 (SD)", "CIFAR-10, Wide ResNet-32", "CIFAR-10, DenseNet-40", "CIFAR-10, LeNet-5", "CIFAR-100, ResNet-110", "CIFAR-100, ResNet-110 (SD)", "CIFAR-100, Wide ResNet-32", "CIFAR-100, DenseNet-40", "CIFAR-100, LeNet-5", "SVHN, ResNet-152 (SD)"], default="CIFAR-100, ResNet-110 (SD)")
+temperature = slider(0.5, 5, step=0.1, default=1.5)

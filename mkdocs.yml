@@ -96,6 +96,7 @@ nav:
     - Papers, rebuilt:
       - examples/equal_opportunity.md
       - examples/graph_convolution.md
+      - examples/network_calibration.md
     - Variant cells:
       - examples/model_variants.md
       - examples/model_variants_sweep.md

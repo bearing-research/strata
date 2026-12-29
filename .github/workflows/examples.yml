@@ -46,6 +46,7 @@ jobs:
         agent_demo
         equal_opportunity
         graph_convolution
+        network_calibration
         iris_classification
         keeling_curve
         pandas_basics
