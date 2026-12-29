@@ -13745,7 +13745,7 @@ Needs the `[mcp]` extra.
 | --- | --- |
 | `list_notebooks` | The sessions currently open on the server: `session_id`, `name`, `path`. |
 | `get_notebook(session_id)` | Every cell of a session, in order. |
-| `get_cell(session_id, cell_id, wait_seconds=0)` | One cell: source, status, outputs. For a running cell it waits up to `wait_seconds` for the run to end; one still running then has status `running` and what it has printed so far (`@each` instances, and workers that do not stream, show theirs at the end). A failed cell has its `error` and `error_full`, the traceback from the cell's first frame and the one with the harness frames too. For a widget cell, its controls and what each is set to. |
+| `get_cell(session_id, cell_id, wait_seconds=0)` | One cell: source, status, outputs. For a running cell it waits up to `wait_seconds` for the run to end; one still running then has status `running` and what it has printed so far (workers that do not stream show theirs at the end). A failed cell has its `error` and `error_full`, the traceback from the cell's first frame and the one with the harness frames too. For a widget cell, its controls and what each is set to. |
 | `save_cell_output(session_id, cell_id, index=-1)` | Write a display output (a plot, an image) to the notebook's `.strata/outputs/` and return the path, so the agent can open it. The path is on the **server's** machine: an agent on another host should use `strata cell output --server … --session … <cell_id> --out plot.png`, which downloads and writes the file locally. |
 | `get_variable(session_id, name)` | The cell that defines a variable, "do I already have `name`?"; else the available names. For a swept variable, each variant's cell and the name `lineage` takes for it. |
 | `set_variant(session_id, group, active?, mode?)` | Pick which variant of a group runs, or set the group to `switch` / `sweep`. |
@@ -20041,7 +20041,7 @@ A cell's console follows three rules, in this order of frames:
 
 A cell run as an upstream inside another cell's run may get its console and result without a `running` frame; rule 3 still leaves the right console. In `notebook_state`, a running cell's `console_stdout` / `console_stderr` hold what this run has shown so far (empty until it prints) and its `running_ms` how long it has run; any other cell's hold its last run's console.
 
-These stream nothing while they run, and send their console when they finish: a cell on the `direct` transport, an R cell on a worker, each instance of an `@each` or `@per_variant` cell, and, on Windows, a local Python cell that no warm process took. A `@loop` cell has one console for all its iterations: `chunk_seq` goes on from one to the next.
+These stream nothing while they run, and send their console when they finish: a cell on the `direct` transport, an R cell on a worker, and, on Windows, a local Python cell that no warm process took. A `@loop` cell has one console for all its iterations, and an `@each` or `@per_variant` cell one for all its instances, each under a line `[item=…]` or `[variant=…]`: `chunk_seq` goes on from one to the next.
 
 ### Cascade
 

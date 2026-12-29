@@ -120,7 +120,7 @@ A cell's console follows three rules, in this order of frames:
 
 A cell run as an upstream inside another cell's run may get its console and result without a `running` frame; rule 3 still leaves the right console. In `notebook_state`, a running cell's `console_stdout` / `console_stderr` hold what this run has shown so far (empty until it prints) and its `running_ms` how long it has run; any other cell's hold its last run's console.
 
-These stream nothing while they run, and send their console when they finish: a cell on the `direct` transport, an R cell on a worker, each instance of an `@each` or `@per_variant` cell, and, on Windows, a local Python cell that no warm process took. A `@loop` cell has one console for all its iterations: `chunk_seq` goes on from one to the next.
+These stream nothing while they run, and send their console when they finish: a cell on the `direct` transport, an R cell on a worker, and, on Windows, a local Python cell that no warm process took. A `@loop` cell has one console for all its iterations, and an `@each` or `@per_variant` cell one for all its instances, each under a line `[item=…]` or `[variant=…]`: `chunk_seq` goes on from one to the next.
 
 ### Cascade
 
