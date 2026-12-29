@@ -1,9 +1,11 @@
-"""An environment change has the time a large package takes on a slow line with an empty cache."""
+"""An install has the time a large package takes on a slow line, and one that fails says so."""
 
 from __future__ import annotations
 
 import asyncio
 import subprocess
+import sysconfig
+import venv
 from pathlib import Path
 
 import pytest
@@ -53,6 +55,40 @@ async def test_an_environment_job_has_half_an_hour(session, monkeypatch, asked):
     assert (job.status, job.error) == ("failed", "stopped here")
     assert allowed
     assert set(allowed) == {HALF_AN_HOUR}
+
+
+async def _a_sync_that_fails(session, monkeypatch) -> None:
+    async def uv(notebook_dir: Path, args: list[str], *, timeout: int, **_kwargs):
+        return _UvCommandResult(
+            success=False, error="no route to host", operation_log=EnvironmentOperationLog("uv")
+        )
+
+    monkeypatch.setattr("strata.notebook.dependencies.run_uv_command_streaming", uv)
+    await session.environment_jobs.submit(action="sync")
+    await session.environment_jobs.wait()
+
+
+async def test_a_first_sync_that_fails_is_why_no_cell_runs(session, monkeypatch):
+    """uv makes the venv before it downloads, so what is left has an interpreter and no packages."""
+    venv.create(session.path / ".venv")
+
+    await _a_sync_that_fails(session, monkeypatch)
+
+    assert session.environment_sync_state == "failed"
+    blocked = session.environment_execution_block_message()
+    assert blocked is not None
+    assert "no route to host" in blocked
+
+
+async def test_a_later_sync_that_fails_leaves_the_packages_usable(session, monkeypatch):
+    venv.create(session.path / ".venv")
+    [packages] = (session.path / ".venv").glob("**/site-packages")
+    (packages / "installed.pth").write_text(sysconfig.get_path("platlib"), encoding="utf-8")
+
+    await _a_sync_that_fails(session, monkeypatch)
+
+    assert session.environment_sync_state == "ready"
+    assert session.environment_execution_block_message() is None
 
 
 async def test_a_notebook_opens_while_a_long_sync_goes_on(tmp_path, monkeypatch):

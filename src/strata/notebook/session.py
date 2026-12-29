@@ -2465,6 +2465,24 @@ class NotebookSession:
 
         return result.stdout.strip()
 
+    def _can_start_a_cell(self, venv_python: Path) -> bool:
+        """Whether a venv holds what the harness itself imports. uv makes the venv before it
+        downloads anything, so a first sync that fails leaves one with no packages. One that
+        cannot be asked is taken to: its cells say what is wrong."""
+        found = "import sys, importlib.util as u; sys.exit(u.find_spec('orjson') is None)"
+        try:
+            return (
+                subprocess.run(
+                    [str(venv_python), "-c", found],
+                    cwd=str(self.path),
+                    capture_output=True,
+                    timeout=10,
+                ).returncode
+                == 0
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return True
+
     def _read_persisted_environment_metadata(self) -> EnvironmentRuntime:
         """Best-effort read of environment metadata from ``.strata/runtime.json``."""
         from strata.notebook.runtime_state import load_runtime_state
@@ -3362,6 +3380,17 @@ class NotebookSession:
             return
 
         venv_python = self.backend.python_executable()
+        if not ok and venv_python.exists() and not self._can_start_a_cell(venv_python):
+            self.venv_python = None
+            self.environment_interpreter_source = "unknown"
+            self.environment_sync_state = "failed"
+            self.environment_sync_error = (
+                f"Its packages could not be installed: {error or 'uv sync failed'}"
+            )
+            self.environment_sync_notice = None
+            logger.warning("uv sync left an empty venv in %s: %s", self.path, error)
+            return
+
         if venv_python.exists():
             self.venv_python = venv_python
             self.environment_interpreter_source = "venv"

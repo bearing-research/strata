@@ -1234,6 +1234,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   building a notebook's environment after one, which PyTorch on an empty cache, or any
   package on a slow line, can pass. Each has half an hour now; its output shows meanwhile. Opening
   a notebook waits 45 seconds for its environment, then opens while it installs. (#1930)
+- **A first install that fails says why.** The notebook showed as ready and each cell asked for
+  `orjson`, a package of Strata's own; now cells are held back with the installer's error until
+  a sync succeeds. (#PRNO)
 - **A running cell can no longer be deleted.** It is refused until the cell is cancelled, as
   over MCP. Deleted while it ran, its run went on with nothing left to stop it by. (#1924)
 - **A cell whose agent stopped waiting can run again at once.** When an MCP client gave up
