@@ -77,6 +77,13 @@ want under your storage root instead:
     2026) from the Federal Reserve's own tables, its numbers checked against
     the paper, then the same rules on groups the paper does not try.
 
+-   [![Graph convolutional networks, rebuilt: six models on three citation networks, on the paper's split and on random ones.](../assets/examples/graph_convolution-light.webp#only-light)![Graph convolutional networks, rebuilt: six models on three citation networks, on the paper's split and on random ones.](../assets/examples/graph_convolution-dark.webp#only-dark)](../examples/graph_convolution.md)
+
+    **[graph_convolution](../examples/graph_convolution.md)**: Kipf and
+    Welling's network (ICLR 2017) written out in NumPy, its two main tables
+    checked against the paper, then the same seven models on other splits of
+    the data, where the best one is less clear.
+
 </div>
 
 ## Variant cells
