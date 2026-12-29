@@ -53,6 +53,7 @@ asyncio.run(executor._run_harness(manifest, Path(sys.executable), 600.0))
 """,
     "batch_harness": """
 from strata.notebook.executor import CellExecutor
+from strata.notebook.models import CellState, NotebookState
 
 (work / ".strata").mkdir()
 executor = CellExecutor.__new__(CellExecutor)
@@ -61,10 +62,8 @@ executor.session = SimpleNamespace(
     id="s",
     path=work,
     venv_python=Path(sys.executable),
-    notebook_state=SimpleNamespace(
-        get_cell=lambda _cell_id: SimpleNamespace(source=source, upstream_ids=[]),
-        scratchpad=False,
-    ),
+    notebook_state=NotebookState(id="n", cells=[CellState(id="c1", source=source)]),
+    analysis=None,
     get_artifact_manager=lambda: SimpleNamespace(run_dir_parent=lambda: work / ".strata"),
     dag=None,
 )
