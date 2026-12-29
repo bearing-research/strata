@@ -112,6 +112,47 @@ class TestLocalModuleExports:
                 assert result2["type"] == "cell_output"
                 assert result2["payload"]["outputs"]["result"]["preview"] == 110
 
+    def test_a_constant_the_cell_reassigns_is_read_as_it_ended(self, setup):
+        """``epoch = 0`` before a loop: the def that uses it has its last value, and it does
+        not keep a number beside it from being read."""
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell(
+                "c1",
+                "noise = 0.2\nepoch, best = 0, None\nfor epoch in range(1, 4):\n    pass\n"
+                "def progress():\n    return [epoch, best]\n",
+            )
+            .add_cell("c2", "a = noise * 10", after="c1")
+            .add_cell("c3", "b = progress()", after="c2")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                assert execute_cell_and_wait(ws, "c1")["type"] == "cell_output"
+                read = execute_cell_and_wait(ws, "c2")
+                assert read["payload"]["outputs"]["a"]["preview"] == 2.0
+                called = execute_cell_and_wait(ws, "c3")
+                assert called["payload"]["outputs"]["b"]["preview"] == [3, None]
+
+    def test_run_all_shares_code_over_a_same_cell_value(self, setup):
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c1", "data = list(range(5))\n\ndef total(e):\n    return sum(data) + e")
+            .add_cell("c2", "result = total(100)\nresult", after="c1")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                ws.run_all()
+                while (msg := ws.receive())["type"] != "cell_error":
+                    if msg["type"] == "cell_output" and msg["payload"]["cell_id"] == "c2":
+                        break
+
+        assert msg["type"] == "cell_output", msg["payload"]["error"]
+        assert "110" in str(msg["payload"]["display"])
+
     def test_cross_cell_class_export(self, setup):
         client, tmp = setup
         nb = (

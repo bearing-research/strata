@@ -166,8 +166,9 @@ async def test_a_plain_notebook_still_refuses_a_cell_it_cannot_share(tmp_path):
     with LocalNotebookOps(path) as ops:
         ops._session.refresh_environment_runtime()
         await _add_and_run(ops, "LIMIT = 10\nsquare = lambda x: x * x")
-        reader = ops.add_cell("print(LIMIT)")
-        refused = await ops.run_cell(reader.id)
+        # The number beside it is a value like any other.
+        await _add_and_run(ops, "print(LIMIT)")
+        refused = await ops.run_cell(ops.add_cell("print(square(2))").id)
     assert refused.status == "error"
     assert "cannot be shared across cells" in (refused.error or "")
 

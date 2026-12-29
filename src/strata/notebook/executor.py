@@ -128,7 +128,7 @@ from strata.notebook.cell_paths.fanout import _merge_variant_writes as _merge_va
 from strata.notebook.cell_paths.loop import LoopContext, run_loop_cell
 from strata.notebook.cell_paths.loop import _loop_folders as _loop_folders
 from strata.notebook.cell_paths.loop import _loop_run_token as _loop_run_token
-from strata.notebook.cell_paths.module_export import kept_unread, unshared_code
+from strata.notebook.cell_paths.module_export import export_refusal, kept_unread, unshared_code
 from strata.notebook.cell_paths.prompt import run_prompt_cell
 from strata.notebook.cell_paths.python import _OUTPUT_VARIABLE as _OUTPUT_VARIABLE
 from strata.notebook.cell_paths.python import (
@@ -295,6 +295,9 @@ def detect_missing_module(error: str, stderr: str) -> tuple[str, str] | None:
     py_match = re.search(r"No module named ['\"]([^'\"]+)['\"]", combined)
     if py_match:
         module = py_match.group(1).split(".")[0]
+        if module == "strata":
+            # The ambient client, which no cell installs: PyPI's ``strata`` is a stranger's.
+            return None
         return ("python", _MODULE_TO_PACKAGE.get(module, module))
 
     # R: ``there is no package called 'pkg'``; some locales emit curly quotes.
@@ -5168,6 +5171,7 @@ def is_cell_batchable(executor: CellExecutor, cell: Any) -> bool:
     if (
         blocking_diagnostic(cell, executor.session.notebook_state, executor.session.analysis)
         is not None
+        or export_refusal(executor.session, cell.id, cell.source) is not None
     ):
         return False
     if dag is not None:

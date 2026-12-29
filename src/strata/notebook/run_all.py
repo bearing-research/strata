@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
 from strata.notebook.annotations import parse_annotations
+from strata.notebook.cell_paths.module_export import closed_over
 from strata.notebook.dag import upstream_that_failed
 from strata.notebook.executor import (
     DEFAULT_CELL_TIMEOUT_SECONDS,
@@ -232,9 +233,15 @@ def _batch_spec(executor: CellExecutor, cell: Any) -> dict[str, Any]:
     return {
         "cell_id": cell.id,
         "source": cell.source,
-        # What a single run of it stores: a leaf's defines too, under ``store_leaf_outputs``.
-        "consumed_vars": executor._stored_vars(
-            cell.id, cell.source, variant=None, stochastic=annotations.stochastic
+        # What a single run of it stores: a leaf's defines too, under ``store_leaf_outputs``,
+        # and what its shared code closes over.
+        "consumed_vars": sorted(
+            {
+                *executor._stored_vars(
+                    cell.id, cell.source, variant=None, stochastic=annotations.stochastic
+                ),
+                *closed_over(executor.session, cell.id, cell.source),
+            }
         ),
         # Read-set for runtime mutation detection (forms the static analyzer can't see).
         "references": sorted(cell.references or []),

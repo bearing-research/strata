@@ -46,3 +46,19 @@ async def test_a_batched_cell_missing_a_package_offers_its_install(tmp_path, mon
     ]
     assert error["suggest_install"] == "strata_absent_pkg"
     assert error["suggest_install_language"] == "python"
+
+
+@pytest.mark.asyncio
+async def test_importing_the_ambient_client_offers_no_strangers_package(tmp_path):
+    # PyPI's `strata` is another project's. The suite's interpreter has this one's, so the
+    # cell raises what `import strata` does in a notebook's own environment.
+    source = "raise ModuleNotFoundError(\"No module named 'strata'\")\n"
+    nb = _build_notebook(tmp_path, cells=[("only", source, None)])
+    session = NotebookSession(parse_notebook(nb), nb)
+    session.refresh_environment_runtime()
+
+    result = await CellExecutor(session).execute_cell("only", source)
+
+    assert result.suggest_install is None
+    assert result.error is not None
+    assert result.error.endswith("`strata` is in every Python cell already. Remove the import.")

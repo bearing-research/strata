@@ -441,9 +441,9 @@ class TestARun:
     async def test_a_run_all_store_failure_still_shows_them(self, tmp_path, outside, monkeypatch):
         from strata.notebook import ws
 
-        # A consumed top-level lambda is not stored: the batch ends on persist_failed.
-        source = f"{_reads(outside)}add = lambda x: x + 1\n"
-        notebook_dir = _notebook(tmp_path, ("r", source), ("q", "y = add(1)\n"))
+        # A consumed generator is not stored: the batch ends on persist_failed.
+        source = f"{_reads(outside)}rows = (i for i in range(3))\n"
+        notebook_dir = _notebook(tmp_path, ("r", source), ("q", "y = next(rows)\n"))
         session = _session(notebook_dir)
         sent: list[dict[str, Any]] = []
 

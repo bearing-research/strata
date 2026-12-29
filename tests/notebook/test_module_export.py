@@ -5,7 +5,9 @@ downstream cells can import them, and blocks export when the slice is not
 self-contained.
 """
 
-from strata.notebook.module_export import build_module_export_plan
+import pytest
+
+from strata.notebook.module_export import build_module_export_plan, runtime_binding_names
 
 # Pure module cells: no drops, exactly the pre-slicing behavior.
 
@@ -302,6 +304,60 @@ def is_outlier(x):
 """.strip()
     )
     assert plan.is_exportable is False
+    assert "diverge" in plan.format_error()
+
+
+def test_a_rebound_constant_is_hydrated_where_the_caller_can() -> None:
+    source = """
+best, start = None, 0
+start = resume()
+
+class Net:
+    pass
+
+def is_done(epoch):
+    return epoch > start
+""".strip()
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert plan.is_exportable, plan.format_error()
+    assert plan.injected_inputs == {"start"}
+    assert "start = " not in plan.module_source
+    assert set(plan.exported_symbols) == {"Net", "is_done"}
+
+
+def test_a_rebound_constant_hides_no_later_binding() -> None:
+    """The slice's ``x = 5`` is not what the cell ended with."""
+    source = "x = 5\nx, y = 0, 0\ny = f()\ndef g():\n    return x"
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert plan.injected_inputs == {"x"}
+    assert "x = 5" not in plan.module_source
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f(x=n):\n    return x",
+        "class f:\n    rate = n",
+        "class f:\n    def m(self, x=n):\n        return x",
+        "class f:\n    class Inner:\n        rate = n",
+        "def deco(g):\n    g.n = n\n    return g\n@deco\ndef f():\n    return 1",
+        "def rate():\n    return n\ndef two():\n    return rate()\ndef f(x=two()):\n    return x",
+        "def f(x=sum(n for _ in 'ab')):\n    return x",
+    ],
+)
+def test_code_that_read_a_constant_before_it_was_rebound_blocks_export(code) -> None:
+    source = f"n = 1\n{code}\nn = g()"
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert "f" in plan.blocking_symbols
+    assert "reassigns: n" in plan.format_error()
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["f = None\ndef f():\n    return 1\nf = wrap(f)", "f = None\nimport f\nf = wrap(f)"],
+)
+def test_a_def_or_import_rebound_after_a_constant_still_blocks_export(source) -> None:
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
     assert "diverge" in plan.format_error()
 
 

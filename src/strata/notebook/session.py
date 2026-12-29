@@ -1763,6 +1763,19 @@ class NotebookSession:
         if getattr(result, "traceback", None):
             result.traceback = f"{result.traceback.rstrip()}\n{hint}"
 
+    def _hint_client_import(self, cell: Any, result: Any) -> None:
+        """``import strata`` in a cell: the client is there without it, and no package."""
+        hint = "`strata` is in every Python cell already. Remove the import."
+        if (
+            cell.language != CellLanguage.PYTHON
+            or "No module named 'strata'" not in (result.error or "")
+            or hint in result.error
+        ):
+            return
+        result.error = f"{result.error}\n{hint}"
+        if getattr(result, "traceback", None):
+            result.traceback = f"{result.traceback.rstrip()}\n{hint}"
+
     def _hint_hidden_read(self, cell: Any, result: Any) -> None:
         """A name the cell reads where the analysis cannot see names ``@reads`` (#1706)."""
         found = _UNDEFINED_NAME.search(result.error or "")
@@ -1804,6 +1817,7 @@ class NotebookSession:
             cell.error_source_hash = None
         else:
             self._hint_unnamed_sql_result(cell, result)
+            self._hint_client_import(cell, result)
             self._hint_hidden_read(cell, result)
             # A Python traceback is the fuller form of the error message.
             detail = getattr(result, "traceback", None)
