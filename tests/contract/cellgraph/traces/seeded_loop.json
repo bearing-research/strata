@@ -738,14 +738,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-seeded_loop_cell_P_var_state@v=1",
-      "artifact_uris": {
-       "state": {
-        "artifact": "nb_cellgraph-seeded_loop_cell_P_var_state@v=1",
-        "content_sha256": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306",
-        "provenance_hash": "e030b88cb98a4e686935620354471014fa8a7bf9a5f4a907049e1ca3753cccfb"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {

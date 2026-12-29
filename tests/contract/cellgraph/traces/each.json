@@ -534,14 +534,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-each_cell_join_var_joined@v=1",
-      "artifact_uris": {
-       "joined": {
-        "artifact": "nb_cellgraph-each_cell_join_var_joined@v=1",
-        "content_sha256": "cb55b817bfb8690c43989352f4c84c7bd71a4d06b202ffdec19d7dfca28ebee9",
-        "provenance_hash": "95fdd66592a939fe71fa8a7ef46a8428e13cfc4cf1f64af34970c60c21bb3844"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -859,14 +853,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-each_cell_join_var_joined@v=2",
-      "artifact_uris": {
-       "joined": {
-        "artifact": "nb_cellgraph-each_cell_join_var_joined@v=2",
-        "content_sha256": "e575c784c5ae9562948814ea39b43f5fabf61d65a9e9450d14b8d010460b7032",
-        "provenance_hash": "77a83b3b851f9a3ff02f5eb02c5f0c3e19afa3dce0952450fce3182b473367f1"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1184,14 +1172,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-each_cell_join_var_joined@v=3",
-      "artifact_uris": {
-       "joined": {
-        "artifact": "nb_cellgraph-each_cell_join_var_joined@v=3",
-        "content_sha256": "00aedbb1e5af9b6e766e04b6e10feaf6474a4a0f262e973982e5bd96d12abe12",
-        "provenance_hash": "58f751700a212285876564117c4ec98095cb9648b7fad9c0b781527acdb737b1"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
@@ -1509,14 +1491,8 @@
      },
      "language": "python",
      "published": {
-      "artifact_uri": "strata://artifact/nb_cellgraph-each_cell_join_var_joined@v=3",
-      "artifact_uris": {
-       "joined": {
-        "artifact": "nb_cellgraph-each_cell_join_var_joined@v=3",
-        "content_sha256": "00aedbb1e5af9b6e766e04b6e10feaf6474a4a0f262e973982e5bd96d12abe12",
-        "provenance_hash": "58f751700a212285876564117c4ec98095cb9648b7fad9c0b781527acdb737b1"
-       }
-      },
+      "artifact_uri": null,
+      "artifact_uris": {},
       "instances": {}
      },
      "resolved": {
