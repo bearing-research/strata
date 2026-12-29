@@ -4722,7 +4722,7 @@ which any writer can use:</p>
 </code></pre></div>
 <p>A downstream cell can call <code>clamp(raw_max)</code>: <code>clamp</code> and <code>CLAMP_MIN/MAX</code> come from the synthetic module, <code>raw_max</code> from the artifact path.</p>
 <h3 id="when-the-slice-isnt-self-contained">When the slice isn't self-contained<a class="headerlink" href="#when-the-slice-isnt-self-contained" title="Permanent link">&para;</a></h3>
-<p>Every name a kept def or class references must be bound by something else in the slice (or a Python builtin). When it isn't, Strata blocks the export with a <code>module_export_blocked</code> diagnostic, surfaced pre-flight, not just at run time.</p>
+<p>Every name a kept def or class references must be bound by something else in the slice (or a Python builtin). When it isn't, Strata blocks the export with a <code>module_export_blocked</code> diagnostic, surfaced pre-flight; the cell is refused before it runs.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">runtime_threshold</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">9</span><span class="p">)</span>  <span class="c1"># dropped, non-literal RHS</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>
@@ -4735,7 +4735,7 @@ which any writer can use:</p>
 <p>Other shapes that block on the same principle:</p>
 <ul>
 <li><strong>Decorators / default values / base classes</strong> evaluated at module load: <code>@my_decorator</code> where <code>my_decorator</code> isn't imported in the same cell, or <code>class Child(Parent)</code> where <code>Parent</code> is computed at runtime.</li>
-<li><strong>Divergence</strong>: a name kept by the slice is also reassigned by dropped runtime code, so the synthetic module's value would differ from the cell's final state. <code>def f(): ...; f = wrap(f)</code> exports the unwrapped <code>f</code>.</li>
+<li><strong>Divergence</strong>: a def or class kept by the slice is also reassigned by dropped runtime code, so the synthetic module's would differ from the cell's final one. <code>def f(): ...; f = wrap(f)</code> exports the unwrapped <code>f</code>. A reassigned constant (<code>epoch = 0</code> before a loop) is no such case: the code that uses it gets the value the cell ended with.</li>
 <li><strong>Lambda assignments</strong>: <code>add = lambda x: x + 1</code>. Even though <code>cloudpickle</code> could serialize the value, the synthetic-module path is reserved for source-backed library code.</li>
 </ul>
 <p>The fix is usually one of: move the runtime line into its own cell, add the missing import to the same cell as the def, or take the dependency as a function argument.</p>

@@ -6212,6 +6212,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A training cell is not refused over a number beside its loop.</strong> A cell that reassigned a
+  constant (<code>epoch = 0</code> before <code>for epoch in ...</code>) could share neither its functions and classes
+  nor a plain <code>noise = 0.2</code>: once a cell below read one, it ran to its end and then failed. The
+  number is stored as a value, and code that uses a reassigned constant has the value the cell
+  ended with. Run All also shares a function over a value of its own cell (<code>def predict(x):
+  return model(x)</code>), as a single run does, and a cell whose code cannot be shared is refused
+  before it runs, not after. (#1928)</li>
+<li><strong><code>import strata</code> in a cell says that the client is already there.</strong> It failed with an offer
+  to install PyPI's <code>strata</code>, which is another project's package. (#1928)</li>
 <li><strong>A running cell's clock survives a reload.</strong> It started again from zero for whoever
   opened the notebook mid-run, and a cell that had failed kept its old traceback under the
   new run. (#1925)</li>
