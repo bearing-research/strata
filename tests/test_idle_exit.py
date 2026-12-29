@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -16,6 +15,7 @@ import pytest
 from strata import server
 from strata.config import StrataConfig
 from strata.notebook import ws
+from tests.conftest import find_free_port
 
 
 @pytest.fixture
@@ -158,18 +158,12 @@ async def test_the_loop_stops_an_unused_server_and_not_a_busy_one(activity, monk
     assert stopped.is_set()
 
 
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 def test_an_idle_server_process_shuts_down_cleanly(tmp_path):
     env = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_")}
     env.update(
         HOME=str(tmp_path / "home"),
         STRATA_HOST="127.0.0.1",
-        STRATA_PORT=str(_free_port()),
+        STRATA_PORT=str(find_free_port()),
         STRATA_CACHE_DIR=str(tmp_path / "cache"),
         STRATA_ARTIFACT_DIR=str(tmp_path / "artifacts"),
         STRATA_NOTEBOOK_STORAGE_DIR=str(tmp_path / "notebooks"),

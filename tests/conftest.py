@@ -8,6 +8,7 @@ import asyncio
 import functools
 import gc
 import io
+import itertools
 import os
 import shutil
 import socket
@@ -388,11 +389,25 @@ def service_auth(mode: str = "service") -> dict[str, str]:
     return {"auth_mode": "trusted_proxy", "proxy_token": SERVICE_PROXY_TOKEN}
 
 
+_port_offsets = itertools.cycle(range(1000))
+
+
 def find_free_port() -> int:
-    """Find an available port on localhost."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Find an available port on localhost, for a server to bind a moment later.
+
+    Out of a thousand of this xdist worker's own, below those the OS hands out: one of
+    the OS's could go to another worker, or to a connection, before the server had it.
+    """
+    worker = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw"))
+    for offset in itertools.islice(_port_offsets, 1000):
+        port = 10_000 + worker * 1000 + offset
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError(f"no free port among worker {worker}'s thousand")
 
 
 def wait_for_server(
