@@ -34,6 +34,16 @@
 # Where SerializedPayload mirrors the Python `serialize_value` output:
 #   {"content_type": str, "file": str, "bytes": int, "preview": <jsonable>}
 
+# Not in the global environment, where the cell's `<<-` would reach these names. The
+# warm worker sources this file so too.
+if (identical(environment(), globalenv())) {
+  local({
+    file <- sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[[1L]])
+    source(gsub("~+~", " ", file, fixed = TRUE), local = new.env(parent = globalenv()))
+  })
+  quit(save = "no")
+}
+
 suppressPackageStartupMessages({
   library(jsonlite)
 })
@@ -313,6 +323,104 @@ if (!is.null(manifest$mutation_defines)) {
 }
 
 exec_error <- NULL
+# The calls the cell was in when it failed, and which of its expressions was running.
+error_calls <- list()
+running <- 0L
+
+# What R names as the call of a condition raised at the top of the cell.
+top_call <- quote(eval(expr, envir = cell_env))
+
+name_of <- function(call) {
+  if (is.function(call[[1L]])) "(function)" else deparse(call[[1L]], nlines = 1L)
+}
+
+# Without the harness's own calls, and those that raise the error.
+calls_of_cell <- function(calls) {
+  outer <- which(vapply(calls, identical, logical(1), top_call))
+  if (length(outer) == 0L) {
+    return(list())
+  }
+  calls <- calls[-seq_len(max(outer))]
+  raising <- c("stop", "abort", "signal_abort", "signalCondition", ".handleSimpleError", "h", "(function)")
+  while (length(calls) > 0L && name_of(calls[[length(calls)]]) %in% raising) {
+    calls <- calls[-length(calls)]
+  }
+  calls
+}
+
+# The line of the innermost of `calls` that the cell itself wrote, one in the running
+# expression before the same call elsewhere.
+line_of <- function(calls, source, running) {
+  parsed <- parse(text = source, keep.source = TRUE)
+  statement <- attr(parsed, "srcref")[[running]]
+  parse_data <- utils::getParseData(parsed)
+  data <- parse_data[parse_data$token == "expr", ]
+  elsewhere <- data$line1 < statement[[1L]] | data$line2 > statement[[3L]]
+  data <- data[order(elsewhere), ]
+  text <- utils::getParseText(parse_data, data$id)
+  for (call in rev(calls)) {
+    named <- startsWith(text, name_of(call))
+    written <- vapply(text[named], function(one) {
+      identical(parse(text = one, keep.source = FALSE)[[1L]], call)
+    }, logical(1))
+    if (any(written)) {
+      return(data$line1[named][[which(written)[[1L]]]])
+    }
+  }
+  statement[[1L]]
+}
+
+# `library()` in one cell attaches nothing in another. The installed packages that
+# define `name`, those that pass on another's left out.
+packages_with <- function(name) {
+  has_it <- function(package) {
+    info <- file.path(package, "Meta", "nsInfo.rds")
+    if (!file.exists(info)) {
+      return(FALSE)
+    }
+    info <- readRDS(info)
+    imported <- unlist(lapply(info$imports, function(one) if (is.list(one)) one[[2L]]))
+    name %in% info$exports && !(name %in% imported)
+  }
+  installed <- list.dirs(.libPaths(), recursive = FALSE)
+  sort(unique(basename(installed[vapply(installed, has_it, logical(1))])))
+}
+
+error_message <- function(error) {
+  # A condition of the cell's own may have no message, or one in another encoding.
+  message <- enc2utf8(paste(as.character(conditionMessage(error)), collapse = "\n"))
+  if (!validUTF8(message)) message <- iconv(message, "UTF-8", "UTF-8", sub = "byte")
+  if (!nzchar(message)) message <- class(error)[[1L]]
+  message <- sub("^<text>:([0-9]+):[0-9]+: ", "line \\1: ", message)
+  missing <- regmatches(message, regexec('^could not find function "(.+)"$', message))[[1L]]
+  found <- if (length(missing) == 2L) tryCatch(packages_with(missing[[2L]]), error = function(e) NULL)
+  if (length(found) == 0L) {
+    return(message)
+  }
+  sprintf(
+    "%s\nIt is in %s. An R cell loads its own packages: put library(%s) in this one.",
+    message, paste(utils::head(found, 3L), collapse = ", "), found[[1L]]
+  )
+}
+
+# As R prints an error, with the line. `message` starts a line, where the notebook
+# looks for a missing package's name.
+error_report <- function(error, message) {
+  if (running == 0L) {
+    return(paste("Error at", message))
+  }
+  failed <- conditionCall(error)
+  if (identical(failed, top_call)) failed <- NULL
+  calls <- calls_of_cell(error_calls)
+  line <- tryCatch(line_of(c(calls, failed), source_text, running), error = function(e) NULL)
+  where <- if (!is.null(line)) sprintf(" at line %d", line)
+  what <- if (!is.null(failed)) paste0(" in ", deparse(failed, nlines = 1L))
+  names <- utils::head(vapply(calls, name_of, character(1)), 8L)
+  paste0(
+    "Error", where, what, ":\n", message,
+    if (length(names) > 1L) paste0("\nCalls: ", paste(names, collapse = " -> "))
+  )
+}
 
 # ---------------------------------------------------------------------------
 # Plot capture device
@@ -344,6 +452,96 @@ tryCatch(
   }
 )
 
+# ---------------------------------------------------------------------------
+# Tables
+# ---------------------------------------------------------------------------
+# A visible data frame shows as the page's table, as a Python cell's does. A class
+# with a print method of its own (`anova`, say) prints.
+
+TABLE_CLASSES <- c("data.frame", "tbl_df", "tbl", "spec_tbl_df", "grouped_df", "rowwise_df", "data.table")
+
+# In the order shown, each with the number of plots drawn before it.
+tables <- list()
+
+plots_drawn <- 0L
+captured <- function() plot_capture_enabled && grDevices::dev.cur() == plot_device
+# Several plots can share a page (`par(mfrow = )`), which is one picture.
+setHook("before.plot.new", function(...) {
+  if (captured() && graphics::par("page")) plots_drawn <<- plots_drawn + 1L
+})
+setHook("before.grid.newpage", function(...) {
+  if (captured()) plots_drawn <<- plots_drawn + 1L
+})
+# `grid.draw()` opens a page and calls no hook. Most devices start its file then.
+plots_so_far <- function() {
+  max(plots_drawn, length(list.files(output_dir, pattern = "^__rplot__[0-9]+\\.png$")))
+}
+
+# `dt[, x := 1]` returns data.table's table and shows nothing.
+is_update <- function(value, expr) {
+  inherits(value, "data.table") && is.call(expr) && identical(expr[[1L]], quote(`[`)) &&
+    length(expr) >= 4L && is.call(expr[[4L]]) && identical(expr[[4L]][[1L]], quote(`:=`))
+}
+
+is_table <- function(value) {
+  is.data.frame(value) && all(class(value) %in% TABLE_CLASSES) && ncol(value) > 0L &&
+    # `aggregate()` can make a column that is a matrix.
+    !any(vapply(value, function(column) length(dim(column)) > 0L, logical(1)))
+}
+
+# What the page shows of a column: numbers and flags as they are, the rest as text.
+# `write_json` names an infinite number.
+table_cells <- function(column) {
+  if (is.object(column) || !(is.numeric(column) || is.logical(column))) {
+    column <- as.character(column)
+  }
+  lapply(column, function(cell) if (is.na(cell) && !is.nan(cell)) NULL else cell)
+}
+
+show_table <- function(value) {
+  shown <- value
+  value <- as.data.frame(value)
+  # The page keys a row's cells by column.
+  names(value) <- make.unique(names(value))
+  # Arrow has no row names. Numbers are R's own.
+  if (is.character(attr(value, "row.names"))) {
+    names_first <- data.frame(rowname = row.names(value))
+    names(names_first) <- utils::tail(make.unique(c(names(value), "rowname")), 1L)
+    value <- cbind(names_first, value)
+    row.names(value) <- NULL
+  }
+  filename <- sprintf("__table__%d.arrow", length(tables))
+  filepath <- file.path(output_dir, filename)
+  arrow::write_ipc_stream(value, filepath)
+  first <- lapply(utils::head(value, 20L), table_cells)
+  tables[[length(tables) + 1L]] <<- list(
+    value = shown,
+    after_plots = plots_so_far(),
+    display = list(
+      content_type = "arrow/ipc",
+      file = filename,
+      bytes = file.info(filepath)$size,
+      rows = nrow(value),
+      columns = as.list(names(value)),
+      preview = lapply(seq_len(min(nrow(value), 20L)), function(row) {
+        unname(lapply(first, `[[`, row))
+      })
+    )
+  )
+}
+
+# Without `arrow`, or with a column it cannot hold, a data frame prints.
+show_value <- function(value) {
+  shown <- is_table(value) && tryCatch(
+    {
+      show_table(value)
+      TRUE
+    },
+    error = function(e) FALSE
+  )
+  if (!shown) print(value)
+}
+
 # Evaluate each top-level expression and auto-print its *visible* value,
 # mirroring the R console / a notebook REPL: a bare trailing `summary(df)`
 # or `df` prints to stdout, and a bare ggplot / lattice object prints
@@ -351,20 +549,38 @@ tryCatch(
 # below). Invisible results (assignments, and `print(x)` / `plot(x)` which
 # return invisibly) are not re-printed, so explicit plotting isn't
 # double-drawn. Equivalent to `source(..., print.eval = TRUE)`.
+# A warning shows when it is raised: R would hold it until the harness is done.
+if (getOption("warn") == 0L) options(warn = 1L)
 tryCatch(
-  {
-    parsed <- parse(text = source_text)
-    for (expr in parsed) {
-      res <- withVisible(eval(expr, envir = cell_env))
-      if (isTRUE(res$visible)) {
-        print(res$value)
+  withCallingHandlers(
+    {
+      parsed <- parse(text = source_text)
+      for (expr in parsed) {
+        running <- running + 1L
+        res <- withVisible(eval(expr, envir = cell_env))
+        if (isTRUE(res$visible) && !is_update(res$value, expr)) {
+          show_value(res$value)
+        }
       }
+    },
+    warning = function(w) {
+      if (getOption("warn") %in% 0:1 && identical(conditionCall(w), top_call)) {
+        message("Warning: ", conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
+    },
+    error = function(e) {
+      error_calls <<- as.list(sys.calls())
     }
-  },
+  ),
   error = function(e) {
     exec_error <<- e
   }
 )
+# A cell that failed shows its console and no displays.
+if (!is.null(exec_error)) {
+  for (table in tables) try(print(table$value))
+}
 
 # Flush + close the capture device. Closing by device number leaves any
 # device the cell opened itself untouched.
@@ -640,10 +856,15 @@ invisible(unlink(list.files(
   full.names = TRUE
 )))
 
+displays <- plot_displays
+for (shown in rev(tables)) {
+  displays <- append(displays, list(shown$display), after = shown$after_plots)
+}
+
 result <- list(
   success = is.null(exec_error),
   variables = list(),
-  displays = plot_displays,
+  displays = displays,
   stdout = stdout_text,
   stderr = stderr_text,
   mutation_warnings = list()
@@ -691,15 +912,8 @@ if (is.null(exec_error)) {
     result$variables[[var_name]] <- payload
   }
 } else {
-  result$error <- conditionMessage(exec_error)
-  # R doesn't have a native "format the traceback as a string" the way
-  # Python's `traceback.format_exc()` does. Best-effort via `sys.calls`,
-  # which gives the call stack at the time the error was thrown, not the
-  # line-numbered Python-style traceback. Better than nothing.
-  result$traceback <- paste(
-    vapply(sys.calls(), function(call) paste(deparse(call), collapse = " "), character(1)),
-    collapse = "\n"
-  )
+  result$error <- error_message(exec_error)
+  result$traceback <- error_report(exec_error, result$error)
 }
 
 # jsonlite serializes an empty R `list()` as a JSON array `[]`, but the
@@ -718,6 +932,7 @@ jsonlite::write_json(
   result_path,
   auto_unbox = TRUE,
   pretty = TRUE,
+  digits = NA,
   null = "null",
   force = TRUE
 )
