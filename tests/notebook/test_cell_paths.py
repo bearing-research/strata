@@ -618,7 +618,9 @@ class TestModuleExport:
 
     @staticmethod
     def _host(consumed, *, references=(), producer=None, cells=(), stored=None):
-        cell = SimpleNamespace(id="c1", references=list(references), builtin_references=[])
+        cell = SimpleNamespace(
+            id="c1", defines=[], references=list(references), builtin_references=[]
+        )
 
         def store_cell_output(**kwargs):
             stored.append(kwargs)
@@ -626,7 +628,8 @@ class TestModuleExport:
 
         return SimpleNamespace(
             dag=SimpleNamespace(
-                consumed_variables={"c1": set(consumed)}, variable_producer=producer or {}
+                consumed_variables={"c1": set(consumed)},
+                read_producer=lambda _, name: (producer or {}).get(name),
             ),
             notebook_state=SimpleNamespace(id="nb", cells=[cell, *cells], scratchpad=False),
             get_artifact_manager=lambda: SimpleNamespace(store_cell_output=store_cell_output),

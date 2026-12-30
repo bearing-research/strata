@@ -129,6 +129,30 @@ class TestLocalModuleExports:
                 assert result2["type"] == "cell_output"
                 assert result2["payload"]["outputs"]["result"]["preview"] == 110
 
+    @pytest.mark.parametrize("later_first", [False, True])
+    @pytest.mark.parametrize("own", [False, True])
+    def test_a_later_cell_with_the_same_name_changes_nothing(self, setup, own, later_first):
+        """Its value is not what the function uses, whether that cell has run or not."""
+        client, tmp = setup
+        data, total = "data = list(range(5))", "def total(e):\n    return sum(data) + e"
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c1", "ready = 1" if own else data)
+            .add_cell("c2", f"{data}\n\n{total}" if own else total, after="c1")
+            .add_cell("c3", "result = total(100)", after="c2")
+            .add_cell("c4", "data = list(range(50))", after="c3")
+            .add_cell("c5", "len(data)", after="c4")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                order = ["c4", "c1", "c2", "c3"] if later_first else ["c1", "c2", "c3"]
+                for cell_id in order:
+                    ran = execute_cell_and_wait(ws, cell_id)
+                    assert ran["type"] == "cell_output", ran["payload"]["error"]
+
+        assert ran["payload"]["outputs"]["result"]["preview"] == 110
+
     @pytest.mark.parametrize("source", ["fit(9.0)", "fit(9.0) + loss(9.0) - 16"])
     @pytest.mark.parametrize("run_all", [False, True])
     def test_a_function_reached_through_another_keeps_its_names(self, setup, run_all, source):

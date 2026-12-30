@@ -1239,6 +1239,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A function uses its own cell's value, not a later cell's.** When a function that other
+  cells call used a value, and a cell further down defined the same name, the callers got
+  the later cell's value if that cell had run, and a wrong result with nothing said.
+  Otherwise the run was refused at its end, and its results were lost. (#1952)
 - **A compiled function is not taken for shared data.** A cell that defined functions with
   Numba's `njit`, one of them also in a list or a dictionary, made the cells
   that read both warn that they share a mutable object. (#1952)

@@ -71,6 +71,18 @@ class _Shared(NamedTuple):
     error: str | None = None
 
 
+def _upstream_producer(host: ExecutorHost, cell_id: str, name: str) -> str | None:
+    """The cell that *cell_id*'s code has *name* from; ``None`` for a value of its own.
+    A later cell may define the same name: it is neither."""
+    if host.dag is None:
+        return None
+    cell = next((c for c in host.notebook_state.cells if c.id == cell_id), None)
+    if cell is not None and name in cell.defines:
+        return None
+    producer = host.dag.read_producer(cell_id, name)
+    return producer if isinstance(producer, str) else None
+
+
 def _shared_code(
     host: ExecutorHost,
     cell_id: str,
@@ -91,12 +103,11 @@ def _shared_code(
 
     # Upstream-produced names can be hydrated into the synthetic module at load time
     # instead of blocking a def/class that closes over them.
-    producer = host.dag.variable_producer
     this_cell = next((c for c in host.notebook_state.cells if c.id == cell_id), None)
     cross_cell = frozenset(
         v
         for v in ([*this_cell.references, *this_cell.builtin_references] if this_cell else [])
-        if isinstance(producer.get(v), str) and producer[v] != cell_id
+        if _upstream_producer(host, cell_id, v) is not None
     )
     # Same-cell runtime values (a loaded model, a cwd-derived path) can be hydrated too.
     injectable = cross_cell | runtime_binding_names(source)
@@ -155,13 +166,12 @@ def export_refusal(host: ExecutorHost, cell_id: str, source: str) -> str | None:
 def closed_over(host: ExecutorHost, cell_id: str, source: str) -> set[str]:
     """The cell's own runtime values its exported code uses, stored with that code."""
     shared = _shared_code(host, cell_id, source)
-    if shared is None or shared.error is not None or host.dag is None:
+    if shared is None or shared.error is not None:
         return set()
-    producer = host.dag.variable_producer
     return {
         name
         for name in shared.plan.injected_inputs
-        if not (isinstance(producer.get(name), str) and producer[name] != cell_id)
+        if _upstream_producer(host, cell_id, name) is None
     }
 
 
@@ -187,7 +197,6 @@ def write_module_export_outputs(
         return shared.error
     export_plan, exportable_vars, kept_code, _ = shared
     code_exports = bool(exportable_vars)
-    producer = host.dag.variable_producer if host.dag is not None else {}
     cells_by_id = {c.id: c for c in host.notebook_state.cells}
     if not code_exports and not host.notebook_state.scratchpad:
         # Only unread code, whose values are stored with it: as much as any unread value may.
@@ -199,8 +208,8 @@ def write_module_export_outputs(
     # can't be pinned, block rather than ship a module that NameErrors at call time.
     injected_refs: dict[str, str] = {}
     for name in sorted(export_plan.injected_inputs):
-        prod_id = producer.get(name)
-        if isinstance(prod_id, str) and prod_id != cell_id:
+        prod_id = _upstream_producer(host, cell_id, name)
+        if prod_id is not None:
             prod_cell = cells_by_id.get(prod_id)
             uri = prod_cell.artifact_uris.get(name) if prod_cell is not None else None
         else:
