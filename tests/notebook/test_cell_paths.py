@@ -344,6 +344,7 @@ class TestPrompt:
         result = await run()
 
         assert calls.recorded == [RECORDED]
+        assert calls.persisted == [("c1", [{"markdown": "hi"}])]
         assert result.success is True
         for field in (
             "outputs",

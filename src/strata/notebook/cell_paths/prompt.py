@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from strata.notebook.cell_paths.context import store_shown_text
 from strata.notebook.execution_result import CellExecutionResult, hit_console
 
 if TYPE_CHECKING:
     from strata.notebook.cell_paths.context import PathContext
     from strata.notebook.executor_host import ExecutorHost
+
+logger = logging.getLogger(__name__)
 
 
 async def run_prompt_cell(
@@ -35,7 +39,7 @@ async def run_prompt_cell(
 
     llm_config = llm_config_for_session(host)
     if llm_config is None:
-        return CellExecutionResult(
+        result = CellExecutionResult(
             cell_id=cell_id,
             success=False,
             outputs={},
@@ -54,6 +58,8 @@ async def run_prompt_cell(
             duration_ms=int((time.time() - start_time) * 1000),
             execution_method="llm",
         )
+        host.apply_execution_result_metadata(cell_id, result)
+        return result
 
     # The prompt executor caches by its own provenance (rendered text + model), which
     # compute_staleness can't see. Record the standard hash so "can_preserve_ready" matches.
@@ -89,8 +95,15 @@ async def run_prompt_cell(
             reads=prov.reads(*context.moved(cell_id)),
             key_parts=prov.key_parts,
         )
+        try:
+            store_shown_text(host, context, cell_id, source, prov, result_dict)
+        except Exception:
+            # As when the answer itself cannot be stored: it is paid for, so it is still
+            # shown, and no earlier one is left on record.
+            logger.exception("Failed to store what prompt cell %s shows", cell_id)
+            host.persist_display_outputs(cell_id, result_dict.get("display_outputs") or None)
 
-    return CellExecutionResult(
+    result = CellExecutionResult(
         cell_id=cell_id,
         success=result_dict["success"],
         outputs=result_dict["outputs"],
@@ -108,3 +121,7 @@ async def run_prompt_cell(
         mutation_warnings=result_dict.get("mutation_warnings", []),
         validation_retries=int(result_dict.get("validation_retries", 0) or 0),
     )
+    # As every path does: run as another cell's upstream, nothing else records its failure,
+    # and its last answer would read as a current one.
+    host.apply_execution_result_metadata(cell_id, result)
+    return result

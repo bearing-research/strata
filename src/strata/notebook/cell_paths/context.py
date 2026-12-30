@@ -184,6 +184,35 @@ def _worker_mount_writes(result: Any, mount_specs: list[MountSpec]) -> list[Moun
     return writes
 
 
+def store_shown_text(
+    host: ExecutorHost,
+    context: PathContext,
+    cell_id: str,
+    source: str,
+    prov: _CellProvenance,
+    result: dict[str, Any],
+) -> None:
+    """Back what a SQL or prompt cell's *result* shows with artifacts, and record it.
+
+    Without one, ``save_cell_output`` refuses it, a reopen and an export of a SQL cell have no
+    text for it (``markdown_text`` is stripped at persist time and re-fetched via the uri), and
+    staleness cannot resolve a cached display, so an upstream cell shows nothing or a stale one.
+    """
+    stored = context.store_inline_display_outputs(
+        cell_id,
+        prov.provenance_hash,
+        result.get("display_outputs") or [],
+        source_hash=prov.source_hash,
+        source=source,
+        env_hash=prov.env_hash,
+    )
+    if stored:
+        result["display_outputs"] = stored
+        result["display_output"] = stored[-1]
+    # Where a reopen and an export read from, as the Python and R paths do.
+    host.persist_display_outputs(cell_id, result.get("display_outputs") or None)
+
+
 def refused_run(host: ExecutorHost, result: CellExecutionResult) -> CellExecutionResult:
     """A run refused before it started ends as any failure does: the old displays no longer
     stand, and the error outlives the session.

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -4659,7 +4660,7 @@ class CellExecutor:
     ) -> list[dict[str, Any]]:
         """Persist displays a cell built in memory rather than as output files.
 
-        For SQL cells, which render markdown in-process and have no output
+        For SQL and prompt cells, which render markdown in-process and have no output
         directory. The artifacts match ``_store_display_outputs``: keyed on the
         generic provenance under ``__display__{i}`` with their own description.
         """
@@ -4676,16 +4677,23 @@ class CellExecutor:
             if not isinstance(text, str) or content_type != "text/markdown":
                 stored.append(dict(display_output))
                 continue
-            blob = text.encode()
+            # As a stored display is decoded: half a surrogate pair, which a model's JSON can
+            # hold, has no bytes of its own.
+            blob = text.encode("utf-8", errors="replace")
             # Set before the artifact records its description, so a cached display reports its
             # size, not 0.
             entry = {**display_output, "bytes": len(blob)}
             display_provenance = derive_subkey(provenance_hash, f"__display__{index}")
             canonical_id = artifact_mgr.cell_artifact_id(cell_id, f"__display__{index}")
             # A cache hit comes through here too; reuse the stored version instead of writing an
-            # identical blob under a new one each time.
+            # identical blob under a new one each time. The key alone does not say it is the
+            # same: it holds neither what a database's tables contain nor a prompt's model.
             canonical = artifact_mgr.artifact_store.get_latest_version(canonical_id)
-            if canonical is not None and canonical.provenance_hash == display_provenance:
+            if (
+                canonical is not None
+                and canonical.provenance_hash == display_provenance
+                and canonical.content_sha256 == hashlib.sha256(blob).hexdigest()
+            ):
                 version = canonical.version
             else:
                 version = artifact_mgr.store_cell_output(

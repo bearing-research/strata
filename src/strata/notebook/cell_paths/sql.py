@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
+from strata.notebook.cell_paths.context import store_shown_text
 from strata.notebook.execution_result import CellExecutionResult
 
 if TYPE_CHECKING:
@@ -56,23 +57,7 @@ async def run_sql_cell(
             key_parts=prov.key_parts,
             reopen_identity=result_dict.get("reopen_identity"),
         )
-        # Back the result-table preview with an artifact. Otherwise `save_cell_output` refuses
-        # it, export drops it (``markdown_text`` is stripped at persist time and re-fetched
-        # via the uri), and staleness can't resolve a cached display, so an upstream SQL cell
-        # shows nothing or a stale table.
-        stored_displays = context.store_inline_display_outputs(
-            cell_id,
-            prov.provenance_hash,
-            result_dict.get("display_outputs") or [],
-            source_hash=prov.source_hash,
-            source=source,
-            env_hash=prov.env_hash,
-        )
-        if stored_displays:
-            result_dict["display_outputs"] = stored_displays
-            result_dict["display_output"] = stored_displays[-1]
-        # Record them where reopen and export read from, as the Python and R paths do.
-        host.persist_display_outputs(cell_id, result_dict.get("display_outputs") or None)
+        store_shown_text(host, context, cell_id, source, prov, result_dict)
     else:
         # A failed run clears what the cell showed, as in Python and R; otherwise the last
         # good table reads as a current result.

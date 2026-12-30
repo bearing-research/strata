@@ -298,13 +298,7 @@ async def execute_prompt_cell(
                     "content_type": content_type,
                     "bytes": len(blob),
                 }
-                display_text = str(preview) if not isinstance(preview, str) else preview
-                # Same key as the fresh-run path: the frontend renders ``output.scalar``.
-                display_output = {
-                    "content_type": "text/markdown" if "\n" in display_text else "json/object",
-                    "scalar": display_text,
-                    "markdown_text": display_text if "\n" in display_text else None,
-                }
+                display_output = _display_output(preview)
 
                 usage = [
                     canonical.params.get(name)
@@ -538,12 +532,7 @@ async def execute_prompt_cell(
         "_": display_entry,
     }
 
-    display_text = str(preview) if not isinstance(preview, str) else preview
-    display_output = {
-        "content_type": "text/markdown" if "\n" in display_text else "json/object",
-        "scalar": display_text,
-        "markdown_text": display_text if "\n" in display_text else None,
-    }
+    display_output = _display_output(preview)
 
     return {
         "success": True,
@@ -888,6 +877,13 @@ def _preview(value: Any) -> Any:
         text = json.dumps(value, indent=2, default=str)
         return text[:500] if len(text) > 500 else text
     return str(value)[:4000]
+
+
+def _display_output(preview: Any) -> dict[str, Any]:
+    """The answer as the cell shows it, keyed as a SQL cell's table is: the page reads
+    ``markdown_text`` and an agent ``preview``."""
+    text = str(preview)
+    return {"content_type": "text/markdown", "preview": text, "markdown_text": text}
 
 
 def _error_result(error: str, start_time: float) -> dict[str, Any]:

@@ -53,8 +53,6 @@ def _load_local_module(filename: str, module_name: str):
 
 _ser = _load_local_module("serializer.py", "_nb_serializer")
 
-# Distinct from a real None.
-_MISSING = object()
 _immut = _load_local_module("immutability.py", "_nb_immutability")
 _display = _load_local_module("display/runtime.py", "_nb_display_runtime")
 _client_mod = _load_local_module("notebook_client.py", _ser._CLIENT_MODULE)
@@ -267,13 +265,8 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
         # Inside the try so a StrataRArtifactError (R-only RDS artifact read by a Python
         # cell) yields a structured error instead of a later ``NameError``.
         def _deser_one(spec: dict, var_name: str) -> Any:
-            """Deserialize one ``{content_type, file}`` spec, or ``_MISSING``."""
-            file_name = spec.get("file", "")
-            if not file_name:
-                return _MISSING
-            full_path = output_dir / file_name
-            if not full_path.exists():
-                return _MISSING
+            """Deserialize one ``{content_type, file}`` spec, or raise, as the harness does."""
+            full_path = output_dir / spec["file"]
             try:
                 # A module/cell export carries the upstream values its defs close over;
                 # parity with harness._deserialize_one, which hydrates them too.
@@ -281,11 +274,7 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
                 if spec.get("content_type", "") == "module/cell" and injected_specs:
 
                     def load(inj_name: str) -> Any:
-                        name = f"{var_name}__inj__{inj_name}"
-                        value = _deser_one(injected_specs[inj_name], name)
-                        if value is _MISSING:
-                            raise LookupError(inj_name)
-                        return value
+                        return _deser_one(injected_specs[inj_name], inj_name)
 
                     injected = {name: functools.partial(load, name) for name in injected_specs}
                     return _ser.deserialize_cell_module_with_injection(full_path, injected)
@@ -296,9 +285,11 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
                 ) from exc
             except _ser.StrataRArtifactError as exc:
                 raise _ser.StrataRArtifactError(exc.file_path, variable_name=var_name) from exc
+            except _ser.StrataInputError:
+                # A value that the input's own code uses, already named.
+                raise
             except Exception as exc:
-                print(f"Error deserializing {var_name}: {exc}", file=sys.stderr)
-                return _MISSING
+                raise _ser.StrataInputError(var_name, exc) from exc
 
         # Before deserialization: the worker is reused, and a library that reads config
         # at import (jax and JAX_ENABLE_X64) would otherwise take the worker's env,
@@ -316,16 +307,12 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
                         # Sweep-group input -> {variant_name: value}; parity with
                         # harness.deserialize_inputs.
                         if isinstance(spec, dict) and spec.get("kind") == "sweep_dict":
-                            bundle: dict[str, Any] = {}
-                            for variant_name, variant_spec in spec.get("variants", {}).items():
-                                value = _deser_one(variant_spec, var_name)
-                                if value is not _MISSING:
-                                    bundle[variant_name] = value
-                            namespace[var_name] = bundle
+                            namespace[var_name] = {
+                                variant_name: _deser_one(variant_spec, var_name)
+                                for variant_name, variant_spec in spec.get("variants", {}).items()
+                            }
                             continue
-                        value = _deser_one(spec, var_name)
-                        if value is not _MISSING:
-                            namespace[var_name] = value
+                        namespace[var_name] = _deser_one(spec, var_name)
 
                 _inject_mounts(manifest, namespace)
                 _inject_tables(manifest, namespace)

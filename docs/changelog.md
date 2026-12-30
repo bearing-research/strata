@@ -1239,6 +1239,17 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A SQL cell shows what it just read.** When the rows in the database had changed, the cell
+  ran again and handed the new table to the cells after it, but went on showing the old one,
+  also after a reopen and in an export. (#1951)
+- **A prompt cell's answer is there after a reopen.** The cell opened as ready and empty. An
+  answer of one line was not shown at all once it had arrived. An export still leaves
+  answers out. (#1951)
+- **An input that cannot be loaded says so.** When a cell read a value whose package is not
+  installed, for one, the cell failed with `NameError` on the value's name, and a cell that
+  compares a sweep's variants went on without the one that failed to load. The cell now does
+  not run, its error names the input and the reason, and the page offers to install the
+  missing package. (#1951)
 - **An export shows what the page shows.** After a cell failed, or its code was edited and
   put back, its next run could come from the cache. The page showed the right table or
   figure, but the notebook's files kept what the run in between left, so `strata export`
