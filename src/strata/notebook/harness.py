@@ -65,15 +65,9 @@ def load_manifest(manifest_path: str) -> dict:
 
 
 def _deserialize_one(var_name: str, spec: dict, output_dir: Path) -> Any:
-    """Deserialize one ``{content_type, file}`` spec, or ``_MISSING`` if the file is absent."""
-    file_name = spec.get("file", "")
-    if not file_name:
-        print(f"Warning: no file path for input {var_name}", file=sys.stderr)
-        return _MISSING
-    full_path = output_dir / file_name
-    if not full_path.exists():
-        print(f"Warning: input file not found: {full_path}", file=sys.stderr)
-        return _MISSING
+    """Deserialize one ``{content_type, file}`` spec. One that cannot be raises: the cell
+    would meet a bare ``NameError``, or a sweep's dict with a variant missing."""
+    full_path = output_dir / spec["file"]
     try:
         # A module/cell export may carry injected upstream values its defs close
         # over; deserialize those and hydrate the synthetic module.
@@ -81,11 +75,7 @@ def _deserialize_one(var_name: str, spec: dict, output_dir: Path) -> Any:
         if spec.get("content_type", "") == "module/cell" and injected_specs:
 
             def load(inj_name: str) -> Any:
-                name = f"{var_name}__inj__{inj_name}"
-                value = _deserialize_one(name, injected_specs[inj_name], output_dir)
-                if value is _MISSING:
-                    raise LookupError(inj_name)
-                return value
+                return _deserialize_one(inj_name, injected_specs[inj_name], output_dir)
 
             injected = {name: functools.partial(load, name) for name in injected_specs}
             return _ser.deserialize_cell_module_with_injection(full_path, injected)
@@ -99,12 +89,11 @@ def _deserialize_one(var_name: str, spec: dict, output_dir: Path) -> Any:
         # R-only payload: attach the variable name so the cell fails loudly instead
         # of hitting an unhelpful NameError later.
         raise _ser.StrataRArtifactError(e.file_path, variable_name=var_name) from e
+    except _ser.StrataInputError:
+        # A value that the input's own code uses, already named.
+        raise
     except Exception as e:
-        print(f"Error deserializing {var_name}: {e}", file=sys.stderr)
-        return _MISSING
-
-
-_MISSING = object()
+        raise _ser.StrataInputError(var_name, e) from e
 
 
 def deserialize_inputs(manifest: dict) -> dict[str, Any]:
@@ -119,17 +108,12 @@ def deserialize_inputs(manifest: dict) -> dict[str, Any]:
 
     for var_name, spec in manifest.get("inputs", {}).items():
         if isinstance(spec, dict) and spec.get("kind") == "sweep_dict":
-            bundle: dict[str, Any] = {}
-            for variant_name, variant_spec in spec.get("variants", {}).items():
-                value = _deserialize_one(var_name, variant_spec, output_dir)
-                if value is not _MISSING:
-                    bundle[variant_name] = value
-            inputs[var_name] = bundle
+            inputs[var_name] = {
+                variant_name: _deserialize_one(var_name, variant_spec, output_dir)
+                for variant_name, variant_spec in spec.get("variants", {}).items()
+            }
             continue
-
-        value = _deserialize_one(var_name, spec, output_dir)
-        if value is not _MISSING:
-            inputs[var_name] = value
+        inputs[var_name] = _deserialize_one(var_name, spec, output_dir)
 
     return inputs
 
@@ -491,9 +475,7 @@ class _StoredGlobals:
     def restore_changed(self, snapshots: list) -> None:
         for warning in _immut.detect_mutations(self._view(), snapshots):
             module, name, spec, base_dir = self._slots[warning["var_name"]]
-            value = _deserialize_one(name, spec, base_dir)
-            if value is not _MISSING:
-                module.__dict__[name] = value
+            module.__dict__[name] = _deserialize_one(name, spec, base_dir)
 
 
 def _run_one_batched_cell(
@@ -611,8 +593,6 @@ def _run_one_batched_cell(
                         },
                     )
                     return ("cell_error", "cell_error")
-                if value is _MISSING:
-                    continue
                 namespace[var_name] = value
                 if var_name in inputs:
                     view[var_name] = value

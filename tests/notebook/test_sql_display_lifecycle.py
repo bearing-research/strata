@@ -178,6 +178,27 @@ async def test_a_cache_hit_reuses_the_stored_table(orders):
 
 
 @pytest.mark.asyncio
+async def test_a_run_over_changed_rows_shows_the_new_table(orders, tmp_path):
+    """The key the display is stored under does not say what the database holds."""
+    from strata.notebook.export import export_notebook
+
+    session = _session(orders)
+    await _run(session, "q")
+    with closing(sqlite3.connect(tmp_path / "orders.db")) as conn, conn:
+        conn.execute("INSERT INTO orders VALUES (5, 'East', 900.0)")
+
+    result = await _run(session, "q")
+    session.compute_staleness()
+
+    assert result is not None and result.cache_hit is False
+    assert "East" in _display(session, "q").markdown_text
+    reopened = _session(orders)
+    reopened.compute_staleness()
+    assert "East" in _display(reopened, "q").markdown_text
+    assert "East" in export_notebook(orders)
+
+
+@pytest.mark.asyncio
 async def test_the_chain_behind_a_result_names_the_value_it_was_run_at(orders):
     """The lineage behind a result names the bound parameter's artifact.
 

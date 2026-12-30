@@ -105,6 +105,19 @@ class StrataRArtifactError(RuntimeError):
         super().__init__(message)
 
 
+class StrataInputError(RuntimeError):
+    """Raised when an input's stored value cannot be loaded, so the cell does not run."""
+
+    code = "INPUT_NOT_LOADED"
+
+    def __init__(self, variable_name: str, reason: Exception) -> None:
+        self.variable_name = variable_name
+        super().__init__(
+            f"The input '{variable_name}' could not be loaded, so the cell did not run. "
+            f"{type(reason).__name__}: {reason}"
+        )
+
+
 _x64_enabled_here = False
 
 # Kept beside the flag so the harness and pooled worker share one wording.
@@ -343,15 +356,6 @@ class _CellCode(NamedTuple):
     values: dict[str, Callable[[], Any]]
 
 
-def _stored_values(values: dict[str, Callable[[], Any]], names: Iterable[str]) -> dict[str, Any]:
-    """Those of *names* that can be loaded; the harness has said which cannot."""
-    loaded: dict[str, Any] = {}
-    for name in names:
-        with contextlib.suppress(LookupError):
-            loaded[name] = values[name]()
-    return loaded
-
-
 _LRU_WRAPPER = type(functools.lru_cache(lambda: None))
 
 
@@ -438,7 +442,7 @@ def _cell_named_pickler(cloudpickle: Any) -> type:
                 if not first and not needed:
                     return NotImplemented
                 written |= needed
-                values = _stored_values(code.values, sorted(needed))
+                values = {used_name: code.values[used_name]() for used_name in sorted(needed)}
                 return _load_cell_code, (name, obj.__qualname__, code.source, code.filename, values)
             return super().reducer_override(obj)
 
@@ -2524,11 +2528,12 @@ def _ensure_cell_module(
     values = injected or {}
     module = sys.modules.get(module_name)
     if module is not None:
-        module.__dict__.update(_stored_values(values, values.keys() - vars(module).keys()))
+        lacking = values.keys() - vars(module).keys()
+        module.__dict__.update({name: values[name]() for name in lacking})
         if (code := vars(module).get(_CELL_MODULE_CODE_ATTR)) is not None:
             code.values.update(values)
     else:
-        loaded = _stored_values(values, values)
+        loaded = {name: load() for name, load in values.items()}
         module = types.ModuleType(module_name)
         module.__file__ = str(file_path)
         sys.modules[module_name] = module

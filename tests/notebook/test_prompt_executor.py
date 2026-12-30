@@ -522,7 +522,7 @@ async def test_nocache_prompt_cell_calls_the_model_every_run(tmp_path):
     assert first["cache_hit"] is False
     assert second["cache_hit"] is False
     assert len(calls) == 2
-    assert second["display_output"].get("scalar") == "second answer"
+    assert second["display_output"]["markdown_text"] == "second answer"
     # The directive is not part of the prompt sent to the model.
     assert "@nocache" not in calls[0]["messages"][-1]["content"]
 
@@ -615,45 +615,101 @@ def test_max_tokens_change_invalidates_cache():
 
 
 @pytest.mark.asyncio
-async def test_cache_hit_display_uses_scalar_key(tmp_path):
-    """The frontend renders ``output.scalar``, so a cache hit must use that key too."""
+async def test_a_one_line_answer_is_shown_as_a_longer_one_is(tmp_path):
+    """Under a key of its own the page, which reads none such, showed an empty cell."""
     from strata.notebook.llm import LlmConfig
     from strata.notebook.prompt_executor import execute_prompt_cell
 
     session = _prompt_session(tmp_path, "Tell me something.")
-    fake, _calls = _fake_stream_returning("short answer")
+    fake, _calls = _fake_llm_returning("short answer")
     cfg = LlmConfig(base_url="https://api.openai.com/v1", api_key="sk", model="m")
 
-    on_delta, _frames = _delta_collector()
-    with mock.patch("strata.notebook.prompt_executor.chat_completion_stream", fake):
-        first = await execute_prompt_cell(
-            session, "p1", session.notebook_state.cells[0].source, cfg, on_delta=on_delta
-        )
-        second = await execute_prompt_cell(
-            session, "p1", session.notebook_state.cells[0].source, cfg, on_delta=on_delta
-        )
+    with mock.patch("strata.notebook.prompt_executor.chat_completion", fake):
+        source = session.notebook_state.cells[0].source
+        first = await execute_prompt_cell(session, "p1", source, cfg)
+        second = await execute_prompt_cell(session, "p1", source, cfg)
 
     assert first["cache_hit"] is False and second["cache_hit"] is True
-    assert first["display_output"].get("scalar") == "short answer"
-    assert second["display_output"].get("scalar") == "short answer"
-    assert "preview" not in second["display_output"]
+    shown = {
+        "content_type": "text/markdown",
+        "preview": "short answer",
+        "markdown_text": "short answer",
+    }
+    assert first["display_output"] == shown
+    assert second["display_output"] == shown
 
 
-def test_a_cached_answer_is_not_left_in_the_notebooks_files(tmp_path):
-    """No run replaces it there, so a reopen after the next question would find it."""
-    from strata.notebook.execution_result import CellExecutionResult
-    from strata.notebook.runtime_state import load_runtime_state
+class TestAPromptCellsAnswerIsKept:
+    """What the cell shows is there after a reopen, as other cells' is."""
 
-    session = _prompt_session(tmp_path, "Tell me something.")
-    shown = {"content_type": "json/object", "scalar": "short answer"}
+    @pytest.fixture
+    def answering(self, tmp_path, monkeypatch):
+        """Runs the cell with the model *model* giving *reply*, or failing with none."""
+        from strata.notebook.executor import CellExecutor
+        from strata.notebook.llm import LlmCompletionResult, LlmConfig
 
-    session.apply_execution_result_metadata(
-        "p1",
-        CellExecutionResult(cell_id="p1", success=True, cache_hit=True, display_outputs=[shown]),
-    )
+        session = _prompt_session(tmp_path, "Tell me something.")
 
-    entry = load_runtime_state(session.path).cells.get("p1")
-    assert entry is None or entry.display_outputs == []
+        async def run(reply: str | None, *, model: str = "m"):
+            async def fake(config, messages, **kwargs):
+                if reply is None:
+                    raise ValueError("no reply")
+                return LlmCompletionResult(
+                    content=reply, model=model, input_tokens=1, output_tokens=1
+                )
+
+            config = LlmConfig(base_url="https://api.openai.com/v1", api_key="sk", model=model)
+            monkeypatch.setattr(
+                "strata.notebook.llm.config.llm_config_for_session", lambda session: config
+            )
+            monkeypatch.setattr("strata.notebook.prompt_executor.chat_completion", fake)
+            source = session.notebook_state.cells[0].source
+            result = await CellExecutor(session).execute_cell("p1", source)
+            session.apply_execution_result_metadata("p1", result)
+            return result
+
+        run.path = session.path
+        return run
+
+    @staticmethod
+    def _shown_on_reopen(path) -> list[str | None]:
+        from strata.notebook.parser import parse_notebook
+        from strata.notebook.session import NotebookSession
+
+        session = NotebookSession(parse_notebook(path), path)
+        session.compute_staleness()
+        cell = session.serialize_cell(session.notebook_state.cells[0])
+        return [output["markdown_text"] for output in cell["display_outputs"]]
+
+    @pytest.mark.parametrize("reply", ["short answer", "# Two\n\nlines"])
+    async def test_a_reopen_shows_it_and_an_export_does_not(self, answering, reply):
+        from strata.notebook.export import export_notebook
+
+        await answering(reply)
+
+        assert self._shown_on_reopen(answering.path) == [reply]
+        assert reply not in export_notebook(answering.path)
+
+    async def test_another_models_answer_replaces_it(self, answering):
+        """The model is in no key the display is stored under."""
+        await answering("from one", model="one")
+        await answering("from two", model="two")
+        assert self._shown_on_reopen(answering.path) == ["from two"]
+
+        again = await answering("unused", model="one")
+
+        assert again.cache_hit
+        assert self._shown_on_reopen(answering.path) == ["from one"]
+
+    async def test_a_failure_clears_it(self, answering):
+        from strata.notebook.runtime_state import load_runtime_state
+
+        await answering("an answer")
+
+        result = await answering(None, model="other")
+
+        assert not result.success
+        assert load_runtime_state(answering.path).cells["p1"].display_outputs == []
 
 
 class TestWhatAReopenedPromptCellRestsOn:

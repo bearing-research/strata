@@ -6,6 +6,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from strata.notebook.cell_paths.context import store_shown_text
 from strata.notebook.execution_result import CellExecutionResult, hit_console
 
 if TYPE_CHECKING:
@@ -89,6 +90,7 @@ async def run_prompt_cell(
             reads=prov.reads(*context.moved(cell_id)),
             key_parts=prov.key_parts,
         )
+        store_shown_text(host, context, cell_id, source, prov, result_dict)
 
     return CellExecutionResult(
         cell_id=cell_id,

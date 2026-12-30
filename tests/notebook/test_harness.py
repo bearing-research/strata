@@ -649,6 +649,91 @@ class TestHarnessRdsInput:
         assert "NameError" not in result["error"]
 
 
+class TestAnInputThatCannotBeLoaded:
+    """The cell does not run, and its error says which input and why; it was a ``NameError``."""
+
+    @pytest.fixture(params=["cold", "warm"])
+    def run(self, request, tmp_path, harness_script):
+        def cold(source: str, inputs: dict) -> dict:
+            manifest_path = tmp_path / "manifest.json"
+            manifest_path.write_text(
+                json.dumps({"source": source, "inputs": inputs, "output_dir": str(tmp_path)})
+            )
+            subprocess.run(
+                [sys.executable, str(harness_script), str(manifest_path)],
+                cwd=str(tmp_path),
+                capture_output=True,
+            )
+            return json.loads((tmp_path / "harness-result.json").read_text())
+
+        def warm(source: str, inputs: dict) -> dict:
+            from strata.notebook.pool_worker import execute_harness
+
+            return execute_harness(
+                {"source": source, "inputs": inputs, "output_dir": str(tmp_path)}
+            )
+
+        return cold if request.param == "cold" else warm
+
+    @staticmethod
+    def _of_a_missing_package(tmp_path) -> dict:
+        # Protocol 0: the global ``not_installed_here.Thing``.
+        (tmp_path / "model.pickle").write_bytes(b"cnot_installed_here\nThing\n.")
+        return {"content_type": "pickle/object", "file": "model.pickle"}
+
+    def test_the_error_names_it_and_the_reason(self, run, tmp_path):
+        from strata.notebook.executor import detect_missing_module
+
+        result = run("print('ran')\nmodel", {"model": self._of_a_missing_package(tmp_path)})
+
+        assert result["success"] is False
+        assert "The input 'model' could not be loaded" in result["error"]
+        assert "No module named 'not_installed_here'" in result["error"]
+        assert "ran" not in result["stdout"]
+        # So the page offers to install it.
+        assert detect_missing_module(result["error"], "") == ("python", "not_installed_here")
+
+    def test_a_missing_file_is_named_too(self, run):
+        result = run("x", {"x": {"content_type": "json/object", "file": "x.json"}})
+
+        assert result["success"] is False
+        assert "The input 'x' could not be loaded" in result["error"]
+
+    def test_a_sweep_is_not_handed_over_without_a_variant(self, run, tmp_path):
+        (tmp_path / "a.json").write_text("1")
+        variants = {
+            "a": {"content_type": "json/object", "file": "a.json"},
+            "b": self._of_a_missing_package(tmp_path),
+        }
+
+        result = run("best = max(score)", {"score": {"kind": "sweep_dict", "variants": variants}})
+
+        assert result["success"] is False
+        assert "The input 'score' could not be loaded" in result["error"]
+
+    def test_a_value_that_an_inputs_code_uses_is_named(self, run, tmp_path):
+        descriptor = {
+            "module_name": f"nb_test_unloadable_{tmp_path.name}",
+            "symbol_name": "root",
+            "kind": "function",
+            "source": "def root(x):\n    return model(x)\n",
+            "provenance_hash": "p",
+            "injected": {"model": "strata://artifact/unused@v=1"},
+        }
+        (tmp_path / "root.cell_module.json").write_text(json.dumps(descriptor))
+        root = {
+            "content_type": "module/cell",
+            "file": "root.cell_module.json",
+            "injected": {"model": self._of_a_missing_package(tmp_path)},
+        }
+
+        result = run("root(1)", {"root": root})
+
+        assert result["success"] is False
+        assert result["error"].count("could not be loaded") == 1
+        assert "'model'" in result["error"]
+
+
 class TestEnvAppliedBeforeDeserialization:
     """The notebook's ``[env]`` must be live before any input is decoded.
 
