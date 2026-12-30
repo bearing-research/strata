@@ -6261,6 +6261,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A function uses its own cell's value, not a later cell's.</strong> When a function that other
+  cells call used a value, and a cell further down defined the same name, the callers got
+  the later cell's value if that cell had run, and a wrong result with nothing said.
+  Otherwise the run was refused at its end, and its results were lost. (#1952)</li>
+<li><strong>A compiled function is not taken for shared data.</strong> A cell that defined functions with
+  Numba's <code>njit</code>, one of them also in a list or a dictionary, made the cells
+  that read both warn that they share a mutable object. (#1952)</li>
 <li><strong>A SQL cell shows what it just read.</strong> When the rows in the database had changed, the cell
   ran again and handed the new table to the cells after it, but went on showing the old one,
   also after a reopen and in an export. (#1951)</li>
