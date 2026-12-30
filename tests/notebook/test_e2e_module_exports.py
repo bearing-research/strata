@@ -243,6 +243,35 @@ class TestLocalModuleExports:
         assert read["type"] == "cell_output", read["payload"]["error"]
         assert read["payload"]["outputs"]["a"]["preview"] == [4, 9]
 
+    @pytest.mark.parametrize("run_all", [False, True])
+    def test_a_cache_that_cannot_be_stored_is_filled_again(self, setup, run_all):
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell(
+                "c1",
+                "import threading\nlocks = {}\n"
+                "def get(name):\n    if name not in locks:\n"
+                "        locks[name] = threading.Lock()\n    return locks[name]\n"
+                "get('a').locked()",
+            )
+            .add_cell("c2", "free = not get('a').locked()", after="c1")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                if run_all:
+                    ws.run_all()
+                    while (msg := ws.receive())["type"] != "cell_error":
+                        if msg["type"] == "cell_output" and msg["payload"]["cell_id"] == "c2":
+                            break
+                else:
+                    first = execute_cell_and_wait(ws, "c1")
+                    assert first["type"] == "cell_output", first["payload"]["error"]
+                    msg = execute_cell_and_wait(ws, "c2")
+
+        assert msg["type"] == "cell_output", msg["payload"]["error"]
+
     def test_run_all_shares_code_over_a_same_cell_value(self, setup):
         client, tmp = setup
         nb = (

@@ -377,6 +377,8 @@ def test_a_constant_changed_in_place_is_hydrated(code) -> None:
     [
         "x = [1]\nprint(len(x), x[0])\ndef f():\n    return x",
         "x = 5\ng(x)\ndef f():\n    return x",
+        "x = {}\ndef g(n):\n    x = {}\n    x[n] = 1\ng(1)\ndef f(o=x):\n    return x",
+        "x = {}\ndef g(x):\n    x[1] = 1\ng({})\ndef f():\n    return x",
         # Hydrated, ``x`` would hold ``f`` twice: the decorator runs again as the slice loads.
         "x = []\ndef keep(g):\n    x.append(g)\n    return g\n@keep\ndef f():\n    return x\ng(x)",
     ],
@@ -385,6 +387,19 @@ def test_a_constant_that_is_only_read_stays_in_the_slice(source) -> None:
     plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
     assert plan.is_exportable, plan.format_error()
     assert plan.exported_symbols["x"].kind == "constant"
+
+
+def test_a_default_may_read_what_shares_a_line_with_a_changed_constant() -> None:
+    source = "log, size = [], 5\nlog.append(1)\ndef f(n=size):\n    return n"
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert plan.is_exportable, plan.format_error()
+    assert plan.injected_inputs == {"size"}
+
+
+def test_code_the_compiler_refuses_is_reported_not_raised() -> None:
+    source = "x = []\nshow(x)\ndef f(a, a):\n    return 1"
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert "did not re-parse" in plan.format_error()
 
 
 def test_code_that_reads_a_constant_changed_in_place_as_it_loads_blocks_export() -> None:

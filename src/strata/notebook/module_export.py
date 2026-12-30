@@ -166,6 +166,7 @@ def build_module_export_plan(
     # binds too.
     changed = _changed_in_place(tree)
     rebound: set[str] = set()
+    early_reads_differ: set[str] = set()
     code = _kept_bindings([n for n in keep_nodes if not _is_literal_constant_assignment(n)])
     constants = [
         (node, set(_target_names_for_assignment(node)))
@@ -184,6 +185,10 @@ def build_module_export_plan(
             keep_nodes.remove(node)
             drop_nodes.append(node)
     if rebound:
+        # What shares a line with one of those (``log, size = [], 5``) is still its literal,
+        # unless the cell has a second one for it.
+        early_reads_differ = divergent | changed
+        early_reads_differ |= {n for n in rebound if sum(n in names for _, names in constants) > 1}
         divergent -= rebound
         slice_source = _emit_slice_source(keep_nodes, original=source)
     if divergent:
@@ -244,7 +249,7 @@ def build_module_export_plan(
             )
         # A default, a decorator or a class body read the constant before it was changed.
         read_at_load = module_load_unresolved | _reads_at_load(module_table, set(kind_map))
-        if early := read_at_load & rebound:
+        if early := read_at_load & rebound & early_reads_differ:
             module_load_hard |= early
             unsupported_reasons.append(
                 "top-level expressions reference names this cell reassigns or changes: "
@@ -439,20 +444,28 @@ _MUTATORS = frozenset(
 )
 
 
-def _root_name(node: ast.expr) -> str | None:
-    """The ``x`` of ``x``, ``x[0].y`` or ``x["a"][1]``."""
+def _root_name(node: ast.expr) -> set[str]:
+    """The ``x`` of ``x``, ``x[0].y`` or ``x["a"][1]``, if that is what *node* is."""
     while isinstance(node, (ast.Subscript, ast.Attribute, ast.Starred)):
         node = node.value
-    return node.id if isinstance(node, ast.Name) else None
+    return {node.id} if isinstance(node, ast.Name) else set()
 
 
-def _changed_in_place(tree: ast.Module) -> set[str]:
+def _own_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Parameters and local variables of *func*, not the module's."""
+    nodes = list(ast.walk(func))
+    bound = {n.arg for n in nodes if isinstance(n, ast.arg)}
+    bound |= {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    return bound.difference(*(n.names for n in nodes if isinstance(n, ast.Global)))
+
+
+def _changed_in_place(tree: ast.Module, *, follow_calls: bool = True) -> set[str]:
     """Constants of the cell (a list, dict or set) that its runtime code may change.
 
     An item set or deleted and a method that changes the object count, also in a function
-    that code calls. So does being passed to a function or given a second name, except where
-    a default, a decorator or a class body reads the constant as the slice loads: then what
-    was only passed on keeps its literal.
+    that code calls (*follow_calls*). So does being passed to a function or given a second
+    name, except where a default, a decorator or a class body reads the constant as the slice
+    loads: then what was only passed on keeps its literal.
     """
     constants = [n for n in tree.body if _is_literal_constant_assignment(n)]
     held = {
@@ -461,37 +474,58 @@ def _changed_in_place(tree: ast.Module) -> set[str]:
         if any(isinstance(n, (ast.List, ast.Dict, ast.Set)) for n in ast.walk(node))
         for name in _target_names_for_assignment(node)
     }
+    if not held:
+        return set()
     kept = [
         n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
     ]
     imports = (ast.Import, ast.ImportFrom)
-    code: list[ast.stmt] = [
-        n for n in tree.body if n not in constants and n not in kept and not isinstance(n, imports)
+    nothing: set[str] = set()
+    # Each statement with the names it has of its own.
+    code: list[tuple[ast.stmt, set[str]]] = [
+        (n, nothing)
+        for n in tree.body
+        if n not in constants and n not in kept and not isinstance(n, imports)
     ]
-    bodies = {n.name: n.body for n in kept}
-    changed: set[str | None] = set()
-    passed: set[str | None] = set()
+    bodies: dict[str, list[tuple[ast.stmt, set[str]]]] = {}
+    for definition in kept if follow_calls else []:
+        own = nothing if isinstance(definition, ast.ClassDef) else _own_names(definition)
+        bodies[definition.name] = [(stmt, own) for stmt in definition.body]
+    changed: set[str] = set()
+    passed: set[str] = set()
     while code:
-        for node in ast.walk(code.pop()):
+        stmt, own = code.pop()
+        for node in ast.walk(stmt):
             if isinstance(node, (ast.Subscript, ast.Attribute)):
                 if not isinstance(node.ctx, ast.Load):
-                    changed.add(_root_name(node))
+                    changed |= _root_name(node) - own
             elif isinstance(node, ast.Call):
                 called = node.func
                 if isinstance(called, ast.Attribute) and called.attr in _MUTATORS:
-                    changed.add(_root_name(called.value))
+                    changed |= _root_name(called.value) - own
                 if not (isinstance(called, ast.Name) and called.id in _BUILTIN_NAMES):
-                    passed.update(_root_name(a) for a in node.args)
-                    passed.update(_root_name(k.value) for k in node.keywords)
+                    for argument in (*node.args, *(k.value for k in node.keywords)):
+                        passed |= _root_name(argument) - own
             elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value:
-                passed.add(_root_name(node.value))
+                passed |= _root_name(node.value) - own
             elif isinstance(node, ast.Name) and node.id in bodies:
                 code += bodies.pop(node.id)
     passed &= held - changed
     if passed and kept:
-        table = symtable.symtable(ast.unparse(ast.Module([*kept], [])), "<slice>", "exec")
+        source = ast.unparse(ast.Module([*kept], []))
+        try:
+            table = symtable.symtable(source, "<slice>", "exec")
+        except SyntaxError:
+            return set()  # such as a parameter named twice: the plan reports it
         passed -= _reads_at_load(table, {n.name for n in kept})
     return held & (changed | passed)
+
+
+def filled_by_calls(source: str) -> frozenset[str]:
+    """Constants that only functions of the cell change as its code calls them, such as a
+    cache of connections: where one cannot be stored, the functions can fill it again."""
+    tree = ast.parse(source)
+    return frozenset(_changed_in_place(tree) - _changed_in_place(tree, follow_calls=False))
 
 
 def _target_names_for_assignment(node: ast.AST) -> list[str]:

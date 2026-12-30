@@ -18,6 +18,7 @@ from strata.notebook.immutability import LONG_RUN_MS
 from strata.notebook.module_export import (
     ModuleExportPlan,
     build_module_export_plan,
+    filled_by_calls,
     runtime_binding_names,
 )
 from strata.notebook.provenance import compute_source_hash, safe_filename_stem
@@ -71,10 +72,15 @@ class _Shared(NamedTuple):
 
 
 def _shared_code(
-    host: ExecutorHost, cell_id: str, source: str, ran_ms: float = 0.0
+    host: ExecutorHost,
+    cell_id: str,
+    source: str,
+    ran_ms: float = 0.0,
+    outputs: dict[str, Any] | None = None,
 ) -> _Shared | None:
     """What of *source* is exported for the cells that read it, told from the code alone;
-    ``None`` when nothing is."""
+    ``None`` when nothing is. After a run, a cache its functions fill that *outputs* could
+    not store is exported as the cell writes it down, for them to fill again."""
     if host.dag is None:
         return None
 
@@ -94,6 +100,12 @@ def _shared_code(
     )
     # Same-cell runtime values (a loaded model, a cwd-derived path) can be hydrated too.
     injectable = cross_cell | runtime_binding_names(source)
+    if outputs is not None:
+        injectable -= {
+            name
+            for name in filled_by_calls(source) - consumed_vars
+            if "file" not in outputs.get(name, {}) or "error" in outputs[name]
+        }
 
     plan = build_module_export_plan(source, injectable=injectable)
     exportable_vars = sorted(set(plan.exported_symbols) & set(consumed_vars))
@@ -168,7 +180,7 @@ def write_module_export_outputs(
     Returns an error string when a downstream-consumed definition cannot be
     exported safely.
     """
-    shared = _shared_code(host, cell_id, source, ran_ms)
+    shared = _shared_code(host, cell_id, source, ran_ms, outputs)
     if shared is None:
         return None
     if shared.error is not None:
