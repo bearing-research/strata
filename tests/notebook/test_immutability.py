@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import functools
+import sys
+import types
+
 import pandas as pd
 import pytest
 
@@ -394,6 +398,34 @@ class TestSharedMutableOutputs:
 
         outputs = {"a": {"mod": np, "fn": helper}, "b": {"mod": np, "fn": helper}}
         assert detect_shared_mutable_outputs(outputs) == []
+
+    def test_shared_compiled_function_not_flagged(self, monkeypatch):
+        """What ``numba.njit`` makes of a def is an object, and still a def."""
+
+        class Dispatcher:
+            def __init__(self, function):
+                self.overloads = {}
+                functools.update_wrapper(self, function)
+
+        def step():
+            return 1
+
+        compiled = Dispatcher(step)
+        outputs = {"step": compiled, "steps": {"first": compiled}}
+        # Numba is not installed for these tests.
+        numba = types.SimpleNamespace(Dispatcher=Dispatcher)
+        monkeypatch.setitem(sys.modules, "numba.core.dispatcher", numba)
+        assert detect_shared_mutable_outputs(outputs) == []
+
+    def test_a_decorators_shared_cache_is_flagged(self):
+        class Remembering:
+            def __init__(self, function):
+                functools.update_wrapper(self, function)
+                self.cache = {}
+
+        remembering = Remembering(lambda x: x)
+        warnings = detect_shared_mutable_outputs({"f": remembering, "cache": remembering.cache})
+        assert len(warnings) == 1
 
 
 def test_functions_and_modules_are_tracked_by_identity_alone():

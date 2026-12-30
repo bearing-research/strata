@@ -421,6 +421,12 @@ _SHARED_BY_NATURE = (
 )
 
 
+def _is_numba_function(obj: Any) -> bool:
+    """What ``numba.njit`` makes of a def. Other decorators' objects can hold a cache."""
+    dispatcher = sys.modules.get("numba.core.dispatcher")
+    return dispatcher is not None and isinstance(obj, dispatcher.Dispatcher)
+
+
 def _is_opaque_leaf(value: Any) -> bool:
     """A mutable object we record but don't traverse into (huge buffers)."""
     return _is_numpy(value) or _is_torch(value) or _is_pandas(value)
@@ -444,7 +450,7 @@ def _reachable_mutable_ids(
         if oid in visited or depth > max_depth:
             continue
         visited.add(oid)
-        if isinstance(obj, (_IMMUTABLE_SCALARS, _SHARED_BY_NATURE)):
+        if isinstance(obj, (_IMMUTABLE_SCALARS, _SHARED_BY_NATURE)) or _is_numba_function(obj):
             continue
         if isinstance(obj, (tuple, frozenset)):
             for child in obj:
