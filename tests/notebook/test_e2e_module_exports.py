@@ -222,6 +222,56 @@ class TestLocalModuleExports:
                 called = execute_cell_and_wait(ws, "c3")
                 assert called["payload"]["outputs"]["b"]["preview"] == [3, None]
 
+    def test_a_dict_the_cell_fills_is_read_filled(self, setup):
+        """``squares = {}`` before the loop that fills it, beside a def another cell uses."""
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell(
+                "c1",
+                "def look(n):\n    return squares[n]\n"
+                "squares = {}\nfor n in range(4):\n    squares[n] = n * n\n",
+            )
+            .add_cell("c2", "a = [len(squares), look(3)]", after="c1")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                assert execute_cell_and_wait(ws, "c1")["type"] == "cell_output"
+                read = execute_cell_and_wait(ws, "c2")
+
+        assert read["type"] == "cell_output", read["payload"]["error"]
+        assert read["payload"]["outputs"]["a"]["preview"] == [4, 9]
+
+    @pytest.mark.parametrize("run_all", [False, True])
+    def test_a_cache_that_cannot_be_stored_is_filled_again(self, setup, run_all):
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell(
+                "c1",
+                "import threading\nlocks = {}\n"
+                "def get(name):\n    if name not in locks:\n"
+                "        locks[name] = threading.Lock()\n    return locks[name]\n"
+                "get('a').locked()",
+            )
+            .add_cell("c2", "free = not get('a').locked()", after="c1")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                if run_all:
+                    ws.run_all()
+                    while (msg := ws.receive())["type"] != "cell_error":
+                        if msg["type"] == "cell_output" and msg["payload"]["cell_id"] == "c2":
+                            break
+                else:
+                    first = execute_cell_and_wait(ws, "c1")
+                    assert first["type"] == "cell_output", first["payload"]["error"]
+                    msg = execute_cell_and_wait(ws, "c2")
+
+        assert msg["type"] == "cell_output", msg["payload"]["error"]
+
     def test_run_all_shares_code_over_a_same_cell_value(self, setup):
         client, tmp = setup
         nb = (

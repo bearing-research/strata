@@ -160,10 +160,13 @@ def build_module_export_plan(
     for node in drop_nodes:
         dropped_bindings.update(_module_bindings_in(node))
     divergent = kept_bindings & dropped_bindings
-    # A constant the cell reassigns (``epoch = 0`` before its loop) has its value as of the
-    # run's end, like any runtime value: hydrated rather than kept in the slice. Not one a
-    # kept def, class or import binds too.
+    # A constant the cell reassigns (``epoch = 0`` before its loop) or changes in place
+    # (``models = {}`` that a loop fills) has its value as of the run's end, like any runtime
+    # value: hydrated rather than kept in the slice. Not one a kept def, class or import
+    # binds too.
+    changed = _changed_in_place(tree)
     rebound: set[str] = set()
+    early_reads_differ: set[str] = set()
     code = _kept_bindings([n for n in keep_nodes if not _is_literal_constant_assignment(n)])
     constants = [
         (node, set(_target_names_for_assignment(node)))
@@ -173,13 +176,19 @@ def build_module_export_plan(
     while moved := [
         (node, names)
         for node, names in constants
-        if node in keep_nodes and names & (divergent | rebound) and names <= injectable - code
+        if node in keep_nodes
+        and names & (divergent | changed | rebound)
+        and names <= injectable - code
     ]:
         for node, names in moved:
             rebound |= names
             keep_nodes.remove(node)
             drop_nodes.append(node)
     if rebound:
+        # What shares a line with one of those (``log, size = [], 5``) is still its literal,
+        # unless the cell has a second one for it.
+        early_reads_differ = divergent | changed
+        early_reads_differ |= {n for n in rebound if sum(n in names for _, names in constants) > 1}
         divergent -= rebound
         slice_source = _emit_slice_source(keep_nodes, original=source)
     if divergent:
@@ -238,12 +247,12 @@ def build_module_export_plan(
                 "top-level expressions reference names not defined or imported in "
                 f"this cell: {', '.join(sorted(module_load_hard))}"
             )
-        # A default, a decorator or a class body read the constant before it was reassigned.
+        # A default, a decorator or a class body read the constant before it was changed.
         read_at_load = module_load_unresolved | _reads_at_load(module_table, set(kind_map))
-        if early := read_at_load & rebound:
+        if early := read_at_load & rebound & early_reads_differ:
             module_load_hard |= early
             unsupported_reasons.append(
-                "top-level expressions reference names this cell reassigns: "
+                "top-level expressions reference names this cell reassigns or changes: "
                 f"{', '.join(sorted(early))}"
             )
 
@@ -318,6 +327,7 @@ def runtime_binding_names(source: str) -> frozenset[str]:
         if isinstance(node, kept) or _is_literal_constant_assignment(node):
             continue
         names |= _module_bindings_in(node)
+    names |= _changed_in_place(tree)
     # ``best, patience = 0, 5``: with one of them reassigned, neither is in the slice.
     constants = [
         set(_target_names_for_assignment(node))
@@ -425,6 +435,97 @@ def _is_literal_value(node: ast.expr) -> bool:
             for key, value in zip(node.keys, node.values, strict=True)
         )
     return False
+
+
+# The list, dict and set methods that change it.
+_MUTATORS = frozenset(
+    "add append clear difference_update discard extend insert intersection_update pop popitem "
+    "remove reverse setdefault sort symmetric_difference_update update".split()
+)
+
+
+def _root_name(node: ast.expr) -> set[str]:
+    """The ``x`` of ``x``, ``x[0].y`` or ``x["a"][1]``, if that is what *node* is."""
+    while isinstance(node, (ast.Subscript, ast.Attribute, ast.Starred)):
+        node = node.value
+    return {node.id} if isinstance(node, ast.Name) else set()
+
+
+def _own_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Parameters and local variables of *func*, not the module's."""
+    nodes = list(ast.walk(func))
+    bound = {n.arg for n in nodes if isinstance(n, ast.arg)}
+    bound |= {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    return bound.difference(*(n.names for n in nodes if isinstance(n, ast.Global)))
+
+
+def _changed_in_place(tree: ast.Module, *, follow_calls: bool = True) -> set[str]:
+    """Constants of the cell (a list, dict or set) that its runtime code may change.
+
+    An item set or deleted and a method that changes the object count, also in a function
+    that code calls (*follow_calls*). So does being passed to a function or given a second
+    name, except where a default, a decorator or a class body reads the constant as the slice
+    loads: then what was only passed on keeps its literal.
+    """
+    constants = [n for n in tree.body if _is_literal_constant_assignment(n)]
+    held = {
+        name
+        for node in constants
+        if any(isinstance(n, (ast.List, ast.Dict, ast.Set)) for n in ast.walk(node))
+        for name in _target_names_for_assignment(node)
+    }
+    if not held:
+        return set()
+    kept = [
+        n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ]
+    imports = (ast.Import, ast.ImportFrom)
+    nothing: set[str] = set()
+    # Each statement with the names it has of its own.
+    code: list[tuple[ast.stmt, set[str]]] = [
+        (n, nothing)
+        for n in tree.body
+        if n not in constants and n not in kept and not isinstance(n, imports)
+    ]
+    bodies: dict[str, list[tuple[ast.stmt, set[str]]]] = {}
+    for definition in kept if follow_calls else []:
+        own = nothing if isinstance(definition, ast.ClassDef) else _own_names(definition)
+        bodies[definition.name] = [(stmt, own) for stmt in definition.body]
+    changed: set[str] = set()
+    passed: set[str] = set()
+    while code:
+        stmt, own = code.pop()
+        for node in ast.walk(stmt):
+            if isinstance(node, (ast.Subscript, ast.Attribute)):
+                if not isinstance(node.ctx, ast.Load):
+                    changed |= _root_name(node) - own
+            elif isinstance(node, ast.Call):
+                called = node.func
+                if isinstance(called, ast.Attribute) and called.attr in _MUTATORS:
+                    changed |= _root_name(called.value) - own
+                if not (isinstance(called, ast.Name) and called.id in _BUILTIN_NAMES):
+                    for argument in (*node.args, *(k.value for k in node.keywords)):
+                        passed |= _root_name(argument) - own
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value:
+                passed |= _root_name(node.value) - own
+            elif isinstance(node, ast.Name) and node.id in bodies:
+                code += bodies.pop(node.id)
+    passed &= held - changed
+    if passed and kept:
+        source = ast.unparse(ast.Module([*kept], []))
+        try:
+            table = symtable.symtable(source, "<slice>", "exec")
+        except SyntaxError:
+            return set()  # such as a parameter named twice: the plan reports it
+        passed -= _reads_at_load(table, {n.name for n in kept})
+    return held & (changed | passed)
+
+
+def filled_by_calls(source: str) -> frozenset[str]:
+    """Constants that only functions of the cell change as its code calls them, such as a
+    cache of connections: where one cannot be stored, the functions can fill it again."""
+    tree = ast.parse(source)
+    return frozenset(_changed_in_place(tree) - _changed_in_place(tree, follow_calls=False))
 
 
 def _target_names_for_assignment(node: ast.AST) -> list[str]:
