@@ -1885,6 +1885,12 @@ class NotebookSession:
             if not instance:
                 self._set_run_diagnostics(cell, result)
         result.run_diagnostics = [d.model_dump(mode="json") for d in cell.run_diagnostics]
+        # A good run wrote its own. A hit replaces what a failure or a later edit left there,
+        # and a failure in Run All what the last good run did.
+        if not instance and (result.cache_hit or not result.success):
+            self.persist_display_outputs(
+                cell_id, result.display_outputs if result.success else None
+            )
         if result.success and result.display_outputs:
             cell.display_outputs = [CellOutput(**output) for output in result.display_outputs]
             cell.display_output = cell.display_outputs[-1]
