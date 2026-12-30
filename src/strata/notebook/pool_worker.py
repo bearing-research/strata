@@ -280,15 +280,15 @@ def execute_harness(manifest: dict, protocol: Any = None) -> dict:
                 injected_specs = spec.get("injected")
                 if spec.get("content_type", "") == "module/cell" and injected_specs:
 
-                    def load_injected() -> dict[str, Any]:
-                        injected: dict[str, Any] = {}
-                        for inj_name, inj_spec in injected_specs.items():
-                            value = _deser_one(inj_spec, f"{var_name}__inj__{inj_name}")
-                            if value is not _MISSING:
-                                injected[inj_name] = value
-                        return injected
+                    def load(inj_name: str) -> Any:
+                        name = f"{var_name}__inj__{inj_name}"
+                        value = _deser_one(injected_specs[inj_name], name)
+                        if value is _MISSING:
+                            raise LookupError(inj_name)
+                        return value
 
-                    return _ser.deserialize_cell_module_with_injection(full_path, load_injected)
+                    injected = {name: functools.partial(load, name) for name in injected_specs}
+                    return _ser.deserialize_cell_module_with_injection(full_path, injected)
                 return _ser.deserialize_value(spec.get("content_type", ""), full_path)
             except _ser.StrataPrecisionError as exc:
                 raise _ser.StrataPrecisionError(

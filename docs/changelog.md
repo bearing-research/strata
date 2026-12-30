@@ -1242,8 +1242,8 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **A value may hold another cell's functions and objects.** A list of a dataclass that a
   cell above defines, or a dict or a scikit-learn pipeline with a function from there, was
   stored with a mere reference to that code. A cell that read the value but not the code
-  itself failed with `NameError` on the value's name. The value now brings the code, and
-  `isinstance` holds for a cell that reads both. A function from another cell can
+  itself failed with `NameError` on the value's name. The value now brings the code, with
+  the upstream values it uses, and `isinstance` holds for a cell that reads both. A function from another cell can
   also be sent to other processes, by joblib for one. A value stored before
   this needs its cell rerun. (#1949)
 - **A dict or list the cell fills reaches the next cell filled.** In a cell that also defined

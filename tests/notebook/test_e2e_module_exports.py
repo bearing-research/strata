@@ -43,6 +43,23 @@ def _put_notebook_worker(client: TestClient, session_id: str, worker: str | None
     return response.json()
 
 
+BOX = """
+from dataclasses import dataclass
+
+
+@dataclass
+class Box:
+    size: int
+
+    def side(self):
+        return self.size + base
+
+
+def add(x):
+    return x + base
+"""
+
+
 class TestLocalModuleExports:
     """Local execution should support source-backed exports across cells."""
 
@@ -273,33 +290,63 @@ class TestLocalModuleExports:
         assert msg["type"] == "cell_output", msg["payload"]["error"]
 
     @pytest.mark.parametrize(
-        ("reader", "expected"),
+        ("code", "holder", "reader", "expected"),
         [
-            ("a = [steps['twice'](1), steps['boxes'][0].side()]", [22, 13]),
-            # Whichever of the two loads first, there is one class.
-            ("a = [isinstance(box, Box) for box in steps['boxes']]", [True, True]),
-            ("Zed = Box\na = [isinstance(box, Zed) for box in steps['boxes']]", [True, True]),
+            pytest.param(
+                BOX,
+                "def twice(x):\n    return 2 * add(x)\nv = {'f': twice, 'boxes': [Box(3)]}",
+                "a = [v['f'](1), v['boxes'][0].side()]",
+                [22, 13],
+                id="read alone",
+            ),
+            # Whichever of the two loads first, there is one of each.
+            pytest.param(
+                BOX,
+                "v = [Box(3), add]",
+                "a = [isinstance(v[0], Box), v[1] is add]",
+                [True, True],
+                id="read with its code",
+            ),
+            pytest.param(
+                BOX,
+                "a_box = Box(3)",
+                "a = a_box.side()",
+                13,
+                id="an instance alone",
+            ),
+            pytest.param(
+                "import functools\n@functools.cache\ndef square(x):\n    return x * x\n"
+                "def use(x):\n    return square(x) + base",
+                "v = [square, use]",
+                "a = [f(3) for f in v]",
+                [9, 19],
+                id="a cached function",
+            ),
+            pytest.param(
+                "import threading\ndef get(n):\n    seen[n] = threading.Lock()\n"
+                "    return len(seen)",
+                "get('a')\nget('b')\nv = [get]",
+                "a = v[0]('c')",
+                1,
+                id="after a call left what does not pickle",
+            ),
+            pytest.param(
+                "class Box:\n    def __init__(self):\n        seen['last'] = self",
+                "v = [Box()]",
+                "a = len(v)",
+                1,
+                id="after a call left an instance",
+            ),
         ],
     )
-    def test_a_value_keeps_the_code_of_another_cell(self, setup, reader, expected):
+    def test_a_value_keeps_the_code_of_another_cell(self, setup, code, holder, reader, expected):
         """In a dict, a list or a model; the reader need not read the code itself."""
         client, tmp = setup
         nb = (
             NotebookBuilder(tmp)
-            .add_cell("c0", "base = 10")
-            .add_cell(
-                "c1",
-                "from dataclasses import dataclass\n@dataclass\nclass Box:\n    size: int\n"
-                "    def side(self):\n        return self.size + base\n"
-                "def add(x):\n    return x + base\n",
-                after="c0",
-            )
-            .add_cell(
-                "c2",
-                "def twice(x):\n    return 2 * add(x)\n"
-                "steps = {'twice': twice, 'boxes': [Box(3), Box(4)]}",
-                after="c1",
-            )
+            .add_cell("c0", "base = int('10')\nseen = dict()")
+            .add_cell("c1", code, after="c0")
+            .add_cell("c2", holder, after="c1")
             .add_cell("c3", reader, after="c2")
         )
 
@@ -312,6 +359,32 @@ class TestLocalModuleExports:
 
         assert read["type"] == "cell_output", read["payload"]["error"]
         assert read["payload"]["outputs"]["a"]["preview"] == expected
+        assert not read["payload"].get("mutation_warnings")
+
+    def test_a_value_brings_only_what_its_code_uses(self, setup):
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c0", "base = int('10')\nbig = 'x' * 10_000_000")
+            .add_cell(
+                "c1",
+                "def small(x):\n    return x + base\ndef large():\n    return len(big)",
+                after="c0",
+            )
+            .add_cell("c2", "v = [small]", after="c1")
+            .add_cell("c3", "a = [v[0](1), large(), v[0] is small]", after="c2")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                for cell_id in ("c0", "c1"):
+                    assert execute_cell_and_wait(ws, cell_id)["type"] == "cell_output"
+                held = execute_cell_and_wait(ws, "c2")
+                read = execute_cell_and_wait(ws, "c3")
+
+        assert held["payload"]["outputs"]["v"]["bytes"] < 10_000
+        assert read["type"] == "cell_output", read["payload"]["error"]
+        assert read["payload"]["outputs"]["a"]["preview"] == [11, 10_000_000, True]
 
     def test_using_the_code_of_another_cell_does_not_warn_that_it_changed(self, setup):
         """cloudpickle writes the loaded submodules a function's code may use beside it, so its
@@ -322,15 +395,23 @@ class TestLocalModuleExports:
             .add_cell(
                 "c1",
                 "import xml\nclass Reader:\n    def tag(self, text):\n"
-                "        return xml.dom.minidom.parseString(text).documentElement.tagName\n",
+                "        return xml.dom.minidom.parseString(text).documentElement.tagName\n"
+                "    class Inner:\n        def far(self):\n            return xml.dom.minidom\n"
+                "def read():\n    return xml.dom.minidom\n",
             )
-            .add_cell("c2", "import xml.dom.minidom\nv = Reader().tag('<a/>')", after="c1")
+            .add_cell("c2", "tools = [Reader.Inner, read]", after="c1")
+            .add_cell(
+                "c3",
+                "import xml.dom.minidom\nv = [Reader().tag('<a/>'), len(tools)]",
+                after="c2",
+            )
         )
 
         with open_notebook_session(client, nb.path) as (sid, session):
             with ws_connect(client, sid) as ws:
-                assert execute_cell_and_wait(ws, "c1")["type"] == "cell_output"
-                used = execute_cell_and_wait(ws, "c2")
+                for cell_id in ("c1", "c2"):
+                    assert execute_cell_and_wait(ws, cell_id)["type"] == "cell_output"
+                used = execute_cell_and_wait(ws, "c3")
 
         assert used["type"] == "cell_output", used["payload"]["error"]
         assert not used["payload"].get("mutation_warnings")
