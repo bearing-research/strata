@@ -1363,8 +1363,12 @@ class NotebookSession:
                 )
                 # A display alone says nothing of the cell's variables and console, and after
                 # edit, run, undo it is older than both. Restored only as part of the last run.
-                if cached_display_outputs and (
-                    keyed_elsewhere or cell.last_provenance_hash == provenance_hash
+                # Nor beside a failure, which cleared it: under this key it may be the answer
+                # of another model, or a table from before.
+                if (
+                    cached_display_outputs
+                    and (keyed_elsewhere or cell.last_provenance_hash == provenance_hash)
+                    and not self._failure_still_stands(cell)
                 ):
                     cell.display_outputs = cached_display_outputs
                     cell.display_output = cached_display_outputs[-1]

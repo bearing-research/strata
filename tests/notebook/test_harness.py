@@ -711,23 +711,39 @@ class TestAnInputThatCannotBeLoaded:
         assert result["success"] is False
         assert "The input 'score' could not be loaded" in result["error"]
 
-    def test_a_value_that_an_inputs_code_uses_is_named(self, run, tmp_path):
+    def _function(self, tmp_path, name: str) -> dict:
+        """*name* of a cell whose ``root`` calls a model that cannot be loaded."""
         descriptor = {
             "module_name": f"nb_test_unloadable_{tmp_path.name}",
-            "symbol_name": "root",
+            "symbol_name": name,
             "kind": "function",
-            "source": "def root(x):\n    return model(x)\n",
+            "source": "def root(x):\n    return model(x)\n\ndef plus(x):\n    return x + 1\n",
             "provenance_hash": "p",
             "injected": {"model": "strata://artifact/unused@v=1"},
         }
-        (tmp_path / "root.cell_module.json").write_text(json.dumps(descriptor))
-        root = {
+        (tmp_path / f"{name}.cell_module.json").write_text(json.dumps(descriptor))
+        return {
             "content_type": "module/cell",
-            "file": "root.cell_module.json",
+            "file": f"{name}.cell_module.json",
             "injected": {"model": self._of_a_missing_package(tmp_path)},
         }
 
-        result = run("root(1)", {"root": root})
+    def test_a_function_beside_the_one_that_uses_it_still_runs(self, run, tmp_path):
+        plus = self._function(tmp_path, "plus")
+
+        result = run("y = plus(1)", {"plus": plus})
+
+        assert result["success"] is True, result.get("error")
+        assert result["variables"]["y"]["preview"] == 2
+
+        # The module is there now; what lacks the model is refused still.
+        both = run("root(1)", {"plus": plus, "root": self._function(tmp_path, "root")})
+
+        assert both["success"] is False
+        assert "The input 'model' could not be loaded" in both["error"]
+
+    def test_a_value_that_an_inputs_code_uses_is_named(self, run, tmp_path):
+        result = run("root(1)", {"root": self._function(tmp_path, "root")})
 
         assert result["success"] is False
         assert result["error"].count("could not be loaded") == 1

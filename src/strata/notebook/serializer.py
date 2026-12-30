@@ -2521,19 +2521,31 @@ def _ensure_cell_module(
     file_path: Path,
     injected: dict[str, Callable[[], Any]] | None = None,
     filename: str | None = None,
+    symbol: str | None = None,
 ):
     """The module of a cell's shared code, made once in a process. *injected* loads each
     upstream value the code uses. One that a stored value brought has only the values that
-    value's code uses, so a later load adds what it lacks."""
+    value's code uses, so a later load adds what it lacks. One that cannot be loaded is left
+    out where *symbol*, what the cell reads of the module, does not use it."""
     values = injected or {}
+
+    def load(names: Iterable[str]) -> dict[str, Any]:
+        loaded: dict[str, Any] = {}
+        for name in names:
+            try:
+                loaded[name] = values[name]()
+            except StrataInputError:
+                if symbol is None or name in _words_used(module_source, symbol):
+                    raise
+        return loaded
+
     module = sys.modules.get(module_name)
     if module is not None:
-        lacking = values.keys() - vars(module).keys()
-        module.__dict__.update({name: values[name]() for name in lacking})
+        module.__dict__.update(load(values.keys() - vars(module).keys()))
         if (code := vars(module).get(_CELL_MODULE_CODE_ATTR)) is not None:
             code.values.update(values)
     else:
-        loaded = {name: load() for name, load in values.items()}
+        loaded = load(values)
         module = types.ModuleType(module_name)
         module.__file__ = str(file_path)
         sys.modules[module_name] = module
@@ -2591,6 +2603,7 @@ def _deserialize_cell_module(
         file_path,
         injected=injected,
         filename=filename if isinstance(filename, str) else None,
+        symbol=symbol_name,
     )
 
     try:

@@ -4677,7 +4677,9 @@ class CellExecutor:
             if not isinstance(text, str) or content_type != "text/markdown":
                 stored.append(dict(display_output))
                 continue
-            blob = text.encode()
+            # As a stored display is decoded: half a surrogate pair, which a model's JSON can
+            # hold, has no bytes of its own.
+            blob = text.encode("utf-8", errors="replace")
             # Set before the artifact records its description, so a cached display reports its
             # size, not 0.
             entry = {**display_output, "bytes": len(blob)}

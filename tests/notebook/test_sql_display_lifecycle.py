@@ -199,6 +199,24 @@ async def test_a_run_over_changed_rows_shows_the_new_table(orders, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_failed_run_shows_no_earlier_table(orders, tmp_path):
+    """Under the same key, a staleness pass put the table back beside the error."""
+    session = _session(orders)
+    await _run(session, "q")
+    with closing(sqlite3.connect(tmp_path / "orders.db")) as conn, conn:
+        conn.execute("DROP TABLE orders")
+
+    result = await _run(session, "q")
+    session.compute_staleness()
+
+    assert result is not None and result.success is False
+    assert _display(session, "q") is None
+    reopened = _session(orders)
+    reopened.compute_staleness()
+    assert _display(reopened, "q") is None
+
+
+@pytest.mark.asyncio
 async def test_the_chain_behind_a_result_names_the_value_it_was_run_at(orders):
     """The lineage behind a result names the bound parameter's artifact.
 

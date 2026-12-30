@@ -650,7 +650,7 @@ class TestAPromptCellsAnswerIsKept:
 
         session = _prompt_session(tmp_path, "Tell me something.")
 
-        async def run(reply: str | None, *, model: str = "m"):
+        async def run(reply: str | None, *, model: str = "m", applied: bool = True):
             async def fake(config, messages, **kwargs):
                 if reply is None:
                     raise ValueError("no reply")
@@ -665,10 +665,12 @@ class TestAPromptCellsAnswerIsKept:
             monkeypatch.setattr("strata.notebook.prompt_executor.chat_completion", fake)
             source = session.notebook_state.cells[0].source
             result = await CellExecutor(session).execute_cell("p1", source)
-            session.apply_execution_result_metadata("p1", result)
+            if applied:
+                session.apply_execution_result_metadata("p1", result)
             return result
 
         run.path = session.path
+        run.session = session
         return run
 
     @staticmethod
@@ -710,6 +712,38 @@ class TestAPromptCellsAnswerIsKept:
 
         assert not result.success
         assert load_runtime_state(answering.path).cells["p1"].display_outputs == []
+
+    async def test_a_failure_as_an_upstream_clears_it_too(self, answering):
+        """Nothing applies an upstream's result but its own path."""
+        await answering("an answer")
+
+        await answering(None, model="other", applied=False)
+
+        cell = answering.session.notebook_state.cells[0]
+        assert "no reply" in cell.error
+        assert self._shown_on_reopen(answering.path) == []
+
+    async def test_an_answer_whose_display_cannot_be_stored_is_shown(self, answering, monkeypatch):
+        from strata.notebook.executor import CellExecutor
+
+        await answering("an older answer", model="one")
+
+        def full(*args, **kwargs):
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(CellExecutor, "_store_inline_display_outputs", full)
+        result = await answering("the answer", model="two")
+
+        assert result.success
+        assert result.display_outputs[0]["markdown_text"] == "the answer"
+        cell = answering.session.notebook_state.cells[0]
+        assert cell.display_outputs[0].preview == "the answer"
+
+    async def test_an_answer_with_half_a_character_is_kept(self, answering):
+        result = await answering("half \ud83d of one")
+
+        assert result.success
+        assert self._shown_on_reopen(answering.path) == ["half ? of one"]
 
 
 class TestWhatAReopenedPromptCellRestsOn:
