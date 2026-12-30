@@ -421,9 +421,10 @@ _SHARED_BY_NATURE = (
 )
 
 
-def _wraps_a_function(obj: Any) -> bool:
-    """Whether *obj* is what a decorator made of a function, such as Numba's ``njit``."""
-    return callable(obj) and isinstance(getattr(obj, "__wrapped__", None), types.FunctionType)
+def _is_numba_function(obj: Any) -> bool:
+    """What ``numba.njit`` makes of a def. Other decorators' objects can hold a cache."""
+    dispatcher = sys.modules.get("numba.core.dispatcher")
+    return dispatcher is not None and isinstance(obj, dispatcher.Dispatcher)
 
 
 def _is_opaque_leaf(value: Any) -> bool:
@@ -449,7 +450,7 @@ def _reachable_mutable_ids(
         if oid in visited or depth > max_depth:
             continue
         visited.add(oid)
-        if isinstance(obj, (_IMMUTABLE_SCALARS, _SHARED_BY_NATURE)) or _wraps_a_function(obj):
+        if isinstance(obj, (_IMMUTABLE_SCALARS, _SHARED_BY_NATURE)) or _is_numba_function(obj):
             continue
         if isinstance(obj, (tuple, frozenset)):
             for child in obj:
