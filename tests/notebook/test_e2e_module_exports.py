@@ -272,6 +272,93 @@ class TestLocalModuleExports:
 
         assert msg["type"] == "cell_output", msg["payload"]["error"]
 
+    @pytest.mark.parametrize(
+        ("reader", "expected"),
+        [
+            ("a = [steps['twice'](1), steps['boxes'][0].side()]", [22, 13]),
+            # Whichever of the two loads first, there is one class.
+            ("a = [isinstance(box, Box) for box in steps['boxes']]", [True, True]),
+            ("Zed = Box\na = [isinstance(box, Zed) for box in steps['boxes']]", [True, True]),
+        ],
+    )
+    def test_a_value_keeps_the_code_of_another_cell(self, setup, reader, expected):
+        """In a dict, a list or a model; the reader need not read the code itself."""
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c0", "base = 10")
+            .add_cell(
+                "c1",
+                "from dataclasses import dataclass\n@dataclass\nclass Box:\n    size: int\n"
+                "    def side(self):\n        return self.size + base\n"
+                "def add(x):\n    return x + base\n",
+                after="c0",
+            )
+            .add_cell(
+                "c2",
+                "def twice(x):\n    return 2 * add(x)\n"
+                "steps = {'twice': twice, 'boxes': [Box(3), Box(4)]}",
+                after="c1",
+            )
+            .add_cell("c3", reader, after="c2")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                for cell_id in ("c0", "c1", "c2"):
+                    ran = execute_cell_and_wait(ws, cell_id)
+                    assert ran["type"] == "cell_output", ran["payload"]["error"]
+                read = execute_cell_and_wait(ws, "c3")
+
+        assert read["type"] == "cell_output", read["payload"]["error"]
+        assert read["payload"]["outputs"]["a"]["preview"] == expected
+
+    def test_using_the_code_of_another_cell_does_not_warn_that_it_changed(self, setup):
+        """cloudpickle writes the loaded submodules a function's code may use beside it, so its
+        bytes are others once the cell imports one."""
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell(
+                "c1",
+                "import xml\nclass Reader:\n    def tag(self, text):\n"
+                "        return xml.dom.minidom.parseString(text).documentElement.tagName\n",
+            )
+            .add_cell("c2", "import xml.dom.minidom\nv = Reader().tag('<a/>')", after="c1")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                assert execute_cell_and_wait(ws, "c1")["type"] == "cell_output"
+                used = execute_cell_and_wait(ws, "c2")
+
+        assert used["type"] == "cell_output", used["payload"]["error"]
+        assert not used["payload"].get("mutation_warnings")
+
+    def test_a_function_of_another_cell_can_be_sent_to_a_process(self, setup):
+        """As joblib sends it: a cloudpickle, which the process loads with plain pickle."""
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c1", "def add(x):\n    return x + 10")
+            .add_cell(
+                "c2",
+                "import cloudpickle, subprocess, sys\n"
+                "load = 'import pickle, sys; print(pickle.load(sys.stdin.buffer)(1))'\n"
+                "a = int(subprocess.run([sys.executable, '-c', load], check=True,\n"
+                "    input=cloudpickle.dumps(add), capture_output=True).stdout)",
+                after="c1",
+            )
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                assert execute_cell_and_wait(ws, "c1")["type"] == "cell_output"
+                read = execute_cell_and_wait(ws, "c2")
+
+        assert read["type"] == "cell_output", read["payload"]["error"]
+        assert read["payload"]["outputs"]["a"]["preview"] == 11
+
     def test_run_all_shares_code_over_a_same_cell_value(self, setup):
         client, tmp = setup
         nb = (

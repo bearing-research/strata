@@ -11,6 +11,7 @@ from __future__ import annotations
 import collections.abc
 import copy
 import hashlib
+import io
 import sys
 import types
 from dataclasses import dataclass
@@ -174,6 +175,14 @@ class _FingerprintRule(NamedTuple):
 _IMMUTABLE_SCALARS = (str, bytes, int, float, bool, complex, type(None))
 
 
+def _is_cell_code(obj: Any) -> bool:
+    """Whether *obj* is a function or class of a cell's shared module, found there by name."""
+    if not isinstance(obj, (type, types.FunctionType)):
+        return False
+    module = vars(sys.modules.get(obj.__module__, types))
+    return "__strata_cell_module__" in module and module.get(obj.__qualname__) is obj
+
+
 def _general_fingerprint(value: Any) -> str | None:
     """Fallback fingerprint: a hash of the bytes Strata would store *value* as.
 
@@ -190,7 +199,15 @@ def _general_fingerprint(value: Any) -> str | None:
     try:
         import cloudpickle
 
-        return hashlib.sha256(cloudpickle.dumps(value, protocol=5)).hexdigest()
+        class Pickler(cloudpickle.Pickler):
+            def reducer_override(self, obj: Any) -> Any:
+                # The serializer has cloudpickle write another cell's code out, and those
+                # bytes can change by use alone. Its name is enough here.
+                return NotImplemented if _is_cell_code(obj) else super().reducer_override(obj)
+
+        pickled = io.BytesIO()
+        Pickler(pickled, protocol=5).dump(value)
+        return hashlib.sha256(pickled.getbuffer()).hexdigest()
     except Exception:
         # Unpicklable or non-deterministic to serialize: can't content-check.
         return None

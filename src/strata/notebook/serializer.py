@@ -205,6 +205,8 @@ _TAG_CELL_INSTANCE_STATE = "__strata_cell_instance_state__"
 # Mark a synthetic cell-exported module and its exported classes.
 _CELL_MODULE_SOURCE_ATTR = "__strata_cell_module_source__"
 _CELL_MODULE_FLAG_ATTR = "__strata_cell_module__"
+# What the module was made from: its source, its file name and its injected values.
+_CELL_MODULE_EXPORT_ATTR = "__strata_cell_module_export__"
 _CELL_EXPORTED_CLASS_ATTR = "__strata_cell_exported_class__"
 
 
@@ -252,6 +254,8 @@ class _Unpickler(pickle.Unpickler):
             with _CLIENT_LOCK:
                 if module not in sys.modules:
                     _load_client_module()
+        if name == _load_cell_class.__name__:
+            return _load_cell_class  # by whichever name this file is loaded here
         return super().find_class(module, name)
 
 
@@ -328,6 +332,29 @@ class _PickleObjectCodec:
         return _Unpickler(file).load()
 
 
+def _is_cell_class(cls: type) -> bool:
+    """Whether *cls* is one that another cell shared, found by name in its module."""
+    module = sys.modules.get(cls.__module__)
+    if module is None or _CELL_MODULE_EXPORT_ATTR not in vars(module):
+        return False
+    found: Any = module
+    for part in cls.__qualname__.split("."):
+        found = getattr(found, part, None)
+    return found is cls
+
+
+def _load_cell_class(
+    module_name: str, qualname: str, source: str, filename: str, injected: dict[str, Any]
+) -> type:
+    """A shared class as a value stores it: with its cell's code, so a cell that reads only
+    the value can load it, and of the same module as the class itself, so a cell that reads
+    both finds one class."""
+    module = _ensure_cell_module(
+        module_name, source, Path(filename), load_injected=lambda: injected, filename=filename
+    )
+    return operator.attrgetter(qualname)(module)
+
+
 def _cell_named_pickler(cloudpickle: Any) -> type:
     """cloudpickle's pickler, with a cell's code keeping the cell's name.
 
@@ -336,6 +363,10 @@ def _cell_named_pickler(cloudpickle: Any) -> type:
     """
 
     class Pickler(cloudpickle.Pickler):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._cell_modules: set[str] = set()
+
         def reducer_override(self, obj: Any) -> Any:
             # The prefix of ``cell_traceback.cell_filename``: one name per cell, so the
             # payload stays the same wherever the cell runs.
@@ -345,6 +376,13 @@ def _cell_named_pickler(cloudpickle: Any) -> type:
                 return named, (obj.replace(co_filename="<dynamic-code>"),)
             if (streamed := _streamed_storage(obj)) is not None:
                 return streamed
+            if isinstance(obj, type) and _is_cell_class(obj):
+                # The first class of a cell brings its module, which the others then name.
+                if obj.__module__ in self._cell_modules:
+                    return NotImplemented
+                self._cell_modules.add(obj.__module__)
+                export = vars(sys.modules[obj.__module__])[_CELL_MODULE_EXPORT_ATTR]
+                return _load_cell_class, (obj.__module__, obj.__qualname__, *export)
             return super().reducer_override(obj)
 
     return Pickler
@@ -2404,6 +2442,17 @@ def _deserialize_module(file_path: Path) -> Any:
         return importlib.import_module(data["module_name"])
 
 
+def _send_whole(module: types.ModuleType) -> None:
+    """Have cloudpickle write *module*'s code out, not a reference to it: another process
+    (joblib's, or the next cell's, for a function kept in a dict or a model) has no such
+    module to import."""
+    try:
+        import cloudpickle
+    except ImportError:
+        return  # the pickle codec: references only
+    cloudpickle.register_pickle_by_value(module)
+
+
 def _ensure_cell_module(
     module_name: str,
     module_source: str,
@@ -2441,6 +2490,8 @@ def _ensure_cell_module(
             # Half-built: a later load (a warm worker's next run) must exec it again.
             sys.modules.pop(module_name, None)
             raise
+        module.__dict__[_CELL_MODULE_EXPORT_ATTR] = (module_source, filename, injected or {})
+        _send_whole(module)
     module.__dict__[_CELL_MODULE_SOURCE_ATTR] = module_source
     module.__dict__[_CELL_MODULE_FLAG_ATTR] = True
     for value in module.__dict__.values():
