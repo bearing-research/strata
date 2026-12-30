@@ -11,10 +11,13 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
+
 from strata.notebook.executor import CellExecutor
 from strata.notebook.models import CellStatus, StalenessReason
 from strata.notebook.parser import parse_notebook
 from strata.notebook.session import NotebookSession
+from strata.notebook.writer import write_cell
 from tests.notebook.test_cli import _build_notebook, _mk_fake_venv
 
 
@@ -196,6 +199,50 @@ def test_one_run_executes_a_fresh_producer_once(tmp_path: Path):
     first = session.notebook_state.get_cell("first").display_output.preview
     second = session.notebook_state.get_cell("second").display_output.preview
     assert first == second == 1
+
+
+@pytest.mark.parametrize("stored_before", [False, True])
+def test_a_value_the_run_did_not_keep_is_not_read_from_an_earlier_one(
+    tmp_path: Path, stored_before: bool
+):
+    """``a`` runs while ``a2`` hides its x, so x is not stored; then ``a2`` is edited in the
+    middle of the run and ``d`` reads x of ``a``, which does not run twice. An older x is
+    no answer."""
+    cells = [("a", "x = 1", None), ("a2", "q = 0", "a"), ("d", "x + 100", "a2")]
+    session = _session(_build_notebook(tmp_path, cells=cells))
+    executor = CellExecutor(session)
+
+    def edit(cell_id: str, source: str) -> None:
+        write_cell(session.path, cell_id, source)
+        session.reload()
+
+    if stored_before:
+        assert _run(executor, session, "d").display_output["preview"] == 101
+    edit("a", "x = 5")
+    edit("a2", "x = 2")
+    with executor.one_run():
+        assert _run(executor, session, "a").success
+        assert _run(executor, session, "a2").success
+        edit("a2", "q = 2")
+        refused = _run(executor, session, "d")
+
+    assert not refused.success
+    assert "The last run of cell a did not keep `x`" in refused.error
+    assert _run(executor, session, "d").display_output["preview"] == 105
+
+
+def test_a_value_a_loop_never_set_does_not_keep_its_reader_from_running(tmp_path: Path):
+    """Running the loop again would not set it either."""
+    loop = "# @loop max_iter=2 carry=x\nx = 7\nif x == 0:\n    best = x"
+    reader = "try:\n    out = best\nexcept NameError:\n    out = x\nout"
+    cells = [("s", "x = 1", None), ("p", loop, "s"), ("c", reader, "p")]
+    session = _session(_build_notebook(tmp_path, cells=cells))
+    executor = CellExecutor(session)
+
+    assert _run(executor, session, "c").display_output["preview"] == 7
+    with executor.one_run():
+        assert _run(executor, session, "p").success
+        assert _run(executor, session, "c").success
 
 
 def test_a_run_in_display_order_still_materialises_what_it_has_not_run(tmp_path: Path):

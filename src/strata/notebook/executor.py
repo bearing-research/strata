@@ -530,6 +530,8 @@ class CellExecutor:
         # Each cell's result within the open multi-cell run (see ``one_run``). ``None``
         # outside a run, so standalone executions are unchanged.
         self._run_scope: dict[str, CellExecutionResult] | None = None
+        # What other cells read of each cell when that run ran it, so what it stored.
+        self._read_in_scope: dict[str, set[str]] = {}
         # Fetch digests (``{url: "sha256:<hex>"}``) captured when provenance was computed, not
         # re-read at store time: a staleness check in between can record newer bytes than the
         # run used.
@@ -712,9 +714,11 @@ class CellExecutor:
         )
         if self._run_scope is not None:
             # As _execute_cell: only a success is kept, so a failed cell runs again on request.
+            asked = {spec["cell_id"]: set(spec["consumed_vars"]) for spec in cell_specs}
             for ran in result.cell_results:
                 if ran.status not in ("ok", "cache_hit"):
                     continue
+                self._read_in_scope.setdefault(ran.cell_id, asked.get(ran.cell_id, set()))
                 self._run_scope.setdefault(
                     ran.cell_id,
                     CellExecutionResult(
@@ -752,6 +756,7 @@ class CellExecutor:
             yield
             return
         self._run_scope = {}
+        self._read_in_scope = {}
         try:
             yield
         finally:
@@ -798,6 +803,8 @@ class CellExecutor:
         )
         if init is not None:
             self._branch_inits[cell_id] = init
+        dag = self.session.dag
+        read = set(dag.consumed_variables.get(cell_id, set())) if dag is not None else set()
         try:
             with one_policy_read(notebook_state, await read_worker_policy(notebook_state, worker)):
                 result = await self._dispatch_cell(
@@ -813,6 +820,7 @@ class CellExecutor:
             await self._close_open_run(cell_id)
         if result.success:
             scope[cell_id] = result
+            self._read_in_scope[cell_id] = read
         return result
 
     def _annotation_refusal(self, cell_id: str, source: str) -> CellExecutionResult | None:
@@ -3244,10 +3252,23 @@ class CellExecutor:
                 unsaved = self._unsaved_input(upstream_id, var_name)
                 if unsaved is not None:
                     raise unsaved
+        # An upstream this run of the notebook already ran does not run again for a value no
+        # cell read then: one it was wired to give since, by an edit in the middle of the run.
+        if self._run_scope is not None:
+            refusal = self._not_kept_input(cell_id, self._read_in_scope)
+            if refusal is not None:
+                raise InputNotSaved(refusal)
 
-    def _not_kept_input(self, cell_id: str) -> str | None:
+    def _not_kept_input(
+        self, cell_id: str, already_read: dict[str, set[str]] | None = None
+    ) -> str | None:
         """Why *cell_id* cannot run on what the cells above last stored: one of them did not
-        keep a value it reads, and the version there is an earlier run's (a smaller model's)."""
+        keep a value it reads, and the version there is an earlier run's (a smaller model's).
+
+        *already_read* names, by cell, what was read when it ran: it was asked to store that,
+        and running it again would leave it no less missing (a loop's last iteration need not
+        set it).
+        """
         cell, dag = self.session.notebook_state.get_cell(cell_id), self.session.dag
         if cell is None or dag is None or self.session.notebook_state.scratchpad:
             return None  # A scratchpad keeps every value.
@@ -3259,6 +3280,7 @@ class CellExecutor:
             if upstream_id in dag.fanout_cells:
                 continue  # Its variants' values are each their own.
             read = self.session.wired_variables(cell_id, upstream_id)
+            read = read - (already_read or {}).get(upstream_id, set())
             for name in sorted(read - imported_names(upstream.source)):
                 latest = manager.artifact_store.get_latest_version(
                     manager.cell_artifact_id(upstream_id, name)

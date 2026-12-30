@@ -1239,6 +1239,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **Run All does not read a value the last run did not keep.** When a cell was deleted or
+  edited in the middle of Run All, a later cell could be left to read a variable from a
+  cell that had run already, while nothing read it. It got the value of an earlier run,
+  and showed a result made from it, or failed with `NameError`. It now says so and does
+  not run; running it again runs the other cell first. (#1947)
 - **A shared function can call a function of another cell.** When the function called reads
   a name of a third cell, such as `np` or a constant, that name was missing, and a cell
   that used the first function failed with `NameError`, on the server or on a worker. The
