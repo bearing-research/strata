@@ -1239,6 +1239,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A dict or list the cell fills reaches the next cell filled.** In a cell that also defined
+  a function or class another cell uses, `models = {}` followed by a loop that filled it was
+  kept as written, so the next cell, and the shared function, got the empty dict with
+  nothing said. A list, dict or set that the cell changes after it is written down is now
+  stored as the cell left it. A result kept from before is replaced when the cell is
+  rerun. (#1948)
 - **Run All does not read a value the last run did not keep.** When a cell was deleted or
   edited in the middle of Run All, a later cell could be left to read a variable from a
   cell that had run already, while nothing read it. It got the value of an earlier run,

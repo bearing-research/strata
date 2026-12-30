@@ -4757,7 +4757,7 @@ which any writer can use:</p>
 <p>Other shapes that block on the same principle:</p>
 <ul>
 <li><strong>Decorators / default values / base classes</strong> evaluated at module load: <code>@my_decorator</code> where <code>my_decorator</code> isn't imported in the same cell, or <code>class Child(Parent)</code> where <code>Parent</code> is computed at runtime.</li>
-<li><strong>Divergence</strong>: a def or class kept by the slice is also reassigned by dropped runtime code, so the synthetic module's would differ from the cell's final one. <code>def f(): ...; f = wrap(f)</code> exports the unwrapped <code>f</code>. A reassigned constant (<code>epoch = 0</code> before a loop) is no such case: the code that uses it gets the value the cell ended with.</li>
+<li><strong>Divergence</strong>: a def or class kept by the slice is also reassigned by dropped runtime code, so the synthetic module's would differ from the cell's final one. <code>def f(): ...; f = wrap(f)</code> exports the unwrapped <code>f</code>. A constant the cell reassigns (<code>epoch = 0</code> before a loop) or changes in place (<code>models = {}</code> that a loop fills) is no such case: the code that uses it gets the value the cell ended with.</li>
 <li><strong>Lambda assignments</strong>: <code>add = lambda x: x + 1</code>. Even though <code>cloudpickle</code> could serialize the value, the synthetic-module path is reserved for source-backed library code.</li>
 </ul>
 <p>The fix is usually one of: move the runtime line into its own cell, add the missing import to the same cell as the def, or take the dependency as a function argument.</p>
