@@ -381,9 +381,11 @@ async def _run_notebook(args: argparse.Namespace) -> int:
 
     start = time.monotonic()
     # Run All's policy: consecutive cells that can share a process run in one, each cell
-    # at most once, and a failure blocks what reads from it. In topological order, as
-    # ``strata run`` always ran, so its report lists the cells as before.
-    in_order = [by_id[cell_id] for cell_id in session.dag.topological_order if cell_id in by_id]
+    # at most once, and a failure blocks what reads from it. In notebook order, as a batch
+    # needs: it holds one value a name, and the graph's order may run a cell that rebinds
+    # ``x`` before one above it that reads the earlier ``x``.
+    active = set(session.dag.topological_order)
+    in_order = [cell for cell in session.notebook_state.cells if cell.id in active]
     from strata.notebook.served_run import serving
 
     async with serving(executor, session.notebook_state.cells):

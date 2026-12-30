@@ -1465,6 +1465,50 @@ class TestRunBatches:
         # The leaf's value is stored and reported, as a single run of it would.
         assert [output["name"] for output in cells["c2"]["outputs"]] == ["total"]
 
+    def test_a_cell_reads_the_value_above_it_not_one_bound_below(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """c3 reads nothing, so the graph's order runs it before c2, whose ``x`` is c1's."""
+        notebook_dir = _build_notebook(
+            tmp_path,
+            cells=[
+                ("c1", "x = 1", None),
+                ("c2", "y = x + 1\nprint(y)", "c1"),
+                ("c3", "x = 100", "c2"),
+                ("c4", "z = x + 1\nprint(z)", "c3"),
+            ],
+        )
+        _mk_fake_venv(notebook_dir)
+        batches = self._batches(monkeypatch)
+
+        code, report = self._report(notebook_dir, capsys)
+
+        assert code == 0
+        assert [batch["cells"] for batch in batches] == [["c1", "c2", "c3", "c4"]]
+        cells = {cell["id"]: cell for cell in report["cells"]}
+        assert [cells[c]["stdout"].strip() for c in ("c2", "c4")] == ["2", "101"]
+
+    def test_a_stored_cell_below_takes_nothing_from_one_above(self, tmp_path, monkeypatch, capsys):
+        """c3 is a hit, which drops ``x`` from the process: c2 still has c1's."""
+        notebook_dir = _build_notebook(
+            tmp_path,
+            cells=[
+                ("c1", "x = 1", None),
+                ("c2", "y = x + 1", "c1"),
+                ("c3", "x = 100", "c2"),
+                ("c4", "z = x + 1", "c3"),
+            ],
+        )
+        _mk_fake_venv(notebook_dir)
+        self._batches(monkeypatch)
+        assert self._report(notebook_dir, capsys)[0] == 0
+        (notebook_dir / "cells" / "c1.py").write_text("x = 2")
+
+        code, report = self._report(notebook_dir, capsys)
+
+        assert code == 0, report
+        assert [cell["cache_hit"] for cell in report["cells"]] == [False, False, True, True]
+
     def test_a_failure_in_a_batch_blocks_what_reads_it(self, tmp_path, monkeypatch, capsys):
         notebook_dir = _build_notebook(
             tmp_path,
