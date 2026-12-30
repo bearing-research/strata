@@ -11,12 +11,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
+from strata.notebook.cli import run_main
 from strata.notebook.executor import CellExecutor
 from strata.notebook.parser import parse_notebook
+from strata.notebook.runtime_state import load_runtime_state
 from strata.notebook.session import NotebookSession
 from strata.notebook.writer import write_cell
+from tests.conftest import prepared_venv
 from tests.notebook.test_cli import _build_notebook
 
 
@@ -161,6 +165,7 @@ def test_reverting_a_leaf_to_a_run_without_displays_is_a_hit(tmp_path: Path):
     assert back.cache_hit is True
     assert back.stdout == "one\n"
     assert back.display_outputs == []
+    assert _written_previews(nb, "leaf") == []
 
 
 # -- finding 3: recovery through a cache hit keeps the display -------------
@@ -188,6 +193,39 @@ def test_recovering_through_a_cache_hit_keeps_the_display(tmp_path: Path):
     assert recovered.display_output is not None
     assert recovered.display_output["preview"] == 5.0
     assert session.notebook_state.get_cell("c").display_outputs
+    assert _written_previews(nb, "c") == [5.0]
+
+
+def _written_previews(nb: Path, cell_id: str) -> list:
+    """The displays that a reopen, an export or a snapshot finds."""
+    return [output["preview"] for output in load_runtime_state(nb).cells[cell_id].display_outputs]
+
+
+def test_run_all_writes_the_displays_of_what_it_serves(tmp_path: Path, capsys):
+    """A failure or a later edit left its own there."""
+    nb = _build_notebook(
+        tmp_path,
+        cells=[("a", "x = 1\nx\n", None), ("b", "y = x + 1\n'one'\n", "a")],
+    )
+    prepared_venv(nb)
+    assert run_main([str(nb), "--no-sync"]) == 0
+    write_cell(nb, "a", "x = 0 / 0\nx\n")
+    write_cell(nb, "b", "y = x + 1\n'two'\n")
+    assert run_main([str(nb), "--no-sync"]) != 0
+    assert _written_previews(nb, "a") == []
+    write_cell(nb, "a", "x = 1\nx\n")
+    assert run_main([str(nb), "--no-sync"]) == 0
+    assert (_written_previews(nb, "a"), _written_previews(nb, "b")) == ([1], ["two"])
+    write_cell(nb, "b", "y = x + 1\n'one'\n")
+    capsys.readouterr()
+
+    assert run_main([str(nb), "--no-sync", "--format", "json"]) == 0
+
+    assert [cell["cache_hit"] for cell in json.loads(capsys.readouterr().out)["cells"]] == [
+        True,
+        True,
+    ]
+    assert (_written_previews(nb, "a"), _written_previews(nb, "b")) == ([1], ["one"])
 
 
 # -- the pieces those fixes rest on -----------------------------------------

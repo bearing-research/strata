@@ -1237,6 +1237,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **An export shows what the page shows.** After a cell failed, or its code was edited and
+  put back, its next run could come from the cache. The page showed the right table or
+  figure, but the notebook's files kept what the run in between left, so `strata export`
+  wrote nothing or the other version's output. A cell that failed in Run All kept its old
+  output there too. (#1950)
 - **A value may hold another cell's functions and objects.** A list of a dataclass that a
   cell above defines, or a dict or a scikit-learn pipeline with a function from there, was
   stored with a mere reference to that code. A cell that read the value but not the code
