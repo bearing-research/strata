@@ -169,3 +169,51 @@ def test_notebook_level_worker_blocks_batching(tmp_path: Path):
     executor = CellExecutor(session)
     cell = session.notebook_state.cells[0]
     assert not is_cell_batchable(executor, cell)
+
+
+def _partition(session: NotebookSession, order: list[str]) -> list[tuple[str, list[str]]]:
+    by_id = {cell.id: cell for cell in session.notebook_state.cells}
+    runs = partition_batchable_runs(CellExecutor(session), [by_id[cell_id] for cell_id in order])
+    return [(kind, [cell.id for cell in cells]) for kind, cells in runs]
+
+
+def test_a_batch_ends_before_a_reader_of_a_replaced_value(tmp_path: Path):
+    """c2 reads c1's ``x``, and c4 the one c3 binds."""
+    session = _make_session(
+        tmp_path, [("c1", "x = 1"), ("c2", "y = x"), ("c3", "x = 100"), ("c4", "z = x")]
+    )
+
+    assert _partition(session, ["c1", "c2", "c3", "c4"]) == [("batch", ["c1", "c2", "c3", "c4"])]
+    assert _partition(session, ["c1", "c3", "c2", "c4"]) == [
+        ("batch", ["c1", "c3"]),
+        ("batch", ["c2"]),
+        ("batch", ["c4"]),
+    ]
+
+
+def test_a_batch_ends_between_readers_of_two_values_from_before_it(tmp_path: Path):
+    """Neither ``x`` is bound in the batch: the one sent last would answer for both."""
+    session = _make_session(
+        tmp_path,
+        [
+            ("c1", "# @worker gpu\nx = 1"),
+            ("c2", "a = x"),
+            ("c3", "b = x"),
+            ("c4", "# @worker gpu\nx = 100"),
+            ("c5", "c = x"),
+        ],
+    )
+
+    assert _partition(session, ["c1", "c4", "c2", "c5", "c3"]) == [
+        ("single", ["c1"]),
+        ("single", ["c4"]),
+        ("batch", ["c2"]),
+        ("batch", ["c5"]),
+        ("batch", ["c3"]),
+    ]
+
+
+def test_a_cell_that_rebinds_what_it_reads_stays_in_the_batch(tmp_path: Path):
+    session = _make_session(tmp_path, [("c1", "x = 1"), ("c2", "x = x + 1"), ("c3", "y = x")])
+
+    assert _partition(session, ["c1", "c2", "c3"]) == [("batch", ["c1", "c2", "c3"])]

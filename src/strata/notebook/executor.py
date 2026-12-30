@@ -5375,7 +5375,7 @@ def is_cell_batchable(executor: CellExecutor, cell: Any) -> bool:
 def partition_batchable_runs(
     executor: CellExecutor, cells: list[Any]
 ) -> list[tuple[str, list[Any]]]:
-    """Group consecutive batchable cells, in notebook order.
+    """Group consecutive batchable cells, in the order given.
 
     Returns ``[(kind, [cell, ...]), ...]`` with ``kind`` ``"batch"`` (one or more
     cells) or ``"single"`` (exactly one).
@@ -5387,23 +5387,35 @@ def partition_batchable_runs(
     # A cell upstream of one above it (``@after`` a later cell) runs alone, which runs
     # that one first; a batch runs in this order.
     later = {cell.id for cell in cells}
+    # The cell each name in ``current``'s process comes from. It holds one value a name.
+    held: dict[str, str] = {}
 
     for cell in cells:
         later.discard(cell.id)
+        reads = {
+            name: upstream_id
+            for upstream_id in cell.upstream_ids
+            for name in executor.session.wired_variables(cell.id, upstream_id)
+        }
         if is_cell_batchable(executor, cell) and later.isdisjoint(cell.upstream_ids):
             annotations = parse_annotations(cell.source, cell.language)
             # A batch resolves its cells' ``@table`` reads before any of them runs, so a
             # read of a table one of them writes would find it unwritten. A catalog name
             # and a URI can name one table, so any write ends the batch before any read.
-            if writes and annotations.tables:
+            unwritten = writes and bool(annotations.tables)
+            # In the graph's order (``strata run``) a cell that rebinds ``x`` may come before
+            # one that reads the earlier ``x``: that one takes it from the store.
+            replaced = any(held.get(name, giver) != giver for name, giver in reads.items())
+            if current and (unwritten or replaced):
                 runs.append(("batch", current))
-                current, writes = [], False
+                current, writes, held = [], False, {}
             current.append(cell)
+            held |= reads | dict.fromkeys(cell.defines, cell.id)
             writes = writes or bool(annotations.table_writes)
         else:
             if current:
                 runs.append(("batch", current))
-                current, writes = [], False
+                current, writes, held = [], False, {}
             runs.append(("single", [cell]))
 
     if current:
