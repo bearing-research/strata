@@ -639,6 +639,23 @@ async def test_cache_hit_display_uses_scalar_key(tmp_path):
     assert "preview" not in second["display_output"]
 
 
+def test_a_cached_answer_is_not_left_in_the_notebooks_files(tmp_path):
+    """No run replaces it there, so a reopen after the next question would find it."""
+    from strata.notebook.execution_result import CellExecutionResult
+    from strata.notebook.runtime_state import load_runtime_state
+
+    session = _prompt_session(tmp_path, "Tell me something.")
+    shown = {"content_type": "json/object", "scalar": "short answer"}
+
+    session.apply_execution_result_metadata(
+        "p1",
+        CellExecutionResult(cell_id="p1", success=True, cache_hit=True, display_outputs=[shown]),
+    )
+
+    entry = load_runtime_state(session.path).cells.get("p1")
+    assert entry is None or entry.display_outputs == []
+
+
 class TestWhatAReopenedPromptCellRestsOn:
     """A prompt cell's model comes from ``[ai]``, outside the staleness triplet.
 
