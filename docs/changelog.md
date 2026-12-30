@@ -1239,6 +1239,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A compiled function is not taken for shared data.** A cell that defined functions with
+  Numba's `njit`, one of them also in a list or a dictionary, made the cells
+  that read both warn that they share a mutable object. (#1952)
 - **A SQL cell shows what it just read.** When the rows in the database had changed, the cell
   ran again and handed the new table to the cells after it, but went on showing the old one,
   also after a reopen and in an export. (#1951)

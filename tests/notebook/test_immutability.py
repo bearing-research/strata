@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+
 import pandas as pd
 import pytest
 
@@ -394,6 +396,22 @@ class TestSharedMutableOutputs:
 
         outputs = {"a": {"mod": np, "fn": helper}, "b": {"mod": np, "fn": helper}}
         assert detect_shared_mutable_outputs(outputs) == []
+
+    def test_shared_compiled_function_not_flagged(self):
+        """What ``numba.njit`` makes of a def is an object, and still a def."""
+
+        class Compiled:
+            def __init__(self, function):
+                functools.update_wrapper(self, function)
+
+            def __call__(self):
+                return self.__wrapped__()
+
+        @Compiled
+        def step():
+            return 1
+
+        assert detect_shared_mutable_outputs({"step": step, "steps": {"first": step}}) == []
 
 
 def test_functions_and_modules_are_tracked_by_identity_alone():

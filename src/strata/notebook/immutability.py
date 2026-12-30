@@ -421,6 +421,11 @@ _SHARED_BY_NATURE = (
 )
 
 
+def _wraps_a_function(obj: Any) -> bool:
+    """Whether *obj* is what a decorator made of a function, such as Numba's ``njit``."""
+    return callable(obj) and isinstance(getattr(obj, "__wrapped__", None), types.FunctionType)
+
+
 def _is_opaque_leaf(value: Any) -> bool:
     """A mutable object we record but don't traverse into (huge buffers)."""
     return _is_numpy(value) or _is_torch(value) or _is_pandas(value)
@@ -444,7 +449,7 @@ def _reachable_mutable_ids(
         if oid in visited or depth > max_depth:
             continue
         visited.add(oid)
-        if isinstance(obj, (_IMMUTABLE_SCALARS, _SHARED_BY_NATURE)):
+        if isinstance(obj, (_IMMUTABLE_SCALARS, _SHARED_BY_NATURE)) or _wraps_a_function(obj):
             continue
         if isinstance(obj, (tuple, frozenset)):
             for child in obj:
