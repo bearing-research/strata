@@ -246,7 +246,7 @@ def is_outlier(value):
 Other shapes that block on the same principle:
 
 - **Decorators / default values / base classes** evaluated at module load: `@my_decorator` where `my_decorator` isn't imported in the same cell, or `class Child(Parent)` where `Parent` is computed at runtime.
-- **Divergence**: a def or class kept by the slice is also reassigned by dropped runtime code, so the synthetic module's would differ from the cell's final one. `def f(): ...; f = wrap(f)` exports the unwrapped `f`. A reassigned constant (`epoch = 0` before a loop) is no such case: the code that uses it gets the value the cell ended with.
+- **Divergence**: a def or class kept by the slice is also reassigned by dropped runtime code, so the synthetic module's would differ from the cell's final one. `def f(): ...; f = wrap(f)` exports the unwrapped `f`. A constant the cell reassigns (`epoch = 0` before a loop) or changes in place (`models = {}` that a loop fills) is no such case: the code that uses it gets the value the cell ended with.
 - **Lambda assignments**: `add = lambda x: x + 1`. Even though `cloudpickle` could serialize the value, the synthetic-module path is reserved for source-backed library code.
 
 The fix is usually one of: move the runtime line into its own cell, add the missing import to the same cell as the def, or take the dependency as a function argument.

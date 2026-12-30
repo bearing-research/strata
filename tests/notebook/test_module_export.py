@@ -349,7 +349,49 @@ def test_code_that_read_a_constant_before_it_was_rebound_blocks_export(code) -> 
     source = f"n = 1\n{code}\nn = g()"
     plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
     assert "f" in plan.blocking_symbols
-    assert "reassigns: n" in plan.format_error()
+    assert "reassigns or changes: n" in plan.format_error()
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "for i in range(3):\n    x[i] = 1",
+        "del x['a']",
+        "x['a'].append(1)",
+        "fill(x)",
+        "lib.fill(into=x)",
+        "y = x\ny.append(1)",
+        "def add():\n    x.append(1)\nadd()",
+    ],
+)
+def test_a_constant_changed_in_place_is_hydrated(code) -> None:
+    source = f"x = {{'a': []}}\n{code}\ndef f():\n    return x"
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert plan.is_exportable, plan.format_error()
+    assert plan.injected_inputs == {"x"}
+    assert "x = {" not in plan.module_source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x = [1]\nprint(len(x), x[0])\ndef f():\n    return x",
+        "x = 5\ng(x)\ndef f():\n    return x",
+        # Hydrated, ``x`` would hold ``f`` twice: the decorator runs again as the slice loads.
+        "x = []\ndef keep(g):\n    x.append(g)\n    return g\n@keep\ndef f():\n    return x\ng(x)",
+    ],
+)
+def test_a_constant_that_is_only_read_stays_in_the_slice(source) -> None:
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert plan.is_exportable, plan.format_error()
+    assert plan.exported_symbols["x"].kind == "constant"
+
+
+def test_code_that_reads_a_constant_changed_in_place_as_it_loads_blocks_export() -> None:
+    source = "x = {}\nclass f:\n    count = len(x)\nx['a'] = 1"
+    plan = build_module_export_plan(source, injectable=runtime_binding_names(source))
+    assert "f" in plan.blocking_symbols
+    assert "reassigns or changes: x" in plan.format_error()
 
 
 @pytest.mark.parametrize(
