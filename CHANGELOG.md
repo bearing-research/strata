@@ -1240,9 +1240,8 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **`strata run` gives each cell the value from above it.** When two cells define the same
   name, `strata run` could run the second one before a cell between them that reads the
   first. That cell then got the second value, and a wrong result was stored with nothing
-  said, or it failed with a `NameError`. It now runs the cells in notebook order, as Run All
-  in the app does. To replace what an earlier `strata run` stored for such a notebook, run
-  it once with `--force`. (#1953)
+  said, or it failed with a `NameError`. Run All in the app was not affected. To replace what
+  an earlier `strata run` stored for such a notebook, run it once with `--force`. (#1953)
 - **A function uses its own cell's value, not a later cell's.** When a function that other
   cells call used a value, and a cell further down defined the same name, the callers got
   the later cell's value if that cell had run, and a wrong result with nothing said.

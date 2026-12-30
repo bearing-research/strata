@@ -111,7 +111,7 @@ can parse per-cell status without screen-scraping.
 
 ## What gets run
 
-Every cell in the notebook executes in notebook order, batched as the UI's
+Every cell in the notebook executes in topological order, batched as the UI's
 **Run All** batches: consecutive cells that can share a process run in one
 harness, where they pass values in memory instead of loading them from the
 artifact store, and the rest (among them a cell on a worker, a `# @loop` or

@@ -20,7 +20,7 @@ as first-class cell behaviors rather than escape hatches.
 | Loop / iteration cells | Yes (`# @loop max_iter=N carry=var`), checkpointed per iteration | No | No | No |
 | Variant cells (tabbed alternatives sharing a DAG slot) | Yes | No | No | No |
 | Per-notebook Python environment | Separate `pyproject.toml` + `uv.lock` per notebook | PEP 723 inline script metadata at the top of the `.py` file (`# /// script` block); `marimo edit --sandbox` provisions the venv via uv (or pip/poetry/pixi/rye) | Built-in package manager embeds `Project.toml` and `Manifest.toml` in the `.jl` file | Manual (venv / conda / kernel spec) |
-| Headless / CI runner | `strata run` (runs every cell in notebook order) | Notebooks runnable as `python file.py` | No dedicated CLI: PlutoSliderServer.jl's `export_directory` runs notebooks and exports HTML (used in CI), or `julia notebook.jl` runs the file as a plain script | `nbconvert --execute` |
+| Headless / CI runner | `strata run` (executes the cascade in topological order) | Notebooks runnable as `python file.py` | No dedicated CLI: PlutoSliderServer.jl's `export_directory` runs notebooks and exports HTML (used in CI), or `julia notebook.jl` runs the file as a plain script | `nbconvert --execute` |
 
 ## Where Strata is distinctive
 
