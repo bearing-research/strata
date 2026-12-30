@@ -6261,6 +6261,13 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A value may hold another cell's functions and objects.</strong> A list of a dataclass that a
+  cell above defines, or a dict or a scikit-learn pipeline with a function from there, was
+  stored with a mere reference to that code. A cell that read the value but not the code
+  itself failed with <code>NameError</code> on the value's name. The value now brings the code, with
+  the upstream values it uses, and <code>isinstance</code> holds for a cell that reads both. A function from another cell can
+  also be sent to other processes, by joblib for one. A value stored before
+  this needs its cell rerun. (#1949)</li>
 <li><strong>A dict or list the cell fills reaches the next cell filled.</strong> In a cell that also defined
   a function or class another cell uses, <code>models = {}</code> followed by a loop that filled it was
   kept as written, so the next cell, and the shared function, got the empty dict with
