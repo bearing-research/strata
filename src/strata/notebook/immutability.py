@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import collections.abc
 import copy
+import functools
 import hashlib
+import io
+import operator
 import sys
 import types
 from dataclasses import dataclass
@@ -174,6 +177,22 @@ class _FingerprintRule(NamedTuple):
 _IMMUTABLE_SCALARS = (str, bytes, int, float, bool, complex, type(None))
 
 
+_LRU_WRAPPER = type(functools.lru_cache(lambda: None))
+
+
+def _is_cell_code(obj: Any) -> bool:
+    """Whether *obj* is a function or class of a cell's shared module, found there by name."""
+    if not isinstance(obj, (type, types.FunctionType, _LRU_WRAPPER)):
+        return False
+    module = sys.modules.get(obj.__module__)
+    if module is None or "__strata_cell_module__" not in vars(module):
+        return False
+    try:
+        return operator.attrgetter(obj.__qualname__)(module) is obj
+    except AttributeError:
+        return False
+
+
 def _general_fingerprint(value: Any) -> str | None:
     """Fallback fingerprint: a hash of the bytes Strata would store *value* as.
 
@@ -190,7 +209,15 @@ def _general_fingerprint(value: Any) -> str | None:
     try:
         import cloudpickle
 
-        return hashlib.sha256(cloudpickle.dumps(value, protocol=5)).hexdigest()
+        class Pickler(cloudpickle.Pickler):
+            def reducer_override(self, obj: Any) -> Any:
+                # cloudpickle writes another cell's code out (``serializer._send_whole``), and
+                # those bytes can change by use alone. Its name is enough here.
+                return NotImplemented if _is_cell_code(obj) else super().reducer_override(obj)
+
+        pickled = io.BytesIO()
+        Pickler(pickled, protocol=5).dump(value)
+        return hashlib.sha256(pickled.getbuffer()).hexdigest()
     except Exception:
         # Unpicklable or non-deterministic to serialize: can't content-check.
         return None

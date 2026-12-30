@@ -13,6 +13,7 @@ file by path with ``importlib.util``: they run in the notebook's venv and cannot
 
 from __future__ import annotations
 
+import ast
 import base64
 import contextlib
 import contextvars
@@ -28,6 +29,7 @@ import math
 import operator
 import os
 import pickle
+import re
 import struct
 import sys
 import tarfile
@@ -205,6 +207,7 @@ _TAG_CELL_INSTANCE_STATE = "__strata_cell_instance_state__"
 # Mark a synthetic cell-exported module and its exported classes.
 _CELL_MODULE_SOURCE_ATTR = "__strata_cell_module_source__"
 _CELL_MODULE_FLAG_ATTR = "__strata_cell_module__"
+_CELL_MODULE_CODE_ATTR = "__strata_cell_module_code__"
 _CELL_EXPORTED_CLASS_ATTR = "__strata_cell_exported_class__"
 
 
@@ -252,6 +255,8 @@ class _Unpickler(pickle.Unpickler):
             with _CLIENT_LOCK:
                 if module not in sys.modules:
                     _load_client_module()
+        if name == _load_cell_code.__name__:
+            return _load_cell_code  # by whichever name this file is loaded here
         return super().find_class(module, name)
 
 
@@ -328,6 +333,80 @@ class _PickleObjectCodec:
         return _Unpickler(file).load()
 
 
+class _CellCode(NamedTuple):
+    """What a cell's shared module was made from, to send its code on with a value."""
+
+    source: str
+    filename: str
+    # Loads each upstream value the code uses as it was stored: a call of the code may have
+    # changed the module's own, or put in it what does not pickle.
+    values: dict[str, Callable[[], Any]]
+
+
+def _stored_values(values: dict[str, Callable[[], Any]], names: Iterable[str]) -> dict[str, Any]:
+    """Those of *names* that can be loaded; the harness has said which cannot."""
+    loaded: dict[str, Any] = {}
+    for name in names:
+        with contextlib.suppress(LookupError):
+            loaded[name] = values[name]()
+    return loaded
+
+
+_LRU_WRAPPER = type(functools.lru_cache(lambda: None))
+
+
+def _cell_code(obj: Any) -> _CellCode | None:
+    """The module *obj* is from, if it is a function or a class that another cell shared."""
+    if not isinstance(obj, (type, types.FunctionType, _LRU_WRAPPER)):
+        return None
+    module = sys.modules.get(obj.__module__)
+    code = vars(module).get(_CELL_MODULE_CODE_ATTR) if module is not None else None
+    if code is None:
+        return None
+    try:
+        found = operator.attrgetter(obj.__qualname__)(module)
+    except AttributeError:
+        return None  # made by a call, such as a lambda
+    return code if found is obj else None
+
+
+@functools.lru_cache(maxsize=256)
+def _words_used(source: str, name: str) -> frozenset[str]:
+    """Every word in what *name*'s code can reach in *source*, and in what runs as it loads.
+    More than it reads, never less: a string may name a value too (``frame.query("@low")``)."""
+
+    def words(nodes: Iterable[ast.AST]) -> set[str]:
+        return set(re.findall(r"\w+", "\n".join(ast.unparse(node) for node in nodes)))
+
+    bodies: dict[str, set[str]] = {}
+    used = {name}
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            bodies.setdefault(node.name, set()).update(words(node.body))
+            used |= words([*node.decorator_list, node.args, *filter(None, [node.returns])])
+        else:
+            used |= words([node])
+    while called := used & bodies.keys():
+        used = used.union(*(bodies.pop(function) for function in called))
+    return frozenset(used)
+
+
+def _load_cell_code(
+    module_name: str, qualname: str, source: str, filename: str, injected: dict[str, Any]
+) -> Any:
+    """A shared function or class as a value stores it: with its cell's code, so a cell that
+    reads only the value can load it, and of the same module as the code itself, so a cell
+    that reads both has one."""
+    module = _ensure_cell_module(
+        module_name,
+        source,
+        Path(filename),
+        injected={name: functools.partial(lambda v: v, value) for name, value in injected.items()},
+        filename=filename,
+    )
+    return operator.attrgetter(qualname)(module)
+
+
 def _cell_named_pickler(cloudpickle: Any) -> type:
     """cloudpickle's pickler, with a cell's code keeping the cell's name.
 
@@ -336,6 +415,11 @@ def _cell_named_pickler(cloudpickle: Any) -> type:
     """
 
     class Pickler(cloudpickle.Pickler):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            # The values written so far for each cell's module.
+            self._cell_values: dict[str, set[str]] = {}
+
         def reducer_override(self, obj: Any) -> Any:
             # The prefix of ``cell_traceback.cell_filename``: one name per cell, so the
             # payload stays the same wherever the cell runs.
@@ -345,6 +429,17 @@ def _cell_named_pickler(cloudpickle: Any) -> type:
                 return named, (obj.replace(co_filename="<dynamic-code>"),)
             if (streamed := _streamed_storage(obj)) is not None:
                 return streamed
+            if (code := _cell_code(obj)) is not None:
+                # The first of a module brings it, and the others name it.
+                name, first = obj.__module__, obj.__module__ not in self._cell_values
+                written = self._cell_values.setdefault(name, set())
+                used = _words_used(code.source, obj.__qualname__.partition(".")[0])
+                needed = (code.values.keys() & used) - written
+                if not first and not needed:
+                    return NotImplemented
+                written |= needed
+                values = _stored_values(code.values, sorted(needed))
+                return _load_cell_code, (name, obj.__qualname__, code.source, code.filename, values)
             return super().reducer_override(obj)
 
     return Pickler
@@ -1529,8 +1624,10 @@ def _serialize_cell_instance(value: Any, output_dir: Path, variable_name: str) -
         "class_name": type(value).__name__,
         "source": module_source,
         "state_codec": codec.name,
+        "state_after": "class",
     }
-    _write_envelope(filepath, fields, "state_payload", codec, state)
+    # The class first: it brings the upstream values that its code uses.
+    _write_envelope(filepath, fields, "state_payload", codec, (type(value), state))
 
     type_name = type(value).__name__
     return {
@@ -2404,26 +2501,40 @@ def _deserialize_module(file_path: Path) -> Any:
         return importlib.import_module(data["module_name"])
 
 
+def _send_whole(module: types.ModuleType) -> None:
+    """Have cloudpickle write *module*'s code out, not a reference to it: a process of
+    joblib's has no such module to import. The object codec has its own way."""
+    try:
+        import cloudpickle
+    except ImportError:
+        return  # the pickle codec: references only
+    cloudpickle.register_pickle_by_value(module)
+
+
 def _ensure_cell_module(
     module_name: str,
     module_source: str,
     file_path: Path,
-    load_injected: Callable[[], dict[str, Any]] | None = None,
+    injected: dict[str, Callable[[], Any]] | None = None,
     filename: str | None = None,
 ):
-    import types
-
+    """The module of a cell's shared code, made once in a process. *injected* loads each
+    upstream value the code uses. One that a stored value brought has only the values that
+    value's code uses, so a later load adds what it lacks."""
+    values = injected or {}
     module = sys.modules.get(module_name)
-    if module is None:
-        # Only here: a module another function's globals already loaded has its values.
-        injected = load_injected() if load_injected is not None else None
+    if module is not None:
+        module.__dict__.update(_stored_values(values, values.keys() - vars(module).keys()))
+        if (code := vars(module).get(_CELL_MODULE_CODE_ATTR)) is not None:
+            code.values.update(values)
+    else:
+        loaded = _stored_values(values, values)
         module = types.ModuleType(module_name)
         module.__file__ = str(file_path)
         sys.modules[module_name] = module
         # Before exec, so module-load references (defaults, bases, decorators)
         # resolve. module_name folds in the injected identity for a distinct cache key.
-        if injected:
-            module.__dict__.update(injected)
+        module.__dict__.update(loaded)
         # A traceback names the cell (``<cell 6a9f0777>``), as a run of it does; an older
         # export, which does not say, its module.
         filename = filename or module_name
@@ -2441,6 +2552,8 @@ def _ensure_cell_module(
             # Half-built: a later load (a warm worker's next run) must exec it again.
             sys.modules.pop(module_name, None)
             raise
+        module.__dict__[_CELL_MODULE_CODE_ATTR] = _CellCode(module_source, filename, dict(values))
+        _send_whole(module)
     module.__dict__[_CELL_MODULE_SOURCE_ATTR] = module_source
     module.__dict__[_CELL_MODULE_FLAG_ATTR] = True
     for value in module.__dict__.values():
@@ -2453,7 +2566,7 @@ def _ensure_cell_module(
 
 
 def _deserialize_cell_module(
-    file_path: Path, load_injected: Callable[[], dict[str, Any]] | None = None
+    file_path: Path, injected: dict[str, Callable[[], Any]] | None = None
 ) -> Any:
     with open(file_path, encoding="utf-8") as f:
         data = json.load(f)
@@ -2471,7 +2584,7 @@ def _deserialize_cell_module(
         module_name,
         module_source,
         file_path,
-        load_injected=load_injected,
+        injected=injected,
         filename=filename if isinstance(filename, str) else None,
     )
 
@@ -2484,11 +2597,11 @@ def _deserialize_cell_module(
 
 
 def deserialize_cell_module_with_injection(
-    file_path: Path, load_injected: Callable[[], dict[str, Any]]
+    file_path: Path, injected: dict[str, Callable[[], Any]]
 ) -> Any:
-    """Deserialize a ``module/cell`` export with the upstream values *load_injected* returns
-    in its namespace; it is called only if this process has not loaded the module yet."""
-    return _deserialize_cell_module(file_path, load_injected)
+    """Deserialize a ``module/cell`` export with the upstream values that *injected* loads in
+    its namespace; they are loaded only if this process does not have them there yet."""
+    return _deserialize_cell_module(file_path, injected)
 
 
 def _deserialize_cell_instance(file_path: Path) -> Any:
@@ -2530,6 +2643,8 @@ def _deserialize_cell_instance(file_path: Path) -> Any:
         # The first module/cell-instance format.
         state_pickle = data["state_pickle"]
         state = _Unpickler(io.BytesIO(state_pickle)).load()
+    if "state_after" in data:
+        _, state = state
     with _code_scope.get()():
         instance = cls.__new__(cls)
         setstate = getattr(instance, "__setstate__", None)
