@@ -385,6 +385,31 @@ class TestLocalModuleExports:
         assert read["payload"]["outputs"]["a"]["preview"] == expected
         assert not read["payload"].get("mutation_warnings")
 
+    @pytest.mark.parametrize("base", ["", "base = int('10')\n"], ids=["alone", "with a value"])
+    def test_a_cells_class_is_one_class_in_every_cell(self, setup, base):
+        """The cell's own functions know it, read from another cell too."""
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell(
+                "c1",
+                f"{base}class Grid:\n    size = {'base' if base else '10'}\n"
+                "def is_grid(x):\n    return isinstance(x, Grid)",
+            )
+            .add_cell("c2", "def check(kind):\n    return is_grid(kind())", after="c1")
+            .add_cell("c3", "a = [is_grid(Grid()), check(Grid)]", after="c2")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                for cell_id in ("c1", "c2"):
+                    ran = execute_cell_and_wait(ws, cell_id)
+                    assert ran["type"] == "cell_output", ran["payload"]["error"]
+                read = execute_cell_and_wait(ws, "c3")
+
+        assert read["type"] == "cell_output", read["payload"]["error"]
+        assert read["payload"]["outputs"]["a"]["preview"] == [True, True]
+
     def test_a_value_brings_only_what_its_code_uses(self, setup):
         client, tmp = setup
         nb = (

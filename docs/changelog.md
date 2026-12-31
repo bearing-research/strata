@@ -1239,6 +1239,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A class that a cell shares is one class.** When a cell defined a class and a function that
+  checks for it with `isinstance` or `except`, other cells got two copies of the class, and
+  the check silently said no. It happened to cells that ran on their own, not to those that
+  Run All ran together. The cell with the class has to run once more for it. (#1954)
 - **`strata run` gives each cell the value from above it.** When two cells define the same
   name, `strata run` could run the second one before a cell between them that reads the
   first. That cell then got the second value, and a wrong result was stored with nothing
