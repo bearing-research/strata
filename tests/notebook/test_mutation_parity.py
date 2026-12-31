@@ -208,3 +208,83 @@ async def test_a_batch_cache_hit_loads_a_function_with_what_it_reads(tmp_path):
     cell = session.notebook_state.get_cell("a")
     assert cell.status.value == "ready", cell.error
     assert _stored(session, "a", "a") == 2
+
+
+@pytest.mark.parametrize(
+    ("alone", "change", "read"),
+    [
+        pytest.param(
+            {"code": 'CONFIG = {"k": 1}\ndef get():\n    return CONFIG["k"]'},
+            'CONFIG["k"] = 5\nn = get()',
+            "m = get()",
+            id="a constant",
+        ),
+        pytest.param(
+            {"code": "class Grid:\n    size = 1\ndef size():\n    return Grid.size"},
+            "Grid.size = Grid.other = 5\nn = size()",
+            "m = [size(), Grid.size, hasattr(Grid, 'other')]",
+            id="a class's attribute",
+        ),
+        pytest.param(
+            {
+                "code": "class Grid:\n    made = []\n    def __init__(self):\n"
+                "        self.made.append(1)\ndef made():\n    return len(Grid.made)",
+            },
+            "Grid()\nn = made()",
+            "m = made()",
+            id="what a class counts",
+        ),
+        pytest.param(
+            {
+                "code": "base = [int('1')]\nclass Grid:\n    def add(self):\n"
+                "        base.append(1)\ndef total():\n    return sum(base)",
+                "grid": "grid = Grid()",
+            },
+            "grid.add()\nn = 1",
+            "m = total()",
+            id="a value, through an instance",
+        ),
+        pytest.param(
+            {
+                "code": "base = [int('1')]\nclass Grid:\n    def add(self):\n"
+                "        base.append(1)\ndef total():\n    return sum(base)",
+                "grid": "grid = [Grid()]",
+            },
+            "grid[0].add()\nn = 1",
+            "grid[0].add()\nm = total()",
+            id="a value, through an instance in a list",
+        ),
+        pytest.param(
+            {
+                "code": "base = [int('1')]\ndef put():\n    global base\n    base = [5]\n"
+                "def total():\n    return sum(base)",
+            },
+            "put()\nn = total()",
+            "m = total()",
+            id="a value its function replaces",
+        ),
+        pytest.param(
+            {
+                "code": "def put():\n    global count\n    count = 5\n"
+                "def known():\n    return 'count' in globals()",
+            },
+            "put()\nn = known()",
+            "m = known()",
+            id="a name its function makes",
+        ),
+    ],
+)
+async def test_a_batched_cell_changing_shared_code(tmp_path, alone, change, read):
+    """What a cell changes in another cell's code is its own, in a batch as alone."""
+    cells = {**alone, "change": change, "read": read}
+    single = _session(tmp_path / "single", {**cells, "sink": "out = (n, m)"})
+    batched = _session(tmp_path / "batch", {**cells, "sink": "out = (n, m)"})
+    for session, run_alone in ((single, cells), (batched, alone)):
+        executor = CellExecutor(session)
+        for cell_id in run_alone:
+            result = await executor.execute_cell(cell_id, cells[cell_id])
+            assert result.success, result.error
+    await _run_all(batched, list(cells))
+
+    assert _stored(batched, "change", "n") == _stored(single, "change", "n")
+    assert _stored(batched, "read", "m") == _stored(single, "read", "m")

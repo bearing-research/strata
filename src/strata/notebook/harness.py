@@ -8,6 +8,7 @@ stdout/stderr and serializes outputs. Runs in the notebook's venv and cannot
 
 from __future__ import annotations
 
+import copy
 import functools
 import importlib.util
 import io
@@ -400,6 +401,10 @@ def execute_cell(
 
 _MISSING = object()
 
+# What a shared cell's constants can be, and what of them can change in place.
+_CONTAINERS = (list, dict, set)
+_LITERALS = (*_CONTAINERS, tuple, str, bytes, int, float, complex, bool, type(None))
+
 
 def build_env_identity() -> str:
     """Which interpreter, on which machine, produced these bytes.
@@ -442,30 +447,75 @@ def _elapsed_ms(started: float) -> float:
     return (time.perf_counter() - started) * 1000
 
 
-class _StoredGlobals:
-    """The upstream values of the stored functions a batch loaded, in their own modules.
+def _same(value: Any, stored: Any) -> bool:
+    """Whether *value* still holds what its copy *stored* does. A cell may have put anything
+    in it, so only a literal is compared by ``==``."""
+    if value is stored:
+        return True
+    if type(value) is not type(stored) or type(stored) not in _LITERALS:
+        return False
+    if isinstance(stored, dict):
+        value, stored = [*value.items()], [*stored.items()]
+    if isinstance(stored, (list, tuple)):
+        return len(value) == len(stored) and all(map(_same, value, stored))
+    return value == stored
 
-    A single run loads a function with the stored values each time; a batched cell that
-    changes one in place (by calling the function) must not pass that on to later cells.
+
+class _SharedCode:
+    """The modules of the stored code a batch loaded, kept as they were stored.
+
+    A single run loads a function or a class afresh each time; a batched cell that changes
+    what one uses (a value, a constant, an attribute of its class) must not pass that on to
+    later cells.
     """
 
     def __init__(self) -> None:
-        self._slots: dict[str, tuple[Any, str, dict, Path]] = {}
+        # Of each module, by name: how to load its stored value again, or what brought it.
+        self._stored: dict[tuple[str, str], Callable[[], Any]] = {}
+        self._brought: dict[tuple[str, str], Callable[[], Any]] = {}
+        self._names: dict[str, set[str]] = {}
+        self._constants: dict[str, dict[str, Any]] = {}
+        self._classes: dict[type, dict[str, tuple[Any, Any]]] = {}
 
-    def track(self, value: Any, spec: dict, base_dir: Path) -> None:
-        module = sys.modules.get(getattr(value, "__module__", None) or "")
-        if module is None:
-            return
-        for name, injected_spec in (spec.get("injected") or {}).items():
-            self._slots[f"{module.__name__}.{name}"] = (module, name, injected_spec, base_dir)
+    def load(self, spec: dict, read: Callable[[], Any], base_dir: Path) -> Any:
+        """The value that *read* loads, and what it brought of other cells' code."""
+        value = read()
+        self._track(value, spec, base_dir)
+        for module_name, (module, stored) in _ser.cell_modules().items():
+            for name in stored:
+                self._brought.setdefault((module_name, name), read)
+            if module_name in self._constants:
+                continue
+            own = {name: v for name, v in vars(module).items() if not name.startswith("__")}
+            self._names[module_name] = set(own)
+            self._constants[module_name] = {
+                name: copy.deepcopy(v)
+                for name, v in own.items()
+                if name not in stored and type(v) in _LITERALS
+            }
+            for cls in own.values():
+                if isinstance(cls, type) and cls.__module__ == module_name:
+                    self._classes[cls] = {
+                        name: (v, copy.copy(v) if type(v) in _CONTAINERS else v)
+                        for name, v in vars(cls).items()
+                        if not name.startswith("__")
+                    }
+        return value
+
+    def _track(self, value: Any, spec: dict, base_dir: Path) -> None:
+        module_name = getattr(value, "__module__", None) or ""
+        for name, injected in (spec.get("injected") or {}).items():
+            self._stored[module_name, name] = functools.partial(
+                _deserialize_one, name, injected, base_dir
+            )
             # A function it calls has its own.
-            self.track(module.__dict__.get(name), injected_spec, base_dir)
+            self._track(vars(sys.modules[module_name]).get(name), injected, base_dir)
 
     def _view(self) -> dict[str, Any]:
         return {
-            key: module.__dict__[name]
-            for key, (module, name, _, _) in self._slots.items()
-            if name in module.__dict__
+            f"{module_name}.{name}": vars(module)[name]
+            for module_name, (module, stored) in _ser.cell_modules().items()
+            for name in stored
         }
 
     def snapshot(self) -> list:
@@ -473,9 +523,38 @@ class _StoredGlobals:
         return _immut.snapshot_inputs(view, list(view))
 
     def restore_changed(self, snapshots: list) -> None:
-        for warning in _immut.detect_mutations(self._view(), snapshots):
-            module, name, spec, base_dir = self._slots[warning["var_name"]]
-            module.__dict__[name] = _deserialize_one(name, spec, base_dir)
+        modules = _ser.cell_modules()
+        view = self._view()
+        changed = {warning["var_name"] for warning in _immut.detect_mutations(view, snapshots)}
+        changed |= {s.var_name for s in snapshots if id(view.get(s.var_name)) != s.identity}
+        for module_name, _, name in (key.rpartition(".") for key in changed):
+            now = vars(modules[module_name][0])
+            if (read := self._stored.get((module_name, name))) is not None:
+                now[name] = read()
+            elif (read := self._brought.get((module_name, name))) is not None:
+                # Loading what brought it puts it where it is missing.
+                left = now.pop(name, None)
+                read()
+                now.setdefault(name, left)
+        for module_name, constants in self._constants.items():
+            module, stored = modules[module_name]
+            now = vars(module)
+            for name in now.keys() - self._names[module_name] - stored:
+                if not name.startswith("__"):
+                    del now[name]
+            for name, value in constants.items():
+                if not _same(now.get(name, _MISSING), value):
+                    now[name] = copy.deepcopy(value)
+        for cls, attributes in self._classes.items():
+            for name in vars(cls).keys() - attributes.keys():
+                if not name.startswith("__"):
+                    delattr(cls, name)
+            for name, (value, contents) in attributes.items():
+                if not _same(value, contents):
+                    value.clear()
+                    (value.extend if type(value) is list else value.update)(contents)
+                if vars(cls).get(name, _MISSING) is not value:
+                    setattr(cls, name, value)
 
 
 def _run_one_batched_cell(
@@ -486,7 +565,7 @@ def _run_one_batched_cell(
     resp_in: Any,
     manifest: dict,
     published: dict[str, tuple[str, Path]],
-    stored_globals: _StoredGlobals,
+    shared_code: _SharedCode,
     views: list[dict[str, Any]],
 ) -> tuple[str, str | None]:
     """Execute one cell within a batch; return ``(status, failed_reason)``.
@@ -578,7 +657,11 @@ def _run_one_batched_cell(
             inputs_dir = Path(response.get("inputs_dir") or output_dir)
             for var_name, spec in (response.get("inputs") or {}).items():
                 try:
-                    value = _deserialize_one(var_name, spec, inputs_dir)
+                    value = shared_code.load(
+                        spec,
+                        functools.partial(_deserialize_one, var_name, spec, inputs_dir),
+                        inputs_dir,
+                    )
                 except Exception as exc:
                     _send_frame(
                         frame_out,
@@ -597,7 +680,6 @@ def _run_one_batched_cell(
                 if var_name in inputs:
                     view[var_name] = value
                 published[var_name] = (spec["content_type"], inputs_dir / spec["file"])
-                stored_globals.track(value, spec, inputs_dir)
 
             display_capture = _display.DisplayCapture()
             display_capture.install(view)
@@ -621,7 +703,7 @@ def _run_one_batched_cell(
             input_snapshots = _immut.snapshot_inputs(
                 namespace, sorted(set(references) | set(published))
             )
-            globals_snapshots = stored_globals.snapshot()
+            shared_snapshots = shared_code.snapshot()
             given = {name: id(value) for name, value in view.items()}
             # What a later hit saves: the body and its serialization, not the cell's
             # share of the batch's setup or the parent's persist.
@@ -741,19 +823,21 @@ def _run_one_batched_cell(
                 return ("persist_failed", "persist_failed")
             # A single-cell run changes only its own copy of an input, and later cells
             # load the stored value; put that value back, or they read the change.
+            shared_code.restore_changed(shared_snapshots)
             for warning in input_mutations:
                 name = warning["var_name"]
                 stored = published.get(name)
                 changed = namespace.get(name, _MISSING)
                 if stored is None or changed is _MISSING:
                     continue
-                restored = _ser.deserialize_value(*stored)
+                restored = shared_code.load(
+                    {}, functools.partial(_ser.deserialize_value, *stored), stored[1].parent
+                )
                 namespace[name] = restored
                 # Also where a function an earlier cell defined reads it: that cell's view.
                 for other in views:
                     if other.get(name, _MISSING) is changed:
                         other[name] = restored
-            stored_globals.restore_changed(globals_snapshots)
             for var_name, meta in outputs.items():
                 if "file" in meta:
                     published[var_name] = (meta["content_type"], cell_output_dir / meta["file"])
@@ -787,7 +871,7 @@ def execute_batch(
     frame_out = _channel.LineWriter(frame_out)
 
     namespace: dict[str, Any] = {}
-    stored_globals = _StoredGlobals()
+    shared_code = _SharedCode()
     views: list[dict[str, Any]] = []
     published: dict[str, tuple[str, Path]] = {}
 
@@ -800,7 +884,7 @@ def execute_batch(
             resp_in,
             manifest,
             published,
-            stored_globals,
+            shared_code,
             views,
         )
         if status != "ok":
