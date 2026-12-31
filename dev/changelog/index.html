@@ -6261,6 +6261,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>Two functions compiled by JAX no longer "share" a constant.</strong> A cell with two of them, and
+  any cell with two results that hold the same member of an enum, warned that they would become
+  copies of each other. There is only one of a member, whoever reads it. (#1957)</li>
 <li><strong>A random key of JAX is stored without a warning.</strong> A cell that kept one, such as
   <code>key = jax.random.key(0)</code>, said that it could not be stored as a table and that later cells
   would break. Nothing broke. (#1956)</li>
