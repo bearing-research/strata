@@ -1798,6 +1798,13 @@ class TestArrowTypeRegistry:
             result = serialize_value({1, 2, 3}, Path(tmpdir), "x")
         assert result["content_type"] == ContentType.PICKLE_OBJECT
 
+    @pytest.mark.parametrize("value", [3, {"a": 1}, {1, 2}, b"x"])
+    def test_a_plain_value_needs_no_numpy(self, value, tmp_path, monkeypatch):
+        """A new notebook's environment has pyarrow and not NumPy."""
+        monkeypatch.setitem(sys.modules, "numpy", None)
+        meta = serialize_value(value, tmp_path, "x")
+        assert deserialize_value(meta["content_type"], tmp_path / meta["file"]) == value
+
     def test_every_rule_predicate_is_callable(self):
         # Guards against registry drift (a rule missing one of its halves).
         for rule in serializer_module._ARROW_TYPE_RULES:
