@@ -651,6 +651,58 @@ def is_big(n):
                 assert result3["type"] == "cell_output"
                 assert result3["payload"]["outputs"]["rendered"]["preview"] == "John:20"
 
+    @pytest.mark.parametrize(
+        ("code", "value", "seen"),
+        [
+            (
+                "from typing import NamedTuple\nclass Rules(NamedTuple):\n    size: int\n",
+                "Rules(3)",
+                "Rules(size=3) True",
+            ),
+            (
+                "from enum import Enum\nclass Rules(Enum):\n    BIG = 3\n",
+                "Rules.BIG",
+                "<Rules.BIG: 3> True",
+            ),
+            ("class Rules(frozenset):\n    pass\n", "Rules([3])", "Rules({3}) True"),
+            (
+                "class Rules(Exception):\n"
+                "    def __init__(self, code, text):\n"
+                "        super().__init__(text)\n"
+                "        self.code = code\n"
+                "    def __repr__(self):\n"
+                "        return f'{self.code} {self.args}'\n",
+                "Rules(3, 'big')",
+                "3 ('big',) True",
+            ),
+            ("class Rules(SystemExit):\n    pass\n", "Rules(3)", "Rules(3) True"),
+        ],
+        ids=["named tuple", "enum", "frozenset", "exception", "exception as its base"],
+    )
+    @pytest.mark.parametrize("codec", ["cloudpickle", "pickle"])
+    def test_an_instance_keeps_what_it_was_made_with(
+        self, setup, monkeypatch, codec, code, value, seen
+    ):
+        """Its class is one cell's and the instance another's: a third cell reads it whole."""
+        monkeypatch.setenv("STRATA_NOTEBOOK_OBJECT_CODEC", codec)
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell("c1", code)
+            .add_cell("c2", f"rules = {value}", after="c1")
+            .add_cell("c3", "seen = f'{rules!r} {type(rules) is Rules}'", after="c2")
+        )
+
+        with open_notebook_session(client, nb.path) as (sid, session):
+            with ws_connect(client, sid) as ws:
+                for cell_id in ("c1", "c2"):
+                    ran = execute_cell_and_wait(ws, cell_id)
+                    assert ran["type"] == "cell_output", ran["payload"]["error"]
+                read = execute_cell_and_wait(ws, "c3")
+
+        assert read["type"] == "cell_output", read["payload"]["error"]
+        assert read["payload"]["outputs"]["seen"]["preview"] == seen
+
 
 class TestDirectHttpModuleExports:
     """Direct HTTP workers should preserve source-backed exports too."""

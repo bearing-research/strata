@@ -1619,7 +1619,10 @@ def _serialize_cell_instance(value: Any, output_dir: Path, variable_name: str) -
             "because its synthetic module source is unavailable"
         )
 
-    state = _extract_cell_instance_state(value)
+    # A named tuple, an enum member or a set gets what it holds as it is made, so an instance
+    # made empty and given its state afterwards would lose it: pickle makes it whole.
+    whole = type(value).__new__ is not object.__new__ and not _is_exception_with_own_init(value)
+    state = value if whole else _extract_cell_instance_state(value)
     codec = _resolve_object_codec()
     filename = f"{_safe_filename_stem(variable_name)}.cell_instance.pickle"
     filepath = output_dir / filename
@@ -1629,6 +1632,7 @@ def _serialize_cell_instance(value: Any, output_dir: Path, variable_name: str) -
         "source": module_source,
         "state_codec": codec.name,
         "state_after": "class",
+        "state_is": "value" if whole else "state",
     }
     # The class first: it brings the upstream values that its code uses.
     _write_envelope(filepath, fields, "state_payload", codec, (type(value), state))
@@ -2684,10 +2688,12 @@ def _deserialize_cell_instance(file_path: Path) -> Any:
     if "state_after" in data:
         # Of the module that the cell's code shares now, whatever it was called then.
         cls, state = state
+    if data.get("state_is") == "value":
+        return state
     with _code_scope.get()():
         instance = cls.__new__(cls)
         setstate = getattr(instance, "__setstate__", None)
-        if callable(setstate):
+        if callable(setstate) and not _is_exception_with_own_init(instance):
             setstate(state)
         elif _is_default_cell_instance_state(state):
             _restore_default_cell_instance_state(instance, state)
@@ -2716,6 +2722,18 @@ def _is_cell_module_instance(value: Any) -> bool:
     )
 
 
+def _is_exception_with_own_init(value: Any) -> bool:
+    """Whether pickle might not read *value* back: it makes an exception again by calling its
+    class with ``args``, which an ``__init__`` of its own may not take."""
+    kind = type(value)
+    return (
+        isinstance(value, BaseException)
+        and isinstance(kind.__init__, types.FunctionType)
+        and kind.__reduce__ is BaseException.__reduce__
+        and kind.__setstate__ is BaseException.__setstate__
+    )
+
+
 def _extract_cell_instance_state(value: Any) -> Any:
     getstate = getattr(type(value), "__getstate__", None)
     if callable(getstate) and getstate is not object.__getstate__:
@@ -2732,6 +2750,9 @@ def _extract_default_cell_instance_state(value: Any) -> Any:
             slot_state[slot_name] = getattr(value, slot_name)
         except AttributeError:
             continue
+
+    if isinstance(value, BaseException):
+        slot_state["args"] = value.args
 
     if dict_state is None and not slot_state:
         return None
