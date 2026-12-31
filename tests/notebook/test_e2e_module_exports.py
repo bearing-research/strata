@@ -665,11 +665,26 @@ def is_big(n):
                 "<Rules.BIG: 3> True",
             ),
             ("class Rules(frozenset):\n    pass\n", "Rules([3])", "Rules({3}) True"),
+            (
+                "class Rules(Exception):\n"
+                "    def __init__(self, code, text):\n"
+                "        super().__init__(text)\n"
+                "        self.code = code\n"
+                "    def __repr__(self):\n"
+                "        return f'{self.code} {self.args}'\n",
+                "Rules(3, 'big')",
+                "3 ('big',) True",
+            ),
+            ("class Rules(SystemExit):\n    pass\n", "Rules(3)", "Rules(3) True"),
         ],
-        ids=["named tuple", "enum", "frozenset"],
+        ids=["named tuple", "enum", "frozenset", "exception", "exception as its base"],
     )
-    def test_an_instance_keeps_what_it_was_made_with(self, setup, code, value, seen):
+    @pytest.mark.parametrize("codec", ["cloudpickle", "pickle"])
+    def test_an_instance_keeps_what_it_was_made_with(
+        self, setup, monkeypatch, codec, code, value, seen
+    ):
         """Its class is one cell's and the instance another's: a third cell reads it whole."""
+        monkeypatch.setenv("STRATA_NOTEBOOK_OBJECT_CODEC", codec)
         client, tmp = setup
         nb = (
             NotebookBuilder(tmp)
