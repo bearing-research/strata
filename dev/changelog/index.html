@@ -6261,6 +6261,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A named tuple goes on to the cells after the next.</strong> When one cell defined the class of a
+  named tuple, an enum, a set or an exception, another made one of it, and a third read that
+  one on its own, the third failed or got it empty: what it holds was not stored. Run the cell
+  that makes it again. (#1955)</li>
 <li><strong>A class that a cell shares is one class.</strong> When a cell defined a class and a function that
   checks for it with <code>isinstance</code> or <code>except</code>, a cell that ran on its own got two copies of the
   class, and the check silently said no. A result stored that way stays until its cell runs
