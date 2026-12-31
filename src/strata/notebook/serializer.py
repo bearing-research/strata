@@ -1064,7 +1064,12 @@ def _table_from_torch(value: Any) -> Any:
 
 def _matches_jax(value: Any) -> bool:
     jax = sys.modules.get("jax")
-    return jax is not None and isinstance(value, jax.Array)
+    if jax is None or not isinstance(value, jax.Array):
+        return False
+    import numpy as np
+
+    # Not a random key (``jax.random.key``): NumPy has no type for it, and jax pickles it.
+    return isinstance(value.dtype, np.dtype)
 
 
 def _table_from_jax(value: Any) -> Any:

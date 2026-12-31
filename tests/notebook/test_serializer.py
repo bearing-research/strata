@@ -1771,6 +1771,22 @@ class TestTensorLibrarySerialization:
         assert isinstance(loaded, fake_jax.Array)
         np.testing.assert_array_equal(np.asarray(loaded), np.asarray(orig))
 
+    def test_a_jax_random_key_is_pickled_without_a_warning(
+        self, fake_jax, monkeypatch, tmp_path, caplog
+    ):
+        """It is a ``jax.Array`` too, of a type that NumPy does not know."""
+
+        class Key:
+            dtype = "key<fry>"
+            seed = 3
+
+        monkeypatch.setattr(fake_jax, "Array", Key)
+        meta = serialize_value(Key(), tmp_path, "key")
+
+        assert meta["content_type"] == ContentType.PICKLE_OBJECT
+        assert deserialize_value(meta["content_type"], tmp_path / meta["file"]).seed == 3
+        assert not caplog.records
+
 
 class TestArrowTypeRegistry:
     """The detection registry is the single source of truth for arrow routing."""
@@ -1781,6 +1797,13 @@ class TestArrowTypeRegistry:
         with tempfile.TemporaryDirectory() as tmpdir:
             result = serialize_value({1, 2, 3}, Path(tmpdir), "x")
         assert result["content_type"] == ContentType.PICKLE_OBJECT
+
+    @pytest.mark.parametrize("value", [3, {"a": 1}, {1, 2}, b"x"])
+    def test_a_plain_value_needs_no_numpy(self, value, tmp_path, monkeypatch):
+        """A new notebook's environment has pyarrow and not NumPy."""
+        monkeypatch.setitem(sys.modules, "numpy", None)
+        meta = serialize_value(value, tmp_path, "x")
+        assert deserialize_value(meta["content_type"], tmp_path / meta["file"]) == value
 
     def test_every_rule_predicate_is_callable(self):
         # Guards against registry drift (a rule missing one of its halves).
