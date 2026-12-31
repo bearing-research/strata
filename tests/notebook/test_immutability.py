@@ -428,6 +428,13 @@ class TestSharedMutableOutputs:
         first.inline = second.inline = Inline.AUTO
         assert detect_shared_mutable_outputs({"first": first, "second": second}) == []
 
+    def test_what_a_member_of_an_enum_holds_is_flagged(self):
+        class Size(enum.Enum):
+            SMALL = {"rows": 10}
+
+        outputs = {"size": Size.SMALL, "rows": Size.SMALL.value}
+        assert len(detect_shared_mutable_outputs(outputs)) == 1
+
     def test_a_decorators_shared_cache_is_flagged(self):
         class Remembering:
             def __init__(self, function):

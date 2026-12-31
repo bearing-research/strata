@@ -411,15 +411,14 @@ def apply_defensive_copy(value: Any, content_type: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-# Shared by nature (imports, defs, members of an enum): skip them, or two outputs that both
-# reference numpy would look like they share the module.
+# Shared by nature (imports, defs): skip them, or two outputs that both reference
+# numpy would look like they share the module.
 _SHARED_BY_NATURE = (
     types.ModuleType,
     types.FunctionType,
     types.MethodType,
     types.BuiltinFunctionType,
     type,
-    enum.Enum,
 )
 
 
@@ -453,6 +452,12 @@ def _reachable_mutable_ids(
             continue
         visited.add(oid)
         if isinstance(obj, (_IMMUTABLE_SCALARS, _SHARED_BY_NATURE)) or _is_numba_function(obj):
+            continue
+        if isinstance(obj, enum.Enum):
+            # There is one of a member in every process. What it holds is only looked at when
+            # the member is the output, since another output may be that very thing.
+            if not depth:
+                stack.extend((value, 1) for value in vars(obj).values())
             continue
         if isinstance(obj, (tuple, frozenset)):
             for child in obj:
