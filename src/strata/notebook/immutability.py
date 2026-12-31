@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import collections.abc
 import copy
+import enum
 import functools
 import hashlib
 import io
@@ -410,14 +411,15 @@ def apply_defensive_copy(value: Any, content_type: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-# Shared by nature (imports, defs): skip them, or two outputs that both reference
-# numpy would look like they share the module.
+# Shared by nature (imports, defs, members of an enum): skip them, or two outputs that both
+# reference numpy would look like they share the module.
 _SHARED_BY_NATURE = (
     types.ModuleType,
     types.FunctionType,
     types.MethodType,
     types.BuiltinFunctionType,
     type,
+    enum.Enum,
 )
 
 

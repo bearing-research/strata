@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import functools
 import sys
 import types
@@ -416,6 +417,16 @@ class TestSharedMutableOutputs:
         numba = types.SimpleNamespace(Dispatcher=Dispatcher)
         monkeypatch.setitem(sys.modules, "numba.core.dispatcher", numba)
         assert detect_shared_mutable_outputs(outputs) == []
+
+    def test_a_shared_member_of_an_enum_is_not_flagged(self):
+        """There is one of it in every process. JAX keeps one on each function it compiles."""
+
+        class Inline(enum.Enum):
+            AUTO = "auto"
+
+        first, second = types.SimpleNamespace(), types.SimpleNamespace()
+        first.inline = second.inline = Inline.AUTO
+        assert detect_shared_mutable_outputs({"first": first, "second": second}) == []
 
     def test_a_decorators_shared_cache_is_flagged(self):
         class Remembering:
