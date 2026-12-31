@@ -606,7 +606,9 @@ def detect_content_type(value: Any, variable_name: str | None = None) -> Content
     if isinstance(value, types.ModuleType):
         return ContentType.MODULE_IMPORT
 
-    if _is_cell_module_instance(value):
+    # A named tuple, an enum member or a set gets what it holds as it is made, so an instance
+    # made empty and given its attributes afterwards would lose it: pickle makes it whole.
+    if _is_cell_module_instance(value) and type(value).__new__ is object.__new__:
         return ContentType.MODULE_CELL_INSTANCE
 
     return ContentType.PICKLE_OBJECT

@@ -1237,6 +1237,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A named tuple goes on to the cells after the next.** When one cell defined the class of a
+  named tuple, an enum or a set, another made one of it, and a third read that one on its own,
+  the third failed: what it holds was not stored. Run the cell that makes it again. (#NNNN)
 - **A class that a cell shares is one class.** When a cell defined a class and a function that
   checks for it with `isinstance` or `except`, a cell that ran on its own got two copies of the
   class, and the check silently said no. A result stored that way stays until its cell runs
