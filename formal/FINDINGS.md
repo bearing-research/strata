@@ -927,7 +927,7 @@ reload never sees them. A function that appends to one returned 2 then 3 across 
 batched cells, and 2 and 2 cell by cell. Severity: medium (as 28).
 
 **Fixed.** The harness tracks the injected globals of each stored function it loads
-(`_StoredGlobals`) and puts back, after each cell, any that changed. The pool worker
+(`_SharedCode`) and puts back, after each cell, any that changed. The pool worker
 runs one cell per process, so nothing carries over there. Regression test:
 `test_mutation_parity.py::test_a_stored_function_called_twice_in_a_batch`.
 

@@ -1045,6 +1045,37 @@ class TestPickleSerialization:
             with pytest.raises(ValueError, match="Invalid exported notebook module descriptor"):
                 deserialize_value("module/cell", file_path)
 
+    def test_a_cells_older_exports_load_as_one_module(self, tmp_path, monkeypatch):
+        """Each name used to have a module of its own, and so a class of its own."""
+        source = "class Old:\n    pass\ndef is_old(x):\n    return isinstance(x, Old)"
+        loaded, stored = {}, {}
+        for name in ("Old", "is_old"):
+            path = tmp_path / f"{name}.cell_module.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "module_name": f"nb_book_c0de_{name}_0123456789ab_01234567",
+                        "symbol_name": name,
+                        "source": source,
+                        "filename": "<cell c0de: its definitions>",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with monkeypatch.context() as before:
+                before.setattr(serializer_module, "_shared_module_name", lambda name, _: name)
+                stored[name] = deserialize_value("module/cell", path)
+            loaded[name] = deserialize_value("module/cell", path)
+        kept = serialize_value(stored["Old"](), tmp_path, "kept")
+        listed = serialize_value([stored["Old"]()], tmp_path, "listed")
+
+        assert loaded["Old"].__module__ == "nb_book_c0de_0123456789ab_01234567"
+        old = deserialize_value(kept["content_type"], tmp_path / kept["file"])
+        [other] = deserialize_value(listed["content_type"], tmp_path / listed["file"])
+        for value in (loaded["Old"](), old, other):
+            assert loaded["is_old"](value)
+            assert isinstance(value, loaded["Old"])
+
     def test_deserialize_missing_cell_module_symbol(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)

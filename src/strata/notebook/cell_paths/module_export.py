@@ -253,11 +253,14 @@ def write_module_export_outputs(
     filename = cell_filename(cell_id)
     if export_plan.sliced:
         filename = f"{filename[:-1]}: its definitions>"
+    # One module for all that the cell shares, as the cell itself is: a module for each name
+    # would make its class twice, and ``isinstance`` in its own function would say no.
+    module_name = f"nb_{notebook_id}_{cell_id}_{module_suffix}"
 
     for var_name in exportable_vars:
         symbol = export_plan.exported_symbols[var_name]
         descriptor = {
-            "module_name": (f"nb_{notebook_id}_{cell_id}_{var_name}_{module_suffix}"),
+            "module_name": module_name,
             "symbol_name": var_name,
             "kind": symbol.kind,
             "source": export_plan.module_source,

@@ -2515,6 +2515,24 @@ def _send_whole(module: types.ModuleType) -> None:
     cloudpickle.register_pickle_by_value(module)
 
 
+def _shared_module_name(module_name: str, filename: str) -> str:
+    """One module for all that a cell shares: older exports named one for each name in it,
+    and so had its class twice."""
+    cell = re.escape(filename[1:-1].partition(":")[0].removeprefix("cell "))
+    suffix = r"_[0-9a-f]{12}(?:_[0-9a-f]{8})?"
+    return re.sub(rf"^(nb_.+?_{cell})_.+({suffix})$", r"\1\2", module_name)
+
+
+def cell_modules() -> dict[str, tuple[types.ModuleType, set[str]]]:
+    """The modules of the shared code that this process has loaded, each with the names in
+    it that hold a stored value."""
+    return {
+        name: (module, set(code.values) & vars(module).keys())
+        for name, module in list(sys.modules.items())
+        if (code := getattr(module, "__dict__", {}).get(_CELL_MODULE_CODE_ATTR)) is not None
+    }
+
+
 def _ensure_cell_module(
     module_name: str,
     module_source: str,
@@ -2528,6 +2546,8 @@ def _ensure_cell_module(
     value's code uses, so a later load adds what it lacks. One that cannot be loaded is left
     out where *symbol*, what the cell reads of the module, does not use it."""
     values = injected or {}
+    if filename is not None:
+        module_name = _shared_module_name(module_name, filename)
 
     def load(names: Iterable[str]) -> dict[str, Any]:
         loaded: dict[str, Any] = {}
@@ -2662,7 +2682,8 @@ def _deserialize_cell_instance(file_path: Path) -> Any:
         state_pickle = data["state_pickle"]
         state = _Unpickler(io.BytesIO(state_pickle)).load()
     if "state_after" in data:
-        _, state = state
+        # Of the module that the cell's code shares now, whatever it was called then.
+        cls, state = state
     with _code_scope.get()():
         instance = cls.__new__(cls)
         setstate = getattr(instance, "__setstate__", None)
