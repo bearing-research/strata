@@ -1237,6 +1237,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A random key of JAX is stored without a warning.** A cell that kept one, such as
+  `key = jax.random.key(0)`, said that it could not be stored as a table and that later cells
+  would break. Nothing broke. (#NNNN)
 - **A named tuple goes on to the cells after the next.** When one cell defined the class of a
   named tuple, an enum, a set or an exception, another made one of it, and a third read that
   one on its own, the third failed or got it empty: what it holds was not stored. Run the cell

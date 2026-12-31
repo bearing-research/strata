@@ -1771,6 +1771,22 @@ class TestTensorLibrarySerialization:
         assert isinstance(loaded, fake_jax.Array)
         np.testing.assert_array_equal(np.asarray(loaded), np.asarray(orig))
 
+    def test_a_jax_random_key_is_pickled_without_a_warning(
+        self, fake_jax, monkeypatch, tmp_path, caplog
+    ):
+        """It is a ``jax.Array`` too, of a type that NumPy does not know."""
+
+        class Key:
+            dtype = "key<fry>"
+            seed = 3
+
+        monkeypatch.setattr(fake_jax, "Array", Key)
+        meta = serialize_value(Key(), tmp_path, "key")
+
+        assert meta["content_type"] == ContentType.PICKLE_OBJECT
+        assert deserialize_value(meta["content_type"], tmp_path / meta["file"]).seed == 3
+        assert not caplog.records
+
 
 class TestArrowTypeRegistry:
     """The detection registry is the single source of truth for arrow routing."""
