@@ -81,10 +81,11 @@ def build_module_export_plan(
 ) -> ModuleExportPlan:
     """Validate a cell source and produce an export plan.
 
-    The slice keeps the docstring, imports, defs, classes and literal-constant
-    assignments. A def/class referencing a name not bound there (or builtin)
-    moves to ``blocking_symbols`` with a reason, as do lambda assignments.
-    Benign dropped runtime state (``df = load()``) keeps ``is_exportable``.
+    The slice keeps the docstring, imports, defs, classes, what the cell adds to a def or
+    class of its own (``flow.defvjp(forward, back)``) and literal-constant assignments. A
+    def/class referencing a name not bound there (or builtin) moves to ``blocking_symbols``
+    with a reason, as do lambda assignments. Benign dropped runtime state (``df = load()``)
+    keeps ``is_exportable``.
 
     ``injectable`` names (upstream variables) do not block; they are recorded in
     ``injected_inputs`` and hydrated from the artifact store later. Empty, every
@@ -98,6 +99,7 @@ def build_module_export_plan(
             unsupported_reasons=[f"invalid syntax: {exc.msg}"],
         )
 
+    code_names = _code_names(tree)
     keep_nodes: list[ast.stmt] = []
     drop_nodes: list[ast.stmt] = []
     star_import_dropped = False
@@ -123,6 +125,10 @@ def build_module_export_plan(
             continue
 
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            keep_nodes.append(node)
+            continue
+
+        if _adds_to_a_def(node, code_names):
             keep_nodes.append(node)
             continue
 
@@ -404,6 +410,44 @@ def _class_body_reads(scope: symtable.SymbolTable) -> set[str]:
         return set()
     reads = {s.get_name() for s in scope.get_symbols() if s.is_referenced() and s.is_global()}
     return reads.union(*(_class_body_reads(inner) for inner in scope.get_children()))
+
+
+def _code_names(tree: ast.Module) -> tuple[set[str], set[str], set[str]]:
+    """The cell's top-level functions, its classes, and all names its defs, classes and imports
+    bind, which the slice has too."""
+    functions = {
+        n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
+    imports = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    return functions, classes, functions | classes | _kept_bindings([*imports])
+
+
+def _adds_to_a_def(node: ast.stmt, names: tuple[set[str], set[str], set[str]]) -> bool:
+    """Whether *node* gives a def or class of the cell something the slice would lose.
+
+    A registration, ``flow.defvjp(forward, back)`` or ``describe.register(int, name)``, hands
+    a function of the cell to another one's method. An attribute is ``Row.area = area``. Only
+    where it reads nothing that the cell computes. Any other call, such as ``job.delay(3)``,
+    is the cell's own work, which must not run again in each consumer.
+    """
+    functions, classes, known = names
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+        target = node.value.func
+        given = [*node.value.args, *(k.value for k in node.value.keywords)]
+        owners = functions
+        if not any(isinstance(one, ast.Name) and one.id in functions for one in given):
+            return False
+    elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+        target, given, owners = node.targets[0], [node.value], functions | classes
+        if any(isinstance(n, ast.Call) for n in ast.walk(node.value)):
+            return False
+    else:
+        return False
+    if not isinstance(target, ast.Attribute) or not isinstance(target.value, ast.Name):
+        return False
+    read = {n.id for one in given for n in ast.walk(one) if isinstance(n, ast.Name)}
+    return target.value.id in owners and read <= known | _BUILTIN_NAMES
 
 
 def _is_literal_constant_assignment(node: ast.AST) -> bool:

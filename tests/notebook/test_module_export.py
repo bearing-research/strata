@@ -194,6 +194,58 @@ def compute(n):
     assert "compute" in plan.exported_symbols
 
 
+ADDED_TO = """
+from functools import partial
+
+class Row:
+    size = 3
+
+def flow(x):
+    return x
+
+def there(x):
+    return x
+
+def back(x):
+    return x
+"""
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "flow.defvjp(there, back)",
+        "flow.defvjp(there, partial(back, 2))",
+        "flow.register(int, func=back)",
+        "flow.back = back",
+        "flow.title = 'a flow'",
+        "Row.area = back",
+    ],
+)
+def test_what_a_cell_adds_to_its_own_def_stays_in_the_slice(code) -> None:
+    plan = build_module_export_plan(f"{ADDED_TO}\n{code}\nvalues = load()\n")
+    assert plan.is_exportable
+    assert code in plan.module_source
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "flow.delay(3)",  # the cell's own work: it must not run in each consumer
+        "flow.lower(values).compile()",
+        "flow.register(int, values)",
+        "flow.defvjp(there, values)",
+        "partial.keep(back)",
+        "flow.table = back(3)",
+        "flow.table = values",
+    ],
+)
+def test_what_a_cell_runs_or_computes_stays_out_of_the_slice(code) -> None:
+    plan = build_module_export_plan(f"values = load()\n{ADDED_TO}\n{code}\n")
+    assert plan.is_exportable
+    assert code not in plan.module_source
+
+
 def test_decorator_unresolved_blocks_export() -> None:
     plan = build_module_export_plan(
         """

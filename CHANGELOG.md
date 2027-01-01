@@ -1241,6 +1241,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   with text and numbers, `df.dtypes`, or a table with two kinds of values in one column, the
   cells after it got it numbered from 0, and dates as text. It is now read back as it was made.
   Run the cell that makes it again. (#1958)
+- **A shared function keeps what the cell registers on it.** With `describe.register(int,
+  number)` or `flow.defvjp(forward, back)` on a line of its own, a cell that used the function
+  got it without the addition: an error at best, and the general answer with nothing said for
+  `functools.singledispatch`. An attribute, `Row.area = area`, was lost the same way. Work such
+  as `job.delay(3)` still runs in its own cell only. (#1959)
 - **Two functions compiled by JAX no longer "share" a constant.** A cell with two of them, and
   any cell with two results that hold the same member of an enum, warned that they would become
   copies of each other. There is only one of a member, whoever reads it. (#1957)
