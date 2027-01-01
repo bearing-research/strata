@@ -194,6 +194,67 @@ def compute(n):
     assert "compute" in plan.exported_symbols
 
 
+REGISTRY = """
+from functools import partial, singledispatch
+
+class Row:
+    size = 3
+
+@singledispatch
+def flow(x):
+    return x
+
+def there(x):
+    return x
+
+def back(x):
+    return x
+"""
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "flow.defvjp(there, back)",
+        "flow.defvjp(there, partial(back, 2))",
+        "flow.register(int, func=back)",
+        "flow.register(Row, back)",
+    ],
+)
+def test_what_a_cell_registers_on_its_function_stays_in_the_slice(code) -> None:
+    plan = build_module_export_plan(f"{REGISTRY}\n{code}\nvalues = load()\n")
+    assert plan.is_exportable
+    assert code in plan.module_source
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        # The cell's own work: it must not run again in each consumer.
+        "flow.delay(3)",
+        "flow.remote(back)",
+        "partial.register(back)",
+        # What the cell computed, by its name, a builtin's or an attribute.
+        "flow.register(int, values)",
+        "flow.register(input, back)",
+        "flow.table = values\nflow.register(int, flow.table)",
+    ],
+)
+def test_what_a_cell_runs_or_computes_stays_out_of_the_slice(code) -> None:
+    plan = build_module_export_plan(f"values = input = load()\n{REGISTRY}\n{code}\n")
+    assert plan.is_exportable
+    assert code.splitlines()[-1] not in plan.module_source
+
+
+def test_a_registration_calls_nothing_that_reads_a_changed_constant() -> None:
+    source = f"{REGISTRY}\nseen = {{}}\ndef note(x):\n    return seen\n"
+    source += "flow.register(int, note)\nseen['a'] = 1\n"
+    plan = build_module_export_plan(source, injectable=frozenset({"seen"}))
+    assert plan.is_exportable
+    assert "flow.register(int, note)" in plan.module_source
+    assert plan.injected_inputs == {"seen"}
+
+
 def test_decorator_unresolved_blocks_export() -> None:
     plan = build_module_export_plan(
         """

@@ -931,6 +931,15 @@ class TestPickleSerialization:
             sys.modules.pop(name, None)
             linecache.cache.pop(name, None)
 
+    def test_what_is_registered_on_a_function_is_read_by_that_function_only(self):
+        """So a value only the handler reads may be missing where another function is used."""
+        source = (
+            "def describe(x): ...\ndef draw(x): return model\ndef helper(x): return x\n"
+            "describe.register(int, draw)\n"
+        )
+        assert "model" in serializer_module._words_used(source, "describe")
+        assert "model" not in serializer_module._words_used(source, "helper")
+
     def test_pickle_serialization_uses_codec_envelope(self):
         obj = _PickleTestCustomClass(42)
 

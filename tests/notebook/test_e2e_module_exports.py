@@ -63,6 +63,27 @@ def add(x):
 class TestLocalModuleExports:
     """Local execution should support source-backed exports across cells."""
 
+    def test_a_shared_function_keeps_what_the_cell_registers_on_it(self, setup):
+        """Without it, ``size_in_words(3)`` is the general answer, and nothing says so."""
+        client, tmp = setup
+        nb = (
+            NotebookBuilder(tmp)
+            .add_cell(
+                "c1",
+                "from functools import singledispatch\n\n"
+                "@singledispatch\ndef size_in_words(x):\n    return 'something'\n\n"
+                "def of_a_number(x):\n    return f'the number {x}'\n\n"
+                "size_in_words.register(int, of_a_number)\n",
+            )
+            .add_cell("c2", "said = size_in_words(3)\nprint(said)", after="c1")
+        )
+        with open_notebook_session(client, nb.path) as (sid, _):
+            with ws_connect(client, sid) as ws:
+                assert execute_cell_and_wait(ws, "c1")["type"] == "cell_output"
+                result = execute_cell_and_wait(ws, "c2")
+        assert result["type"] == "cell_output"
+        assert "the number 3" in str(result["payload"])
+
     def test_cross_cell_function_export(self, setup):
         client, tmp = setup
         nb = (

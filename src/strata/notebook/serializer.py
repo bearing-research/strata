@@ -388,6 +388,11 @@ def _words_used(source: str, name: str) -> frozenset[str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             bodies.setdefault(node.name, set()).update(words(node.body))
             used |= words([*node.decorator_list, node.args, *filter(None, [node.returns])])
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            # The one call a slice keeps, ``flow.register(int, back)``: only ``flow`` can reach
+            # what is registered on it.
+            on = ast.unparse(node.value.func).partition(".")[0]
+            bodies.setdefault(on, set()).update(words([node]))
         else:
             used |= words([node])
     while called := used & bodies.keys():
