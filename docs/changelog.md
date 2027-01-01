@@ -1239,6 +1239,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **One row of a mixed table keeps its column names.** When a cell kept `df.loc[i]` from a table
+  with text and numbers, `df.dtypes`, or a table with two kinds of values in one column, the
+  cells after it got it numbered from 0, and dates as text. It is now read back as it was made.
+  Run the cell that makes it again. (#1958)
 - **Two functions compiled by JAX no longer "share" a constant.** A cell with two of them, and
   any cell with two results that hold the same member of an enum, warned that they would become
   copies of each other. There is only one of a member, whoever reads it. (#1957)
