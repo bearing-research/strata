@@ -720,8 +720,8 @@ def _serialize_arrow_with_fallback(
 ) -> SerializedPayload:
     """Try the unified Arrow path; fall back to JSON-tagged Arrow or pickle on failure.
 
-    Pandas Arrow failures use the JSON table fallback so downstream still sees a
-    table. Other failures pickle, because the JSON fallback assumes a pandas shape.
+    A value Arrow cannot hold is pickled, so that it reads back as it was. A pandas
+    display, and a pandas value that cannot be pickled, use the JSON table fallback.
     """
     try:
         return _serialize_arrow(value, output_dir, variable_name)
@@ -753,6 +753,18 @@ def _serialize_arrow_with_fallback(
         return _write_arrow(table, output_dir, variable_name)
     except Exception as exc:
         if _is_pandas_value(value) and _should_fallback_from_arrow_error(exc):
+            # JSON keeps neither the row labels nor the types of what Arrow refused, and
+            # one row of a mixed frame (``df.loc[i]``) is such a Series.
+            if not _is_display_variable_name(variable_name):
+                try:
+                    return _serialize_pickle(value, output_dir, variable_name)
+                except (pickle.PicklingError, TypeError, AttributeError) as pickle_exc:
+                    logger.warning(
+                        "'%s' (%s) cannot be pickled either (%s); its row labels are lost.",
+                        variable_name,
+                        type(value).__name__,
+                        pickle_exc,
+                    )
             logger.warning(
                 "Arrow serialization of '%s' (%s) failed (%s); falling back "
                 "to JSON-tagged-arrow. Direct-Arrow consumers (DuckDB/Polars) "

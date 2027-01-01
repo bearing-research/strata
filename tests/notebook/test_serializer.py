@@ -437,6 +437,26 @@ class TestArrowSerialization:
         assert back.crs == value.crs
         assert isinstance(back["geometry"].iloc[0], Point)
 
+    def test_a_pandas_value_arrow_refuses_keeps_its_labels_and_types(self, tmp_path):
+        frame = pd.DataFrame({"kind": ["a", "b"], "size": [1, 2.5]}, index=["r1", "r2"])
+        mixed = pd.DataFrame({"x": [date(2024, 1, 2), "two"]}, index=["r1", "r2"])
+
+        for value in (frame.loc["r2"], frame.dtypes, mixed):
+            meta = serialize_value(value, tmp_path, "data")
+            back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+            assert type(back) is type(value)
+            assert back.equals(value)
+            assert back.index.tolist() == value.index.tolist()
+
+    def test_a_pandas_value_neither_arrow_nor_pickle_takes_is_still_a_table(self, tmp_path):
+        value = pd.DataFrame({"x": [1, (n for n in range(3))]})
+
+        meta = serialize_value(value, tmp_path, "data")
+
+        back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
+        assert isinstance(back, pd.DataFrame)
+        assert back["x"].iloc[0] == 1
+
     def test_arrow_json_fallback_roundtrips_dataframe_after_pyarrow_error(self, monkeypatch):
         df = pd.DataFrame(
             {
@@ -452,11 +472,11 @@ class TestArrowSerialization:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
-            meta = serialize_value(df, tmpdir, "data")
+            meta = serialize_value(df, tmpdir, "__display__0")
             file_path = tmpdir / meta["file"]
 
             assert meta["content_type"] == "arrow/ipc"
-            assert meta["file"] == "data.arrow"
+            assert meta["file"] == "__display__0.arrow"
             assert meta["columns"] == ["when", "amount"]
             assert meta["preview"] == [["2024-01-02", "1.25"], ["2024-01-03", "2.50"]]
 
@@ -482,7 +502,7 @@ class TestArrowSerialization:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
-            meta = serialize_value(df, tmpdir, "data")
+            meta = serialize_value(df, tmpdir, "__display__0")
 
             assert meta["preview"] == [[1.5], ["inf"]]
             loaded = deserialize_value(meta["content_type"], tmpdir / meta["file"])
@@ -498,7 +518,7 @@ class TestArrowSerialization:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
-            meta = serialize_value(df, tmpdir, "data")
+            meta = serialize_value(df, tmpdir, "__display__0")
 
             assert meta["preview"] == [["2024-01-02", ""], [None, None]]
             loaded = deserialize_value(meta["content_type"], tmpdir / meta["file"])
@@ -515,7 +535,7 @@ class TestArrowSerialization:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
-            meta = serialize_value(series, tmpdir, "target")
+            meta = serialize_value(series, tmpdir, "__display__0")
             loaded = deserialize_value(meta["content_type"], tmpdir / meta["file"])
 
             assert isinstance(loaded, pd.Series)
@@ -530,13 +550,13 @@ class TestArrowSerialization:
         value = pd.DataFrame({"a": [1.0], "b": ["x"]}).dtypes
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
-            meta = serialize_value(value, tmpdir, "kinds")
+            meta = serialize_value(value, tmpdir, "__display__0")
             assert json.loads((tmpdir / meta["file"]).read_text())["kind"] == "series"
             assert meta["columns"] == ["0"]
             CellOutput(content_type=meta["content_type"], columns=meta["columns"])
 
             frame = pd.DataFrame({7: [1], "b": [object()]})
-            meta = serialize_value(frame, tmpdir, "frame")
+            meta = serialize_value(frame, tmpdir, "__display__1")
             assert meta["columns"] == ["7", "b"]
             assert (
                 list(deserialize_value(meta["content_type"], tmpdir / meta["file"]).columns)[0] == 7
@@ -545,11 +565,13 @@ class TestArrowSerialization:
     def test_the_fallback_keeps_a_series_unnamed_and_a_multiindex_whole(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
-            meta = serialize_value(pd.Series([object()]), tmpdir, "s")
+            meta = serialize_value(pd.Series([object()]), tmpdir, "__display__0")
             assert deserialize_value(meta["content_type"], tmpdir / meta["file"]).name is None
 
             labels = pd.MultiIndex.from_tuples([("a", "x"), ("b", "y")])
-            meta = serialize_value(pd.DataFrame([[1, object()]], columns=labels), tmpdir, "m")
+            meta = serialize_value(
+                pd.DataFrame([[1, object()]], columns=labels), tmpdir, "__display__1"
+            )
             loaded = deserialize_value(meta["content_type"], tmpdir / meta["file"])
             assert list(loaded.columns) == [("a", "x"), ("b", "y")]
 
@@ -585,7 +607,7 @@ class TestArrowSerialization:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
-            meta = serialize_value(df, tmpdir, "labels")
+            meta = serialize_value(df, tmpdir, "__display__0")
             fallback_path = tmpdir / meta["file"]
 
             import builtins
@@ -627,7 +649,7 @@ class TestReadingALargeInput:
         monkeypatch.setattr(
             serializer_module, "_serialize_arrow", lambda *a: (_ for _ in ()).throw(ValueError())
         )
-        meta = serialize_value(frame, tmp_path, "df")
+        meta = serialize_value(frame, tmp_path, "__display__0")
         monkeypatch.undo()
         assert (tmp_path / meta["file"]).read_bytes()[:1] == b"{"
 
