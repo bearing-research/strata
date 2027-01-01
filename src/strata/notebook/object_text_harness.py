@@ -24,13 +24,31 @@ def _load_serializer():
     return module
 
 
+def _text(value, max_chars):
+    """``str(value)``, but every column and no cut text for a pandas table."""
+    pandas = sys.modules.get("pandas")
+    if pandas is None or not isinstance(value, (pandas.DataFrame, pandas.Series)):
+        return str(value)[:max_chars]
+    with pandas.option_context(
+        "display.max_rows",
+        None,
+        "display.max_columns",
+        None,
+        "display.max_colwidth",
+        None,
+        "display.width",
+        10_000,
+    ):
+        return value.head(max_chars).to_string()[:max_chars]
+
+
 def main() -> None:
     content_type, path, max_chars = sys.argv[1], sys.argv[2], int(sys.argv[3])
     # A ``__str__`` that prints must not corrupt the one line the server parses.
     result_stream, sys.stdout = sys.stdout, sys.stderr
     try:
         value = _load_serializer().deserialize_value(content_type, Path(path))
-        result = {"type": type(value).__name__, "text": str(value)[:max_chars]}
+        result = {"type": type(value).__name__, "text": _text(value, max_chars)}
     except Exception as exc:  # noqa: BLE001 - whatever the object raises is the answer
         result = {"error": f"{type(exc).__name__}: {exc}"}
     result_stream.write(json.dumps(result))

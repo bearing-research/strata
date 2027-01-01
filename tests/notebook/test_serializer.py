@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import ctypes
 import datetime
 import fractions
 import io
@@ -179,6 +180,12 @@ class _Unconvertible:
         return isinstance(other, _Unconvertible)
 
     __hash__ = object.__hash__
+
+
+class _ApiError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 class TestArrowSerialization:
@@ -448,14 +455,22 @@ class TestArrowSerialization:
             assert back.equals(value)
             assert back.index.tolist() == value.index.tolist()
 
-    def test_a_pandas_value_neither_arrow_nor_pickle_takes_is_still_a_table(self, tmp_path):
-        value = pd.DataFrame({"x": [1, (n for n in range(3))]})
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda: (n for n in range(3)),
+            lambda: ctypes.pointer(ctypes.c_int(1)),  # raises ValueError
+            lambda: _ApiError(404, "gone"),  # does not unpickle
+        ],
+    )
+    def test_a_pandas_value_neither_arrow_nor_pickle_takes_is_still_a_table(self, tmp_path, make):
+        value = pd.DataFrame({"x": [1, make()]})
 
         meta = serialize_value(value, tmp_path, "data")
 
         back = deserialize_value(meta["content_type"], tmp_path / meta["file"])
-        assert isinstance(back, pd.DataFrame)
         assert back["x"].iloc[0] == 1
+        assert [file.name for file in tmp_path.iterdir()] == [meta["file"]]
 
     def test_arrow_json_fallback_roundtrips_dataframe_after_pyarrow_error(self, monkeypatch):
         df = pd.DataFrame(

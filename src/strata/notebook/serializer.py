@@ -757,8 +757,14 @@ def _serialize_arrow_with_fallback(
             # one row of a mixed frame (``df.loc[i]``) is such a Series.
             if not _is_display_variable_name(variable_name):
                 try:
-                    return _serialize_pickle(value, output_dir, variable_name)
-                except (pickle.PicklingError, TypeError, AttributeError) as pickle_exc:
+                    payload = _serialize_pickle(value, output_dir, variable_name)
+                    # An exception with its own ``__init__`` pickles and does not unpickle.
+                    _deserialize_pickle(output_dir / payload["file"])
+                    return payload
+                except Exception as pickle_exc:  # A cell's own ``__reduce__`` raises anything.
+                    (output_dir / f"{_safe_filename_stem(variable_name)}.pickle").unlink(
+                        missing_ok=True
+                    )
                     logger.warning(
                         "'%s' (%s) cannot be pickled either (%s); its row labels are lost.",
                         variable_name,

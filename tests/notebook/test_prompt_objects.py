@@ -105,6 +105,18 @@ async def test_an_object_without_text_stops_before_the_call(tmp_path, producer, 
 
 
 @pytest.mark.asyncio
+async def test_a_mixed_table_reaches_the_model_uncut(tmp_path):
+    """Arrow cannot hold a column of two types, so the table is stored as an object."""
+    producer = (
+        "import pandas as pd\n"
+        "o = pd.DataFrame({'x': [1, 'two'] * 40, 'text': ['y' * 60 + 'z'] * 80})\n"
+    )
+    result, calls = await _prompt_with(tmp_path, producer, "{{ o }}")
+    assert result["success"], result["error"]
+    assert calls[0].count("y" * 60 + "z") == 80
+
+
+@pytest.mark.asyncio
 async def test_a_long_str_is_cut_with_the_marker(tmp_path):
     producer = 'class C:\n    def __str__(self):\n        return "x" * 100000\no = C()\n'
     result, calls = await _prompt_with(tmp_path, producer, "{{ o }}")
