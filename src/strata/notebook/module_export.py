@@ -15,6 +15,8 @@ Limitations:
 * Sliced cells go through ``ast.unparse`` and lose comments in the synthetic
   module; unsliced cells keep their bytes.
 * Lambda assignments block export: they are runtime behavior, not library code.
+* What the cell registers on a function of its own stays (``flow.defvjp(forward, back)``), and
+  an attribute it sets on one (``flow.table = values``) is lost.
 * Star imports are dropped and reported, since their names cannot be validated.
 """
 
@@ -81,8 +83,8 @@ def build_module_export_plan(
 ) -> ModuleExportPlan:
     """Validate a cell source and produce an export plan.
 
-    The slice keeps the docstring, imports, defs, classes, what the cell adds to a def or
-    class of its own (``flow.defvjp(forward, back)``) and literal-constant assignments. A
+    The slice keeps the docstring, imports, defs, classes, what the cell registers on a
+    function of its own (``flow.defvjp(forward, back)``) and literal-constant assignments. A
     def/class referencing a name not bound there (or builtin) moves to ``blocking_symbols``
     with a reason, as do lambda assignments. Benign dropped runtime state (``df = load()``)
     keeps ``is_exportable``.
@@ -99,7 +101,7 @@ def build_module_export_plan(
             unsupported_reasons=[f"invalid syntax: {exc.msg}"],
         )
 
-    code_names = _code_names(tree)
+    registrations = _registrations(tree, injectable)
     keep_nodes: list[ast.stmt] = []
     drop_nodes: list[ast.stmt] = []
     star_import_dropped = False
@@ -128,7 +130,7 @@ def build_module_export_plan(
             keep_nodes.append(node)
             continue
 
-        if _adds_to_a_def(node, code_names):
+        if node in registrations:
             keep_nodes.append(node)
             continue
 
@@ -254,7 +256,12 @@ def build_module_export_plan(
                 f"this cell: {', '.join(sorted(module_load_hard))}"
             )
         # A default, a decorator or a class body read the constant before it was changed.
-        read_at_load = module_load_unresolved | _reads_at_load(module_table, set(kind_map))
+        # A registration calls none of the functions that it names.
+        loaded = _emit_slice_source(
+            [n for n in keep_nodes if n not in registrations], original=source
+        )
+        at_load = symtable.symtable(with_call_reads(loaded), "<slice>", "exec")
+        read_at_load = module_load_unresolved | _reads_at_load(at_load, set(kind_map))
         if early := read_at_load & rebound & early_reads_differ:
             module_load_hard |= early
             unsupported_reasons.append(
@@ -412,42 +419,46 @@ def _class_body_reads(scope: symtable.SymbolTable) -> set[str]:
     return reads.union(*(_class_body_reads(inner) for inner in scope.get_children()))
 
 
-def _code_names(tree: ast.Module) -> tuple[set[str], set[str], set[str]]:
-    """The cell's top-level functions, its classes, and all names its defs, classes and imports
-    bind, which the slice has too."""
-    functions = {
-        n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-    classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
-    imports = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
-    return functions, classes, functions | classes | _kept_bindings([*imports])
+# The methods by which a function takes on others: ``functools.singledispatch``'s, those of
+# JAX's ``custom_vjp`` and ``custom_jvp``, and a command line group's.
+_REGISTER = frozenset("add_command def_partition defjvp defjvps defvjp register".split())
 
 
-def _adds_to_a_def(node: ast.stmt, names: tuple[set[str], set[str], set[str]]) -> bool:
-    """Whether *node* gives a def or class of the cell something the slice would lose.
+def _registration(node: ast.stmt) -> tuple[str, list[ast.expr]] | None:
+    """The function that *node* registers others on and what it hands over, if that is all it
+    does (``flow.defvjp(forward, back)``). Any other call is the cell's own work, as
+    ``train.remote(step)`` is."""
+    if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
+        return None
+    call, called = node.value, node.value.func
+    if not isinstance(called, ast.Attribute) or called.attr not in _REGISTER:
+        return None
+    if not isinstance(called.value, ast.Name):
+        return None
+    return called.value.id, [*call.args, *(k.value for k in call.keywords)]
 
-    A registration, ``flow.defvjp(forward, back)`` or ``describe.register(int, name)``, hands
-    a function of the cell to another one's method. An attribute is ``Row.area = area``. Only
-    where it reads nothing that the cell computes. Any other call, such as ``job.delay(3)``,
-    is the cell's own work, which must not run again in each consumer.
-    """
-    functions, classes, known = names
-    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
-        target = node.value.func
-        given = [*node.value.args, *(k.value for k in node.value.keywords)]
-        owners = functions
-        if not any(isinstance(one, ast.Name) and one.id in functions for one in given):
-            return False
-    elif isinstance(node, ast.Assign) and len(node.targets) == 1:
-        target, given, owners = node.targets[0], [node.value], functions | classes
-        if any(isinstance(n, ast.Call) for n in ast.walk(node.value)):
-            return False
-    else:
-        return False
-    if not isinstance(target, ast.Attribute) or not isinstance(target.value, ast.Name):
-        return False
-    read = {n.id for one in given for n in ast.walk(one) if isinstance(n, ast.Name)}
-    return target.value.id in owners and read <= known | _BUILTIN_NAMES
+
+def _registrations(tree: ast.Module, injectable: frozenset[str]) -> list[ast.stmt]:
+    """The cell's registrations that read nothing it computes: only its functions and classes,
+    what it imports, and builtins it has no name of its own for."""
+    code = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)
+    own = _kept_bindings([n for n in tree.body if isinstance(n, code[:3])])
+    functions = own - {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
+    known = _kept_bindings([n for n in tree.body if isinstance(n, code)])
+    others = (_module_bindings_in(n) for n in tree.body if not isinstance(n, code))
+    computed = injectable.union(*others)
+    found: list[ast.stmt] = []
+    for node in tree.body:
+        on = _registration(node)
+        if on is None or on[0] not in functions:
+            continue
+        inside = [n for one in on[1] for n in ast.walk(one)]
+        read = {n.id for n in inside if isinstance(n, ast.Name)}
+        # An attribute of the cell's own function may be something it computed.
+        taken = {name for n in inside if isinstance(n, ast.Attribute) for name in _root_name(n)}
+        if read <= known | (_BUILTIN_NAMES - computed) and not taken & own:
+            found.append(node)
+    return found
 
 
 def _is_literal_constant_assignment(node: ast.AST) -> bool:
