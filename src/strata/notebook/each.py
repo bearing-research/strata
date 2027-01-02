@@ -189,11 +189,12 @@ def mounts_of_item(
     mounts: list[MountSpec], spec: Mapping[str, str], item: EachItem
 ) -> list[MountSpec]:
     """What a worker mounts to run *item*: its file under the item's name, and not the
-    mount it was listed from."""
+    mount it was listed from. Without that one's pin: the item is keyed on the file's
+    version, and the worker reads what a pin names from its cache."""
     source = next(mount for mount in mounts if mount.name == spec["source"])
     return [
         *(mount for mount in mounts if mount.name not in (spec["source"], spec["name"])),
-        source.model_copy(update={"name": spec["name"], "uri": item.uri}),
+        source.model_copy(update={"name": spec["name"], "uri": item.uri, "pin": None}),
     ]
 
 

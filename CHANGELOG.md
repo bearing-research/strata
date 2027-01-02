@@ -18,8 +18,15 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 - **An `@each` cell runs on a worker.** A sweep over compounds, files or rows can go to a
   GPU or a rented machine with `# @worker`: each item is a job of its own there, and one
   that succeeded stays cached. An item of a bucket is the only file its job downloads, and
-  nothing of the bucket passes through the server. A worker that answers for none of two
+  nothing of the bucket passes through the server. A worker that takes neither of two
   items in a row is not asked for the rest. (#1960)
+- **A worker that refuses a cell, or is not there, says so.** No credit, no room or no
+  machine is "did not take the cell", and a connection that times out is no longer
+  reported as a cell that ran too long. (#1960)
+- **A bucket with a folder made in a cloud console can be mounted.** The empty object that
+  stands for the folder made the whole mount fail. (#1960)
+- **A worker reads a mounted file as it is now.** It could look up one file in a listing it
+  had made before, and serve its old bytes. (#1960)
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
   /environment/jobs` takes `packages` for `add`. (#1929)

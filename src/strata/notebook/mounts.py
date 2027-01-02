@@ -1219,6 +1219,10 @@ def _list_remote_file_info(
     """List remote files recursively with metadata."""
     remote_uri = f"{protocol}://{remote_path}"
 
+    if hasattr(fs, "invalidate_cache"):
+        # ``info`` answers from what an earlier ``find`` listed, for as long as the process
+        # lives: a worker would read a file's old bytes as its new version.
+        fs.invalidate_cache()
     is_file = False
     if hasattr(fs, "isfile"):
         is_file = bool(fs.isfile(remote_uri))
@@ -1237,6 +1241,8 @@ def _list_remote_file_info(
 
     normalized: dict[str, dict[str, Any]] = {}
     for name, info in listing.items():
+        if name.endswith("/"):
+            continue  # the empty object a cloud console makes for a folder
         stripped = _strip_protocol(name, protocol)
         normalized_info = dict(info)
         normalized_info["name"] = _strip_protocol(

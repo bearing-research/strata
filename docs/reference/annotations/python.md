@@ -487,8 +487,9 @@ sent with the job. An item of a bucket is downloaded by the worker, that file al
 its `path` has none of the mount's other files beside it. A folder on the server's own
 machine is refused, since the worker cannot read it: use a bucket, or iterate over a dict
 that an earlier cell reads from the files. A file whose name has a `?` or a `#` is refused
-too. If the worker gives no result for two items in a row, the rest are not sent; a cell
-that raises, or runs past its `@timeout`, is one failed item and the others go on.
+too. If the worker is gone, or will not take the cell, for two items in a row, the rest are
+not sent; a cell that raises, or runs past its `@timeout`, is one failed item and the others
+go on.
 
 **Limits.** Python cells, read by Python cells. Instances run one at a time, each in
 a process of its own. In the UI, `strata run` and MCP that is a warm process, started ahead

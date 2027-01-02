@@ -32,8 +32,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# This many instances in a row that a worker gave no result for end the run: one can be the
-# item's own doing (it took the machine down), and the next says whether the worker is there.
+# What a run ends with when its worker was not there for it, or would not take it. Any
+# other code is of this instance: it ran too long, or its result was too large.
+_NOT_TAKEN = frozenset(
+    {"REQUEST_FAILED", "WORKER_REFUSED", "JOB_STATUS_FAILED", "PROVISIONING_TIMEOUT"}
+)
+# This many instances in a row end the run: one can have taken the machine down itself, and
+# the next says whether the worker is there.
 _LOST_IN_A_ROW = 2
 
 
@@ -54,8 +59,9 @@ class FanoutContext:
     write_back: Callable[..., None]
     store_console_outputs: Callable[..., None]
     prepare_mounts: Callable[..., Awaitable[dict[str, ResolvedMount]]]
-    # A remote mount's fingerprint, and the address and version of each file a glob names.
-    mount_files: Callable[[MountSpec, str | None], tuple[str, dict[str, tuple[str, str]]]]
+    # (cell id, mount, glob): a remote mount's fingerprint, and the address and version of
+    # each file the glob names.
+    mount_files: Callable[[str, MountSpec, str | None], tuple[str, dict[str, tuple[str, str]]]]
     input_refs: Callable[[str], dict[str, str]]
     fetch_params: Callable[[str], dict[str, str]]
     write_cell_tables: Callable[..., None]
@@ -193,7 +199,7 @@ async def _run_fanout_instances(
     noun: str = "variant",
 ) -> list[tuple[str, CellExecutionResult]]:
     """Run each ``(instance name, what to call it)`` in sequence; report as each completes.
-    *noun* names one in the console (``_heading``). A worker that answers none of
+    *noun* names one in the console (``_heading``). A worker that takes none of
     ``_LOST_IN_A_ROW`` is not asked for the rest, which are then not in the results."""
     results: list[tuple[str, CellExecutionResult]] = []
     context.variant_writes[cell_id] = []
@@ -245,11 +251,12 @@ async def _run_fanout_instances(
                         cell_id,
                         label,
                     )
-            # A time out is the item's: the worker answered for it.
-            lost = res.remote_error_code not in (None, "TIMEOUT")
-            lost_in_a_row = lost_in_a_row + 1 if lost else 0
-            if lost_in_a_row == _LOST_IN_A_ROW:
-                break
+            if res.remote_error_code in _NOT_TAKEN:
+                lost_in_a_row += 1
+                if lost_in_a_row == _LOST_IN_A_ROW:
+                    break
+            elif not res.cache_hit:  # a hit asked no worker
+                lost_in_a_row = 0
     return results
 
 
@@ -309,7 +316,7 @@ def _finish_fanout(
             failure_traceback = f"{instance_noun} '{first_name}' failed:\n{first.traceback}"
         failure_traceback_full = first.traceback_full
         if not_run:
-            stopped = f"The worker gave no result twice in a row, so {not_run} more did not run."
+            stopped = f"The worker did not take two in a row, so {not_run} more did not run."
             error = f"{error}\n{stopped}"
     if error is not None:
         aggregate = CellExecutionResult(
@@ -649,7 +656,7 @@ async def _list_each_items(
                 )
             try:
                 fingerprint, files = await anyio.to_thread.run_sync(
-                    context.mount_files, mount, spec.get("glob")
+                    context.mount_files, cell_id, mount, spec.get("glob")
                 )
             except ValueError as exc:
                 raise each.EachError(f"@each over `{source}`: {exc}") from exc

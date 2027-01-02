@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -13,6 +14,9 @@ from strata.notebook.cell_paths import fanout
 from strata.notebook.executor import CellExecutor
 from strata.notebook.models import MountSpec, WorkerBackendType, WorkerSpec
 from strata.notebook.mounts import MountFingerprinter
+from strata.notebook.parser import parse_notebook
+from strata.notebook.session import NotebookSession
+from strata.notebook.writer import update_notebook_mounts
 from tests.conftest import find_free_port
 from tests.notebook.test_each import READER, Notebook
 from tests.notebook.test_mounts import _FakeRemoteFS
@@ -136,6 +140,10 @@ async def test_a_changed_file_runs_alone_and_a_moved_bucket_is_what_the_run_is_k
         # Kept under the listing it ran on: the next run lists nothing.
         patch.setattr(fanout, "_list_each_items", None)
         assert (await nb.good("a")).cache_hit
+    manager = nb.session.get_artifact_manager()
+    stored = manager.artifact_store.get_latest_version(manager.cell_artifact_id("a", "out"))
+    now = MountFingerprinter.remote_files_sync(MountSpec(name="raw", uri=BUCKET), {})[0]
+    assert json.loads(stored.input_versions)[BUCKET] == f"listing:{now}"
     assert "'a.txt': 'a.txt asp'" in (await nb.good("b")).stdout
 
 
@@ -190,17 +198,40 @@ async def test_a_folder_on_this_machine_is_refused_before_any_item(tmp_path, wor
     assert "a folder on this machine, which the worker 'gpu'" in (await nb.run("a")).error
 
 
-@pytest.mark.parametrize("answer", [False, None])
+async def test_a_pinned_bucket_gives_an_item_the_bytes_it_is_keyed_on(tmp_path, worker, bucket):
+    pinned = MountSpec(name="raw", uri=BUCKET, pin="v1")
+    cell = OVER_FILES.replace(f"# @mount raw {BUCKET} ro\n", "")
+    nb = Notebook(tmp_path, cell, READER + "print(seen)\n")
+    update_notebook_mounts(nb.session.path, [pinned])
+    nb.session = NotebookSession(parse_notebook(nb.session.path), nb.session.path)
+    nb.session.refresh_environment_runtime()
+    nb.session.notebook_state.workers = [worker]
+    await nb.good("a")
+    bucket._files.update(_file("a.txt", b"asp"))
+
+    await nb.good("a", cell + "1\n")
+
+    assert "'a.txt': 'a.txt asp'" in (await nb.good("b")).stdout
+
+
+@pytest.mark.parametrize(
+    ("answer", "says"), [(False, "upgrade strata on it"), (None, "could not be asked")]
+)
 async def test_an_older_worker_is_not_sent_a_file_it_would_bind_as_a_folder(
-    tmp_path, worker, bucket, monkeypatch, answer
+    tmp_path, worker, bucket, monkeypatch, answer, says
 ):
     async def advertises(spec, feature):
         return answer if feature == "each_files" else True
 
     monkeypatch.setattr("strata.notebook.workers.worker_advertises", advertises)
+    bucket._files.update(_file("d.txt", b"doe"))
     nb = _notebook(tmp_path, worker, OVER_FILES, READER)
 
-    assert "upgrade strata on it" in (await nb.run("a")).error
+    result = await nb.run("a")
+
+    assert says in result.error
+    # One that cannot be asked is not asked for the third.
+    assert ("did not run" in result.error) == (answer is None)
 
 
 async def test_a_worker_that_answers_no_item_is_not_asked_for_all_of_them(tmp_path):

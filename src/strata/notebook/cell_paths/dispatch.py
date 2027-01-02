@@ -105,6 +105,20 @@ class DispatchContext:
     local_runs: Callable[[], LocalRuns]
 
 
+# A worker, or the dispatcher in front of it, that would not take the cell: no login, no
+# credit, no such worker, no room, no machine. 502 is left out: a cell can cause that.
+_REFUSED = frozenset({401, 402, 403, 404, 429, 503, 504})
+
+
+def _said(exc: httpx.HTTPError) -> str:
+    """*exc* in words: httpx gives a connection that timed out none."""
+    return str(exc) or f"no answer ({type(exc).__name__})"
+
+
+def _http_error_code(status_code: int) -> str:
+    return "WORKER_REFUSED" if status_code in _REFUSED else "EXECUTOR_HTTP_ERROR"
+
+
 def ensure_worker_reachable(worker_spec: Any) -> None:
     """Refuse an SSH worker whose tunnel was last found not reaching it: what holds its
     local port now is not the worker, and would be sent the cell."""
@@ -371,10 +385,11 @@ async def locked_environment(
         return None
     advertised = await worker_advertises(worker_spec, feature)
     if advertised is None:
-        raise RuntimeError(
+        raise RemoteExecutionError(
             f"worker {worker_spec.name!r} could not be asked whether it runs cells in "
             f"a locked environment, and this notebook has one. Running the cell anyway "
-            f"would record it as the lock's result without it having been used."
+            f"would record it as the lock's result without it having been used.",
+            remote_error_code="REQUEST_FAILED",
         )
     return spec if advertised else None
 
@@ -407,9 +422,10 @@ async def dispatch_http(
     if parse_annotations(source, CellLanguage.PYTHON).output_dirs:
         advertised = await worker_advertises(worker_spec, "output_dirs")
         if advertised is None:
-            raise RuntimeError(
+            raise RemoteExecutionError(
                 f"worker {worker_spec.name!r} could not be asked whether it returns "
-                "# @output_dir folders"
+                "# @output_dir folders",
+                remote_error_code="REQUEST_FAILED",
             )
         if not advertised:
             raise RuntimeError(
@@ -424,9 +440,10 @@ async def dispatch_http(
     if folders:
         advertised = await worker_advertises(worker_spec, "folder_inputs")
         if advertised is None:
-            raise RuntimeError(
+            raise RemoteExecutionError(
                 f"worker {worker_spec.name!r} could not be asked whether it takes "
-                "# @output_dir folders as inputs"
+                "# @output_dir folders as inputs",
+                remote_error_code="REQUEST_FAILED",
             )
         if not advertised:
             raise RuntimeError(
@@ -437,10 +454,17 @@ async def dispatch_http(
     each = parse_annotations(source, CellLanguage.PYTHON).each
     if each is not None and any(mount.name == each["name"] for mount in mount_specs):
         # An older worker would hand the cell a folder holding the file.
-        if not await worker_advertises(worker_spec, "each_files"):
+        advertised = await worker_advertises(worker_spec, "each_files")
+        if advertised is None:
+            raise RemoteExecutionError(
+                f"worker {worker_spec.name!r} could not be asked whether it runs # @each "
+                "over a mount",
+                remote_error_code="REQUEST_FAILED",
+            )
+        if not advertised:
             raise RuntimeError(
-                f"worker {worker_spec.name!r} does not run # @each over a mount, or could "
-                "not be asked whether it does; upgrade strata on it"
+                f"worker {worker_spec.name!r} does not run # @each over a mount; upgrade "
+                "strata on it"
             )
     for mount in mount_specs:
         if parse_mount_uri(mount.uri)[0] == "file":
@@ -586,7 +610,7 @@ async def dispatch_http(
             detail = extract_remote_error(response)
             raise RemoteExecutionError(
                 f"Remote executor '{worker_spec.name}' returned {response.status_code}: {detail}",
-                remote_error_code="EXECUTOR_HTTP_ERROR",
+                remote_error_code=_http_error_code(response.status_code),
             )
 
         protocol = response.headers.get(EXECUTOR_PROTOCOL_HEADER)
@@ -654,7 +678,7 @@ async def dispatch_http(
             # propagating cancellation.
             await asyncio.shield(cancel_remote_execution(executor_url, build_id, worker_token))
             raise
-        except httpx.TimeoutException as exc:
+        except (httpx.ReadTimeout, httpx.WriteTimeout) as exc:
             # The worker may never see this connection drop, and would finish the cell for nobody.
             await cancel_remote_execution(executor_url, build_id, worker_token)
             raise RemoteExecutionError(
@@ -664,7 +688,7 @@ async def dispatch_http(
         except httpx.HTTPError as exc:
             await cancel_remote_execution(executor_url, build_id, worker_token)
             raise RemoteExecutionError(
-                f"Remote executor request failed for worker '{worker_spec.name}': {exc}",
+                f"Remote executor request failed for worker '{worker_spec.name}': {_said(exc)}",
                 remote_error_code="REQUEST_FAILED",
             ) from exc
     finally:
@@ -1004,7 +1028,7 @@ async def dispatch_signed(
         await asyncio.shield(_fail("Notebook manifest execution cancelled", "CANCELLED"))
         await asyncio.shield(_stop_worker())
         raise
-    except httpx.TimeoutException as exc:
+    except (httpx.ReadTimeout, httpx.WriteTimeout) as exc:
         await _fail("Notebook manifest execution timed out", "TIMEOUT")
         await _stop_worker()
         raise _with_console(
@@ -1016,13 +1040,13 @@ async def dispatch_signed(
         ) from exc
     except httpx.HTTPError as exc:
         await _fail(
-            f"Remote executor request failed for worker '{worker_spec.name}': {exc}",
+            f"Remote executor request failed for worker '{worker_spec.name}': {_said(exc)}",
             "REQUEST_FAILED",
         )
         await _stop_worker()
         raise _with_console(
             RemoteExecutionError(
-                f"Remote executor request failed for worker '{worker_spec.name}': {exc}",
+                f"Remote executor request failed for worker '{worker_spec.name}': {_said(exc)}",
                 remote_build_state="failed",
                 remote_error_code="REQUEST_FAILED",
             )
@@ -1044,7 +1068,7 @@ async def dispatch_signed(
         inferred_error_code = (
             "FINALIZE_FAILED"
             if "Failed to finalize notebook bundle build" in detail
-            else "EXECUTOR_HTTP_ERROR"
+            else _http_error_code(status_code)
         )
         error_code = (
             build.error_code
@@ -1246,7 +1270,7 @@ async def await_accepted_job(
                 # on for a build already marked failed.
                 await cancel()
                 raise RemoteExecutionError(
-                    f"Remote executor '{worker_spec.name}' job status request failed: {exc}",
+                    f"Remote executor '{worker_spec.name}' job status request failed: {_said(exc)}",
                     remote_build_state="failed",
                     remote_error_code="JOB_STATUS_FAILED",
                 ) from exc

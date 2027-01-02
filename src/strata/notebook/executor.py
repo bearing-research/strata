@@ -2354,13 +2354,22 @@ class CellExecutor:
         return analysis.cells[cell_id].annotations.get("each")
 
     def _mount_files(
-        self, mount: MountSpec, glob: str | None
+        self, cell_id: str, mount: MountSpec, glob: str | None
     ) -> tuple[str, dict[str, tuple[str, str]]]:
         """``MountFingerprinter.remote_files_sync`` with this notebook's credentials."""
         self._mount_resolver.credential_resolver = self._credential_resolver()
-        return MountFingerprinter.remote_files_sync(
+        fingerprint, files = MountFingerprinter.remote_files_sync(
             mount, self._mount_resolver.storage_options(mount), glob
         )
+        self._record_listing(cell_id, mount, fingerprint)
+        return fingerprint, files
+
+    def _record_listing(self, cell_id: str, mount: MountSpec, fingerprint: str) -> None:
+        """*cell_id*'s run reads *mount* as listed now: the bucket may have changed since
+        its key was made."""
+        reads = self._mount_reads.get(cell_id, {})
+        if read := reads.get(mount.uri):
+            reads[read.uri] = replace(read, version=mount_version(mount, fingerprint))
 
     async def _prepare_mounts(
         self,
@@ -2381,13 +2390,9 @@ class CellExecutor:
         self._mount_resolver.mount_cache = MountCache.from_config(self._lake_config())
         resolved = await self._mount_resolver.prepare_mounts(mount_specs, only=only)
         if cell_id is not None:
-            reads = self._mount_reads.get(cell_id, {})
             for mount in resolved.values():
-                # The bucket may have changed since the key was made: record what is read.
-                if mount.fingerprint is not None and (read := reads.get(mount.spec.uri)):
-                    reads[read.uri] = replace(
-                        read, version=mount_version(mount.spec, mount.fingerprint)
-                    )
+                if mount.fingerprint is not None:
+                    self._record_listing(cell_id, mount.spec, mount.fingerprint)
             moved = self._mounts_moved.setdefault(cell_id, {})
             for name, mount in resolved.items():
                 if mount.bytes_moved is not None:

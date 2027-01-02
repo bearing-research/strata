@@ -636,8 +636,11 @@ class TestDirect:
                 "PROTOCOL_ERROR",
                 "unsupported notebook protocol version 'other'",
             ),
-            (httpx.TimeoutException("slow"), "TIMEOUT", "c timed out after 7.0"),
+            (httpx.ReadTimeout("slow"), "TIMEOUT", "c timed out after 7.0"),
             (httpx.ConnectError("down"), "REQUEST_FAILED", "request failed for worker 'w': down"),
+            # Nothing is there, which is not a cell that ran too long.
+            (httpx.ConnectTimeout(""), "REQUEST_FAILED", "no answer .ConnectTimeout."),
+            (httpx.Response(402, json={"detail": "no credit"}), "WORKER_REFUSED", "no credit"),
         ],
     )
     async def test_a_bad_answer_is_a_remote_failure(
@@ -685,7 +688,7 @@ class TestDirect:
 
         assert cancelled == [("http://worker:9/v1/execute", "secret")]
 
-    @pytest.mark.parametrize("lost", [httpx.TimeoutException("slow"), httpx.ConnectError("down")])
+    @pytest.mark.parametrize("lost", [httpx.ReadTimeout("slow"), httpx.ConnectError("down")])
     async def test_a_lost_request_asks_the_worker_to_stop(
         self, http, features, tmp_path, monkeypatch, lost
     ):
@@ -1626,7 +1629,7 @@ class TestSigned:
         assert raised.value.remote_error_code == "SETUP_FAILED"
         assert stopped == []
 
-    @pytest.mark.parametrize("lost", [httpx.TimeoutException("slow"), httpx.ConnectError("down")])
+    @pytest.mark.parametrize("lost", [httpx.ReadTimeout("slow"), httpx.ConnectError("down")])
     async def test_a_lost_request_asks_the_worker_to_stop(
         self, signed, http, stopped, tmp_path, lost
     ):
@@ -1903,7 +1906,7 @@ class TestSigned:
         ("answer", "code", "recorded", "message"),
         [
             (
-                httpx.TimeoutException("slow"),
+                httpx.ReadTimeout("slow"),
                 "TIMEOUT",
                 "Notebook manifest execution timed out",
                 "c timed out after 7.0",
@@ -1913,6 +1916,12 @@ class TestSigned:
                 "REQUEST_FAILED",
                 "Remote executor request failed for worker 'w': down",
                 "Remote executor request failed for worker 'w': down",
+            ),
+            (
+                httpx.ConnectTimeout(""),
+                "REQUEST_FAILED",
+                "Remote executor request failed for worker 'w': no answer (ConnectTimeout)",
+                "Remote executor request failed for worker 'w': no answer (ConnectTimeout)",
             ),
             (
                 ValueError("odd"),

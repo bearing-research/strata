@@ -1689,10 +1689,12 @@ class TestFanout:
     @pytest.mark.parametrize(
         ("codes", "ran"),
         [
-            # Two in a row that no worker answered for; a time out is an answer.
-            ([None, "REQUEST_FAILED", "REQUEST_FAILED", None], 3),
+            ([None, "REQUEST_FAILED", "WORKER_REFUSED", None], 3),
             (["REQUEST_FAILED", None, "REQUEST_FAILED", None], 4),
-            (["REQUEST_FAILED", "TIMEOUT", "TIMEOUT", "REQUEST_FAILED"], 4),
+            # A cached one asked no worker.
+            (["REQUEST_FAILED", "hit", "REQUEST_FAILED", None], 3),
+            # The worker answered for these, and answers for the next.
+            (["REQUEST_FAILED", "TIMEOUT", "OUTPUT_TOO_LARGE", "EXECUTOR_HTTP_ERROR"], 4),
         ],
     )
     async def test_a_worker_lost_twice_in_a_row_ends_the_run(self, codes, ran):
@@ -1700,8 +1702,12 @@ class TestFanout:
 
         async def execute_python_cell(cell_id, *_args, **_kwargs):
             code = next(answers)
+            if code in (None, "hit"):
+                return CellExecutionResult(
+                    cell_id=cell_id, success=True, cache_hit=code is not None
+                )
             return CellExecutionResult(
-                cell_id=cell_id, success=code is None, error=code, remote_error_code=code
+                cell_id=cell_id, success=False, error=code, remote_error_code=code
             )
 
         host, context, _calls = self._fakes(self._base(), execute_python_cell=execute_python_cell)
