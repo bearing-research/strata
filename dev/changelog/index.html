@@ -4095,27 +4095,27 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#0120rc1-2026-11-25" class="md-nav__link">
+  <a href="#0120-2027-01-02" class="md-nav__link">
     <span class="md-ellipsis">
       
-        0.12.0rc1 - 2026-11-25
+        0.12.0 - 2027-01-02
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="0.12.0 - 2027-01-02">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#before-you-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Before you upgrade
       
     </span>
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
-  <a href="#0120-unreleased" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        0.12.0 - Unreleased
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="0.12.0 - Unreleased">
-      <ul class="md-nav__list">
         
           <li class="md-nav__item">
   <a href="#added" class="md-nav__link">
@@ -4163,6 +4163,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#0120rc1-2026-11-25" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0.12.0rc1 - 2026-11-25
+      
+    </span>
+  </a>
   
 </li>
       
@@ -5016,11 +5027,54 @@
 <p>Entries focus on user-visible changes and release framing rather than
 exhaustive commit history.</p>
 <p>The authoritative copy of this file lives at <a href="https://github.com/bearing-research/strata/blob/main/CHANGELOG.md"><code>CHANGELOG.md</code></a> in the repo root; this docs page mirrors it. Maintainers: keep the two in sync when editing.</p>
-<h2 id="0120rc1-2026-11-25">0.12.0rc1 - 2026-11-25<a class="headerlink" href="#0120rc1-2026-11-25" title="Permanent link">&para;</a></h2>
-<p>Release candidate for 0.12.0. Install it with
-<code>uv tool install "strata-notebook[mcp,tui]==0.12.0rc1"</code>.
-The changes are listed under 0.12.0 in CHANGELOG.md.</p>
-<h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
+<h2 id="0120-2027-01-02">0.12.0 - 2027-01-02<a class="headerlink" href="#0120-2027-01-02" title="Permanent link">&para;</a></h2>
+<p>Strata 0.12 is about work that lasts: an agent's throwaway Python is kept and reused, a long
+run survives the browser, the network or the machine it runs on, and a large value is stored
+without holding several copies of it.</p>
+<p><strong>An agent keeps what it computes.</strong> <code>strata agent install</code> wires a scratchpad into Claude Code
+or Codex. An agent working on something else runs its Python in cached cells, in the project's
+own environment, so a slow load is done once. An edit to a project module runs again only the
+cells that read it.</p>
+<p><strong>Long runs survive.</strong> <code>strata.checkpoint</code> saves a cell's progress, and the next run can go on
+from it, on this machine or on an SSH worker that was lost. A cell of ten seconds or more keeps
+every variable it defines, so writing the next cell does not repeat it. A cell shows what it
+prints while it runs.</p>
+<p><strong>A sweep caches each item.</strong> <code># @each</code> runs a cell once per file or row, and only what changed
+runs again. It can run on a worker, several items at a time with <code># @parallel</code>, and
+<code>@write_table ... sync</code> keeps a table equal to what the cell produces.</p>
+<p><strong>Large values move less.</strong> <code>strata run</code> passes values between cells in memory, as Run All
+does. An output is moved into the store and not copied, equal bytes are stored once, and a
+table is read from disk as it is needed.</p>
+<p><strong>A new look, and a first tutorial.</strong> The notebook has an outline beside its cells, and color
+now means a cell is working or needs you. <code>strata tutorial caching</code> opens a short tour.
+Strata installs with uv, pipx, pip or conda, and brings the uv it needs.</p>
+<h3 id="before-you-upgrade">Before you upgrade<a class="headerlink" href="#before-you-upgrade" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Stop every Strata process and back up first.</strong> The first 0.12.0 process to open a store
+  upgrades it one way, and 0.11.0 then refuses it. Opening a notebook also moves its cell list
+  from <code>notebook.toml</code> to a file per cell, which 0.11.0 does not read. See
+  <a href="https://bearingresearch.com/strata/latest/deployment/lifecycle/#backing-up-a-server">Backing up a server</a>.</li>
+<li><strong>Upgrade workers with their server.</strong> Both must run the same release.</li>
+<li><strong>Every cell runs once more</strong>, since what identifies a result has changed. Prompt cells call
+  their model again. The Iceberg row-group cache also starts empty.</li>
+<li><strong>Change <code># @</code> to <code>-- @</code> in SQL cells.</strong> A SQL cell with a <code># @sql</code> line does not run until
+  then.</li>
+<li><strong>An annotation that cannot be read now stops its cell</strong>, such as <code># @timeout soon</code>. It was
+  ignored before. <code>strata validate</code> lists them.</li>
+<li><strong>A hand-written cell in <code>notebook.toml</code> needs a <code>language</code>.</strong></li>
+<li><strong>Infisical users install <code>strata-notebook[infisical]</code>.</strong> The SDK is no longer in the base
+  install.</li>
+<li><strong>Servers that keep artifacts in S3 or GCS install <code>strata-notebook[s3]</code> or
+  <code>strata-notebook[gcs]</code>.</strong> The base install reached both before, and now it does not start
+  with either.</li>
+<li><strong>Python code that imports the artifact store</strong> imports it from <code>vestigo</code>:
+  <code>strata.artifact.store</code> is now <code>vestigo.store</code>, for example.</li>
+<li><strong>Servers:</strong> in service mode a mount's options can no longer name credentials or endpoints;
+  they go in the server's named credentials. <code>PUT /v1/admin/notebook-credentials</code> needs
+  <code>notebook_credential_paths</code>, <code>notebook_credential_writers</code> and
+  <code>notebook_credential_read_cost</code> in every body. The metric <code>strata_http_requests_total</code> now
+  has labels, so sum it for the total.</li>
+</ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>A sweep runs on several machines at once.</strong> <code># @parallel 8</code> sends eight items of an
@@ -6265,11 +6319,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   after the upgrade every named artifact over a table reports stale once, and
   materializing a transform or scan over a table builds a new artifact rather
   than reusing the old one. (#1220, #1260)</li>
-<li><strong><code>PUT /v1/admin/notebook-credentials</code> requires <code>notebook_credential_paths</code>
-  and <code>notebook_credential_writers</code> in every body.</strong> Leaving one out used to
+<li><strong><code>PUT /v1/admin/notebook-credentials</code> requires <code>notebook_credential_paths</code>,
+  <code>notebook_credential_writers</code> and <code>notebook_credential_read_cost</code> in every body.</strong> Leaving one out used to
   reset it, which lifted a restriction without anyone saying so; it is now
-  refused with <code>422</code> naming the field. Send <code>{}</code> for no path restrictions and
-  <code>null</code> for writers unset. (#1265)</li>
+  refused with <code>422</code> naming the field. Send <code>{}</code> for no path restrictions or
+  rates and <code>null</code> for writers unset. (#1265)</li>
 <li><strong><code>strata_http_requests_total</code> is labelled by <code>method</code>, <code>route</code> and
   <code>status</code>.</strong> It was one number. <code>route</code> is the matched route's template
   (<code>/v1/artifacts/{artifact_id}/v/{version}</code>), or <code>unmatched</code> for a request
@@ -7887,6 +7941,10 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
   a root is not read, and a file rewritten in place is still used at the next
   run with no call. (#1265)</li>
 </ul>
+<h2 id="0120rc1-2026-11-25">0.12.0rc1 - 2026-11-25<a class="headerlink" href="#0120rc1-2026-11-25" title="Permanent link">&para;</a></h2>
+<p>Release candidate for 0.12.0. Install it with
+<code>uv tool install "strata-notebook[mcp,tui]==0.12.0rc1"</code>.
+The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0110-2026-10-19">0.11.0 - 2026-10-19<a class="headerlink" href="#0110-2026-10-19" title="Permanent link">&para;</a></h2>
 <h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>
 <ul>
