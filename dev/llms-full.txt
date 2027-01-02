@@ -18126,7 +18126,11 @@ STRATA_ARTIFACT_METADATA_DSN='postgresql://...' strata-notebook   # then stop it
 # 2. See what would move.
 strata migrate --to-dsn 'postgresql://...' --dry-run
 
-# 3. Move it.
+# 3. Stop the old server. If its blobs are local, put them in the bucket first:
+#    strata migrate reads folder artifacts there to keep their files.
+aws s3 sync ~/.strata/artifacts/blobs s3://my-strata-artifacts/artifacts
+
+# 4. Move it.
 strata migrate --to-dsn 'postgresql://...'
 ```
 
@@ -18147,7 +18151,8 @@ Strata's normal SQLite settings, which sets `journal_mode=WAL` on the file, the
 same as starting the server against it.
 
 **Blobs are not copied.** Point the target deployment at the same blob backend,
-or its metadata will resolve to bytes it cannot read. Live stream-ownership
+or its metadata will resolve to bytes it cannot read. A bucket holds them under the
+names they have in `blobs/`, after `STRATA_ARTIFACT_S3_PREFIX`, which step 3 relies on. Live stream-ownership
 rows are also skipped, since they describe streams that do not survive the
 move.
 

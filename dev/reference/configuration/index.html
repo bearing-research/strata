@@ -5515,8 +5515,12 @@ existing SQLite metadata is not carried over automatically. To move one:</p>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1"># 2. See what would move.</span>
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>strata<span class="w"> </span>migrate<span class="w"> </span>--to-dsn<span class="w"> </span><span class="s1">'postgresql://...'</span><span class="w"> </span>--dry-run
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1"># 3. Move it.</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>strata<span class="w"> </span>migrate<span class="w"> </span>--to-dsn<span class="w"> </span><span class="s1">'postgresql://...'</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1"># 3. Stop the old server. If its blobs are local, put them in the bucket first:</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="c1">#    strata migrate reads folder artifacts there to keep their files.</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>aws<span class="w"> </span>s3<span class="w"> </span>sync<span class="w"> </span>~/.strata/artifacts/blobs<span class="w"> </span>s3://my-strata-artifacts/artifacts
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="c1"># 4. Move it.</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>strata<span class="w"> </span>migrate<span class="w"> </span>--to-dsn<span class="w"> </span><span class="s1">'postgresql://...'</span>
 </code></pre></div>
 <p><code>--artifact-dir</code> names the source store when it is not <code>~/.strata/artifacts</code>.
 The copy is idempotent: rows already in the target are skipped, so an
@@ -5532,7 +5536,8 @@ dangling reference SQLite tolerated and Postgres does not.</p>
 Strata's normal SQLite settings, which sets <code>journal_mode=WAL</code> on the file, the
 same as starting the server against it.</p>
 <p><strong>Blobs are not copied.</strong> Point the target deployment at the same blob backend,
-or its metadata will resolve to bytes it cannot read. Live stream-ownership
+or its metadata will resolve to bytes it cannot read. A bucket holds them under the
+names they have in <code>blobs/</code>, after <code>STRATA_ARTIFACT_S3_PREFIX</code>, which step 3 relies on. Live stream-ownership
 rows are also skipped, since they describe streams that do not survive the
 move.</p>
 <p><code>artifact_builds</code> carries a foreign key to <code>artifact_versions</code>, and both
