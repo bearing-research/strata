@@ -312,6 +312,9 @@ class TestRecordedInputsUnreadable:
 class TestMultipleDiagnostics:
     """A cell with multiple issues should report all of them."""
 
+    def test_parallel_says_nothing_of_a_cell_that_is_no_sweep(self):
+        assert _codes(_cell("# @parallel 4\nx = 1"), _nb()) == ["parallel_without_each"]
+
     def test_worker_and_timeout_both_bad(self):
         cell = _cell("# @worker ghost\n# @timeout abc\nx = 1")
         codes = _codes(cell, _nb())

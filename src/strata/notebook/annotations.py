@@ -156,6 +156,7 @@ ANNOTATION_KEYS = frozenset(
         "output",
         "output_dir",
         "output_schema",
+        "parallel",
         "per_variant",
         "reads",
         "sql",
@@ -376,6 +377,8 @@ class CellAnnotations:
 
     # ``# @each <name> in <source>``: run once per item; cellgraph's parsed value.
     each: dict[str, str] | None = None
+    # ``# @parallel N``: how many of its items a worker is sent at once.
+    parallel: int | None = None
 
     # ``# @after <cell-id>`` adds a DAG edge without a shared variable (e.g. a SQL cell
     # reading a file a setup cell wrote). Lines stack; each adds edges.

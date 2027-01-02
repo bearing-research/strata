@@ -1643,6 +1643,7 @@ class TestFanout:
             "each_items": {},
             "each_listed": {},
             "branch_inits": {},
+            "side_by_side": lambda _count: [],
             "on_variant_complete": None,
         }
         return host, FanoutContext(**{**fields, **overrides}), calls
@@ -1717,6 +1718,168 @@ class TestFanout:
 
         assert len(list(answers)) == 4 - ran
         assert ("so 1 more did not run" in result.error) == (ran == 3)
+
+    async def _sweep(self, execute_python_cell, *, items=6, at_once=4, **overrides):
+        """``(item, result)`` of a sweep's items run together, by what each run answers."""
+
+        async def run(cell_id, *_args, fanout_variant, **_kwargs):
+            code = await execute_python_cell(int(fanout_variant))
+            return CellExecutionResult(
+                cell_id=cell_id,
+                success=code is None,
+                stdout=fanout_variant,
+                remote_error_code=code,
+            )
+
+        host, context, _calls = self._fakes(self._base(), execute_python_cell=run, **overrides)
+        results, _console = await fanout._run_fanout_instances(
+            host,
+            replace(context, side_by_side=lambda count: [context] * count),
+            "c",
+            "",
+            1.0,
+            0.0,
+            use_cache=True,
+            base=self._base(),
+            instances=[(str(n), str(n)) for n in range(items)],
+            at_once=at_once,
+        )
+        assert all(label == result.stdout for label, result in results)
+        return [(int(label), result.remote_error_code) for label, result in results]
+
+    @pytest.mark.parametrize("machines", [0, 1, 2, 3])
+    @pytest.mark.parametrize("code", ["WORKER_REFUSED", "PROVISIONING_TIMEOUT"])
+    async def test_a_sweep_goes_on_with_as_many_machines_as_it_is_given(self, machines, code):
+        """An item one was not given for waits for another's."""
+        busy = []
+        most = 0
+        done = []
+
+        async def run(item):
+            nonlocal most
+            if len(busy) == machines:
+                return code
+            busy.append(item)
+            most = max(most, len(busy))
+            # Later ones end first.
+            await asyncio.sleep(0.01 * (7 - item))
+            busy.remove(item)
+
+        async def completed(frame):
+            done.append(frame["index"])
+
+        results = await self._sweep(run, on_variant_complete=completed)
+
+        assert most == machines
+        assert done == list(range(len(results)))
+        if machines:
+            assert results == [(item, None) for item in range(6)]
+        else:
+            assert [said for _, said in results] == [code, code]
+
+    async def test_a_machine_freed_later_is_used(self):
+        """Another notebook had them as the sweep began; few asks in between."""
+        machines = 1
+        busy = 0
+        most = 0
+        refused = 0
+
+        async def run(item):
+            nonlocal machines, busy, most, refused
+            if busy == machines:
+                refused += 1
+                return "WORKER_REFUSED"
+            busy += 1
+            most = max(most, busy)
+            await asyncio.sleep(0.001)
+            busy -= 1
+            if item == 30:
+                machines = 4
+
+        assert await self._sweep(run, items=100) == [(item, None) for item in range(100)]
+        assert most == 4
+        assert refused < 30
+
+    async def test_items_lost_together_are_one_loss(self):
+        """The machine restarted under all four; the sweep goes on with the next."""
+        sent = []
+
+        async def run(item):
+            sent.append(item)
+            await asyncio.sleep(0.01 * (item % 4))
+            return "REQUEST_FAILED" if item < 4 else None
+
+        results = await self._sweep(run, items=12)
+
+        assert [item for item, said in results if said] == [0, 1, 2, 3]
+        assert len(results) == 12
+
+    async def test_a_worker_gone_for_good_is_not_asked_for_every_item(self):
+        async def run(_item):
+            await asyncio.sleep(0)
+            return "REQUEST_FAILED"
+
+        assert len(await self._sweep(run, items=100)) <= 8
+
+    @pytest.mark.parametrize("printed", [False, True])
+    async def test_an_item_that_printed_is_not_run_again(self, printed):
+        """Whatever the worker then says, it had begun."""
+        sent = []
+
+        async def run(item):
+            sent.append(item)
+            await asyncio.sleep(0.01 * (item + 1))
+            if item == 0 and sent.count(0) == 1:
+                if printed:
+                    console_relay._part.get().say("stdout", "began")
+                return "WORKER_REFUSED"
+
+        results = await self._sweep(run, items=3)
+
+        assert sent.count(0) == (1 if printed else 2)
+        assert results[0] == (0, "WORKER_REFUSED" if printed else None)
+
+    @pytest.mark.parametrize("ends", ["cancelled", "raises"])
+    async def test_what_runs_beside_an_instance_that_ends_the_run_is_stopped(self, ends):
+        begun = []
+        stopped = []
+        all_begun = asyncio.Event()
+
+        async def execute_python_cell(cell_id, *_args, fanout_variant, **_kwargs):
+            begun.append(fanout_variant)
+            if len(begun) == 3:
+                all_begun.set()
+            try:
+                await all_begun.wait()
+                if ends == "raises" and fanout_variant == "0":
+                    raise OSError("the disk is full")
+                await asyncio.sleep(60)
+            finally:
+                stopped.append(fanout_variant)
+
+        host, context, _calls = self._fakes(self._base(), execute_python_cell=execute_python_cell)
+        run = asyncio.ensure_future(
+            fanout._run_fanout_instances(
+                host,
+                replace(context, side_by_side=lambda count: [context] * count),
+                "c",
+                "",
+                1.0,
+                0.0,
+                use_cache=True,
+                base=self._base(),
+                instances=[(str(n), str(n)) for n in range(6)],
+                at_once=3,
+            )
+        )
+        await all_begun.wait()
+        if ends == "cancelled":
+            run.cancel()
+        with pytest.raises(asyncio.CancelledError if ends == "cancelled" else OSError):
+            await run
+
+        assert begun == ["0", "1", "2"]
+        assert sorted(stopped) == ["0", "1", "2"]
 
     @pytest.mark.parametrize(("mode", "tail"), [("overwrite", ""), ("sync", " on=id")])
     async def test_a_write_that_replaces_runs_no_variant(self, mode, tail):

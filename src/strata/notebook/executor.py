@@ -34,6 +34,7 @@ from collections.abc import (
     Mapping,
 )
 from contextlib import contextmanager, nullcontext
+from copy import copy as shallow_copy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -111,6 +112,7 @@ from strata.notebook.cell_paths.dispatch import (
     DispatchContext,
     DispatchRoutes,
     EmbeddedContext,
+    SharedBadge,
     await_accepted_job,
     broadcast_remote_phase,
     dispatch_embedded,
@@ -580,6 +582,8 @@ class CellExecutor:
         # What each variant of a running ``# @per_variant`` cell wrote through its mounts,
         # recorded together once every variant has succeeded.
         self._variant_writes: dict[str, list[MountWrite]] = {}
+        # The badge this shares with the runs beside it (``_side_by_side``).
+        self._badge: SharedBadge | None = None
         # Also store the variables of a cell nothing downstream reads, best-effort (for
         # ``strata run``'s report). A scratchpad keeps them anyway (``kept_unread``);
         # elsewhere only consumed variables are kept, since a leaf's result can be large.
@@ -670,6 +674,8 @@ class CellExecutor:
 
     async def _close_open_run(self, cell_id: str) -> None:
         """End the cell's local run, if one is open: stop renewing, settle its build."""
+        if self._badge is not None:
+            self._badge.ended(id(self))
         opened = self._open_runs.pop(cell_id, None)
         if opened is not None:
             await self._local_runs().close(opened[0], opened[1])
@@ -1748,6 +1754,20 @@ class CellExecutor:
         group = next(g for g in dag.variant_groups if g.group == fanout.group)
         return tuple(name for _, name in group.members)
 
+    def _side_by_side(self, count: int) -> list[FanoutContext]:
+        """Contexts for a fan-out's instances that run beside one another: each this
+        executor, but for what it keeps by cell id of the one run under way."""
+        badge = SharedBadge()
+        contexts = []
+        for _ in range(count):
+            other = shallow_copy(self)
+            other._open_runs = {}
+            other._received_output_files = {}
+            other._folder_listings = {}
+            other._badge = badge
+            contexts.append(other._fanout_context())
+        return contexts
+
     def _fanout_context(self) -> FanoutContext:
         return FanoutContext(
             materialize_upstreams=self._materialize_upstreams,
@@ -1768,6 +1788,7 @@ class CellExecutor:
             each_items=self._each_items,
             each_listed=self._each_listed,
             branch_inits=self._branch_inits,
+            side_by_side=self._side_by_side,
             on_variant_complete=self.on_variant_complete,
         )
 
@@ -2167,6 +2188,11 @@ class CellExecutor:
         queue: tuple[int | None, str | None] = (None, None),
     ) -> None:
         """Move the cell's badge (see ``cell_paths/dispatch.py``)."""
+        if self._badge is not None:
+            says = self._badge.tell(id(self), phase, queue)
+            if says is None:
+                return
+            phase, queue = says
         return await broadcast_remote_phase(
             self.session,
             cell_id,

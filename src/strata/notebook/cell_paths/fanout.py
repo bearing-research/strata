@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
+import heapq
 import json
 import logging
 import time
@@ -37,6 +39,10 @@ logger = logging.getLogger(__name__)
 _NOT_TAKEN = frozenset(
     {"REQUEST_FAILED", "WORKER_REFUSED", "JOB_STATUS_FAILED", "PROVISIONING_TIMEOUT"}
 )
+# Of those, the ones that say the cell never began there.
+_NEVER_BEGAN = frozenset({"WORKER_REFUSED", "PROVISIONING_TIMEOUT"})
+# The most of a cell's items sent at once: each is a request this server holds open.
+MAX_PARALLEL = 64
 # This many instances in a row end the run: one can have taken the machine down itself, and
 # the next says whether the worker is there.
 _LOST_IN_A_ROW = 2
@@ -70,6 +76,8 @@ class FanoutContext:
     each_items: dict[str, dict[str, each.EachItem]]
     each_listed: dict[str, dict[str, ResolvedMount]]
     branch_inits: dict[str, str]
+    # This many of this context, for instances that run beside one another.
+    side_by_side: Callable[[int], list[FanoutContext]]
     # Read as the run starts; the WebSocket handler and the CLI set it before they run a cell.
     on_variant_complete: Callable[[dict[str, Any]], Awaitable[None]] | None
 
@@ -139,7 +147,7 @@ async def run_fanout_cell(
     gone = await context.gone_tables(source) if use_cache else []
     ran = runs.read(host.path).get(cell_id)
 
-    results = await _run_fanout_instances(
+    results, console = await _run_fanout_instances(
         host,
         context,
         cell_id,
@@ -172,17 +180,13 @@ async def run_fanout_cell(
         context,
         cell_id,
         results,
+        console,
         base,
         start_time,
         error=error,
         not_run=len(variant_names) - len(results),
         shows_displays=True,
     )
-
-
-def _heading(noun: str, name: str) -> str:
-    """The console line above what instance *name* printed."""
-    return f"[{noun}={name}]"
 
 
 async def _run_fanout_instances(
@@ -197,54 +201,84 @@ async def _run_fanout_instances(
     base: _CellProvenance,
     instances: list[tuple[str, str]],
     noun: str = "variant",
-) -> list[tuple[str, CellExecutionResult]]:
-    """Run each ``(instance name, what to call it)`` in sequence; report as each completes.
-    *noun* names one in the console (``_heading``). A worker that takes none of
-    ``_LOST_IN_A_ROW`` is not asked for the rest, which are then not in the results."""
-    results: list[tuple[str, CellExecutionResult]] = []
+    at_once: int = 1,
+) -> tuple[list[tuple[str, CellExecutionResult]], console_relay.Parts]:
+    """Run each ``(instance name, what to call it)``, *at_once* of them together; report as
+    each completes. *noun* names one in the console, ``[noun=…]``. A worker that takes none
+    of ``_LOST_IN_A_ROW`` is not asked for the rest, which are then not in the results. One
+    that takes some and refuses others is sent as many together as it takes."""
+    results: dict[int, CellExecutionResult] = {}
     context.variant_writes[cell_id] = []
     total = len(instances)
+    waiting = list(range(total))  # a heap: one put back goes before those after it
+    at_once = max(1, min(at_once, total))
+    under_way = 0
     lost_in_a_row = 0
-    async with console_relay.in_parts(host.id, cell_id) as console:
-        for index, (name, label) in enumerate(instances):
+    one_ended = asyncio.Event()  # a new one each time
+    telling = asyncio.Lock()  # the first one told begins the run on the page
+
+    async def run_in_turn(context: FanoutContext) -> None:
+        nonlocal under_way, lost_in_a_row, one_ended
+        patience = 1
+        while waiting and lost_in_a_row < _LOST_IN_A_ROW:
+            index = heapq.heappop(waiting)
+            ended_before, lost_before = len(results), lost_in_a_row
+            under_way += 1
+            name, label = instances[index]
+            part = console.parts[index]
             variant_start = time.time()
-            console.begin(_heading(noun, label))
             try:
-                res = await context.execute_python_cell(
-                    cell_id,
-                    source,
-                    timeout_seconds,
-                    start_time,
-                    materialize_upstreams=False,
-                    use_cache=use_cache,
-                    fanout_variant=name,
-                    cell_provenance=base,
-                )
+                with part.printing():
+                    res = await context.execute_python_cell(
+                        cell_id,
+                        source,
+                        timeout_seconds,
+                        start_time,
+                        materialize_upstreams=False,
+                        use_cache=use_cache,
+                        fanout_variant=name,
+                        cell_provenance=base,
+                    )
             finally:
                 # A failed instance leaves its run open, and runs are kept by cell id: the
                 # next instance's replaced it, still renewing a lease that refused reruns.
                 # Shielded, or a cancel would skip settling the build.
                 with anyio.CancelScope(shield=True):
                     await context.close_open_run(cell_id)
-            res = replace(
-                res,
-                stdout=console.end("stdout", res.stdout),
-                stderr=console.end("stderr", res.stderr),
-            )
-            results.append((label, res))
+                under_way -= 1
+                one_ended.set()
+                one_ended = asyncio.Event()
+            if (
+                res.remote_error_code in _NEVER_BEGAN
+                and not part.printed
+                and (under_way or len(results) > ended_before)
+            ):
+                # The others may have all the machines it gives: ask again as they end,
+                # less and less often.
+                heapq.heappush(waiting, index)
+                while under_way and len(results) < ended_before + patience:
+                    await one_ended.wait()
+                patience *= 2
+                continue
+            patience = 1
+            results[index] = res
+            part.finish("stdout", res.stdout)
+            part.finish("stderr", res.stderr)
+            part.end()
             if context.on_variant_complete is not None:
+                frame = {
+                    "cell_id": cell_id,
+                    "variant": label,
+                    # How many ended before it, whatever its place.
+                    "index": len(results) - 1,
+                    "total": total,
+                    "success": res.success,
+                    "duration_ms": int((time.time() - variant_start) * 1000),
+                    "error": res.error,
+                }
                 try:
-                    await context.on_variant_complete(
-                        {
-                            "cell_id": cell_id,
-                            "variant": label,
-                            "index": index,
-                            "total": total,
-                            "success": res.success,
-                            "duration_ms": int((time.time() - variant_start) * 1000),
-                            "error": res.error,
-                        }
-                    )
+                    async with telling:
+                        await context.on_variant_complete(frame)
                 except Exception:
                     logger.exception(
                         "on_variant_complete callback failed for cell %s variant %s",
@@ -252,12 +286,28 @@ async def _run_fanout_instances(
                         label,
                     )
             if res.remote_error_code in _NOT_TAKEN:
-                lost_in_a_row += 1
-                if lost_in_a_row == _LOST_IN_A_ROW:
-                    break
+                # Those already sent when one was lost went with it.
+                lost_in_a_row += lost_in_a_row == lost_before
             elif not res.cache_hit:  # a hit asked no worker
                 lost_in_a_row = 0
-    return results
+
+    headings = [f"[{noun}={label}]" for _, label in instances]
+    async with console_relay.in_parts(host.id, cell_id, headings) as console:
+        if at_once == 1:
+            await run_in_turn(context)
+        else:
+            tasks = [
+                asyncio.create_task(run_in_turn(lane)) for lane in context.side_by_side(at_once)
+            ]
+            try:
+                await asyncio.gather(*tasks)
+            finally:
+                # One that raised, or a cancel, ends them all; each stops its own job.
+                for task in tasks:
+                    task.cancel()
+                with anyio.CancelScope(shield=True):
+                    await asyncio.gather(*tasks, return_exceptions=True)
+    return [(instances[index][1], results[index]) for index in sorted(results)], console
 
 
 def _moved(results: list[tuple[str, CellExecutionResult]]) -> str | None:
@@ -281,6 +331,7 @@ def _finish_fanout(
     context: FanoutContext,
     cell_id: str,
     results: list[tuple[str, CellExecutionResult]],
+    console: console_relay.Parts,
     base: _CellProvenance,
     start_time: float,
     *,
@@ -293,8 +344,8 @@ def _finish_fanout(
     """The cell's result from its instances' (or *error*); record a good run's base key.
 
     With *shows_displays*, a good run shows every instance's displays in turn, each
-    saying which it is. *label* names an instance in the console (``[variant=…]``) and
-    on its displays: an ``@each`` item is an ``item``, not a variant (#1875).
+    saying which it is. *label* names an instance on its displays: an ``@each`` item is an
+    ``item``, not a variant (#1875).
     """
     writes = _merge_variant_writes(context.variant_writes.pop(cell_id, []))
     moved = _moved(results)
@@ -303,9 +354,7 @@ def _finish_fanout(
     # Each instance reads its own files; the cell's result depends on all of them.
     read_audit = merge([r.read_audit for _, r in results])
     mutation_warnings = [w for _, r in results for w in r.mutation_warnings]
-    joined = console_relay.Parts.joined
-    stdout = joined([(_heading(label, name), r.stdout) for name, r in results])
-    stderr = joined([(_heading(label, name), r.stderr) for name, r in results])
+    stdout, stderr = console.whole("stdout"), console.whole("stderr")
     failure_traceback = None
     failure_traceback_full = None
     if failures:
@@ -361,7 +410,7 @@ def _finish_fanout(
                 or cell is None
                 or cell.last_provenance_hash != base.provenance_hash
             ),
-            # Instances run in turn, so their costs add. One unpriced leaves the sum unknown.
+            # What the instances cost adds up. One unpriced leaves the sum unknown.
             hit_run_ms=(
                 sum(r.hit_run_ms for _, r in results)
                 if cache_hit and all(r.hit_run_ms for _, r in results)
@@ -429,6 +478,15 @@ async def run_each_cell(
     annotations = parse_annotations(source, CellLanguage.PYTHON)
     assert annotations.each is not None  # the cell is in the DAG's each_cells
     base = await context.compute_provenance(cell_id, source)
+    at_once = min(annotations.parallel or 1, MAX_PARALLEL)
+    worker = resolve_worker_spec(host.notebook_state, base.effective_worker)
+    if worker is None or not is_http_executor_worker(worker):
+        at_once = 1  # this machine's cores and memory are the notebook's own
+    if at_once > 1 and base.has_rw_mount:
+        return refused(
+            "@parallel does not run with a read-write mount: items that run at once would "
+            "write it over one another. Write to an @output_dir folder, or drop @parallel"
+        )
     if base.has_rw_mount or annotations.nocache:
         use_cache = False
 
@@ -465,7 +523,7 @@ async def run_each_cell(
                     "that would delete every row; nothing was written"
                 )
             context.each_items[cell_id] = {each.instance_name(item.key): item for item in items}
-            results = await _run_fanout_instances(
+            results, console = await _run_fanout_instances(
                 host,
                 context,
                 cell_id,
@@ -476,6 +534,7 @@ async def run_each_cell(
                 base=base,
                 instances=[(each.instance_name(item.key), item.key) for item in items],
                 noun="item",
+                at_once=at_once,
             )
         finally:
             context.each_items.pop(cell_id, None)
@@ -513,6 +572,7 @@ async def run_each_cell(
         context,
         cell_id,
         results,
+        console,
         base,
         start_time,
         error=error,
