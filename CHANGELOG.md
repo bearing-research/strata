@@ -49,12 +49,16 @@ Strata installs with uv, pipx, pip or conda, and brings the uv it needs.
 - **A hand-written cell in `notebook.toml` needs a `language`.**
 - **Infisical users install `strata-notebook[infisical]`.** The SDK is no longer in the base
   install.
+- **Servers that keep artifacts in S3 or GCS install `strata-notebook[s3]` or
+  `strata-notebook[gcs]`.** The base install reached both before, and now it does not start
+  with either.
 - **Python code that imports the artifact store** imports it from `vestigo`:
   `strata.artifact.store` is now `vestigo.store`, for example.
 - **Servers:** in service mode a mount's options can no longer name credentials or endpoints;
   they go in the server's named credentials. `PUT /v1/admin/notebook-credentials` needs
-  `notebook_credential_paths` and `notebook_credential_writers` in every body. The metric
-  `strata_http_requests_total` now has labels, so sum it for the total.
+  `notebook_credential_paths`, `notebook_credential_writers` and
+  `notebook_credential_read_cost` in every body. The metric `strata_http_requests_total` now
+  has labels, so sum it for the total.
 
 ### Added
 
@@ -1284,11 +1288,11 @@ Strata installs with uv, pipx, pip or conda, and brings the uv it needs.
   after the upgrade every named artifact over a table reports stale once, and
   materializing a transform or scan over a table builds a new artifact rather
   than reusing the old one. (#1220, #1260)
-- **`PUT /v1/admin/notebook-credentials` requires `notebook_credential_paths`
-  and `notebook_credential_writers` in every body.** Leaving one out used to
+- **`PUT /v1/admin/notebook-credentials` requires `notebook_credential_paths`,
+  `notebook_credential_writers` and `notebook_credential_read_cost` in every body.** Leaving one out used to
   reset it, which lifted a restriction without anyone saying so; it is now
-  refused with `422` naming the field. Send `{}` for no path restrictions and
-  `null` for writers unset. (#1265)
+  refused with `422` naming the field. Send `{}` for no path restrictions or
+  rates and `null` for writers unset. (#1265)
 - **`strata_http_requests_total` is labelled by `method`, `route` and
   `status`.** It was one number. `route` is the matched route's template
   (`/v1/artifacts/{artifact_id}/v/{version}`), or `unmatched` for a request
