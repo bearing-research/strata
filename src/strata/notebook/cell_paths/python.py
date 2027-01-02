@@ -23,7 +23,7 @@ import anyio.to_thread
 from vestigo import checkpoint_files
 from vestigo.provenance import derive_subkey
 
-from strata.notebook import console_relay, runs
+from strata.notebook import console_relay, each, runs
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.cell_paths.context import (
     _ARTIFACT_EXT_BY_CONTENT_TYPE,
@@ -744,6 +744,12 @@ async def run_python_cell(
                 prov = prov.over_mounts(prepared_mounts)
                 provenance_hash = run_key(prov)
 
+            dispatched_mounts = mount_specs
+            if each_item is not None and each_item.uri is not None:
+                each_spec = parse_annotations(source, CellLanguage.PYTHON).each
+                assert each_spec is not None  # it has an item
+                dispatched_mounts = each.mounts_of_item(mount_specs, each_spec, each_item)
+
             # A run here or on an HTTP worker is an execution of the notebook's ledger: a
             # build with an attempt whose lease this process renews, open until its outputs
             # are stored. A remote one's transport build is another row, in the server's store.
@@ -809,7 +815,7 @@ async def run_python_cell(
                     worker_spec,
                     source,
                     input_specs,
-                    mount_specs,
+                    dispatched_mounts,
                     output_dir,
                     Path(result_tmpdir),
                     venv_path,

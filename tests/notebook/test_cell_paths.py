@@ -1634,6 +1634,7 @@ class TestFanout:
             "write_back": lambda *_args: None,
             "store_console_outputs": lambda *_args, **_kwargs: None,
             "prepare_mounts": nothing,
+            "mount_files": lambda _mount, _glob: ("", {}),
             "input_refs": lambda _cell_id: {"in": "strata://artifact/in@v=1"},
             "fetch_params": lambda _cell_id: {"fetched_doi": '{"u": "10.5061/x"}'},
             "write_cell_tables": lambda *_args: None,
@@ -1684,6 +1685,31 @@ class TestFanout:
             return prepared
 
         return specs, prepared, prepare_mounts
+
+    @pytest.mark.parametrize(
+        ("codes", "ran"),
+        [
+            # Two in a row that no worker answered for; a time out is an answer.
+            ([None, "REQUEST_FAILED", "REQUEST_FAILED", None], 3),
+            (["REQUEST_FAILED", None, "REQUEST_FAILED", None], 4),
+            (["REQUEST_FAILED", "TIMEOUT", "TIMEOUT", "REQUEST_FAILED"], 4),
+        ],
+    )
+    async def test_a_worker_lost_twice_in_a_row_ends_the_run(self, codes, ran):
+        answers = iter(codes)
+
+        async def execute_python_cell(cell_id, *_args, **_kwargs):
+            code = next(answers)
+            return CellExecutionResult(
+                cell_id=cell_id, success=code is None, error=code, remote_error_code=code
+            )
+
+        host, context, _calls = self._fakes(self._base(), execute_python_cell=execute_python_cell)
+
+        result = await self._run_fanout(host, context, variants=("a", "b", "c", "d"))
+
+        assert len(list(answers)) == 4 - ran
+        assert ("so 1 more did not run" in result.error) == (ran == 3)
 
     @pytest.mark.parametrize(("mode", "tail"), [("overwrite", ""), ("sync", " on=id")])
     async def test_a_write_that_replaces_runs_no_variant(self, mode, tail):
@@ -4524,7 +4550,7 @@ class TestPython:
 
     async def test_an_item_binds_as_a_mount_of_its_own_file(self, monkeypatch, tmp_path):
         spec, mount = self._listed_mount()
-        item = SimpleNamespace(instance="inst", path=tmp_path / "a.csv", digest="digest")
+        item = SimpleNamespace(instance="inst", path=tmp_path / "a.csv", uri=None, digest="d")
         prov = self._prov(mount_specs=[spec])
         host, context, calls = self._fakes(
             monkeypatch,
@@ -4543,7 +4569,7 @@ class TestPython:
         assert calls.prepared == [[]]
         bound = calls.dispatched[0][1]["resolved_mounts"]
         assert bound["raw"] is mount
-        assert bound["path"].fingerprint == "digest"
+        assert bound["path"].fingerprint == "d"
         assert bound["path"].local_path == item.path
         assert bound["path"].spec.mode == MountMode.READ_ONLY
 

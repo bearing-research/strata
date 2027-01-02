@@ -26,7 +26,7 @@ from strata.artifact.transfer import copy_chain
 from strata.notebook import each, output_dirs
 from strata.notebook.datasets import DatasetError, content_type_of
 from strata.notebook.executor import CellExecutor, is_cell_batchable
-from strata.notebook.models import CellStatus, WorkerBackendType, WorkerSpec
+from strata.notebook.models import CellStatus
 from strata.notebook.ops import _cell_view_from_wire
 from strata.notebook.parser import parse_notebook
 from strata.notebook.routes import get_cell_folder
@@ -1475,21 +1475,6 @@ class TestOtherSurfaces:
         assert nb.ran() == []
         assert "first 1" in result.stdout and "first 2" in result.stdout
         assert "second" not in result.stdout
-
-    async def test_a_remote_worker_is_refused(self, tmp_path):
-        cell = "# @worker gpu\n# @each s in samples\nout = s\n"
-        nb = Notebook(tmp_path, "samples = [1]\n", cell, READER)
-        nb.session.notebook_state.workers = [
-            WorkerSpec(
-                name="gpu", backend=WorkerBackendType.EXECUTOR, config={"url": "http://nowhere"}
-            )
-        ]
-        await nb.good("a")
-
-        result = await nb.run("b")
-
-        assert not result.success
-        assert "local worker" in result.error
 
     async def test_an_instance_does_not_load_the_collection(self, tmp_path):
         cell = "# @each s in samples\nout = 'samples' in globals()\n"

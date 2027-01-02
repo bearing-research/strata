@@ -434,6 +434,14 @@ async def dispatch_http(
                 "# @output_dir folder, as an input; upgrade strata on it"
             )
         input_specs = await anyio.to_thread.run_sync(_pack_folder_inputs, input_specs, output_dir)
+    each = parse_annotations(source, CellLanguage.PYTHON).each
+    if each is not None and any(mount.name == each["name"] for mount in mount_specs):
+        # An older worker would hand the cell a folder holding the file.
+        if not await worker_advertises(worker_spec, "each_files"):
+            raise RuntimeError(
+                f"worker {worker_spec.name!r} does not run # @each over a mount, or could "
+                "not be asked whether it does; upgrade strata on it"
+            )
     for mount in mount_specs:
         if parse_mount_uri(mount.uri)[0] == "file":
             raise RuntimeError(

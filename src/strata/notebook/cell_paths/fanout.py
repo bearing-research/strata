@@ -18,12 +18,12 @@ from strata.notebook import console_relay, each, output_dirs, runs
 from strata.notebook.annotations import parse_annotations
 from strata.notebook.cell_paths.context import _writes_entry
 from strata.notebook.execution_result import CellExecutionResult, hit_console
-from strata.notebook.models import CellLanguage, MountMode, TableWriteSpec, WorkerBackendType
-from strata.notebook.mounts import MountWrite, moved_key, moved_parts
+from strata.notebook.models import CellLanguage, MountMode, MountSpec, TableWriteSpec
+from strata.notebook.mounts import MountWrite, moved_key, moved_parts, parse_mount_uri
 from strata.notebook.read_audit import merge
 from strata.notebook.serializer import json_beside_rds
 from strata.notebook.table_writes import StagedOutput, TableWriteError, write_back_failed
-from strata.notebook.workers import resolve_worker_spec
+from strata.notebook.workers import is_http_executor_worker, resolve_worker_spec
 
 if TYPE_CHECKING:
     from strata.notebook.executor import _CellProvenance
@@ -31,6 +31,10 @@ if TYPE_CHECKING:
     from strata.notebook.mounts import ResolvedMount
 
 logger = logging.getLogger(__name__)
+
+# This many instances in a row that a worker gave no result for end the run: one can be the
+# item's own doing (it took the machine down), and the next says whether the worker is there.
+_LOST_IN_A_ROW = 2
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,8 @@ class FanoutContext:
     write_back: Callable[..., None]
     store_console_outputs: Callable[..., None]
     prepare_mounts: Callable[..., Awaitable[dict[str, ResolvedMount]]]
+    # A remote mount's fingerprint, and the address and version of each file a glob names.
+    mount_files: Callable[[MountSpec, str | None], tuple[str, dict[str, tuple[str, str]]]]
     input_refs: Callable[[str], dict[str, str]]
     fetch_params: Callable[[str], dict[str, str]]
     write_cell_tables: Callable[..., None]
@@ -156,7 +162,15 @@ async def run_fanout_cell(
                 with anyio.CancelScope(shield=True):
                     await runs.mint_after(host.path, cell_id)
     return _finish_fanout(
-        host, context, cell_id, results, base, start_time, error=error, shows_displays=True
+        host,
+        context,
+        cell_id,
+        results,
+        base,
+        start_time,
+        error=error,
+        not_run=len(variant_names) - len(results),
+        shows_displays=True,
     )
 
 
@@ -179,10 +193,12 @@ async def _run_fanout_instances(
     noun: str = "variant",
 ) -> list[tuple[str, CellExecutionResult]]:
     """Run each ``(instance name, what to call it)`` in sequence; report as each completes.
-    *noun* names one in the console (``_heading``)."""
+    *noun* names one in the console (``_heading``). A worker that answers none of
+    ``_LOST_IN_A_ROW`` is not asked for the rest, which are then not in the results."""
     results: list[tuple[str, CellExecutionResult]] = []
     context.variant_writes[cell_id] = []
     total = len(instances)
+    lost_in_a_row = 0
     async with console_relay.in_parts(host.id, cell_id) as console:
         for index, (name, label) in enumerate(instances):
             variant_start = time.time()
@@ -229,6 +245,11 @@ async def _run_fanout_instances(
                         cell_id,
                         label,
                     )
+            # A time out is the item's: the worker answered for it.
+            lost = res.remote_error_code not in (None, "TIMEOUT")
+            lost_in_a_row = lost_in_a_row + 1 if lost else 0
+            if lost_in_a_row == _LOST_IN_A_ROW:
+                break
     return results
 
 
@@ -257,6 +278,7 @@ def _finish_fanout(
     start_time: float,
     *,
     error: str | None = None,
+    not_run: int = 0,
     instance_noun: str = "Fan-out variant",
     label: str = "variant",
     shows_displays: bool = False,
@@ -286,6 +308,9 @@ def _finish_fanout(
         if first.traceback:
             failure_traceback = f"{instance_noun} '{first_name}' failed:\n{first.traceback}"
         failure_traceback_full = first.traceback_full
+        if not_run:
+            stopped = f"The worker gave no result twice in a row, so {not_run} more did not run."
+            error = f"{error}\n{stopped}"
     if error is not None:
         aggregate = CellExecutionResult(
             cell_id=cell_id,
@@ -389,9 +414,6 @@ async def run_each_cell(
     annotations = parse_annotations(source, CellLanguage.PYTHON)
     assert annotations.each is not None  # the cell is in the DAG's each_cells
     base = await context.compute_provenance(cell_id, source)
-    worker = resolve_worker_spec(host.notebook_state, base.effective_worker)
-    if worker is None or worker.backend != WorkerBackendType.LOCAL:
-        return refused("@each runs on the local worker only")
     if base.has_rw_mount or annotations.nocache:
         use_cache = False
 
@@ -479,6 +501,7 @@ async def run_each_cell(
         base,
         start_time,
         error=error,
+        not_run=len(items) - len(results),
         instance_noun="Item",
         label="item",
         shows_displays=True,
@@ -616,6 +639,21 @@ async def _list_each_items(
             raise each.EachError(f"@each over the mount `{source}` takes glob=, not key=")
         if mount.mode != MountMode.READ_ONLY:
             raise each.EachError(f"@each over `{source}`: the mount must be read-only")
+        worker = resolve_worker_spec(host.notebook_state, base.effective_worker)
+        if worker is not None and is_http_executor_worker(worker):
+            if parse_mount_uri(mount.uri)[0] == "file":
+                raise each.EachError(
+                    f"@each over `{source}`: it is a folder on this machine, which the worker "
+                    f"{worker.name!r} cannot read; use a bucket, or a cell before this one that "
+                    "reads the files into a dict"
+                )
+            try:
+                fingerprint, files = await anyio.to_thread.run_sync(
+                    context.mount_files, mount, spec.get("glob")
+                )
+            except ValueError as exc:
+                raise each.EachError(f"@each over `{source}`: {exc}") from exc
+            return each.items_of_files(files), base.over_listing(mount, fingerprint)
         prepared = await context.prepare_mounts(base.mount_specs, cell_id, only=_each_files(spec))
         # A read-write mount gets its own staging per instance.
         context.each_listed[cell_id] = {

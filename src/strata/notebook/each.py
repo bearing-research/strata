@@ -20,6 +20,7 @@ from typing import Any
 
 import cellgraph as cg
 
+from strata.notebook.models import MountSpec
 from strata.notebook.mounts import (
     _sha256,
     digest_cache,
@@ -51,6 +52,8 @@ class EachItem:
     value: bytes | None = None
     # The file, for an item of a mount.
     path: Path | None = None
+    # The file's own address, for an item of a mount the cell's worker reads.
+    uri: str | None = None
 
     @property
     def instance(self) -> cg.Item:
@@ -171,6 +174,27 @@ def items_of_mount(
                 digest = _sha256(handle)
         items.append(EachItem(key=relative, digest=digest, path=path))
     return items
+
+
+def items_of_files(files: Mapping[str, tuple[str, str]]) -> list[EachItem]:
+    """One item per file of a remote mount, by its relative path, from each file's address
+    and listed version: for a worker, which downloads the one file it runs on."""
+    return [
+        EachItem(key=relative, digest=version, uri=uri)
+        for relative, (uri, version) in files.items()
+    ]
+
+
+def mounts_of_item(
+    mounts: list[MountSpec], spec: Mapping[str, str], item: EachItem
+) -> list[MountSpec]:
+    """What a worker mounts to run *item*: its file under the item's name, and not the
+    mount it was listed from."""
+    source = next(mount for mount in mounts if mount.name == spec["source"])
+    return [
+        *(mount for mount in mounts if mount.name not in (spec["source"], spec["name"])),
+        source.model_copy(update={"name": spec["name"], "uri": item.uri}),
+    ]
 
 
 def instance_id(manifest_id: str, key: str) -> str:

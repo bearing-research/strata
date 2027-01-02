@@ -62,7 +62,7 @@ INFO:     Uvicorn running on http://127.0.0.1:9000
 curl http://localhost:9000/health
 ```
 
-Expected response (`locked_environments` is `false` when the worker finds no uv: a `STRATA_UV` naming no file, or an install without the bundled uv and none on `PATH`; `languages` adds `"r"` when `Rscript` is installed, `locked_r_environments` is `true` when that R can load `renv`, `launch_id` is set only on a worker Strata [launched over SSH](#run-cells-on-a-machine-you-can-ssh-to), and `hardware` lists what the machine reports). `output_dirs` says the worker returns a cell's `# @output_dir` folders and `folder_inputs` that it takes another cell's folder as an input; `mount_cache_probe` says it answers `POST /v1/mount-cache/cached` (behind the same bearer token as `/v1/execute`) with how much of each read-only mount its cache already holds, so the server can tell what a run would download:
+Expected response (`locked_environments` is `false` when the worker finds no uv: a `STRATA_UV` naming no file, or an install without the bundled uv and none on `PATH`; `languages` adds `"r"` when `Rscript` is installed, `locked_r_environments` is `true` when that R can load `renv`, `launch_id` is set only on a worker Strata [launched over SSH](#run-cells-on-a-machine-you-can-ssh-to), and `hardware` lists what the machine reports). `output_dirs` says the worker returns a cell's `# @output_dir` folders and `folder_inputs` that it takes another cell's folder as an input; `each_files` says it runs an `# @each` item that is a file of a bucket; `mount_cache_probe` says it answers `POST /v1/mount-cache/cached` (behind the same bearer token as `/v1/execute`) with how much of each read-only mount its cache already holds, so the server can tell what a run would download:
 
 ```json
 {
@@ -77,6 +77,7 @@ Expected response (`locked_environments` is `false` when the worker finds no uv:
       "cancel": true,
       "output_dirs": true,
       "folder_inputs": true,
+      "each_files": true,
       "locked_environments": true,
       "locked_r_environments": false,
       "mount_cache_probe": true,
@@ -658,6 +659,8 @@ embeddings = model.encode(abstracts, batch_size=256)
 The worker annotation is the **only** change needed; the cell code itself is identical to local execution. On a worker that runs locked environments the cell gets the notebook's own packages; on one that does not, the worker's image needs them installed.
 
 A [loop cell](../guides/cells/loops-and-variants.md#loop-cells) is the exception: it runs only on the notebook's own server, so a `# @loop` cell sent to a remote worker (by its `# @worker` or the notebook's default) fails before it starts. Give it `# @worker local`, or run the part that needs the worker in an ordinary cell.
+
+An [`# @each`](../reference/annotations/python.md#each) cell sends one job per item, one after another, so a sweep takes one warm machine rather than a cold start per item. An item that is a file must be in a bucket, and its job downloads that file alone. When two items in a row come back with no result (the worker is gone, or its dispatcher refuses them), the rest are not sent.
 
 A worker cell runs in a `work/` directory made for the run and removed with it, so a file it writes by a relative path does not come back. To keep files from a worker run, write them to an [`# @output_dir`](../reference/annotations/python.md#output_dir) folder, which the worker returns with the result. A worker whose `/health` does not advertise `output_dirs` (or `folder_inputs`, for a cell that reads another cell's folder), or that cannot be asked, is refused before the cell runs.
 
