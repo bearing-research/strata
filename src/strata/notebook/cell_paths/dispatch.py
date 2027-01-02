@@ -64,6 +64,10 @@ logger = logging.getLogger(__name__)
 # Module-level so a test can make polling immediate.
 _JOB_POLL_SECONDS = 1.0
 
+# How long an accepted job's URL may go unanswered before the job is given up. A dispatcher
+# being deployed is back well within it, and its jobs went on meanwhile.
+_JOB_PATIENCE_SECONDS = 60.0
+
 # Patchable for the same reason.
 _monotonic = time.monotonic
 
@@ -1234,7 +1238,8 @@ async def await_accepted_job(
     Queueing, booting and env pulls count against
     ``worker_provisioning_timeout_seconds``; the cell's timeout starts when
     the job reports ``running``. Either deadline cancels the job, as does a
-    poll that fails or cannot be read. The job URL
+    poll that is refused or cannot be read, and ``_JOB_PATIENCE_SECONDS`` with
+    no answer (no connection, or a proxy's 502, 503 or 504). The job URL
     answers ``{"state": ...}`` (``queued``/``provisioning``/``starting``,
     ``running``, then ``finished``/``failed`` with ``status_code`` and
     ``result`` or ``error``); that response is handled as a synchronous one.
@@ -1273,8 +1278,22 @@ async def await_accepted_job(
     started = _monotonic()
     running_since: float | None = None
     queue_shown: tuple[int | None, str | None] = (None, None)
+    unanswered_since: float | None = None
+    may_have_run = False
+
+    def may_come_back() -> bool:
+        # The cell's own deadline waits too: the worker holds it, and a cell that ended in
+        # time while nobody answered is not a timeout.
+        nonlocal unanswered_since, may_have_run
+        may_have_run = True
+        now = _monotonic()
+        if unanswered_since is None:
+            unanswered_since = now
+        return now - unanswered_since < _JOB_PATIENCE_SECONDS
+
     async with httpx.AsyncClient(timeout=30.0) as client:
         while True:
+            receiving = False
             try:
                 async with client.stream("GET", job_url, headers=headers) as reply:
                     if (
@@ -1282,10 +1301,14 @@ async def await_accepted_job(
                         and reply.status_code == 200
                         and reply.headers.get("content-type", "").startswith("application/x-tar")
                     ):
+                        receiving = True
                         await receive_bundle(reply)
                         return reply
                     await reply.aread()
             except httpx.HTTPError as exc:
+                if not receiving and may_come_back():
+                    await asyncio.sleep(_JOB_POLL_SECONDS)
+                    continue
                 # The job outlives this request; a failed poll must stop it or the machine runs
                 # on for a build already marked failed.
                 await cancel()
@@ -1295,6 +1318,9 @@ async def await_accepted_job(
                     remote_build_state="failed",
                     remote_error_code="REQUEST_FAILED",
                 ) from exc
+            if reply.status_code in (502, 503, 504) and may_come_back():
+                await asyncio.sleep(_JOB_POLL_SECONDS)
+                continue
             if reply.status_code != 200:
                 await cancel()
                 raise RemoteExecutionError(
@@ -1303,6 +1329,7 @@ async def await_accepted_job(
                     remote_build_state="failed",
                     remote_error_code="JOB_STATUS_FAILED",
                 )
+            unanswered_since = None
             try:
                 job = reply.json()
                 state = str(job.get("state", ""))
@@ -1322,10 +1349,11 @@ async def await_accepted_job(
                 return httpx.Response(
                     status_code,
                     json=content,
-                    extensions={"strata_ran": running_since is not None},
+                    extensions={"strata_ran": may_have_run},
                 )
 
             now = _monotonic()
+            may_have_run = state == "running" or running_since is not None
             if state == "running":
                 # A running job has no place in line, but may say where it runs.
                 shown = (None, _queue_report(job)[1])

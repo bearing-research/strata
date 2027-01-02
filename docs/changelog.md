@@ -1260,6 +1260,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Fixed
 
+- **A cell on a remote worker outlives a restart of its dispatcher.** One request about it that
+  went unanswered failed the cell and stopped its machine. Strata now keeps asking for a
+  minute. (#1965)
 - **`strata migrate` takes a target Strata was started on.** The steps in the docs start the
   server on the new database first, which left a mark there, and the migration then refused
   the database as already holding rows. (#1963)
