@@ -171,6 +171,7 @@ class TestWhereTheServerPolls:
             raise httpx.ConnectError("connection reset")
 
         monkeypatch.setattr(httpx.AsyncClient, "send", _fail)
+        monkeypatch.setattr("strata.notebook.cell_paths.dispatch._JOB_PATIENCE_SECONDS", 0)
 
         with pytest.raises(RemoteExecutionError) as raised:
             await executor._await_accepted_job(

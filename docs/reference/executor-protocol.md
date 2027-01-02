@@ -457,7 +457,10 @@ so a machine that takes 45 s to boot doesn't spend a 60 s cell's budget. At
 response a synchronous worker would have given, and are handled the same way.
 If either deadline passes, the server cancels the job through
 `/v1/executions/{build_id}/cancel` and fails the cell with
-`PROVISIONING_TIMEOUT` or `TIMEOUT`. While the job is being provisioned, the
+`PROVISIONING_TIMEOUT` or `TIMEOUT`. A job URL that does not answer (no
+connection, or a `502`, `503` or `504`) is asked again for 60 seconds before the
+server gives the job up, so a dispatcher can restart while its jobs run; any
+other status than `200` ends the cell at once. While the job is being provisioned, the
 cell's badge reads "starting". A worker that answers synchronously needs no
 change.
 

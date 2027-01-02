@@ -994,8 +994,34 @@ class TestAwaitAcceptedJob:
         assert reply.status_code == 502
         assert reply.json() == {"detail": "job failed"}
 
-    async def test_a_failed_poll_stops_the_job(self, http, clock):
-        http.answers.append(httpx.ConnectError("down"))
+    async def test_a_dispatcher_that_comes_back_still_has_the_job(self, http, clock):
+        """A deploy: nobody there, then the proxy in front saying so, then the job."""
+        clock.step = 1.0
+        away = [httpx.ConnectError("down"), httpx.Response(503, text="no machine")] * 12
+        running = httpx.Response(200, json={"state": "queued"})
+        done = httpx.Response(200, json={"state": "finished", "result": {"ok": 1}})
+        # Twice: each time it is away is a wait of its own.
+        http.answers += [*away, running, *away, done]
+
+        reply, cancelled = await self._await()
+
+        assert reply.json() == {"ok": 1}
+        assert cancelled == []
+
+    async def test_a_bundle_cut_off_is_not_waited_for(self, http, clock):
+        http.answers.append(httpx.Response(200, headers={"content-type": "application/x-tar"}))
+
+        async def receive(reply):
+            raise httpx.ReadError("cut off")
+
+        with pytest.raises(RemoteExecutionError, match="cut off") as raised:
+            await self._await(receive_bundle=receive)
+
+        assert raised.value.cancelled == [True]
+
+    async def test_a_job_unanswered_too_long_is_stopped(self, http, clock):
+        clock.step = 31.0
+        http.answers += [httpx.ConnectError("down")] * 3
 
         with pytest.raises(RemoteExecutionError, match="while it had the cell: down") as raised:
             await self._await()
@@ -1003,6 +1029,16 @@ class TestAwaitAcceptedJob:
         # As a worker not reached at all: the page marks it unavailable.
         assert raised.value.remote_error_code == "REQUEST_FAILED"
         assert raised.value.remote_build_state == "failed"
+        assert raised.value.cancelled == [True]
+
+    async def test_a_proxy_with_nobody_behind_it_too_long_stops_the_job(self, http, clock):
+        clock.step = 31.0
+        http.answers += [httpx.Response(503, text="no machine")] * 3
+
+        with pytest.raises(RemoteExecutionError, match="returned 503") as raised:
+            await self._await()
+
+        assert raised.value.remote_error_code == "JOB_STATUS_FAILED"
         assert raised.value.cancelled == [True]
 
     async def test_a_refused_poll_stops_the_job(self, http, clock):
