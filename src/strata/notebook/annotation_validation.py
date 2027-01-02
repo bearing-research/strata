@@ -476,7 +476,7 @@ def _value_problem(key: str, value: str, language: CellLanguage) -> tuple[str, s
         return "env_malformed", "expected `@env KEY=value`"
     if key == "temperature" and not _positive(value, float, allow_zero=True):
         return code, "expected a number, 0 or more"
-    if key in ("max_tokens", "validate_retries") and not _positive(value, int):
+    if key in ("max_tokens", "validate_retries", "parallel") and not _positive(value, int):
         return code, "expected a positive integer"
     if key == "output" and value not in ("json", "text"):
         return code, "expected json or text"

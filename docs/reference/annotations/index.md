@@ -15,6 +15,7 @@
 | [`@write_table`](python.md#write_table) | Write a variable into an Iceberg table. |
 | [`@output_dir`](python.md#output_dir) | A folder whose files are an output. |
 | [`@each`](python.md#each) | Run once per file or row, each cached on its own. |
+| [`@parallel`](python.md#parallel) | How many of those a worker is sent at once. |
 | [`@nocache`](python.md#nocache) | Always run; never serve a cached result. |
 | [`@stochastic`](python.md#stochastic) | Every run is a sample: it always runs and keeps its outputs. |
 | [`@after`](python.md#after) | An edge from another cell with no variable, keyed on its last run. |

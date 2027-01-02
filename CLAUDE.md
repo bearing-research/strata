@@ -438,7 +438,7 @@ per-cell configuration surface.
 Python cells: `name`, `worker`, `timeout`, `env KEY=VALUE`,
 `mount <name> <uri> [ro|rw]`, `table`, `fetch`, `dataset`,
 `write_table <var> <table> append|overwrite|merge|sync`, `output_dir <name>`,
-`each <name> in <source> [key=] [glob=]`,
+`each <name> in <source> [key=] [glob=]`, `parallel <n>` (on a worker),
 `nocache`, `stochastic`, `after`, `reads <name> ...`, `loop max_iter= carry= [start_from=]`,
 `loop_until <expr>`.
 

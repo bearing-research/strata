@@ -1,6 +1,6 @@
-// How far a fan-out (`@per_variant`, `@each`) has come. Its instances run one after another, so
-// the latest one's position says how many are done, also in a page opened mid-run, which the
-// server tells only of the failed ones and the latest.
+// How far a fan-out (`@per_variant`, `@each`) has come. An instance's index is how many ended
+// before it, so the latest one's says how many are done, also in a page opened mid-run, which
+// the server tells only of the failed ones and the latest.
 import type { VariantProgress } from '../types/notebook'
 
 export function parseVariantProgress(raw: Record<string, unknown>): VariantProgress {

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -278,3 +281,130 @@ async def test_a_worker_that_answers_no_item_is_not_asked_for_all_of_them(tmp_pa
     assert "so 7 more did not run" in result.error
     # What the page marks the worker unavailable by.
     assert (result.remote_worker, result.remote_error_code) == ("gpu", "REQUEST_FAILED")
+
+
+def _together(tmp_path: Path, count: int, annotations: str = "") -> str:
+    """A sweep whose every item waits until *count* run at once; the first ends last."""
+    return f"""# @worker gpu
+# @each s in samples
+{annotations}import pathlib, time
+here = pathlib.Path({str(tmp_path / "here")!r})
+here.mkdir(exist_ok=True)
+(here / str(s["n"])).touch()
+print("began", s["n"], flush=True)
+end = time.monotonic() + 30
+while len(list(here.iterdir())) < {count}:
+    assert time.monotonic() < end, "ran alone"
+    time.sleep(0.02)
+while s["n"] == 1 and not (here / "last").exists():
+    assert time.monotonic() < end, "nobody ended"
+    time.sleep(0.02)
+if s["n"] == {count}:
+    (here / "last").touch()
+print("ended", s["n"])
+out = s["n"] * 10
+"""
+
+
+async def test_items_run_at_once_and_each_has_its_own_console(tmp_path, worker):
+    nb = _notebook(
+        tmp_path,
+        worker,
+        "samples = [{'n': n} for n in range(1, 5)]\n",
+        _together(tmp_path, 4, "# @parallel 4\n"),
+        READER + "print(seen)\n",
+    )
+    await nb.good("a")
+    done = []
+
+    async def completed(frame):
+        done.append((frame["index"], frame["total"]))
+
+    executor = CellExecutor(nb.session)
+    executor.on_variant_complete = completed
+    source = nb.session.notebook_state.get_cell("b").source
+    result = await executor.execute_cell("b", source)
+
+    assert result.success, result.error
+    assert sorted(result.stdout.rstrip().split("\n\n")) == [
+        f"[item=n={n}]\nbegan {n}\nended {n}" for n in range(1, 5)
+    ]
+    assert done == [(index, 4) for index in range(4)]
+    assert "{'n=1': 10, 'n=2': 20, 'n=3': 30, 'n=4': 40}" in (await nb.good("c")).stdout
+    assert not executor._open_runs
+    # How many run at once is no part of what the cell computes.
+    assert (await nb.good("b", source.replace("@parallel 4", "@parallel 2"))).cache_hit
+    assert (await nb.good("b", source.replace("# @parallel 4\n", ""))).cache_hit
+
+
+async def test_a_cancelled_sweep_leaves_no_item_running(tmp_path, worker):
+    nb = _notebook(
+        tmp_path,
+        worker,
+        "samples = [{'n': n} for n in range(1, 4)]\n",
+        # One more than there are: every item waits.
+        _together(tmp_path, 4, "# @parallel 3\n"),
+        READER,
+    )
+    await nb.good("a")
+    run = asyncio.ensure_future(nb.run("b"))
+    async with asyncio.timeout(30):
+        while len(list((tmp_path / "here").glob("*"))) < 3:
+            await asyncio.sleep(0.02)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+    store = nb.session.get_artifact_manager().artifact_store
+    with contextlib.closing(sqlite3.connect(store.db_path)) as db:
+        states = [state for (state,) in db.execute("SELECT state FROM artifact_builds")]
+    assert sorted(states) == ["failed"] * 3 + ["ready"]
+
+
+async def test_items_of_a_cell_on_this_machine_still_run_in_turn(tmp_path):
+    cell = "# @each s in samples\n# @parallel 4\n" + _ALONE.format(str(tmp_path / "busy"))
+    nb = Notebook(tmp_path, "samples = [{'n': n} for n in range(3)]\n", cell, READER)
+    await nb.good("a")
+
+    await nb.good("b")
+
+
+_ALONE = """import pathlib, time
+busy = pathlib.Path({!r})
+busy.mkdir()
+time.sleep(0.2)
+busy.rmdir()
+out = s["n"]
+"""
+
+
+async def test_items_at_once_may_not_share_a_mount_they_write(tmp_path, worker):
+    cell = SWEEP.replace("# @each", "# @mount out s3://lab/out rw\n# @parallel 2\n# @each")
+    nb = _notebook(tmp_path, worker, "samples = [{'n': 1}, {'n': 2}]\n", cell, READER)
+    await nb.good("a")
+
+    assert "@parallel does not run with a read-write mount" in (await nb.run("b")).error
+
+
+async def test_the_badge_says_running_while_any_item_runs(tmp_path, monkeypatch):
+    said = []
+
+    async def broadcast(_session, _cell_id, _worker, phase, *, queue):
+        said.append((phase, queue[0]))
+
+    monkeypatch.setattr("strata.notebook.executor.broadcast_remote_phase", broadcast)
+    nb = Notebook(tmp_path, "samples = [1, 2]\n")
+    first, second = (
+        context.close_open_run.__self__ for context in CellExecutor(nb.session)._side_by_side(2)
+    )
+
+    await first._broadcast_remote_phase("a", None, "starting")
+    await second._broadcast_remote_phase("a", None, "starting")
+    await first._broadcast_remote_phase("a", None, "running")
+    await second._broadcast_remote_phase("a", None, "starting", queue=(3, None))
+    assert said == [("starting", None), ("running", None)]
+
+    await first._close_open_run("a")
+    await second._broadcast_remote_phase("a", None, "starting", queue=(1, None))
+    await second._broadcast_remote_phase("a", None, "running")
+    assert said[2:] == [("starting", 1), ("running", None)]

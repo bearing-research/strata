@@ -238,37 +238,77 @@ async def test_an_item_that_is_killed_keeps_what_it_printed(tmp_path, go, seen):
 @pytest.mark.asyncio
 async def test_a_workers_chunks_are_shown_as_their_instances_part(seen):
     """A signed worker numbers each instance's chunks from 0, and may send them out of turn."""
-    async with console_relay.in_parts("nb", "train") as console:
-        for name in ("a", "b"):
-            console.begin(f"[item={name}]")
-            async with console_relay.relaying(f"build-{name}", "nb", "train") as run:
-                await console_relay.deliver(f"build-{name}", "stdout", 1, f"{name}2\n")
-                await console_relay.deliver(f"build-{name}", "stdout", 0, f"{name}1\n")
-                assert run.received() == {"stdout": f"{name}1\n{name}2\n"}
-                await asyncio.wait_for(_until(lambda: f"{name}2" in _shown(seen, "stdout")), 5)
-                live = console_relay.live_console("nb", "train")
-                assert live == {"stdout": _shown(seen, "stdout")}, "with the headings"
-            console.end("stdout", f"{name}1\n{name}2\n{name}3\n")
+    async with console_relay.in_parts("nb", "train", ["[item=a]", "[item=b]"]) as console:
+        for name, part in zip("ab", console.parts, strict=True):
+            relaying = console_relay.relaying(f"build-{name}", "nb", "train")
+            with part.printing():
+                async with relaying as run:
+                    await console_relay.deliver(f"build-{name}", "stdout", 1, f"{name}2\n")
+                    await console_relay.deliver(f"build-{name}", "stdout", 0, f"{name}1\n")
+                    assert run.received() == {"stdout": f"{name}1\n{name}2\n"}
+                    await asyncio.wait_for(_until(lambda: f"{name}2" in _shown(seen, "stdout")), 5)
+                    live = console_relay.live_console("nb", "train")
+                    assert live == {"stdout": _shown(seen, "stdout")}, "with the headings"
+            part.finish("stdout", f"{name}1\n{name}2\n{name}3\n")
+            part.end()
         await asyncio.wait_for(_until(lambda: "b3" in _shown(seen, "stdout")), 5)
     assert _shown(seen, "stdout") == "[item=a]\na1\na2\na3\n\n[item=b]\nb1\nb2\nb3\n"
     # The next plain run of the cell is on its own again.
-    assert console_relay.register("later", "nb", "train").part_of is None
+    assert console_relay.register("later", "nb", "train").part is None
+
+
+@pytest.mark.asyncio
+async def test_of_instances_that_run_at_once_the_first_to_print_is_shown_first(seen):
+    """One at a time, so what was shown is the start of the result, whichever ends first."""
+
+    async def one(part, name, before, after):
+        with part.printing():
+            async with console_relay.relaying(f"build-{name}", "nb", "train"):
+                await console_relay.deliver(f"build-{name}", "stdout", 0, f"{name}1\n")
+                before.set()
+                await after.wait()
+            part.finish("stdout", f"{name}1\n{name}2\n")
+            part.end()
+
+    async with console_relay.in_parts("nb", "train", ["[c]", "[a]", "[b]", "[d]"]) as console:
+        # The fourth prints nothing, and the one before them all is the last to.
+        last, *parts = console.parts[:3]
+        parts.append(last)
+        console.parts[3].end()
+        begun = [asyncio.Event() for _ in parts]
+        go = [asyncio.Event() for _ in parts]
+        async with asyncio.TaskGroup() as tasks:
+            for part, name, *events in zip(parts, "abc", begun, go, strict=True):
+                tasks.create_task(one(part, name, *events))
+            for event in begun:
+                await event.wait()
+            go[1].set()  # the second ends first
+            await asyncio.wait_for(_until(lambda: "a1" in _shown(seen, "stdout")), 5)
+            await asyncio.wait_for(_until(lambda: parts[1].ended), 5)
+            assert console_relay.live_console("nb", "train") == {"stdout": "[a]\na1\n"}
+            go[0].set()
+            await asyncio.wait_for(_until(lambda: "c1" in _shown(seen, "stdout")), 5)
+            go[2].set()
+        await asyncio.wait_for(_until(lambda: "c2" in _shown(seen, "stdout")), 5)
+    assert _shown(seen, "stdout") == "[a]\na1\na2\n\n[b]\nb1\nb2\n\n[c]\nc1\nc2\n"
+    assert console.whole("stdout") == _shown(seen, "stdout")
 
 
 @pytest.mark.asyncio
 async def test_a_lost_instances_last_words_follow_a_long_console(seen):
     """Its result has only the end of what it printed, then what its process wrote."""
     epochs = "".join(f"epoch {n}\n" for n in range(20_000))
-    async with console_relay.in_parts("nb", "train") as console:
-        console.begin("[item=a]")
-        async with console_relay.relaying("build", "nb", "train") as run:
-            console_relay.feed("build", "stderr", epochs)
-            kept = run.received()["stderr"]
+    async with console_relay.in_parts("nb", "train", ["[item=a]"]) as console:
+        (part,) = console.parts
+        with part.printing():
+            async with console_relay.relaying("build", "nb", "train") as run:
+                console_relay.feed("build", "stderr", epochs)
+                kept = run.received()["stderr"]
         assert len(kept) < len(epochs)
-        whole = console.end("stderr", kept + "Fatal\n")
+        part.finish("stderr", kept + "Fatal\n")
+        part.end()
         await asyncio.wait_for(_until(lambda: "Fatal" in _shown(seen, "stderr")), 5)
-    assert whole == epochs + "Fatal\n"
-    assert _shown(seen, "stderr") == f"[item=a]\n{whole}"
+    assert _shown(seen, "stderr") == f"[item=a]\n{epochs}Fatal\n" == console.whole("stderr")
 
 
 async def _until(done) -> None:

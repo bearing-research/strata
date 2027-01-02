@@ -661,6 +661,22 @@ def _validate_each(each: Any, context: cg.ValidationContext) -> list[cg.Diagnost
     return diagnostics
 
 
+def _validate_parallel(parallel: Any, context: cg.ValidationContext) -> list[cg.Diagnostic]:
+    cell = context.cell
+    if parse_annotations(cell.source, cell.language).each is not None:
+        return []
+    return [
+        cg.Diagnostic(
+            "parallel_without_each",
+            cg.Severity.WARN,
+            "`@parallel` does nothing here: it says how many items of an `@each` cell run at once.",
+            cell.id,
+            "parallel",
+            _find_annotation_line(cell.source, "parallel", str(parallel), language=cell.language),
+        )
+    ]
+
+
 def cell_effects(meta: Mapping[str, Any], parsed: Mapping[str, Any]) -> list[cg.Effect]:
     """The effects of the three mount layers and of the inputs a cell binds."""
     language = meta.get("language")
@@ -700,6 +716,12 @@ def _strata_annotations() -> list[cg.Annotation]:
     return [
         cg.Annotation("worker", parse=_lenient(_last_value), in_key=False),
         cg.Annotation("timeout", parse=_lenient(_last_number(float)), in_key=False),
+        cg.Annotation(
+            "parallel",
+            parse=_lenient(_last_number(int)),
+            in_key=False,
+            validate=_validate_parallel,
+        ),
         cg.Annotation("env", parse=_read(cg.mark_stacked(_parse_env)), in_key=False),
         cg.Annotation(
             "mount",
@@ -906,6 +928,7 @@ def annotations_from(values: dict[str, Any], directives: list[cg.Directive]) -> 
         per_variant="per_variant" in values,
         per_variant_group=values.get("per_variant"),
         each=values.get("each"),
+        parallel=values.get("parallel"),
         after=values.get("after", []),
         reads=values.get("reads", []),
         app_hidden=app_hides(values.get("app")),

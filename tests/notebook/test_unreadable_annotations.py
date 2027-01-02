@@ -37,6 +37,7 @@ MALFORMED = {
     "output_dir": ("# @output_dir 1bad", "output_dir_unreadable"),
     "each": ("# @each path in", "each_malformed"),
     "output_schema": ("# @output_schema", "output_schema_unreadable"),
+    "parallel": ("# @parallel many", "parallel_unreadable"),
     "per_variant": ("# @per_variant a b", "per_variant_unreadable"),
     "reads": ("# @reads 1x", "reads_unreadable"),
     "sql": ("# @sql connection", "sql_unreadable"),

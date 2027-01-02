@@ -106,8 +106,9 @@ class DispatchContext:
 
 
 # A worker, or the dispatcher in front of it, that would not take the cell: no login, no
-# credit, no such worker, no room, no machine. 502 is left out: a cell can cause that.
-_REFUSED = frozenset({401, 402, 403, 404, 429, 503, 504})
+# credit, no such worker, no room, no machine. 502 and 504 are left out: a cell can cause
+# those.
+_REFUSED = frozenset({401, 402, 403, 404, 429, 503})
 
 
 def _said(exc: httpx.HTTPError) -> str:
@@ -115,15 +116,20 @@ def _said(exc: httpx.HTTPError) -> str:
     return str(exc) or f"no answer ({type(exc).__name__})"
 
 
-def _http_error_code(status_code: int) -> str:
-    return "WORKER_REFUSED" if status_code in _REFUSED else "EXECUTOR_HTTP_ERROR"
+def _refused(response: httpx.Response) -> bool:
+    """Whether the worker never ran the cell; a job that ran says so (``await_accepted_job``)."""
+    return response.status_code in _REFUSED and not response.extensions.get("strata_ran")
 
 
-def _answered(worker: str, status_code: int, detail: str) -> str:
+def _http_error_code(response: httpx.Response) -> str:
+    return "WORKER_REFUSED" if _refused(response) else "EXECUTOR_HTTP_ERROR"
+
+
+def _answered(worker: str, response: httpx.Response, detail: str) -> str:
     """What a cell says of *worker* answering it with an error."""
-    if status_code in _REFUSED:
+    if _refused(response):
         return f"Worker '{worker}' did not take the cell: {detail}"
-    return f"Worker '{worker}' failed while it had the cell (HTTP {status_code}): {detail}"
+    return f"Worker '{worker}' failed while it had the cell (HTTP {response.status_code}): {detail}"
 
 
 def _no_answer(worker: str, exc: httpx.HTTPError) -> str:
@@ -623,8 +629,8 @@ async def dispatch_http(
             await response.aread()
             detail = extract_remote_error(response)
             raise RemoteExecutionError(
-                _answered(worker_spec.name, response.status_code, detail),
-                remote_error_code=_http_error_code(response.status_code),
+                _answered(worker_spec.name, response, detail),
+                remote_error_code=_http_error_code(response),
             )
 
         protocol = response.headers.get(EXECUTOR_PROTOCOL_HEADER)
@@ -1076,13 +1082,13 @@ async def dispatch_signed(
             )
         ) from exc
 
-    def _executor_error(status_code: int, detail: str) -> RemoteExecutionError:
+    def _executor_error(response: httpx.Response, detail: str) -> RemoteExecutionError:
         """Fail the build for a non-200 answer, keeping the failure the build recorded."""
         build = build_store.get_build(build_id)
         inferred_error_code = (
             "FINALIZE_FAILED"
             if "Failed to finalize notebook bundle build" in detail
-            else _http_error_code(status_code)
+            else _http_error_code(response)
         )
         error_code = (
             build.error_code
@@ -1092,7 +1098,7 @@ async def dispatch_signed(
         error_message = (
             build.error_message
             if build is not None and build.state == "failed" and build.error_message
-            else _answered(worker_spec.name, status_code, detail)
+            else _answered(worker_spec.name, response, detail)
         )
         _mark_failed(
             error_message,
@@ -1146,7 +1152,7 @@ async def dispatch_signed(
             )
         if response.status_code != 200:
             detail = extract_remote_error(response)
-            raise await anyio.to_thread.run_sync(_executor_error, response.status_code, detail)
+            raise await anyio.to_thread.run_sync(_executor_error, response, detail)
 
         bundle_path = output_dir / "notebook-output-bundle.tar"
         await anyio.to_thread.run_sync(_fetch_bundle, bundle_path)
@@ -1313,7 +1319,11 @@ async def await_accepted_job(
                 content = job.get("result")
                 if content is None:
                     content = {"detail": job.get("error") or f"job {state}"}
-                return httpx.Response(status_code, json=content)
+                return httpx.Response(
+                    status_code,
+                    json=content,
+                    extensions={"strata_ran": running_since is not None},
+                )
 
             now = _monotonic()
             if state == "running":
@@ -1350,6 +1360,29 @@ async def await_accepted_job(
                         remote_error_code="PROVISIONING_TIMEOUT",
                     )
             await asyncio.sleep(_JOB_POLL_SECONDS)
+
+
+class SharedBadge:
+    """The badge of a cell whose runs go on at once: running while any of them is."""
+
+    def __init__(self) -> None:
+        self._runs: dict[int, tuple[str, tuple[int | None, str | None]]] = {}
+        self._shown: tuple[str, tuple[int | None, str | None]] | None = None
+
+    def tell(
+        self, run: int, phase: str, queue: tuple[int | None, str | None]
+    ) -> tuple[str, tuple[int | None, str | None]] | None:
+        """What the badge says now *run* is in *phase*; ``None`` when it says that already."""
+        self._runs[run] = (phase, queue)
+        running = [said for said in self._runs.values() if said[0] == "running"]
+        says = running[0] if running else self._runs[run]
+        if says == self._shown:
+            return None
+        self._shown = says
+        return says
+
+    def ended(self, run: int) -> None:
+        self._runs.pop(run, None)
 
 
 async def broadcast_remote_phase(

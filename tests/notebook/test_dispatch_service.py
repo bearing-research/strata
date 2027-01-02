@@ -970,6 +970,22 @@ class TestAwaitAcceptedJob:
         assert reply.status_code == 500
         assert reply.json() == {"detail": "boom"}
 
+    @pytest.mark.parametrize("ran", [False, True])
+    async def test_a_job_that_ran_was_not_refused(self, http, clock, ran):
+        """Its machine went away: the cell may have done its work in part."""
+        states = ["queued", "running"] if ran else ["queued"]
+        http.answers += [httpx.Response(200, json={"state": state}) for state in states]
+        http.answers.append(
+            httpx.Response(200, json={"state": "failed", "status_code": 503, "error": "gone"})
+        )
+
+        reply, _cancelled = await self._await()
+
+        assert dispatch._http_error_code(reply) == (
+            "EXECUTOR_HTTP_ERROR" if ran else "WORKER_REFUSED"
+        )
+        assert ("did not take" in dispatch._answered("w", reply, "gone")) != ran
+
     async def test_a_failed_job_with_nothing_said_is_a_bad_gateway(self, http, clock):
         http.answers.append(httpx.Response(200, json={"state": "failed"}))
 

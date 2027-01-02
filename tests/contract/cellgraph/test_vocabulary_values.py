@@ -128,7 +128,7 @@ def test_every_scenario_cell_reads_as_parse_annotations(name, tmp_path):
 
 def test_the_edges_cover_every_key():
     # ``stochastic`` is read by ``nocache``'s annotation, ``loop_until`` by ``loop``'s.
-    # ``each`` and ``reads`` came after the legacy parser these compare against, so they
+    # ``each``, ``parallel`` and ``reads`` came after the legacy parser these compare with: they
     # have no reading there.
     assert set(EDGES) | {
         "app",
@@ -136,5 +136,6 @@ def test_the_edges_cover_every_key():
         "output_schema",
         "loop_until",
         "each",
+        "parallel",
         "reads",
     } == set(strata_vocabulary().keys)
