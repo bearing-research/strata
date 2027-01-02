@@ -198,6 +198,7 @@ from strata.notebook.mounts import (
     STALENESS_READ_BYTES,
     HashProgress,
     MountCredentials,
+    MountFingerprinter,
     MountRead,
     MountResolver,
     MountWrite,
@@ -408,6 +409,16 @@ class _CellProvenance:
         if fingerprints == self.mount_fingerprints:
             return replace(self, prepared=prepared)
         return replace(self._rehashed(mount_fingerprints=fingerprints), prepared=prepared)
+
+    def over_listing(self, mount: MountSpec, fingerprint: str) -> _CellProvenance:
+        """:meth:`over_mounts` for one mount, which a worker reads and only it prepares."""
+        fingerprints = [
+            mount_component(mount, fingerprint) if part.startswith(f"{mount.name}:") else part
+            for part in self.mount_fingerprints
+        ]
+        if fingerprints == self.mount_fingerprints:
+            return self
+        return self._rehashed(mount_fingerprints=fingerprints)
 
     def _rehashed(self, **changes: Any) -> _CellProvenance:
         changed = replace(self, **changes)
@@ -1749,6 +1760,7 @@ class CellExecutor:
             write_back=self._write_back,
             store_console_outputs=self._store_console_outputs,
             prepare_mounts=self._prepare_mounts,
+            mount_files=self._mount_files,
             input_refs=self._input_refs,
             fetch_params=self._fetch_params,
             write_cell_tables=self._write_cell_tables,
@@ -2315,10 +2327,16 @@ class CellExecutor:
         self, cell_id: str | None, result: dict[str, Any], mount_specs: list[MountSpec]
     ) -> None:
         """A worker prepared the cell's mounts: keep what it reports they downloaded."""
-        if cell_id is not None:
-            self._mounts_moved.setdefault(cell_id, {}).update(
-                _worker_mount_bytes(result, mount_specs)
-            )
+        if cell_id is None:
+            return
+        moved = self._mounts_moved.setdefault(cell_id, {})
+        for name, downloaded in _worker_mount_bytes(result, mount_specs).items():
+            if cell_id in self._each_items and (each_spec := self._each_spec(cell_id)):
+                # An item is its source's: the mount the cell names.
+                name = each_spec["source"] if name == each_spec["name"] else name
+            # A fan-out's instances add up, and one that did not say leaves the sum unknown.
+            sofar = moved.get(name, 0)
+            moved[name] = None if downloaded is None or sofar is None else sofar + downloaded
 
     def forget_moved(self, cell_id: str) -> None:
         """A run of *cell_id* starts: what an earlier one read is not its own."""
@@ -2328,6 +2346,30 @@ class CellExecutor:
     def _moved(self, cell_id: str) -> tuple[dict[str, int | None], dict[str, int]]:
         """What *cell_id*'s run moved: by mount name, and by table URI."""
         return self._mounts_moved.get(cell_id, {}), self._tables_moved.get(cell_id, {})
+
+    def _each_spec(self, cell_id: str) -> dict[str, str] | None:
+        """What *cell_id*'s ``# @each`` names, if it has one."""
+        analysis = self.session.analysis
+        assert analysis is not None  # set with the DAG
+        return analysis.cells[cell_id].annotations.get("each")
+
+    def _mount_files(
+        self, cell_id: str, mount: MountSpec, glob: str | None
+    ) -> tuple[str, dict[str, tuple[str, str]]]:
+        """``MountFingerprinter.remote_files_sync`` with this notebook's credentials."""
+        self._mount_resolver.credential_resolver = self._credential_resolver()
+        fingerprint, files = MountFingerprinter.remote_files_sync(
+            mount, self._mount_resolver.storage_options(mount), glob
+        )
+        self._record_listing(cell_id, mount, fingerprint)
+        return fingerprint, files
+
+    def _record_listing(self, cell_id: str, mount: MountSpec, fingerprint: str) -> None:
+        """*cell_id*'s run reads *mount* as listed now: the bucket may have changed since
+        its key was made."""
+        reads = self._mount_reads.get(cell_id, {})
+        if read := reads.get(mount.uri):
+            reads[read.uri] = replace(read, version=mount_version(mount, fingerprint))
 
     async def _prepare_mounts(
         self,
@@ -2348,13 +2390,9 @@ class CellExecutor:
         self._mount_resolver.mount_cache = MountCache.from_config(self._lake_config())
         resolved = await self._mount_resolver.prepare_mounts(mount_specs, only=only)
         if cell_id is not None:
-            reads = self._mount_reads.get(cell_id, {})
             for mount in resolved.values():
-                # The bucket may have changed since the key was made: record what is read.
-                if mount.fingerprint is not None and (read := reads.get(mount.spec.uri)):
-                    reads[read.uri] = replace(
-                        read, version=mount_version(mount.spec, mount.fingerprint)
-                    )
+                if mount.fingerprint is not None:
+                    self._record_listing(cell_id, mount.spec, mount.fingerprint)
             moved = self._mounts_moved.setdefault(cell_id, {})
             for name, mount in resolved.items():
                 if mount.bytes_moved is not None:
@@ -3427,7 +3465,7 @@ class CellExecutor:
         analysis = self.session.analysis
         assert analysis is not None  # set with the DAG
         # An @each instance reads its item, and not the collection it came from.
-        each_spec = analysis.cells[cell_id].annotations.get("each") if fanout_variant else None
+        each_spec = self._each_spec(cell_id) if fanout_variant else None
         each_item = self._each_items.get(cell_id, {}).get(fanout_variant or "")
         if each_spec is not None and each_item is not None and each_item.value is not None:
             item_file = f"__each_{safe_filename_stem(each_spec['name'])}.json"

@@ -1268,6 +1268,12 @@ def create_notebook_executor_app(
                 }
                 for name, rm in resolved_mounts.items()
             }
+            # An ``@each`` item is mounted under its own name: the cell gets the file.
+            each = parse_annotations(source, CellLanguage.PYTHON).each
+            if each is not None and each["name"] in manifest_mounts:
+                item = manifest_mounts[each["name"]]
+                (file,) = Path(item["local_path"]).iterdir()
+                item["local_path"] = str(file)
             manifest_mounts.update(output_dirs.mount_entries(source, output_dir))
             # As on a server: the cell runs in a work/ of its own, gone with the run.
             work_dir = output_dir / WORK_DIR
@@ -1541,6 +1547,7 @@ def create_notebook_executor_app(
                     "checkpoints": sys.platform != "win32",
                     # An upstream ``# @output_dir`` folder arrives as a tar the harness unpacks.
                     "folder_inputs": True,
+                    "each_files": True,
                     # Building the locked env is ``uv sync --frozen``, so probe for uv: claimed
                     # without one (a broken install), every Python cell would fail with 500.
                     "locked_environments": resolve_uv() is not None,

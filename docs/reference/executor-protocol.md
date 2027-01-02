@@ -51,6 +51,7 @@ Liveness + capabilities probe. No auth.
       "output_dirs": true,
       "checkpoints": true,
       "folder_inputs": true,
+      "each_files": true,
       "locked_environments": true,
       "locked_r_environments": true,
       "mount_cache_probe": true,
@@ -87,6 +88,8 @@ A cell runs with the worker's environment minus the worker's own secrets: `strat
 `output_dirs: true` says the worker returns a cell's `# @output_dir` folders in its bundle ([below](#output-bundle-notebook-output-bundlev1)). It makes each folder the cell names, empty, in its run directory, and gives the cell its path as a read-write mount of that name. Strata refuses to send a cell with `# @output_dir` to a worker that does not advertise it, since the cell would fail on the missing name after running.
 
 `folder_inputs: true` says the worker takes another cell's `# @output_dir` folder as an input. Strata sends the folder's files as one tar with format `dir/tar`, named `<stem>.dir.tar`, and the harness unpacks it to `<stem>.dir` beside it, refusing a member that would land outside, and gives the cell that path. Strata refuses to send a cell reading a folder to a worker that does not advertise it.
+
+`each_files: true` says the worker runs an [`# @each`](annotations/python.md#each) item that is a file of a bucket. Strata sends the file as a mount under the item's name, in place of the mount it was listed from, and the worker binds the name to the file, where any other mount of one file is the folder holding it. Strata refuses to send such an item to a worker that does not advertise it. An item of a variable is an ordinary `json/object` input and needs nothing of the worker.
 
 `locked_r_environments: true` says the worker restores an R cell's lock, the notebook's `renv.lock`, when the request carries one ([below](#the-r-environment-block)). It works like `locked_environments`: Strata sends the R block only to a worker that advertises it, and the reference worker reports it only when its `Rscript` can load `renv`.
 

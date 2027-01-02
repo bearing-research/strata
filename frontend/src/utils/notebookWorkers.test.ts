@@ -180,6 +180,16 @@ test('summarizeRemoteExecutionIssue generates user-facing remote execution summa
   )
   assert.equal(
     summarizeRemoteExecutionIssue(
+      "Remote executor 'gpu-http' returned 402: The organization is out of credit.",
+      worker,
+      worker.name,
+      'WORKER_REFUSED',
+      'failed',
+    ),
+    '"gpu-http" did not take the cell',
+  )
+  assert.equal(
+    summarizeRemoteExecutionIssue(
       'Execution failed: Failed to finalize notebook bundle build',
       worker,
       worker.name,

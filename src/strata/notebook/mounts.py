@@ -475,19 +475,10 @@ class MountResolver:
             fingerprint = _fingerprint_listing(listing)
         key = _view_key(protocol, remote_path, options_digest, fingerprint, glob)
 
-        def versions_of(listed: dict[str, dict[str, Any]]) -> dict[str, str]:
-            # No scope: rotating a credential changes no file.
-            keys = {
-                _relative_remote_path(name, protocol, remote_path).as_posix(): object_key(
-                    protocol, "", name, info
-                )
-                for name, info in listed.items()
-            }
-            return {rel: version for rel, version in keys.items() if version is not None}
-
         found = self.mount_cache.find_view(key)
         if found is not None:
-            return fingerprint, found, 0, None if listing is None else versions_of(listing)
+            versions = None if listing is None else _listed_versions(listing, protocol, remote_path)
+            return fingerprint, found, 0, versions
         if listing is None:
             listing = _list_remote_file_info(fs, protocol, remote_path)
         files = []
@@ -502,7 +493,7 @@ class MountResolver:
         view, moved = self.mount_cache.build_view(
             key, files, lambda name, dest: fs.get(f"{protocol}://{name}", str(dest))
         )
-        return fingerprint, view, moved, versions_of(listing)
+        return fingerprint, view, moved, _listed_versions(listing, protocol, remote_path)
 
     async def _resolve_remote_rw(
         self,
@@ -659,6 +650,42 @@ class MountFingerprinter:
             )
             # Unique per call: forces re-execution.
             return nonce.unresolved_nonce(), None
+
+    @staticmethod
+    def remote_files_sync(
+        mount: MountSpec, storage_options: dict[str, Any], glob: str | None = None
+    ) -> tuple[str, dict[str, tuple[str, str]]]:
+        """A remote mount's fingerprint, and the own URI and version of each file *glob*
+        names, by its path under the mount, from one listing.
+
+        For a cell whose worker reads the mount: nothing is downloaded here.
+
+        Raises:
+            ValueError: the mount cannot be listed, or a file in it has no version or a
+                name no URI can say.
+        """
+        scheme, remote_path = parse_mount_uri(mount.uri)
+        fingerprint, listing = MountFingerprinter.remote_listing_sync(
+            scheme, remote_path, storage_options
+        )
+        if listing is None:
+            raise ValueError(f"{mount.uri} could not be listed")
+        if mount.pin is not None:
+            fingerprint = hashlib.sha256(f"pin:{mount.pin}".encode()).hexdigest()
+        protocol = _scheme_to_fsspec_protocol(scheme)
+        versions = _listed_versions(listing, protocol, remote_path)
+        files: dict[str, tuple[str, str]] = {}
+        for name in sorted(listing):
+            relative = _relative_remote_path(name, protocol, remote_path).as_posix()
+            if glob is not None and not glob_matches(relative, glob):
+                continue
+            uri = f"{scheme}://{name}"
+            if parse_mount_uri(uri)[1] != name:
+                raise ValueError(f"a worker cannot read {relative!r}: its name has a ? or #")
+            if relative not in versions:
+                raise ValueError(f"the store gives no version of {relative!r}")
+            files[relative] = (uri, versions[relative])
+        return fingerprint, files
 
     @staticmethod
     async def fingerprint_remote(
@@ -1192,6 +1219,10 @@ def _list_remote_file_info(
     """List remote files recursively with metadata."""
     remote_uri = f"{protocol}://{remote_path}"
 
+    if hasattr(fs, "invalidate_cache"):
+        # ``info`` answers from what an earlier ``find`` listed, for as long as the process
+        # lives: a worker would read a file's old bytes as its new version.
+        fs.invalidate_cache()
     is_file = False
     if hasattr(fs, "isfile"):
         is_file = bool(fs.isfile(remote_uri))
@@ -1210,6 +1241,8 @@ def _list_remote_file_info(
 
     normalized: dict[str, dict[str, Any]] = {}
     for name, info in listing.items():
+        if name.endswith("/"):
+            continue  # the empty object a cloud console makes for a folder
         stripped = _strip_protocol(name, protocol)
         normalized_info = dict(info)
         normalized_info["name"] = _strip_protocol(
@@ -1218,6 +1251,20 @@ def _list_remote_file_info(
         )
         normalized[stripped] = normalized_info
     return normalized
+
+
+def _listed_versions(
+    listing: dict[str, dict[str, Any]], protocol: str, remote_path: str
+) -> dict[str, str]:
+    """Each listed file's version by its path under the mount, of those that have one."""
+    keys = {
+        # No scope: rotating a credential changes no file.
+        _relative_remote_path(name, protocol, remote_path).as_posix(): object_key(
+            protocol, "", name, info
+        )
+        for name, info in listing.items()
+    }
+    return {rel: version for rel, version in keys.items() if version is not None}
 
 
 def _list_remote_files(fs: Any, protocol: str, remote_path: str) -> list[str]:

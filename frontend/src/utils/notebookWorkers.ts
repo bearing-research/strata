@@ -185,6 +185,9 @@ export function summarizeRemoteExecutionIssue(
   if (remoteErrorCode === 'REQUEST_FAILED') {
     return `Could not reach remote worker "${entry.name}"`
   }
+  if (remoteErrorCode === 'WORKER_REFUSED') {
+    return `"${entry.name}" did not take the cell`
+  }
   if (remoteBuildState === 'failed') {
     return `Remote build failed on "${entry.name}"`
   }
@@ -284,6 +287,13 @@ export function summarizeRemoteExecutionState(params: {
       return {
         label: 'Remote failure',
         detail: 'The notebook could not reach the selected remote worker',
+        tone: 'error',
+      }
+    }
+    if (remoteErrorCode === 'WORKER_REFUSED') {
+      return {
+        label: 'Not run',
+        detail: 'The worker did not take the cell; the reason is below',
         tone: 'error',
       }
     }

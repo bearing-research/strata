@@ -662,6 +662,43 @@ class TestSharedMountCache:
     def _spec(uri: str = "s3://bucket/data", **kwargs: object) -> MountSpec:
         return MountSpec(name="data", uri=uri, mode=MountMode.READ_ONLY, **kwargs)  # type: ignore[arg-type]
 
+    async def test_a_folder_a_console_made_is_not_a_file(self, tmp_path, monkeypatch) -> None:
+        """Its marker is an empty object named ``data/``, which no path can be given."""
+        from strata.notebook.mount_cache import MountCache
+
+        fs = _FakeRemoteFS(self._files("bucket/data", {"": b"", "sub/": b"", "sub/a": b"aa"}))
+        _install_fake_fsspec(monkeypatch, fs)
+        resolver = MountResolver(cache_dir=tmp_path / "nb", mount_cache=MountCache(tmp_path / "mc"))
+
+        view = (await resolver.prepare_mounts([self._spec()]))["data"].local_path
+
+        assert [p.relative_to(view).as_posix() for p in sorted(view.rglob("*"))] == ["sub", "sub/a"]
+
+    async def test_one_file_is_looked_up_as_it_is_now(self, tmp_path, monkeypatch) -> None:
+        """``info`` answers from what ``find`` listed until the filesystem's cache is cleared,
+        which a worker's process, kept for days, never did."""
+        from strata.notebook.mount_cache import MountCache
+
+        fs = _FakeRemoteFS(self._files("bucket/data", {"a": b"old"}))
+        listed: dict[str, dict[str, object]] = {}
+        find, info = fs.find, fs.info
+
+        def remembering(uri: str, **kwargs):
+            listed.update(find(uri, **kwargs))
+            return find(uri, **kwargs)
+
+        monkeypatch.setattr(fs, "find", remembering)
+        monkeypatch.setattr(fs, "info", lambda uri: listed.get(fs._strip(uri)) or info(uri))
+        monkeypatch.setattr(fs, "invalidate_cache", listed.clear, raising=False)
+        _install_fake_fsspec(monkeypatch, fs)
+        resolver = MountResolver(cache_dir=tmp_path / "nb", mount_cache=MountCache(tmp_path / "mc"))
+        await resolver.prepare_mounts([self._spec()])
+        fs._files.update(self._files("bucket/data", {"a": b"new"}))
+
+        one = (await resolver.prepare_mounts([self._spec("s3://bucket/data/a")]))["data"]
+
+        assert (one.local_path / "a").read_bytes() == b"new"
+
     @pytest.mark.asyncio
     async def test_a_changed_prefix_downloads_only_what_changed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
