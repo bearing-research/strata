@@ -504,12 +504,16 @@ class _SharedCode:
 
     def _track(self, value: Any, spec: dict, base_dir: Path) -> None:
         module_name = getattr(value, "__module__", None) or ""
+        module = sys.modules.get(module_name)
+        if module is None:
+            # A constant names no module; what brought its stored values is kept in load().
+            return
         for name, injected in (spec.get("injected") or {}).items():
             self._stored[module_name, name] = functools.partial(
                 _deserialize_one, name, injected, base_dir
             )
             # A function it calls has its own.
-            self._track(vars(sys.modules[module_name]).get(name), injected, base_dir)
+            self._track(vars(module).get(name), injected, base_dir)
 
     def _view(self) -> dict[str, Any]:
         return {
