@@ -10955,7 +10955,7 @@ flagged and fails if run, and the panel offers no editor for them.
 
 **A host with its own machine picker can hide the panel.** Set
 `STRATA_NOTEBOOK_WORKERS_PANEL=hidden` and the notebook page leaves the Workers
-panel out. A cell on a named or remote worker still shows its badge and health,
+panel out. A cell on a named or remote worker still shows its badge,
 `# @worker` still routes, and the host sets a notebook's default worker with
 `PUT /v1/notebooks/{id}/worker`.
 
@@ -11088,7 +11088,7 @@ If you don't set `runtime_id`, the identity is the backend, the name and a hash 
 
 ## Health checks
 
-Every worker exposes `GET /health`. The notebook UI checks it when the notebook opens, when its workers change and on the Workers panel's **Refresh health**, and a dispatch's result updates it; there is no polling. Cells on that worker show its state as a label (healthy, unknown, missing or attention). The label is advisory. For a notebook with a `uv.lock`, a dispatch asks `/health` first and refuses a worker it cannot reach; otherwise a cell sent to a worker that has gone down fails when the connection does.
+Every worker exposes `GET /health`. The notebook UI checks it when the notebook opens, when its workers change and on the Workers panel's **Refresh health**, and a dispatch's result updates it; there is no polling. A cell on a worker that was last found unreachable, or that the server does not allow, says so in its header; the label is advisory. For a notebook with a `uv.lock`, a dispatch asks `/health` first and refuses a worker it cannot reach; otherwise a cell sent to a worker that has gone down fails when the connection does.
 
 ```bash
 curl https://my-worker.example.com/health
@@ -11121,7 +11121,7 @@ You changed `.pip_install(...)` - Modal is rebuilding the image layer. With torc
 
 ## Live status
 
-When a cell dispatches to a remote worker, the UI shows a pulsing **"dispatching → <name>"** badge during execution, and on the `signed` transport the cell's console output streams back from the worker as it is produced, replacing what the cell's last run printed. Someone who opens the notebook mid-run, or reloads the page, sees the last 64 KiB the cell has printed so far and the rest as it arrives. A run that is lost before its result comes back (the worker dies, the connection drops) keeps that last 64 KiB as its console, beside the error. On the `direct` transport (and so on an [SSH worker](https://bearingresearch.com/strata/dev/guides/compute/ssh/) whose box refuses the reverse forward) Strata gives the worker nowhere to send its console while the cell runs, however reachable the server is: the console shows nothing while the cell runs and arrives whole with the result, and a run that is lost (the worker dies, the connection drops) loses what it printed. After completion, the worker name and transport type appear in the cell metadata.
+When a cell dispatches to a remote worker, the UI shows a pulsing **"dispatching → <name>"** badge during execution, and on the `signed` transport the cell's console output streams back from the worker as it is produced, replacing what the cell's last run printed. Someone who opens the notebook mid-run, or reloads the page, sees the last 64 KiB the cell has printed so far and the rest as it arrives. A run that is lost before its result comes back (the worker dies, the connection drops) keeps that last 64 KiB as its console, beside the error. On the `direct` transport (and so on an [SSH worker](https://bearingresearch.com/strata/dev/guides/compute/ssh/) whose box refuses the reverse forward) Strata gives the worker nowhere to send its console while the cell runs, however reachable the server is: the console shows nothing while the cell runs and arrives whole with the result, and a run that is lost (the worker dies, the connection drops) loses what it printed. After completion the header keeps the worker's name, with the run's build in its tooltip. A cell that ends its own process there, by running out of memory say, fails as it would on the server, with what it had printed; an error that names the worker is the worker's own.
 
 <!-- https://bearingresearch.com/strata/dev/notebook/worker-pool/index.md -->
 
@@ -20857,7 +20857,7 @@ X-Strata-Notebook-Executor-Protocol: notebook-cell-v1
 <tar bundle - see "Output bundle" below>
 ```
 
-A cell that raises still answers `200`: the bundle's manifest says `"success": false` and carries the error. The server refuses a response whose protocol headers name a version other than these.
+A cell that raises, or whose process is killed or exits, still answers `200`: the bundle's manifest says `"success": false` and carries the error. The server refuses a response whose protocol headers name a version other than these.
 
 **Asynchronous execution (202).** A worker, or a dispatcher in front of one
 that first has to boot a machine, may answer `202 Accepted` with
@@ -20891,7 +20891,7 @@ A worker that answers `200` directly needs no change.
 | `408` | Cell execution exceeded `timeout_seconds` |
 | `409` | The execution was cancelled (`/v1/executions/{build_id}/cancel`) before its harness started |
 | `413` | Pull model only: an input exceeds `STRATA_WORKER_MAX_INPUT_BYTES` (default 2 GiB) |
-| `500` | The harness could not run: the locked environment failed to build, `Rscript` is missing for an R cell, or the subprocess crashed |
+| `500` | The harness could not run: the locked environment failed to build, or `Rscript` is missing for an R cell |
 | `502` | Pull model only: downloading an input, uploading the bundle, or finalizing failed |
 | `503` | The worker is full (see above) |
 

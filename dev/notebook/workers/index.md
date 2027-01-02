@@ -589,7 +589,7 @@ flagged and fails if run, and the panel offers no editor for them.
 
 **A host with its own machine picker can hide the panel.** Set
 `STRATA_NOTEBOOK_WORKERS_PANEL=hidden` and the notebook page leaves the Workers
-panel out. A cell on a named or remote worker still shows its badge and health,
+panel out. A cell on a named or remote worker still shows its badge,
 `# @worker` still routes, and the host sets a notebook's default worker with
 `PUT /v1/notebooks/{id}/worker`.
 
@@ -722,7 +722,7 @@ If you don't set `runtime_id`, the identity is the backend, the name and a hash 
 
 ## Health checks
 
-Every worker exposes `GET /health`. The notebook UI checks it when the notebook opens, when its workers change and on the Workers panel's **Refresh health**, and a dispatch's result updates it; there is no polling. Cells on that worker show its state as a label (healthy, unknown, missing or attention). The label is advisory. For a notebook with a `uv.lock`, a dispatch asks `/health` first and refuses a worker it cannot reach; otherwise a cell sent to a worker that has gone down fails when the connection does.
+Every worker exposes `GET /health`. The notebook UI checks it when the notebook opens, when its workers change and on the Workers panel's **Refresh health**, and a dispatch's result updates it; there is no polling. A cell on a worker that was last found unreachable, or that the server does not allow, says so in its header; the label is advisory. For a notebook with a `uv.lock`, a dispatch asks `/health` first and refuses a worker it cannot reach; otherwise a cell sent to a worker that has gone down fails when the connection does.
 
 ```bash
 curl https://my-worker.example.com/health
@@ -755,4 +755,4 @@ You changed `.pip_install(...)` - Modal is rebuilding the image layer. With torc
 
 ## Live status
 
-When a cell dispatches to a remote worker, the UI shows a pulsing **"dispatching → <name>"** badge during execution, and on the `signed` transport the cell's console output streams back from the worker as it is produced, replacing what the cell's last run printed. Someone who opens the notebook mid-run, or reloads the page, sees the last 64 KiB the cell has printed so far and the rest as it arrives. A run that is lost before its result comes back (the worker dies, the connection drops) keeps that last 64 KiB as its console, beside the error. On the `direct` transport (and so on an [SSH worker](https://bearingresearch.com/strata/dev/guides/compute/ssh/) whose box refuses the reverse forward) Strata gives the worker nowhere to send its console while the cell runs, however reachable the server is: the console shows nothing while the cell runs and arrives whole with the result, and a run that is lost (the worker dies, the connection drops) loses what it printed. After completion, the worker name and transport type appear in the cell metadata.
+When a cell dispatches to a remote worker, the UI shows a pulsing **"dispatching → <name>"** badge during execution, and on the `signed` transport the cell's console output streams back from the worker as it is produced, replacing what the cell's last run printed. Someone who opens the notebook mid-run, or reloads the page, sees the last 64 KiB the cell has printed so far and the rest as it arrives. A run that is lost before its result comes back (the worker dies, the connection drops) keeps that last 64 KiB as its console, beside the error. On the `direct` transport (and so on an [SSH worker](https://bearingresearch.com/strata/dev/guides/compute/ssh/) whose box refuses the reverse forward) Strata gives the worker nowhere to send its console while the cell runs, however reachable the server is: the console shows nothing while the cell runs and arrives whole with the result, and a run that is lost (the worker dies, the connection drops) loses what it printed. After completion the header keeps the worker's name, with the run's build in its tooltip. A cell that ends its own process there, by running out of memory say, fails as it would on the server, with what it had printed; an error that names the worker is the worker's own.

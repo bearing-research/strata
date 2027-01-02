@@ -228,7 +228,7 @@ X-Strata-Notebook-Executor-Protocol: notebook-cell-v1
 <tar bundle - see "Output bundle" below>
 ```
 
-A cell that raises still answers `200`: the bundle's manifest says `"success": false` and carries the error. The server refuses a response whose protocol headers name a version other than these.
+A cell that raises, or whose process is killed or exits, still answers `200`: the bundle's manifest says `"success": false` and carries the error. The server refuses a response whose protocol headers name a version other than these.
 
 **Asynchronous execution (202).** A worker, or a dispatcher in front of one
 that first has to boot a machine, may answer `202 Accepted` with
@@ -262,7 +262,7 @@ A worker that answers `200` directly needs no change.
 | `408` | Cell execution exceeded `timeout_seconds` |
 | `409` | The execution was cancelled (`/v1/executions/{build_id}/cancel`) before its harness started |
 | `413` | Pull model only: an input exceeds `STRATA_WORKER_MAX_INPUT_BYTES` (default 2 GiB) |
-| `500` | The harness could not run: the locked environment failed to build, `Rscript` is missing for an R cell, or the subprocess crashed |
+| `500` | The harness could not run: the locked environment failed to build, or `Rscript` is missing for an R cell |
 | `502` | Pull model only: downloading an input, uploading the bundle, or finalizing failed |
 | `503` | The worker is full (see above) |
 

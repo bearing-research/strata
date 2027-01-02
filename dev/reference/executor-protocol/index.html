@@ -4899,7 +4899,7 @@
 <a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>&lt;tar bundle - see "Output bundle" below&gt;
 </code></pre></div>
-<p>A cell that raises still answers <code>200</code>: the bundle's manifest says <code>"success": false</code> and carries the error. The server refuses a response whose protocol headers name a version other than these.</p>
+<p>A cell that raises, or whose process is killed or exits, still answers <code>200</code>: the bundle's manifest says <code>"success": false</code> and carries the error. The server refuses a response whose protocol headers name a version other than these.</p>
 <p><strong>Asynchronous execution (202).</strong> A worker, or a dispatcher in front of one
 that first has to boot a machine, may answer <code>202 Accepted</code> with
 <code>{"job_url": "/v1/jobs/..."}</code>, as the <a href="#post-v1execute-manifest-pull-model">pull model</a>
@@ -4952,7 +4952,7 @@ A worker that answers <code>200</code> directly needs no change.</p>
 </tr>
 <tr>
 <td><code>500</code></td>
-<td>The harness could not run: the locked environment failed to build, <code>Rscript</code> is missing for an R cell, or the subprocess crashed</td>
+<td>The harness could not run: the locked environment failed to build, or <code>Rscript</code> is missing for an R cell</td>
 </tr>
 <tr>
 <td><code>502</code></td>
