@@ -1279,9 +1279,13 @@ async def await_accepted_job(
     running_since: float | None = None
     queue_shown: tuple[int | None, str | None] = (None, None)
     unanswered_since: float | None = None
+    may_have_run = False
 
     def may_come_back() -> bool:
-        nonlocal unanswered_since
+        # The cell's own deadline waits too: the worker holds it, and a cell that ended in
+        # time while nobody answered is not a timeout.
+        nonlocal unanswered_since, may_have_run
+        may_have_run = True
         now = _monotonic()
         if unanswered_since is None:
             unanswered_since = now
@@ -1345,10 +1349,11 @@ async def await_accepted_job(
                 return httpx.Response(
                     status_code,
                     json=content,
-                    extensions={"strata_ran": running_since is not None},
+                    extensions={"strata_ran": may_have_run},
                 )
 
             now = _monotonic()
+            may_have_run = state == "running" or running_since is not None
             if state == "running":
                 # A running job has no place in line, but may say where it runs.
                 shown = (None, _queue_report(job)[1])

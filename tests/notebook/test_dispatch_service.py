@@ -1008,6 +1008,31 @@ class TestAwaitAcceptedJob:
         assert reply.json() == {"ok": 1}
         assert cancelled == []
 
+    @pytest.mark.parametrize("seen_waiting_since", [False, True])
+    async def test_a_job_that_ended_unseen_may_have_run(self, http, clock, seen_waiting_since):
+        """It may have started and ended while nobody answered: running it again is not safe."""
+        queued = httpx.Response(200, json={"state": "queued"})
+        refused = httpx.Response(200, json={"state": "failed", "status_code": 503, "error": "x"})
+        since = [queued] if seen_waiting_since else []
+        http.answers += [queued, httpx.ConnectError("down"), *since, refused]
+
+        reply, _cancelled = await self._await()
+
+        assert reply.extensions["strata_ran"] is not seen_waiting_since
+
+    async def test_a_cell_that_ended_in_time_unseen_is_not_a_timeout(self, http, clock):
+        clock.step = 3.0
+        http.answers += [
+            httpx.Response(200, json={"state": "running"}),
+            *[httpx.ConnectError("down")] * 5,
+            httpx.Response(200, json={"state": "finished", "result": {"ok": 1}}),
+        ]
+
+        reply, cancelled = await self._await()
+
+        assert reply.json() == {"ok": 1}
+        assert cancelled == []
+
     async def test_a_bundle_cut_off_is_not_waited_for(self, http, clock):
         http.answers.append(httpx.Response(200, headers={"content-type": "application/x-tar"}))
 
