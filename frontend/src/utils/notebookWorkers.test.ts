@@ -8,13 +8,10 @@ import {
   applyWorkerHealth,
   workerAttentionReason,
   workerNeedsAttention,
-  summarizeRemoteExecutionState,
   summarizeWorkerCatalog,
   editorWorkerTransport,
   effectiveWorkerNameForCell,
-  isRemoteExecutorLikelyUnreachable,
   resolveEffectiveWorkerEntry,
-  summarizeRemoteExecutionIssue,
   workerTransportLabel,
   workerWarningForEntry,
 } from './notebookWorkers.ts'
@@ -143,123 +140,6 @@ test('summarizeWorkerCatalog reports worker totals and attention counts', () => 
     blocked: 0,
     attention: 2,
   })
-})
-
-test('isRemoteExecutorLikelyUnreachable recognizes transport/connectivity failures', () => {
-  assert.equal(
-    isRemoteExecutorLikelyUnreachable(
-      'Execution failed: Remote executor request failed for worker "gpu-http": All connection attempts failed',
-    ),
-    true,
-  )
-  assert.equal(
-    isRemoteExecutorLikelyUnreachable(
-      'Execution failed: Remote executor request failed for worker "gpu-http": Connection refused',
-    ),
-    true,
-  )
-  assert.equal(
-    isRemoteExecutorLikelyUnreachable(
-      'Execution failed: Remote executor "gpu-http" returned 500: harness failed',
-    ),
-    false,
-  )
-})
-
-test('summarizeRemoteExecutionIssue generates user-facing remote execution summaries', () => {
-  const worker = makeWorker()
-
-  assert.equal(
-    summarizeRemoteExecutionIssue(
-      'Execution failed: Remote executor request failed for worker "gpu-http": All connection attempts failed',
-      worker,
-      worker.name,
-      'REQUEST_FAILED',
-    ),
-    'Could not reach remote worker "gpu-http"',
-  )
-  assert.equal(
-    summarizeRemoteExecutionIssue(
-      "Remote executor 'gpu-http' returned 402: The organization is out of credit.",
-      worker,
-      worker.name,
-      'WORKER_REFUSED',
-      'failed',
-    ),
-    '"gpu-http" did not take the cell',
-  )
-  assert.equal(
-    summarizeRemoteExecutionIssue(
-      'Execution failed: Failed to finalize notebook bundle build',
-      worker,
-      worker.name,
-      'FINALIZE_FAILED',
-    ),
-    'Remote execution finished, but output upload/finalize failed',
-  )
-  assert.equal(
-    summarizeRemoteExecutionIssue(
-      'Execution failed: worker is not allowed in service mode',
-      worker,
-      worker.name,
-    ),
-    'Worker "gpu-http" is blocked by policy',
-  )
-  assert.equal(
-    summarizeRemoteExecutionIssue(
-      'Execution failed: Notebook build failed',
-      worker,
-      worker.name,
-      null,
-      'failed',
-    ),
-    'Remote build failed on "gpu-http"',
-  )
-})
-
-test('summarizeRemoteExecutionState describes successful, cached, and failed remote runs', () => {
-  assert.deepEqual(
-    summarizeRemoteExecutionState({
-      executionMethod: 'executor',
-      remoteWorkerName: 'gpu-http',
-      remoteTransport: 'direct',
-      hasError: false,
-    }),
-    {
-      label: 'Remote run',
-      detail: 'Executed via direct transport',
-      tone: 'info',
-    },
-  )
-  assert.deepEqual(
-    summarizeRemoteExecutionState({
-      executionMethod: 'cached',
-      remoteWorkerName: 'gpu-http',
-      remoteTransport: 'signed',
-      remoteBuildState: 'ready',
-      hasError: false,
-    }),
-    {
-      label: 'Remote cache',
-      detail: 'Loaded from cache for a previous remote execution',
-      tone: 'success',
-    },
-  )
-  assert.deepEqual(
-    summarizeRemoteExecutionState({
-      executionMethod: 'executor',
-      remoteWorkerName: 'gpu-http',
-      remoteTransport: 'signed',
-      remoteBuildState: 'failed',
-      remoteErrorCode: 'FINALIZE_FAILED',
-      hasError: true,
-    }),
-    {
-      label: 'Remote failure',
-      detail: 'Remote execution finished, but output upload or finalize failed',
-      tone: 'error',
-    },
-  )
 })
 
 test('applyWorkerHealth updates only the targeted remote worker entry', () => {

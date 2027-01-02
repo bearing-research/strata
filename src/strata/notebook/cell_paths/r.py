@@ -42,10 +42,10 @@ from strata.notebook.harness_user import (
     resolve_harness_user,
     spawn_kwargs,
 )
-from strata.notebook.lifeline import lifeline_command, lifeline_handoff
+from strata.notebook.lifeline import child_returncode, lifeline_command, lifeline_handoff
 from strata.notebook.models import MountMode, MountSpec, WorkerBackendType
 from strata.notebook.mounts import moved_key, moved_line, moved_parts
-from strata.notebook.process_tree import HARNESS_DIED, is_a_deadline
+from strata.notebook.process_tree import HARNESS_DIED, died_result, is_a_deadline
 from strata.notebook.run_dirs import run_directory
 from strata.notebook.run_scope import in_thread
 from strata.notebook.table_writes import TableWriteError
@@ -723,6 +723,16 @@ class _ConsoleFile:
             self._file.close()
 
 
+def console_so_far(run_dir: Path) -> dict[str, bytes]:
+    """What an R cell that ended without a result had printed, by stream."""
+    printed: dict[str, bytes] = {}
+    for stream, name in _CONSOLE_FILES.items():
+        file = _ConsoleFile(run_dir, name)
+        printed[stream] = file.read().encode()
+        file.close()
+    return printed
+
+
 @contextlib.asynccontextmanager
 async def _showing(
     host: ExecutorHost, cell_id: str, run_dir: Path
@@ -831,14 +841,5 @@ async def run_r_harness(
 
     result_path = manifest_path.parent / "harness-result.json"
     if not result_path.exists():
-        stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
-        return {
-            "success": False,
-            "error": (stderr_text.strip() or "Rscript exited without producing a result manifest"),
-            # Its error, so not its console too: the cell would show it twice (#1877).
-            "stderr": "",
-            "stdout": stdout.decode("utf-8", errors="replace") if stdout else "",
-            "variables": {},
-            HARNESS_DIED: True,
-        }
+        return died_result(child_returncode(proc.returncode), stdout or b"", stderr or b"")
     return json.loads(read_run_file(result_path.parent, result_path.name))

@@ -83,12 +83,6 @@ export interface WorkerCatalogSummary {
   attention: number
 }
 
-export interface RemoteExecutionStateSummary {
-  label: string
-  detail: string
-  tone: 'info' | 'success' | 'warning' | 'error'
-}
-
 export function workerNeedsAttention(worker: WorkerCatalogEntry): boolean {
   return Boolean(
     worker.enabled === false ||
@@ -151,67 +145,6 @@ export function workerWarningForEntry(
   return null
 }
 
-export function isRemoteExecutorLikelyUnreachable(error: string): boolean {
-  const normalized = error.toLowerCase()
-  return (
-    normalized.includes('remote executor request failed') ||
-    normalized.includes('connection refused') ||
-    normalized.includes('all connection attempts failed') ||
-    normalized.includes('name or service not known') ||
-    normalized.includes('temporary failure in name resolution') ||
-    normalized.includes('network is unreachable') ||
-    normalized.includes('could not connect')
-  )
-}
-
-export function summarizeRemoteExecutionIssue(
-  error: string,
-  entry: WorkerCatalogEntry | null,
-  workerLabel: string,
-  remoteErrorCode?: string | null,
-  remoteBuildState?: string | null,
-): string | null {
-  if (!error || !entry || entry.backend !== 'executor') return null
-
-  if (remoteErrorCode === 'TIMEOUT') {
-    return `Remote execution timed out on "${entry.name}"`
-  }
-  if (remoteErrorCode === 'FINALIZE_FAILED') {
-    return 'Remote execution finished, but output upload/finalize failed'
-  }
-  if (remoteErrorCode === 'INVALID_NOTEBOOK_BUNDLE') {
-    return 'Remote execution returned an invalid output bundle'
-  }
-  if (remoteErrorCode === 'REQUEST_FAILED') {
-    return `Could not reach remote worker "${entry.name}"`
-  }
-  if (remoteErrorCode === 'WORKER_REFUSED') {
-    return `"${entry.name}" did not take the cell`
-  }
-  if (remoteBuildState === 'failed') {
-    return `Remote build failed on "${entry.name}"`
-  }
-  if (error.includes('blocked by server policy') || error.includes('not allowed in service mode')) {
-    return `Worker "${entry.name}" is blocked by policy`
-  }
-  if (error.includes('Remote executor request failed')) {
-    return `Could not reach remote worker "${entry.name}"`
-  }
-  if (error.includes('timed out')) {
-    return `Remote execution timed out on "${entry.name}"`
-  }
-  if (error.includes('Failed to finalize notebook bundle build')) {
-    return 'Remote execution finished, but output upload/finalize failed'
-  }
-  if (error.includes('Remote executor')) {
-    return `Remote worker "${entry.name}" returned an execution error`
-  }
-  if (error.includes('Notebook build')) {
-    return 'Remote execution did not complete successfully'
-  }
-  return `Remote execution failed on "${workerLabel}"`
-}
-
 /**
  * The badge on a remote cell in flight: where it is dispatched, and the
  * dispatcher's own sentence, or while it queues the cell, its place in line.
@@ -239,114 +172,6 @@ export function remoteDispatchBadge(params: {
     return { label: params.remoteQueueDetail, title: `Running on "${worker}"` }
   }
   return { label: `dispatching → ${worker}`, title: 'Cell is executing on a remote worker' }
-}
-
-export function summarizeRemoteExecutionState(params: {
-  executionMethod?: string | null
-  remoteWorkerName?: string | null
-  remoteTransport?: string | null
-  remoteBuildState?: string | null
-  remoteErrorCode?: string | null
-  hasError?: boolean
-}): RemoteExecutionStateSummary | null {
-  const {
-    executionMethod,
-    remoteWorkerName,
-    remoteTransport,
-    remoteBuildState,
-    remoteErrorCode,
-    hasError,
-  } = params
-
-  if (
-    !remoteWorkerName &&
-    !remoteTransport &&
-    !remoteBuildState &&
-    !remoteErrorCode &&
-    executionMethod !== 'executor'
-  ) {
-    return null
-  }
-
-  if (hasError || remoteErrorCode || remoteBuildState === 'failed') {
-    if (remoteErrorCode === 'TIMEOUT') {
-      return {
-        label: 'Remote failure',
-        detail: 'Remote execution timed out before it could return results',
-        tone: 'error',
-      }
-    }
-    if (remoteErrorCode === 'FINALIZE_FAILED') {
-      return {
-        label: 'Remote failure',
-        detail: 'Remote execution finished, but output upload or finalize failed',
-        tone: 'error',
-      }
-    }
-    if (remoteErrorCode === 'REQUEST_FAILED') {
-      return {
-        label: 'Remote failure',
-        detail: 'The notebook could not reach the selected remote worker',
-        tone: 'error',
-      }
-    }
-    if (remoteErrorCode === 'WORKER_REFUSED') {
-      return {
-        label: 'Not run',
-        detail: 'The worker did not take the cell; the reason is below',
-        tone: 'error',
-      }
-    }
-    if (remoteBuildState === 'failed') {
-      return {
-        label: 'Remote failure',
-        detail: 'The signed remote build failed before outputs were finalized',
-        tone: 'error',
-      }
-    }
-    return {
-      label: 'Remote failure',
-      detail: 'Remote execution did not complete successfully',
-      tone: 'error',
-    }
-  }
-
-  if (executionMethod === 'cached') {
-    return {
-      label: 'Remote cache',
-      detail: 'Loaded from cache for a previous remote execution',
-      tone: 'success',
-    }
-  }
-
-  if (remoteTransport === 'signed') {
-    return {
-      label: 'Signed remote run',
-      detail:
-        remoteBuildState === 'ready'
-          ? 'Remote execution and bundle finalize completed'
-          : `Signed build state: ${remoteBuildState || 'unknown'}`,
-      tone: remoteBuildState === 'ready' ? 'success' : 'warning',
-    }
-  }
-
-  if (remoteTransport) {
-    return {
-      label: 'Remote run',
-      detail: `Executed via ${remoteTransport} transport`,
-      tone: 'info',
-    }
-  }
-
-  if (remoteWorkerName || executionMethod === 'executor') {
-    return {
-      label: 'Remote run',
-      detail: 'Executed on a remote worker',
-      tone: 'info',
-    }
-  }
-
-  return null
 }
 
 export function applyWorkerHealth(

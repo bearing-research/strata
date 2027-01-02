@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -75,12 +76,58 @@ async def test_a_registered_harness_is_killed_and_deregistered(tmp_path):
 
     await terminate_subprocess_tree(proc)
 
-    with pytest.raises(Exception):
-        # No harness-result.json, because it was killed rather than finishing.
-        await asyncio.wait_for(run, timeout=30)
+    # No harness-result.json, because it was killed rather than finishing.
+    result = await asyncio.wait_for(run, timeout=30)
+    assert result["success"] is False
+    assert "The cell's process was killed" in result["error"]
 
     assert proc.returncode is not None, "the process is still running"
     assert "b1" not in in_flight, "a finished execution must not stay cancellable"
+
+
+@pytest.mark.asyncio
+async def test_a_cell_that_ends_its_process_says_so_before_what_it_printed(tmp_path):
+    """What it printed is teed there, so a progress bar was the whole error."""
+    script = tmp_path / "ends.py"
+    script.write_text(
+        "import os, sys\n"
+        "for n in range(30):\n"
+        "    print(n, 'of 30', file=sys.stderr, flush=True)\n"
+        "os._exit(1)\n"
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}")
+
+    result = await _run_harness(script, manifest, 30.0)
+
+    said, _, printed = result["error"].partition("\n\n")
+    assert said == "The cell's process exited without returning a result"
+    assert printed.splitlines() == [f"{n} of 30" for n in range(10, 30)]
+    assert result["stderr"].splitlines() == [f"{n} of 30" for n in range(30)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGKILL there")
+@pytest.mark.asyncio
+async def test_a_killed_r_cell_keeps_what_it_printed(tmp_path):
+    """harness.R keeps the cell's console in files, which the run directory took with it."""
+    script = tmp_path / "harness.R"  # run by Python here
+    script.write_text(
+        "import os, pathlib, signal, sys\n"
+        "run = pathlib.Path(sys.argv[1]).parent\n"
+        "(run / 'console.out').write_text('epoch 1\\n')\n"
+        "(run / 'console.err').write_text('Warning: slow\\n')\n"
+        "os.kill(os.getpid(), signal.SIGKILL)\n"
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}")
+
+    result = await _run_harness(script, manifest, 30.0, interpreter=Path(sys.executable))
+
+    assert result["error"] == (
+        "The cell's process was killed (SIGKILL), probably for running out of memory"
+        "\n\nWarning: slow"
+    )
+    assert (result["stdout"], result["stderr"]) == ("epoch 1\n", "Warning: slow\n")
 
 
 @pytest.mark.asyncio
@@ -92,9 +139,9 @@ async def test_an_unidentified_execution_is_simply_not_cancellable(tmp_path):
     manifest.write_text("{}")
 
     in_flight: dict[str, object] = {}
-    with pytest.raises(Exception):
-        await _run_harness(script, manifest, 30.0, in_flight=in_flight, build_id=None)
+    result = await _run_harness(script, manifest, 30.0, in_flight=in_flight, build_id=None)
 
+    assert result["error"] == "The cell's process exited without returning a result"
     assert in_flight == {}
 
 
@@ -200,11 +247,10 @@ async def test_a_harness_cancelled_while_it_starts_is_killed(tmp_path):
     pending.cancelled = True
     in_flight: dict[str, object] = {"b1": pending}
 
-    with pytest.raises(RuntimeError, match="harness-result.json"):
-        await asyncio.wait_for(
-            _run_harness(script, manifest, 300.0, in_flight=in_flight, build_id="b1"),
-            timeout=30,
-        )
+    result = await asyncio.wait_for(
+        _run_harness(script, manifest, 300.0, in_flight=in_flight, build_id="b1"), timeout=30
+    )
+    assert "The cell's process was killed" in result["error"]
     assert in_flight == {}
 
 

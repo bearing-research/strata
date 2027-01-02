@@ -73,6 +73,29 @@ def _notebook(tmp_path: Path, worker: WorkerSpec, *cells: str) -> Notebook:
     return nb
 
 
+KILLED = """# @worker gpu
+# @each s in samples
+import os, signal
+print('ran', s['n'], flush=True)
+if s['n'] == 1:
+    os.kill(os.getpid(), signal.SIGKILL)
+out = s['n'] * 10
+"""
+
+
+async def test_an_item_the_machine_ran_out_of_memory_on_says_so(tmp_path, worker):
+    """As on the server: the cell's failure, with what it printed, not the machine's."""
+    nb = _notebook(tmp_path, worker, "samples = {'x': {'n': 1}, 'y': {'n': 2}}\n", KILLED)
+    await nb.good("a")
+
+    result = await nb.run("b")
+
+    assert not result.success
+    assert "was killed (SIGKILL), probably for running out of memory" in result.error
+    assert "HTTP" not in result.error
+    assert "ran 1" in result.stdout and "ran 2" in result.stdout
+
+
 async def test_each_item_runs_there_and_a_changed_one_runs_alone(tmp_path, worker):
     nb = _notebook(tmp_path, worker, "samples = {'x': {'n': 1}, 'y': {'n': 2}}\n", SWEEP, READER)
     await nb.good("a")
@@ -253,3 +276,5 @@ async def test_a_worker_that_answers_no_item_is_not_asked_for_all_of_them(tmp_pa
 
     assert asked == ["n=0", "n=1"]
     assert "so 7 more did not run" in result.error
+    # What the page marks the worker unavailable by.
+    assert (result.remote_worker, result.remote_error_code) == ("gpu", "REQUEST_FAILED")

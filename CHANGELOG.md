@@ -15,6 +15,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ### Added
 
+- **A cell on a worker says what went wrong in plain words.** A cell that ran out of memory there
+  says so, as it does on the server, with what it had printed; it read "Remote executor returned
+  500" or, through a dispatcher, that the machine had failed. A worker that would not take the
+  cell or could not be reached says that and why. The strip of transport, build and health labels
+  above each such cell is gone: the worker's name is in the header, and a warning only when there
+  is one. An R cell killed anywhere says how it ended too (#1961).
 - **An `@each` cell runs on a worker.** A sweep over compounds, files or rows can go to a
   GPU or a rented machine with `# @worker`: each item is a job of its own there, and one
   that succeeded stays cached. An item of a bucket is the only file its job downloads, and

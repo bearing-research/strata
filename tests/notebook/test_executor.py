@@ -2302,7 +2302,9 @@ class Person:
         result = await CellExecutor(sample_notebook).execute_cell("cell1", "x = 1")
 
         assert result.success is False
-        assert "Remote executor 'gpu-http-signed' returned 502:" in str(result.error)
+        assert "Worker 'gpu-http-signed' failed while it had the cell (HTTP 502):" in str(
+            result.error
+        )
         assert "Notebook bundle transfer failed:" in str(result.error)
         assert result.remote_worker == "gpu-http-signed"
         assert result.remote_transport == "signed"

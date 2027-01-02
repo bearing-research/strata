@@ -625,7 +625,11 @@ class TestDirect:
         ("reply", "code", "message"),
         [
             (httpx.Response(408), "TIMEOUT", "c timed out after 7.0"),
-            (httpx.Response(500, json={"detail": "boom"}), "EXECUTOR_HTTP_ERROR", "500: boom"),
+            (
+                httpx.Response(500, json={"detail": "boom"}),
+                "EXECUTOR_HTTP_ERROR",
+                r"Worker 'w' failed while it had the cell \(HTTP 500\): boom",
+            ),
             (
                 httpx.Response(200, headers={EXECUTOR_PROTOCOL_HEADER: "other"}),
                 "PROTOCOL_ERROR",
@@ -637,7 +641,12 @@ class TestDirect:
                 "unsupported notebook protocol version 'other'",
             ),
             (httpx.ReadTimeout("slow"), "TIMEOUT", "c timed out after 7.0"),
-            (httpx.ConnectError("down"), "REQUEST_FAILED", "request failed for worker 'w': down"),
+            (httpx.ConnectError("down"), "REQUEST_FAILED", "Could not reach worker 'w': down"),
+            (
+                httpx.RemoteProtocolError("gone"),
+                "REQUEST_FAILED",
+                "Lost the connection to worker 'w' while it had the cell: gone",
+            ),
             # Nothing is there, which is not a cell that ran too long.
             (httpx.ConnectTimeout(""), "REQUEST_FAILED", "no answer .ConnectTimeout."),
             (httpx.Response(402, json={"detail": "no credit"}), "WORKER_REFUSED", "no credit"),
@@ -656,7 +665,7 @@ class TestDirect:
     async def test_an_error_is_read_off_the_stream(self, http, features, tmp_path):
         http.answers.append(httpx.Response(500, stream=httpx.ByteStream(b'{"detail": "boom"}')))
 
-        with pytest.raises(RemoteExecutionError, match="500: boom"):
+        with pytest.raises(RemoteExecutionError, match=r"\(HTTP 500\): boom"):
             await self._run(tmp_path)
 
     async def test_matching_protocols_are_accepted(self, http, features, tmp_path):
@@ -802,7 +811,7 @@ class TestDirect:
             ]
         )
 
-        with pytest.raises(RemoteExecutionError, match="502: ran out of memory"):
+        with pytest.raises(RemoteExecutionError, match=r"\(HTTP 502\): ran out of memory"):
             await self._run(tmp_path)
 
     async def test_a_signed_worker_takes_the_other_road(
@@ -972,10 +981,11 @@ class TestAwaitAcceptedJob:
     async def test_a_failed_poll_stops_the_job(self, http, clock):
         http.answers.append(httpx.ConnectError("down"))
 
-        with pytest.raises(RemoteExecutionError, match="status request failed: down") as raised:
+        with pytest.raises(RemoteExecutionError, match="while it had the cell: down") as raised:
             await self._await()
 
-        assert raised.value.remote_error_code == "JOB_STATUS_FAILED"
+        # As a worker not reached at all: the page marks it unavailable.
+        assert raised.value.remote_error_code == "REQUEST_FAILED"
         assert raised.value.remote_build_state == "failed"
         assert raised.value.cancelled == [True]
 
@@ -1914,14 +1924,14 @@ class TestSigned:
             (
                 httpx.ConnectError("down"),
                 "REQUEST_FAILED",
-                "Remote executor request failed for worker 'w': down",
-                "Remote executor request failed for worker 'w': down",
+                "Could not reach worker 'w': down",
+                "Could not reach worker 'w': down",
             ),
             (
                 httpx.ConnectTimeout(""),
                 "REQUEST_FAILED",
-                "Remote executor request failed for worker 'w': no answer (ConnectTimeout)",
-                "Remote executor request failed for worker 'w': no answer (ConnectTimeout)",
+                "Could not reach worker 'w': no answer (ConnectTimeout)",
+                "Could not reach worker 'w': no answer (ConnectTimeout)",
             ),
             (
                 ValueError("odd"),
@@ -2023,7 +2033,7 @@ class TestSigned:
         signed.artifact_store.fail_artifact = fail_build
         http.answers.append(httpx.ConnectError("down"))
 
-        with pytest.raises(RemoteExecutionError, match="request failed"):
+        with pytest.raises(RemoteExecutionError, match="Could not reach"):
             await self._run(tmp_path)
 
     # The answer
@@ -2053,12 +2063,14 @@ class TestSigned:
         signed.build = SimpleNamespace(state="running", error_code=None, error_message=None)
         http.answers.append(httpx.Response(500, json={"detail": "boom"}))
 
-        with pytest.raises(RemoteExecutionError, match="returned 500: boom") as raised:
+        with pytest.raises(RemoteExecutionError, match=r"\(HTTP 500\): boom") as raised:
             await self._run(tmp_path)
 
         assert raised.value.remote_error_code == "EXECUTOR_HTTP_ERROR"
         assert raised.value.remote_build_state == "running"
-        assert signed.failed == [("Remote executor 'w' returned 500: boom", "EXECUTOR_HTTP_ERROR")]
+        assert signed.failed == [
+            ("Worker 'w' failed while it had the cell (HTTP 500): boom", "EXECUTOR_HTTP_ERROR")
+        ]
 
     async def test_a_failed_finalize_is_named(self, signed, http, tmp_path):
         signed.build = None

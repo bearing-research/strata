@@ -46,6 +46,14 @@ def lifeline_command(argv: list[str]) -> list[str]:
     return [sys.executable, "-I", __file__, *argv]
 
 
+def child_returncode(status: int | None) -> int | None:
+    """What the wrapper's *status* says of the child it ran, as ``Popen`` would: the signal
+    that ended it, negative. The wrapper itself exits like a shell, 128 and the signal."""
+    if status is not None and 128 < status < 160:
+        return 128 - status
+    return status
+
+
 def watch_lifeline() -> None:
     """Child side: start a daemon thread that kills this process group on EOF."""
     raw = os.environ.pop(LIFELINE_FD_ENV, None)

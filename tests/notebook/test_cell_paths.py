@@ -11,6 +11,7 @@ import json
 import os
 import signal
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -2660,7 +2661,7 @@ class TestRHarness:
                 raise seen.outcome
             return seen.outcome
 
-        seen.proc = SimpleNamespace(pid=1, communicate=communicate)
+        seen.proc = SimpleNamespace(pid=1, communicate=communicate, returncode=1)
 
         async def create_subprocess_exec(*cmd, **kwargs):
             seen.spawn = (cmd, kwargs)
@@ -2715,6 +2716,18 @@ class TestRHarness:
         assert result["error"] == "err"
         assert result["stderr"] == ""
         assert result["stdout"] == "out"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="no SIGKILL there")
+    async def test_a_killed_rscript_says_how_it_ended(self, spawned, tmp_path):
+        """It runs under the lifeline wrapper, which exits like a shell: 128 and the signal."""
+        spawned.proc.returncode = 128 + signal.SIGKILL
+
+        result = await self._run(tmp_path)
+
+        assert result["error"] == (
+            "The cell's process was killed (SIGKILL), probably for running out of memory\n\nerr"
+        )
+        assert result["stderr"] == "err"
 
     async def test_a_result_file_is_the_result(self, spawned, tmp_path):
         (tmp_path / "harness-result.json").write_text('{"success": true, "variables": {"x": 1}}')
