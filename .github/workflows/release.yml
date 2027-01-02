@@ -563,6 +563,14 @@ jobs:
           pattern = rf"^##\s+{re.escape(version)}(?:[\s-][^\n]*)?\n(.*?)(?=^##\s|\Z)"
           match = re.search(pattern, text, flags=re.DOTALL | re.MULTILINE)
           body = match.group(1).strip() if match else ""
+          # GitHub takes 125,000 characters. A longer section gives what comes
+          # before its "### Added", the summary and the upgrade notes.
+          if len(body) > 125_000:
+              body = (
+                  body.split("\n### Added\n")[0].strip()
+                  + "\n\nEvery change is in [CHANGELOG.md]"
+                  + f"(https://github.com/bearing-research/strata/blob/v{version}/CHANGELOG.md)."
+              )
           print("body<<NOTES_EOF")
           print(body)
           print("NOTES_EOF")
