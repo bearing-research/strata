@@ -3539,6 +3539,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#parallel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        @parallel
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#nocache" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4496,6 +4507,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#parallel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        @parallel
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#nocache" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4995,8 +5017,9 @@ machine is refused, since the worker cannot read it: use a bucket, or iterate ov
 that an earlier cell reads from the files. A file whose name has a <code>?</code> or a <code>#</code> is refused
 too. If the worker is gone, or will not take the cell, for two items in a row, the rest are
 not sent; a cell that raises, or runs past its <code>@timeout</code>, is one failed item and the others
-go on.</p>
-<p><strong>Limits.</strong> Python cells, read by Python cells. Instances run one at a time, each in
+go on. <a href="#parallel"><code>@parallel</code></a> sends several items at once.</p>
+<p><strong>Limits.</strong> Python cells, read by Python cells. Instances run one at a time, unless
+<a href="#parallel"><code>@parallel</code></a> says otherwise on a worker, each in
 a process of its own. In the UI, <code>strata run</code> and MCP that is a warm process, started ahead
 with the notebook's dependencies imported, when one is ready: about a tenth of a second
 before the cell's own work, or about a fifth when no warm process is ready. Plan on that
@@ -5016,13 +5039,34 @@ the source whole as well as item by item (<code>each_reads_source</code>).</p>
 <p>A prune keeps each instance a kept manifest names, and what it displayed, and drops
 the rest, so a removed item's value goes once no manifest left names it. A copy to
 another store carries the values, not the displays.</p>
+<h2 id="parallel">@parallel<a class="headerlink" href="#parallel" title="Permanent link">&para;</a></h2>
+<p>How many items of an <a href="#each"><code>@each</code></a> cell a worker is sent at once.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># @worker gpu-l4</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="c1"># @each ligand in ligands</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="c1"># @parallel 8</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="n">score</span> <span class="o">=</span> <span class="n">dock</span><span class="p">(</span><span class="n">ligand</span><span class="p">)</span>
+</code></pre></div>
+<p>Format: <code># @parallel &lt;n&gt;</code>, a positive whole number; above 64 it is 64. Without it, items are
+sent one after another.</p>
+<p>Each item is a job of its own, so a worker behind a dispatcher that rents machines runs
+each on its own machine: the sweep ends sooner and costs about the same, plus the start of
+each machine. A worker that is one machine runs them all there, sharing its memory and GPU.
+When the worker refuses an item while others run, as it does at a limit on machines, or
+does not start it in time, the sweep goes on with as many at once as it was given, and asks
+for more as items end. An item that had begun when its machine was lost is a failed item,
+not sent again in the same run.</p>
+<p>The results and the displays are in the items' order. The console shows one item at a time,
+in the order they began to print: one as it prints, and the next one's lines when it ends.
+Changing <code>n</code> runs nothing again. On the notebook's own machine items still run one at a
+time. A cell with a read-write mount is refused, since its items would write over one
+another: write to an <a href="#output_dir"><code>@output_dir</code></a> folder instead.</p>
 <h2 id="nocache">@nocache<a class="headerlink" href="#nocache" title="Permanent link">&para;</a></h2>
 <p>Force the cell to <strong>always re-execute</strong>: never serve a provenance cache hit.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># @nocache</span>
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">urllib.request</span>
-<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="n">latest</span> <span class="o">=</span> <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">urlopen</span><span class="p">(</span><span class="s2">"https://api.example.com/now"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
-<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="nb">print</span><span class="p">(</span><span class="n">latest</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># @nocache</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">urllib.request</span>
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="n">latest</span> <span class="o">=</span> <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">urlopen</span><span class="p">(</span><span class="s2">"https://api.example.com/now"</span><span class="p">)</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="nb">print</span><span class="p">(</span><span class="n">latest</span><span class="p">)</span>
 </code></pre></div>
 <p>By default every cell is cached by provenance
 (<code>sha256(inputs + source + env)</code>), including a leaf cell that only <code>print</code>s,
@@ -5050,11 +5094,11 @@ headless <code>strata run</code>) each cell executes once, so two consumers of a
 <p>Mark a cell whose runs are <strong>samples</strong>: every run executes (as <code>@nocache</code>) and
 every run's outputs are <strong>kept</strong>, each under its own run rather than under the
 cell's provenance key.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># @stochastic</span>
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
-<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">()</span>
-<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="n">draw</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="mi">1000</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># @stochastic</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">()</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="n">draw</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="mi">1000</span><span class="p">)</span>
 </code></pre></div>
 <p>A <code>@nocache</code> cell re-executes but each run's outputs replace the last under the
 same key. A <code>@stochastic</code> cell's outputs are keyed by the run that made them,
@@ -5070,9 +5114,9 @@ or a later <code># @nocache</code> settles it.</p>
 <h2 id="reads">@reads<a class="headerlink" href="#reads" title="Permanent link">&para;</a></h2>
 <p>Names the cell reads where Strata's analysis cannot see them, because they appear only
 inside a string the cell builds as it runs:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># @reads mu sig</span>
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="n">bounds</span> <span class="o">=</span> <span class="s2">"(births &gt; @mu - 5 * @sig) &amp; (births &lt; @mu + 5 * @sig)"</span>
-<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="n">births</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="n">bounds</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="c1"># @reads mu sig</span>
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="n">bounds</span> <span class="o">=</span> <span class="s2">"(births &gt; @mu - 5 * @sig) &amp; (births &lt; @mu + 5 * @sig)"</span>
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="n">births</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="n">bounds</span><span class="p">)</span>
 </code></pre></div>
 <p>Strata finds a cell's inputs by reading its code. It reads the <code>@name</code>s of a pandas
 <code>query</code> or <code>eval</code> expression written in the call (<code>births.query("births &gt; @mu")</code>,
@@ -5097,9 +5141,9 @@ declared name is read from the cell that defines it even when this cell assigns 
 when the dependency is on a side effect, e.g. a SQL <code>seed</code> cell creates the
 database state that subsequent SQL cells query, and no Python variable flows
 between them.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="c1">-- @sql connection=warehouse</span>
-<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="c1">-- @after seed</span>
-<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="k">SELECT</span><span class="w"> </span><span class="n">category</span><span class="p">,</span><span class="w"> </span><span class="k">COUNT</span><span class="p">(</span><span class="o">*</span><span class="p">)</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">products</span><span class="w"> </span><span class="k">GROUP</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">category</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="c1">-- @sql connection=warehouse</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="c1">-- @after seed</span>
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="k">SELECT</span><span class="w"> </span><span class="n">category</span><span class="p">,</span><span class="w"> </span><span class="k">COUNT</span><span class="p">(</span><span class="o">*</span><span class="p">)</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">products</span><span class="w"> </span><span class="k">GROUP</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">category</span>
 </code></pre></div>
 <p>Multiple <code>@after</code> lines stack; each cell ID adds one edge. Whitespace-
 separated IDs on a single line work too: <code># @after seed migrate</code>. An ID
@@ -5147,9 +5191,9 @@ another's needs <code>@after</code> on the later one.</p>
 <p>Environment variables with names containing KEY, SECRET, TOKEN, PASSWORD, or CREDENTIAL have their values blanked from <code>notebook.toml</code> when saving. The key names are preserved as a "which vars are configured" reminder <em>only</em> when something real is configured alongside them. A notebook whose <code>[env]</code> would contain nothing but blanked sensitive slots is persisted without an <code>[env]</code> block at all, so typing an API key in the Runtime panel doesn't churn the committed notebook.</p>
 </div>
 <p>Notebook env vars are stored in the <code>[env]</code> section of <code>notebook.toml</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="k">[env]</span>
-<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="n">DATABASE_URL</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"postgres://localhost/mydb"</span>
-<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="n">OPENAI_API_KEY</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">""</span><span class="w">  </span><span class="c1"># value blanked; name kept because DATABASE_URL above is real config</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="k">[env]</span>
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="n">DATABASE_URL</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"postgres://localhost/mydb"</span>
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="n">OPENAI_API_KEY</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">""</span><span class="w">  </span><span class="c1"># value blanked; name kept because DATABASE_URL above is real config</span>
 </code></pre></div>
 
 

@@ -11026,7 +11026,7 @@ The worker annotation is the **only** change needed; the cell code itself is ide
 
 A [loop cell](https://bearingresearch.com/strata/dev/guides/cells/loops-and-variants/#loop-cells) is the exception: it runs only on the notebook's own server, so a `# @loop` cell sent to a remote worker (by its `# @worker` or the notebook's default) fails before it starts. Give it `# @worker local`, or run the part that needs the worker in an ordinary cell.
 
-An [`# @each`](https://bearingresearch.com/strata/dev/reference/annotations/python/#each) cell sends one job per item, one after another, so a sweep takes one warm machine rather than a cold start per item. An item that is a file must be in a bucket, and its job downloads that file alone. When two items in a row are not taken (the worker is gone, or its dispatcher refuses them), the rest are not sent.
+An [`# @each`](https://bearingresearch.com/strata/dev/reference/annotations/python/#each) cell sends one job per item, one after another, so a sweep takes one warm machine rather than a cold start per item. [`# @parallel 8`](https://bearingresearch.com/strata/dev/reference/annotations/python/#parallel) sends eight at once. An item that is a file must be in a bucket, and its job downloads that file alone. When two items in a row are not taken (the worker is gone, or its dispatcher refuses them), the rest are not sent.
 
 A worker cell runs in a `work/` directory made for the run and removed with it, so a file it writes by a relative path does not come back. To keep files from a worker run, write them to an [`# @output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) folder, which the worker returns with the result. A worker whose `/health` does not advertise `output_dirs` (or `folder_inputs`, for a cell that reads another cell's folder), or that cannot be asked, is refused before the cell runs.
 
@@ -15665,6 +15665,7 @@ See [the library quickstart](https://bearingresearch.com/strata/dev/getting-star
 | [`@write_table`](https://bearingresearch.com/strata/dev/reference/annotations/python/#write_table) | Write a variable into an Iceberg table. |
 | [`@output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) | A folder whose files are an output. |
 | [`@each`](https://bearingresearch.com/strata/dev/reference/annotations/python/#each) | Run once per file or row, each cached on its own. |
+| [`@parallel`](https://bearingresearch.com/strata/dev/reference/annotations/python/#parallel) | How many of those a worker is sent at once. |
 | [`@nocache`](https://bearingresearch.com/strata/dev/reference/annotations/python/#nocache) | Always run; never serve a cached result. |
 | [`@stochastic`](https://bearingresearch.com/strata/dev/reference/annotations/python/#stochastic) | Every run is a sample: it always runs and keeps its outputs. |
 | [`@after`](https://bearingresearch.com/strata/dev/reference/annotations/python/#after) | An edge from another cell with no variable, keyed on its last run. |
@@ -16228,9 +16229,10 @@ machine is refused, since the worker cannot read it: use a bucket, or iterate ov
 that an earlier cell reads from the files. A file whose name has a `?` or a `#` is refused
 too. If the worker is gone, or will not take the cell, for two items in a row, the rest are
 not sent; a cell that raises, or runs past its `@timeout`, is one failed item and the others
-go on.
+go on. [`@parallel`](#parallel) sends several items at once.
 
-**Limits.** Python cells, read by Python cells. Instances run one at a time, each in
+**Limits.** Python cells, read by Python cells. Instances run one at a time, unless
+[`@parallel`](#parallel) says otherwise on a worker, each in
 a process of its own. In the UI, `strata run` and MCP that is a warm process, started ahead
 with the notebook's dependencies imported, when one is ready: about a tenth of a second
 before the cell's own work, or about a fifth when no warm process is ready. Plan on that
@@ -16252,6 +16254,34 @@ the source whole as well as item by item (`each_reads_source`).
 A prune keeps each instance a kept manifest names, and what it displayed, and drops
 the rest, so a removed item's value goes once no manifest left names it. A copy to
 another store carries the values, not the displays.
+
+## @parallel
+
+How many items of an [`@each`](#each) cell a worker is sent at once.
+
+```python
+# @worker gpu-l4
+# @each ligand in ligands
+# @parallel 8
+score = dock(ligand)
+```
+
+Format: `# @parallel <n>`, a positive whole number; above 64 it is 64. Without it, items are
+sent one after another.
+
+Each item is a job of its own, so a worker behind a dispatcher that rents machines runs
+each on its own machine: the sweep ends sooner and costs about the same, plus the start of
+each machine. A worker that is one machine runs them all there, sharing its memory and GPU.
+When the worker refuses an item while others run, as it does at a limit on machines, or
+does not start it in time, the sweep goes on with as many at once as it was given, and asks
+for more as items end. An item that had begun when its machine was lost is a failed item,
+not sent again in the same run.
+
+The results and the displays are in the items' order. The console shows one item at a time,
+in the order they began to print: one as it prints, and the next one's lines when it ends.
+Changing `n` runs nothing again. On the notebook's own machine items still run one at a
+time. A cell with a read-write mount is refused, since its items would write over one
+another: write to an [`@output_dir`](#output_dir) folder instead.
 
 ## @nocache
 
@@ -20099,7 +20129,7 @@ All messages are JSON with this shape:
 | `cell_error`              | `{ "cell_id": "...", "error": "...", "traceback": "...", "traceback_full": "...", "stdout": "...", "stderr": "...", "run_diagnostics": [...], "suggest_install": "...", "suggest_install_language": "python" }` | Execution error. `error` is one line (and any hint); `traceback`, when the cell raised, starts at the cell's first frame and ends with the error line, and `traceback_full` keeps the harness frames before it. `stdout` / `stderr` are the failed run's whole console and replace it, as on `cell_output`; a cell that failed before it ran (a fetch pin mismatch, a missing input) sends them empty. Only an internal server error carries neither, and leaves the console as it was. `error_code`, when present, is a stable name to branch on (`fetch_pin_mismatch`: a `# @fetch ... sha256=` pin no longer matches the URL's bytes). `suggest_install` names a missing package to offer installing, with `python` or `r` for which installer. `run_diagnostics` is as on `cell_output`, and absent from an internal server error. A remote run adds the `remote_*` fields of `cell_output` plus `remote_error_code` |
 | `cell_iteration_progress` | `{ "cell_id": "...", "iteration": 3, "max_iter": 50, "artifact_uri": "...", "content_type": "...", "until_reached": false, "duration_ms": 128 }` | Per-iteration update from a `@loop` cell. `until_reached` is true on the iteration where `@loop_until` held |
 | `cell_inputs`             | `{ "cell_id": "...", "machine": "local", "inputs": [{ "kind": "mount", "name": "data", "uri": "s3://bucket/data", "bytes": 5368709120, "cached_bytes": 1073741824 }] }` | What a cell's `@mount`, `@table` and `@fetch` inputs weigh on `machine`, sent before a run reads them, and after a `cell_source_update` that changes its `@mount`, `@table`, `@fetch` or `@worker` lines, when the estimate differs from the cell's last; an empty `inputs` means it reads none now. `bytes` is a read-only remote mount's listing, a table snapshot's data files (an upper bound on what a scan reads) or a fetch's size; `cached_bytes` is what the machine already holds. Either is absent when not known: a pinned mount is not listed, and a pool's machine is not known before dispatch. On a remote worker, `cached_bytes` is the worker's own cache, which it reports through [`POST /v1/mount-cache/cached`](https://bearingresearch.com/strata/dev/reference/executor-protocol/#post-v1mount-cachecached-optional). `credential` names a [named credential](https://bearingresearch.com/strata/dev/reference/notebook-toml/#named-credentials) when the input reads through one. `rw` and `file://` mounts move nothing and are left out. `notebook_state` carries each cell's last estimate as `inputs` and `inputs_machine` |
-| `cell_variant_progress`   | `{ "cell_id": "...", "variant": "rf", "index": 1, "total": 3, "success": true, "duration_ms": 128, "error": null }`        | One finished instance of a `# @per_variant` or `# @each` cell. They run one after another, so `index + 1` of `total` are done |
+| `cell_variant_progress`   | `{ "cell_id": "...", "variant": "rf", "index": 1, "total": 3, "success": true, "duration_ms": 128, "error": null }`        | One finished instance of a `# @per_variant` or `# @each` cell. `index + 1` of `total` are done; with `# @parallel` they end in any order |
 | `cell_mount_progress`     | `{ "cell_id": "...", "mount": "raw", "bytes_done": 3200000000, "bytes": 50000000000, "done": false }` | How much of a local mount has been hashed, after each batch of files (256 MiB or more, and at least one file per read thread) of a hash of more than one batch: on the cell a run hashes it for, and on every cell that mounts it while the background check hashes it, under each name it has there. `done` ends it, whether the hash finished or failed. A frame missed while the socket was down is not resent, so a client clears its progress on reconnect and waits for the next one |
 | `cell_test_status`        | `{ "cell_id": "...", "status": "running" }`                                                                              | Test run lifecycle: `running` → `ready` / `error` (mirrors `cell_status`) |
 | `cell_test_results`       | `{ "cell_id": "...", "passed": 2, "failed": 1, "errored": 0, "skipped": 0, "tests": [{ "name": "...", "nodeid": "...", "outcome": "passed", "message": "..." }], "stale": false, "pytest_unavailable": false, "ran_at": 1718000000000, "auto_installed": [] }` | Per-test outcomes + totals from a `cell_run_tests`. `outcome` ∈ `passed`/`failed`/`error`/`skipped`; `message` carries the rewritten-assert diff for failures. `stale` flags the result against a since-changed cell/test/input. `auto_installed` lists packages (pytest) installed into the notebook environment for this run. |

@@ -489,9 +489,10 @@ machine is refused, since the worker cannot read it: use a bucket, or iterate ov
 that an earlier cell reads from the files. A file whose name has a `?` or a `#` is refused
 too. If the worker is gone, or will not take the cell, for two items in a row, the rest are
 not sent; a cell that raises, or runs past its `@timeout`, is one failed item and the others
-go on.
+go on. [`@parallel`](#parallel) sends several items at once.
 
-**Limits.** Python cells, read by Python cells. Instances run one at a time, each in
+**Limits.** Python cells, read by Python cells. Instances run one at a time, unless
+[`@parallel`](#parallel) says otherwise on a worker, each in
 a process of its own. In the UI, `strata run` and MCP that is a warm process, started ahead
 with the notebook's dependencies imported, when one is ready: about a tenth of a second
 before the cell's own work, or about a fifth when no warm process is ready. Plan on that
@@ -513,6 +514,34 @@ the source whole as well as item by item (`each_reads_source`).
 A prune keeps each instance a kept manifest names, and what it displayed, and drops
 the rest, so a removed item's value goes once no manifest left names it. A copy to
 another store carries the values, not the displays.
+
+## @parallel
+
+How many items of an [`@each`](#each) cell a worker is sent at once.
+
+```python
+# @worker gpu-l4
+# @each ligand in ligands
+# @parallel 8
+score = dock(ligand)
+```
+
+Format: `# @parallel <n>`, a positive whole number; above 64 it is 64. Without it, items are
+sent one after another.
+
+Each item is a job of its own, so a worker behind a dispatcher that rents machines runs
+each on its own machine: the sweep ends sooner and costs about the same, plus the start of
+each machine. A worker that is one machine runs them all there, sharing its memory and GPU.
+When the worker refuses an item while others run, as it does at a limit on machines, or
+does not start it in time, the sweep goes on with as many at once as it was given, and asks
+for more as items end. An item that had begun when its machine was lost is a failed item,
+not sent again in the same run.
+
+The results and the displays are in the items' order. The console shows one item at a time,
+in the order they began to print: one as it prints, and the next one's lines when it ends.
+Changing `n` runs nothing again. On the notebook's own machine items still run one at a
+time. A cell with a read-write mount is refused, since its items would write over one
+another: write to an [`@output_dir`](#output_dir) folder instead.
 
 ## @nocache
 

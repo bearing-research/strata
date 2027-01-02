@@ -5092,7 +5092,7 @@
 <tr>
 <td><code>cell_variant_progress</code></td>
 <td><code>{ "cell_id": "...", "variant": "rf", "index": 1, "total": 3, "success": true, "duration_ms": 128, "error": null }</code></td>
-<td>One finished instance of a <code># @per_variant</code> or <code># @each</code> cell. They run one after another, so <code>index + 1</code> of <code>total</code> are done</td>
+<td>One finished instance of a <code># @per_variant</code> or <code># @each</code> cell. <code>index + 1</code> of <code>total</code> are done; with <code># @parallel</code> they end in any order</td>
 </tr>
 <tr>
 <td><code>cell_mount_progress</code></td>

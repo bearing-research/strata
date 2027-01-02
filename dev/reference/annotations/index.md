@@ -15,6 +15,7 @@
 | [`@write_table`](https://bearingresearch.com/strata/dev/reference/annotations/python/#write_table) | Write a variable into an Iceberg table. |
 | [`@output_dir`](https://bearingresearch.com/strata/dev/reference/annotations/python/#output_dir) | A folder whose files are an output. |
 | [`@each`](https://bearingresearch.com/strata/dev/reference/annotations/python/#each) | Run once per file or row, each cached on its own. |
+| [`@parallel`](https://bearingresearch.com/strata/dev/reference/annotations/python/#parallel) | How many of those a worker is sent at once. |
 | [`@nocache`](https://bearingresearch.com/strata/dev/reference/annotations/python/#nocache) | Always run; never serve a cached result. |
 | [`@stochastic`](https://bearingresearch.com/strata/dev/reference/annotations/python/#stochastic) | Every run is a sample: it always runs and keeps its outputs. |
 | [`@after`](https://bearingresearch.com/strata/dev/reference/annotations/python/#after) | An edge from another cell with no variable, keyed on its last run. |

@@ -5023,6 +5023,9 @@ The changes are listed under 0.12.0 in CHANGELOG.md.</p>
 <h2 id="0120-unreleased">0.12.0 - Unreleased<a class="headerlink" href="#0120-unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li><strong>A sweep runs on several machines at once.</strong> <code># @parallel 8</code> sends eight items of an
+  <code>@each</code> cell to its worker at a time, and the sweep goes on with fewer when the worker
+  gives it fewer. The console shows one item at a time. (#1962)</li>
 <li><strong>A cell on a worker says what went wrong in plain words.</strong> A cell that ran out of memory there
   says so, as it does on the server, with what it had printed; it read "Remote executor returned
   500" or, through a dispatcher, that the machine had failed. A worker that would not take the
