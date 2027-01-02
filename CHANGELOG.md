@@ -19,7 +19,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   GPU or a rented machine with `# @worker`: each item is a job of its own there, and one
   that succeeded stays cached. An item of a bucket is the only file its job downloads, and
   nothing of the bucket passes through the server. A worker that answers for none of two
-  items in a row is not asked for the rest. (#PRNO)
+  items in a row is not asked for the rest. (#1960)
 - **The package box takes several packages at once.** `pandas scipy>=1.11`, or a pasted
   `pip install` line, is installed in one resolve; it was refused. `POST
   /environment/jobs` takes `packages` for `add`. (#1929)
