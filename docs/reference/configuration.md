@@ -349,7 +349,9 @@ Strata's normal SQLite settings, which sets `journal_mode=WAL` on the file, the
 same as starting the server against it.
 
 **Blobs are not copied.** Point the target deployment at the same blob backend,
-or its metadata will resolve to bytes it cannot read. Live stream-ownership
+or its metadata will resolve to bytes it cannot read. Moving from local blobs to a
+bucket, copy the files as they are named, under the bucket's prefix, with the old
+server stopped: `aws s3 sync <artifact-dir>/blobs s3://my-strata-artifacts/artifacts`. Live stream-ownership
 rows are also skipped, since they describe streams that do not survive the
 move.
 
