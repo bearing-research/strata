@@ -146,7 +146,7 @@ async def test_python_only_pickle_artifact_rejected_by_downstream_r_cell(r_noteb
     assert "DataFrame" in err or "Arrow" in err, f"re-export hint missing: {err!r}"
     # The error must come from the structured envelope, not the missing-manifest
     # fallback an aborted Rscript hits.
-    assert "without producing a result manifest" not in err, (
+    assert "exited without returning a result" not in err, (
         f"regressed to missing-manifest fallback: {err!r}"
     )
     # R's own "not found" must not leak: the read fails cleanly before the cell

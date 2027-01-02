@@ -1256,7 +1256,7 @@ async def test_ws_execute_reports_unavailable_http_executor_worker(notebook_sess
     output, terminal = _terminal_frames(fake, root_cell.id)
 
     assert output["type"] == "cell_error"
-    assert "Remote executor request failed" in output["payload"]["error"]
+    assert "Could not reach worker" in output["payload"]["error"]
     assert terminal["payload"]["status"] == "error"
 
 

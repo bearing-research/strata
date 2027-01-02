@@ -75,9 +75,10 @@ async def test_a_registered_harness_is_killed_and_deregistered(tmp_path):
 
     await terminate_subprocess_tree(proc)
 
-    with pytest.raises(Exception):
-        # No harness-result.json, because it was killed rather than finishing.
-        await asyncio.wait_for(run, timeout=30)
+    # No harness-result.json, because it was killed rather than finishing.
+    result = await asyncio.wait_for(run, timeout=30)
+    assert result["success"] is False
+    assert "The cell's process was killed" in result["error"]
 
     assert proc.returncode is not None, "the process is still running"
     assert "b1" not in in_flight, "a finished execution must not stay cancellable"
@@ -92,9 +93,9 @@ async def test_an_unidentified_execution_is_simply_not_cancellable(tmp_path):
     manifest.write_text("{}")
 
     in_flight: dict[str, object] = {}
-    with pytest.raises(Exception):
-        await _run_harness(script, manifest, 30.0, in_flight=in_flight, build_id=None)
+    result = await _run_harness(script, manifest, 30.0, in_flight=in_flight, build_id=None)
 
+    assert result["error"] == "The cell's process exited without returning a result"
     assert in_flight == {}
 
 
@@ -200,11 +201,10 @@ async def test_a_harness_cancelled_while_it_starts_is_killed(tmp_path):
     pending.cancelled = True
     in_flight: dict[str, object] = {"b1": pending}
 
-    with pytest.raises(RuntimeError, match="harness-result.json"):
-        await asyncio.wait_for(
-            _run_harness(script, manifest, 300.0, in_flight=in_flight, build_id="b1"),
-            timeout=30,
-        )
+    result = await asyncio.wait_for(
+        _run_harness(script, manifest, 300.0, in_flight=in_flight, build_id="b1"), timeout=30
+    )
+    assert "The cell's process was killed" in result["error"]
     assert in_flight == {}
 
 

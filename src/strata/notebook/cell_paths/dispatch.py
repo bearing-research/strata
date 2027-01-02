@@ -119,6 +119,13 @@ def _http_error_code(status_code: int) -> str:
     return "WORKER_REFUSED" if status_code in _REFUSED else "EXECUTOR_HTTP_ERROR"
 
 
+def _answered(worker: str, status_code: int, detail: str) -> str:
+    """What a cell says of *worker* answering it with an error."""
+    if status_code in _REFUSED:
+        return f"Worker '{worker}' did not take the cell: {detail}"
+    return f"Worker '{worker}' failed while it had the cell (HTTP {status_code}): {detail}"
+
+
 def ensure_worker_reachable(worker_spec: Any) -> None:
     """Refuse an SSH worker whose tunnel was last found not reaching it: what holds its
     local port now is not the worker, and would be sent the cell."""
@@ -609,7 +616,7 @@ async def dispatch_http(
             await response.aread()
             detail = extract_remote_error(response)
             raise RemoteExecutionError(
-                f"Remote executor '{worker_spec.name}' returned {response.status_code}: {detail}",
+                _answered(worker_spec.name, response.status_code, detail),
                 remote_error_code=_http_error_code(response.status_code),
             )
 
@@ -688,7 +695,7 @@ async def dispatch_http(
         except httpx.HTTPError as exc:
             await cancel_remote_execution(executor_url, build_id, worker_token)
             raise RemoteExecutionError(
-                f"Remote executor request failed for worker '{worker_spec.name}': {_said(exc)}",
+                f"Could not reach worker '{worker_spec.name}': {_said(exc)}",
                 remote_error_code="REQUEST_FAILED",
             ) from exc
     finally:
@@ -1040,13 +1047,13 @@ async def dispatch_signed(
         ) from exc
     except httpx.HTTPError as exc:
         await _fail(
-            f"Remote executor request failed for worker '{worker_spec.name}': {_said(exc)}",
+            f"Could not reach worker '{worker_spec.name}': {_said(exc)}",
             "REQUEST_FAILED",
         )
         await _stop_worker()
         raise _with_console(
             RemoteExecutionError(
-                f"Remote executor request failed for worker '{worker_spec.name}': {_said(exc)}",
+                f"Could not reach worker '{worker_spec.name}': {_said(exc)}",
                 remote_build_state="failed",
                 remote_error_code="REQUEST_FAILED",
             )
@@ -1078,7 +1085,7 @@ async def dispatch_signed(
         error_message = (
             build.error_message
             if build is not None and build.state == "failed" and build.error_message
-            else f"Remote executor '{worker_spec.name}' returned {status_code}: {detail}"
+            else _answered(worker_spec.name, status_code, detail)
         )
         _mark_failed(
             error_message,

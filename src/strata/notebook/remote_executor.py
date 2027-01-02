@@ -438,8 +438,10 @@ async def _run_harness(
     dispatching server; the bundle is the same either way. With *checkpoint_url*, the
     cell gets a checkpoint channel, whose events go there (``remote_channel``).
     """
-    from strata.notebook.lifeline import lifeline_command, lifeline_handoff
+    from strata.notebook.lifeline import child_returncode, lifeline_command, lifeline_handoff
     from strata.notebook.process_tree import (
+        HARNESS_DIED,
+        died_result,
         subprocess_kwargs_for_new_group,
         terminate_subprocess_tree,
     )
@@ -495,7 +497,7 @@ async def _run_harness(
         ]
     try:
         try:
-            _stdout, stderr = await asyncio.wait_for(
+            stdout, stderr = await asyncio.wait_for(
                 _drain(proc, log_url),
                 timeout=timeout_seconds,
             )
@@ -526,10 +528,15 @@ async def _run_harness(
         }
     result_path = manifest_path.parent / "harness-result.json"
     if not result_path.exists():
-        raise RuntimeError(f"Harness did not produce harness-result.json: {stderr.decode()}")
-
-    with open(result_path, encoding="utf-8") as f:
-        result = json.load(f)
+        # The cell's own failure (it ran out of memory, say), in its words, as on the server:
+        # an error of this worker's would read as the machine having failed.
+        wrapped = harness_path.suffix == ".R"
+        returncode = child_returncode(proc.returncode) if wrapped else proc.returncode
+        result = died_result(returncode, stdout, stderr)
+        del result[HARNESS_DIED]
+    else:
+        with open(result_path, encoding="utf-8") as f:
+            result = json.load(f)
     if sender is not None and sender.notices:
         result["stderr"] = (result.get("stderr") or "") + "".join(sender.notices)
     return result
@@ -1294,9 +1301,9 @@ def create_notebook_executor_app(
                 **({} if stored_vars is None else {"stored_vars": stored_vars}),
                 "tables": tables or {},
                 "strata_cell_id": cell_id,
-                # Only when a reader forwards it (``_drain`` posts chunks to log_url);
-                # otherwise the bundle carries the console at the end.
-                "stream_console": log_url is not None,
+                # For a reader at log_url, and for what a killed harness printed, which its
+                # own capture takes with it.
+                "stream_console": True,
                 **({"events": True, "restore": restore} if checkpoint_url else {}),
             }
             manifest_path = output_dir / "manifest.json"

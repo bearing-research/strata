@@ -92,11 +92,7 @@ import { clearInstalledSuggestions } from '../utils/installSuggestion'
 import { restoreRefusedWidget } from '../utils/widgetRefusal'
 import { markNotebookPerf, measureNotebookPerf } from '../utils/perf'
 import { consumePrefetchedNotebookSession } from '../utils/notebookSessionPrefetch'
-import {
-  applyWorkerHealth,
-  effectiveWorkerNameForCell,
-  isRemoteExecutorLikelyUnreachable,
-} from '../utils/notebookWorkers'
+import { applyWorkerHealth, effectiveWorkerNameForCell } from '../utils/notebookWorkers'
 
 let nextOrder = 0
 const FALLBACK_NOTEBOOK_PARENT_PATH = '/tmp/strata-notebooks'
@@ -2307,13 +2303,10 @@ function initializeWebSocket() {
         if (p.run_diagnostics) cell.runDiagnostics = parseDiagnostics(p.run_diagnostics)
         const workerName = effectiveWorkerNameForCell(cell)
         const workerEntry = availableWorkers.value.find((worker) => worker.name === workerName)
-        if (workerEntry?.backend === 'executor' || error.includes('Remote executor')) {
+        if (workerEntry?.backend === 'executor') {
           cell.executorName = 'executor'
-          if (isRemoteExecutorLikelyUnreachable(error)) {
-            updateWorkerHealth(workerName, 'unavailable')
-          } else if (workerEntry?.backend === 'executor') {
-            updateWorkerHealth(workerName, 'healthy')
-          }
+          const unreached = cell.remoteErrorCode === 'REQUEST_FAILED'
+          updateWorkerHealth(workerName, unreached ? 'unavailable' : 'healthy')
         }
         cell.output = {
           contentType: 'json/object',

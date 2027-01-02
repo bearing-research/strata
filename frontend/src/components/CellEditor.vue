@@ -41,9 +41,6 @@ import { lastLines, overwritten } from '../utils/consoleChunk'
 import {
   remoteDispatchBadge,
   resolveEffectiveWorkerEntry,
-  summarizeRemoteExecutionState,
-  summarizeRemoteExecutionIssue,
-  workerTransportLabel,
   workerWarningForEntry,
   showsWorkerBadge,
 } from '../utils/notebookWorkers'
@@ -791,54 +788,15 @@ const authorTooltip = computed(() => authorTitle(createdByName.value, updatedByN
 const effectiveWorkerEntry = computed(() =>
   resolveEffectiveWorkerEntry(availableWorkers.value, effectiveWorkerLabel.value),
 )
-const effectiveWorkerHealthLabel = computed(() => {
-  const entry = effectiveWorkerEntry.value
-  if (!entry || entry.backend === 'local') return null
-  return entry.health
+const workerTitle = computed(() => {
+  const build = props.cell.remoteBuildId
+  return `Runs on ${effectiveWorkerLabel.value}` + (build ? ` (last run: ${build})` : '')
 })
-const effectiveWorkerTransportLabel = computed(() => {
-  const entry = effectiveWorkerEntry.value
-  if (!entry || entry.backend === 'local') return null
-  return workerTransportLabel(entry)
-})
-const lastRemoteWorkerLabel = computed(() => props.cell.remoteWorkerName || null)
-const lastRemoteTransportLabel = computed(() => props.cell.remoteTransport || null)
-const lastRemoteBuildId = computed(() => props.cell.remoteBuildId || null)
-const lastRemoteBuildState = computed(() => props.cell.remoteBuildState || null)
-const lastRemoteErrorCode = computed(() => props.cell.remoteErrorCode || null)
-const workerWarning = computed(() => {
-  return workerWarningForEntry(effectiveWorkerEntry.value, effectiveWorkerLabel.value)
-})
-const remoteExecutionIssueSummary = computed(() => {
-  return summarizeRemoteExecutionIssue(
-    props.cell.output?.error || '',
-    effectiveWorkerEntry.value,
-    effectiveWorkerLabel.value,
-    lastRemoteErrorCode.value,
-    lastRemoteBuildState.value,
-  )
-})
-const remoteExecutionSummary = computed(() =>
-  summarizeRemoteExecutionState({
-    executionMethod: props.cell.executorName,
-    remoteWorkerName: lastRemoteWorkerLabel.value,
-    remoteTransport: lastRemoteTransportLabel.value,
-    remoteBuildState: lastRemoteBuildState.value,
-    remoteErrorCode: lastRemoteErrorCode.value,
-    hasError: Boolean(props.cell.output?.error),
-  }),
-)
-const showRemoteExecutionSummary = computed(() =>
-  Boolean(
-    remoteExecutionSummary.value &&
-    (lastRemoteWorkerLabel.value ||
-      lastRemoteTransportLabel.value ||
-      lastRemoteBuildId.value ||
-      lastRemoteBuildState.value ||
-      lastRemoteErrorCode.value ||
-      props.cell.executorName === 'executor' ||
-      props.cell.output?.cacheHit),
-  ),
+// A worker nobody knows is a diagnostic of the cell's own (``worker_unknown``).
+const workerWarning = computed(
+  () =>
+    effectiveWorkerEntry.value &&
+    workerWarningForEntry(effectiveWorkerEntry.value, effectiveWorkerLabel.value),
 )
 const effectiveTimeoutLabel = computed(() => {
   const timeout = props.cell.annotations?.timeout ?? props.cell.timeout
@@ -1159,7 +1117,7 @@ function outputKey(output: CellOutput, index: number): string {
               <span
                 v-if="showsWorkerBadge(cell, notebook.worker)"
                 class="worker-badge"
-                :title="`Worker: ${effectiveWorkerLabel}`"
+                :title="workerTitle"
               >
                 worker: {{ effectiveWorkerLabel }}
               </span>
@@ -1185,21 +1143,7 @@ function outputKey(output: CellOutput, index: number): string {
               <span v-if="inputsBadge" class="inputs-badge" :title="inputsBadge.title">
                 {{ inputsBadge.label }}
               </span>
-              <span
-                v-if="effectiveWorkerTransportLabel"
-                class="worker-transport-badge"
-                :title="`Remote worker transport: ${effectiveWorkerTransportLabel}`"
-              >
-                {{ effectiveWorkerTransportLabel }}
-              </span>
-              <span
-                v-if="effectiveWorkerHealthLabel"
-                class="worker-health-badge"
-                :class="{ warning: workerWarning }"
-                :title="workerWarning || `Worker health: ${effectiveWorkerHealthLabel}`"
-              >
-                {{ workerWarning ? 'attention' : effectiveWorkerHealthLabel }}
-              </span>
+              <span v-if="workerWarning" class="worker-warning-badge">{{ workerWarning }}</span>
               <span v-if="effectiveMounts.length" class="mount-badge" :title="mountSummary">
                 mounts: {{ effectiveMounts.length }}
               </span>
@@ -1330,33 +1274,6 @@ function outputKey(output: CellOutput, index: number): string {
             </button>
           </div>
         </div>
-      </div>
-
-      <div
-        v-if="!folded && showRemoteExecutionSummary && remoteExecutionSummary"
-        class="remote-execution-summary"
-        :class="`tone-${remoteExecutionSummary.tone}`"
-      >
-        <span class="remote-execution-label">{{ remoteExecutionSummary.label }}</span>
-        <span class="remote-execution-detail">{{ remoteExecutionSummary.detail }}</span>
-        <span v-if="lastRemoteWorkerLabel" class="remote-execution-pill">
-          {{ lastRemoteWorkerLabel }}
-        </span>
-        <span v-if="lastRemoteTransportLabel" class="remote-execution-pill">
-          {{ lastRemoteTransportLabel }}
-        </span>
-        <span v-if="lastRemoteBuildId" class="remote-execution-pill">
-          build {{ lastRemoteBuildId }}
-        </span>
-        <span v-if="lastRemoteBuildState" class="remote-execution-pill">
-          {{ lastRemoteBuildState }}
-        </span>
-        <span v-if="lastRemoteErrorCode" class="remote-execution-pill">
-          {{ lastRemoteErrorCode }}
-        </span>
-        <span v-if="effectiveWorkerHealthLabel" class="remote-execution-pill">
-          {{ effectiveWorkerHealthLabel }}
-        </span>
       </div>
 
       <!-- Causality chain detail (expanded) -->
@@ -1513,28 +1430,6 @@ function outputKey(output: CellOutput, index: number): string {
       <!-- Output -->
       <div v-if="!folded && cell.output" class="cell-output" :class="{ 'previous-run': isStale }">
         <div v-if="cell.output.error" class="output-error">
-          <div v-if="remoteExecutionIssueSummary" class="remote-error-summary">
-            <span class="remote-error-label">Remote</span>
-            <span>{{ remoteExecutionIssueSummary }}</span>
-            <span v-if="lastRemoteWorkerLabel" class="remote-error-pill">
-              {{ lastRemoteWorkerLabel }}
-            </span>
-            <span v-if="lastRemoteTransportLabel" class="remote-error-pill">
-              {{ lastRemoteTransportLabel }}
-            </span>
-            <span v-if="lastRemoteBuildId" class="remote-error-pill">
-              {{ lastRemoteBuildId }}
-            </span>
-            <span v-if="lastRemoteBuildState" class="remote-error-pill">
-              {{ lastRemoteBuildState }}
-            </span>
-            <span v-if="lastRemoteErrorCode" class="remote-error-pill">
-              {{ lastRemoteErrorCode }}
-            </span>
-            <span v-if="effectiveWorkerHealthLabel" class="remote-error-pill">
-              {{ effectiveWorkerHealthLabel }}
-            </span>
-          </div>
           <pre class="output-error-detail">{{ cell.output.traceback || cell.output.error }}</pre>
           <details
             v-if="cell.output.tracebackFull && cell.output.tracebackFull !== cell.output.traceback"
@@ -2245,23 +2140,12 @@ so those stand out in a page of cells. */
     opacity: 0.55;
   }
 }
-.worker-transport-badge {
-  background: var(--tint-info);
-  color: var(--text-primary);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-}
-.worker-health-badge {
-  background: var(--tint-primary);
-  color: var(--accent-primary);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-}
-.worker-health-badge.warning {
+.worker-warning-badge {
   background: var(--tint-warning);
   color: var(--text-primary);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
 }
 .timeout-badge {
   background: var(--tint-warning);
@@ -2279,53 +2163,6 @@ so those stand out in a page of cells. */
 }
 .duration {
   white-space: nowrap;
-}
-.remote-execution-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-base);
-}
-.remote-execution-summary.tone-info {
-  background: var(--bg-base);
-}
-.remote-execution-summary.tone-success {
-  background: var(--tint-success);
-}
-.remote-execution-summary.tone-warning {
-  background: var(--tint-warning);
-}
-.remote-execution-summary.tone-error {
-  background: var(--tint-danger);
-}
-.remote-execution-label {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-secondary);
-}
-.remote-execution-detail {
-  font-size: 12px;
-  color: var(--text-primary);
-}
-.remote-execution-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--bg-input);
-  color: var(--accent-primary);
-  font-size: 11px;
-  font-weight: 600;
-}
-.remote-execution-summary.tone-success .remote-execution-pill {
-  color: var(--accent-success);
-}
-.remote-execution-summary.tone-warning .remote-execution-pill {
-  color: var(--accent-warning);
-}
-.remote-execution-summary.tone-error .remote-execution-pill {
-  color: var(--accent-danger);
 }
 .annotation-diagnostic-badge {
   background: var(--tint-danger);
@@ -2551,25 +2388,6 @@ so those stand out in a page of cells. */
 }
 .output-error-full .output-error-detail {
   margin-top: 4px;
-}
-.remote-error-summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
-  color: var(--accent-warning);
-  font-family: var(--font-ui);
-  font-size: 13px;
-}
-.remote-error-label,
-.remote-error-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--bg-input);
-  color: var(--accent-warning);
-  font-size: 11px;
-  font-weight: 700;
 }
 .suggest-install {
   margin-top: 8px;

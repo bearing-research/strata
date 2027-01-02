@@ -43,6 +43,34 @@ def ended_early_message(returncode: int | None) -> str:
     return f"The cell's process exited (code {returncode}) before the cell finished"
 
 
+# A killed run's error ends with this many of the last lines it wrote to stderr.
+_STDERR_LINES_IN_ERROR = 20
+
+
+def died_result(returncode: int | None, stdout: bytes, stderr: bytes) -> dict[str, Any]:
+    """The result of a run whose process ended, with *returncode*, before it reported one."""
+    console = stderr.decode("utf-8", errors="replace")
+    if returncode is not None and returncode < 0:
+        # Killed (the OOM killer, a crash): the cell says so, then the last of what it
+        # printed, all of which stays its console.
+        error = ended_early_message(returncode)
+        if last := console.strip().splitlines()[-_STDERR_LINES_IN_ERROR:]:
+            error += "\n\n" + "\n".join(last)
+    else:
+        # What it printed is the error (typically an import's), so it is not its console
+        # too: the cell would show it twice (#1877).
+        error = console.strip() or "The cell's process exited without returning a result"
+        console = ""
+    return {
+        HARNESS_DIED: True,
+        "success": False,
+        "error": error,
+        "stderr": console,
+        "stdout": stdout.decode("utf-8", errors="replace"),
+        "variables": {},
+    }
+
+
 def is_a_deadline(exc: TimeoutError) -> bool:
     """Whether *exc* is a deadline's (``asyncio.wait_for``, ``asyncio.timeout``): Python
     raises the OS's ETIMEDOUT as TimeoutError too, from a network filesystem's chown, say,
