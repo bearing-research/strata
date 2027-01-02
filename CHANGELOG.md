@@ -1305,6 +1305,9 @@ Strata installs with uv, pipx, pip or conda, and brings the uv it needs.
 
 ### Fixed
 
+- **`strata migrate` takes a target Strata was started on.** The steps in the docs start the
+  server on the new database first, which left a mark there, and the migration then refused
+  the database as already holding rows. (#1963)
 - **One row of a mixed table keeps its column names.** When a cell kept `df.loc[i]` from a table
   with text and numbers, `df.dtypes`, or a table with two kinds of values in one column, the
   cells after it got it numbered from 0, and dates as text. It is now read back as it was made.

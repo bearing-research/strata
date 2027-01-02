@@ -40,6 +40,11 @@ MIGRATED_TABLES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+# Marks which one-time steps a store has had (``strata.artifact.upgrades``). Starting Strata on
+# an empty target, as the migration asks, writes it, so its rows do not make a target populated.
+_UPGRADES_TABLE = "store_upgrades"
+
+
 # Rows fetched from the source per round, and per commit on the target.
 _BATCH_ROWS = 500
 
@@ -62,7 +67,9 @@ class MigrationPlan:
 
     @property
     def target_is_empty(self) -> bool:
-        return all(count == 0 for count in self.target_counts.values())
+        return all(
+            count == 0 for table, count in self.target_counts.items() if table != _UPGRADES_TABLE
+        )
 
     @property
     def blocking_tables(self) -> list[str]:
@@ -187,6 +194,10 @@ def migrate(
         # Opened inside the try: if this raises -- Postgres unreachable, pool
         # timeout -- the source connection above still has to be closed.
         tgt_conn = target.connect()
+        if plan.target_is_empty and plan.target_counts[_UPGRADES_TABLE]:
+            # Marked while empty. Kept, a step the source never had would not run on its rows.
+            tgt_conn.execute(f"DELETE FROM {_UPGRADES_TABLE}")  # noqa: S608 - fixed name
+            tgt_conn.commit()
         for table, key_columns in MIGRATED_TABLES:
             if not _table_exists(source, src_conn, table) or plan.source_counts[table] == 0:
                 result.copied[table] = 0

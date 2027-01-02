@@ -13,6 +13,8 @@ from vestigo.sql_backend import PostgresDialect, SqliteDialect
 from vestigo.store import ArtifactStore
 from vestigo.tables import TRANSIENT_TABLES
 
+from strata.artifact.graph import CELL_DEFINITIONS_UPGRADE
+from strata.artifact.upgrades import MISBOUND_BUILDS_UPGRADE, complete_upgrade
 from strata.cli import main
 from strata.migrate import MIGRATED_TABLES, migrate, plan_migration
 from strata.notebook.worker_store import NotebookWorkerStore
@@ -184,6 +186,21 @@ class TestMigration:
         migrate(self._source(tmp_path), target)
         with pytest.raises(ValueError, match="already holds rows"):
             migrate(self._source(tmp_path), target)
+
+    def test_a_target_strata_was_started_on_takes_the_source_and_its_marks(
+        self, populated_sqlite, target, tmp_path
+    ):
+        # The documented first step starts Strata on the target, which marks every upgrade step
+        # done on a store with no rows. The source had one of them.
+        complete_upgrade(ArtifactStore(tmp_path / "tgt", dialect=target))
+        populated_sqlite.mark_upgrade_applied(MISBOUND_BUILDS_UPGRADE)
+
+        migrate(self._source(tmp_path), target)
+
+        migrated = ArtifactStore(tmp_path / "tgt", dialect=target)
+        assert migrated.get_latest_version("a1") is not None
+        assert migrated.upgrade_applied(MISBOUND_BUILDS_UPGRADE)
+        assert not migrated.upgrade_applied(CELL_DEFINITIONS_UPGRADE)
 
     def test_the_audit_sequence_is_moved_past_the_migrated_rows(
         self, populated_sqlite, target, tmp_path
