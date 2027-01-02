@@ -5,13 +5,60 @@ All notable changes to Strata will be documented in this file.
 Entries focus on user-visible changes and release framing rather than
 exhaustive commit history.
 
-## 0.12.0rc1 - 2026-11-25
+## 0.12.0 - 2027-01-02
 
-Release candidate for 0.12.0. Install it with
-`uv tool install "strata-notebook[mcp,tui]==0.12.0rc1"`.
-The changes are listed under 0.12.0 in CHANGELOG.md.
+Strata 0.12 is about work that lasts: an agent's throwaway Python is kept and reused, a long
+run survives the browser, the network or the machine it runs on, and a large value is stored
+without holding several copies of it.
 
-## 0.12.0 - Unreleased
+**An agent keeps what it computes.** `strata agent install` wires a scratchpad into Claude Code
+or Codex. An agent working on something else runs its Python in cached cells, in the project's
+own environment, so a slow load is done once. An edit to a project module runs again only the
+cells that read it.
+
+**Long runs survive.** `strata.checkpoint` saves a cell's progress, and the next run can go on
+from it, on this machine or on an SSH worker that was lost. A cell of ten seconds or more keeps
+every variable it defines, so writing the next cell does not repeat it. A cell shows what it
+prints while it runs.
+
+**A sweep caches each item.** `# @each` runs a cell once per file or row, and only what changed
+runs again. It can run on a worker, several items at a time with `# @parallel`, and
+`@write_table ... sync` keeps a table equal to what the cell produces.
+
+**Large values move less.** `strata run` passes values between cells in memory, as Run All
+does. An output is moved into the store and not copied, equal bytes are stored once, and a
+table is read from disk as it is needed.
+
+**A new look, and a first tutorial.** The notebook has an outline beside its cells, and color
+now means a cell is working or needs you. `strata tutorial caching` opens a short tour.
+Strata installs with uv, pipx, pip or conda, and brings the uv it needs.
+
+### Before you upgrade
+
+- **Stop every Strata process and back up first.** The first 0.12.0 process to open a store
+  upgrades it one way, and 0.11.0 then refuses it. Opening a notebook also moves its cell list
+  from `notebook.toml` to a file per cell, which 0.11.0 does not read. See
+  [Backing up a server](https://bearingresearch.com/strata/latest/deployment/lifecycle/#backing-up-a-server).
+- **Upgrade workers with their server.** Both must run the same release.
+- **Every cell runs once more**, since what identifies a result has changed. Prompt cells call
+  their model again. The Iceberg row-group cache also starts empty.
+- **Change `# @` to `-- @` in SQL cells.** A SQL cell with a `# @sql` line does not run until
+  then.
+- **An annotation that cannot be read now stops its cell**, such as `# @timeout soon`. It was
+  ignored before. `strata validate` lists them.
+- **A hand-written cell in `notebook.toml` needs a `language`.**
+- **Infisical users install `strata-notebook[infisical]`.** The SDK is no longer in the base
+  install.
+- **Servers that keep artifacts in S3 or GCS install `strata-notebook[s3]` or
+  `strata-notebook[gcs]`.** The base install reached both before, and now it does not start
+  with either.
+- **Python code that imports the artifact store** imports it from `vestigo`:
+  `strata.artifact.store` is now `vestigo.store`, for example.
+- **Servers:** in service mode a mount's options can no longer name credentials or endpoints;
+  they go in the server's named credentials. `PUT /v1/admin/notebook-credentials` needs
+  `notebook_credential_paths`, `notebook_credential_writers` and
+  `notebook_credential_read_cost` in every body. The metric `strata_http_requests_total` now
+  has labels, so sum it for the total.
 
 ### Added
 
@@ -1241,11 +1288,11 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   after the upgrade every named artifact over a table reports stale once, and
   materializing a transform or scan over a table builds a new artifact rather
   than reusing the old one. (#1220, #1260)
-- **`PUT /v1/admin/notebook-credentials` requires `notebook_credential_paths`
-  and `notebook_credential_writers` in every body.** Leaving one out used to
+- **`PUT /v1/admin/notebook-credentials` requires `notebook_credential_paths`,
+  `notebook_credential_writers` and `notebook_credential_read_cost` in every body.** Leaving one out used to
   reset it, which lifted a restriction without anyone saying so; it is now
-  refused with `422` naming the field. Send `{}` for no path restrictions and
-  `null` for writers unset. (#1265)
+  refused with `422` naming the field. Send `{}` for no path restrictions or
+  rates and `null` for writers unset. (#1265)
 - **`strata_http_requests_total` is labelled by `method`, `route` and
   `status`.** It was one number. `route` is the matched route's template
   (`/v1/artifacts/{artifact_id}/v/{version}`), or `unmatched` for a request
@@ -2860,6 +2907,12 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
   included, is checked again at each read, so a file swapped for a link out of
   a root is not read, and a file rewritten in place is still used at the next
   run with no call. (#1265)
+
+## 0.12.0rc1 - 2026-11-25
+
+Release candidate for 0.12.0. Install it with
+`uv tool install "strata-notebook[mcp,tui]==0.12.0rc1"`.
+The changes are listed under 0.12.0 in CHANGELOG.md.
 
 ## 0.11.0 - 2026-10-19
 

@@ -470,7 +470,9 @@ class TestALargeTable:
 
         base_url, publication, _ = served
         parquet = _member_digest(base_url, publication.token, "artifact.parquet")
-        publication_bundle.drop_cached_bundles(ArtifactStore(served[2]), publication.token)
+        # Built anew, beside the first: Windows cannot delete that one while the server still
+        # closes the file it just sent.
+        monkeypatch.setattr(publication_bundle, "ARCHIVE_CACHE_DIRNAME", "rebuilt-archives")
         monkeypatch.setattr(
             publication_bundle, "PARQUET_COMPANION_MAX_BYTES", len(_arrow_bytes()) - 1
         )

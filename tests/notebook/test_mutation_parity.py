@@ -272,6 +272,15 @@ async def test_a_batch_cache_hit_loads_a_function_with_what_it_reads(tmp_path):
             "m = known()",
             id="a name its function makes",
         ),
+        pytest.param(
+            {
+                "code": "SIZE = 3\nbase = [int('1')]\ndef put():\n    base.append(1)\n"
+                "def total():\n    return SIZE * sum(base)",
+            },
+            "n = SIZE\nput()",
+            "m = [SIZE, total()]",
+            id="a value, beside a constant read on its own",
+        ),
     ],
 )
 async def test_a_batched_cell_changing_shared_code(tmp_path, alone, change, read):
