@@ -19,7 +19,7 @@ The changes are listed under 0.12.0 in CHANGELOG.md.
 
 - **A sweep runs on several machines at once.** `# @parallel 8` sends eight items of an
   `@each` cell to its worker at a time, and the sweep goes on with fewer when the worker
-  gives it fewer. The console shows one item at a time. (#PRNO)
+  gives it fewer. The console shows one item at a time. (#1962)
 - **A cell on a worker says what went wrong in plain words.** A cell that ran out of memory there
   says so, as it does on the server, with what it had printed; it read "Remote executor returned
   500" or, through a dispatcher, that the machine had failed. A worker that would not take the
