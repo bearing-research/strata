@@ -1345,7 +1345,7 @@ class TestStreamingFromAWorker:
     async def test_a_lost_worker_leaves_what_it_uploaded(
         self, tmp_path, monkeypatch, notebook_executor_server, notebook_personal_server
     ):
-        """The run dies on the worker: no result comes back, the uploads stay.
+        """The run dies on the worker: it returns no files, the uploads stay.
 
         Only the uploads: a folder of the same name where the server runs is not the run's.
         """
@@ -1381,7 +1381,7 @@ class TestStreamingFromAWorker:
         result = await run
 
         assert not result.success
-        assert result.remote_error_code == "EXECUTOR_HTTP_ERROR", result.error
+        assert "was killed (SIGKILL)" in result.error
         left_runs.settle()  # kept in a thread, once the worker is asked
         manifest, state = _manifest(session, version=1)
         assert state == "failed"
