@@ -384,6 +384,14 @@ def _finish_fanout(
             )
         except Exception:
             logger.exception("Failed to record fan-out base provenance for cell %s", cell_id)
+    if results:
+        # What the last one found of the worker, which the cell's header says.
+        last = results[-1][1]
+        aggregate.remote_worker = last.remote_worker
+        aggregate.remote_transport = last.remote_transport
+        aggregate.remote_build_id = last.remote_build_id
+        aggregate.remote_build_state = last.remote_build_state
+        aggregate.remote_error_code = last.remote_error_code
     # After every instance's, which each showed only its own.
     host.persist_display_outputs(cell_id, aggregate.display_outputs if aggregate.success else None)
     host.apply_execution_result_metadata(cell_id, aggregate)

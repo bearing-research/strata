@@ -54,6 +54,8 @@ class _FakeProcess:
 
 
 class _FakePool:
+    worker_command: list[str] | None = None
+
     def __init__(self, stdout, returncode=0):
         self._stdout = stdout
         self._returncode = returncode
@@ -301,6 +303,18 @@ async def test_a_line_a_child_wrote_is_dropped_never_the_result(tmp_path):
     result = await _pooled(tmp_path, data)
 
     assert result == {"success": True, "variables": {}, "stdout": "own\n"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGKILL there")
+@pytest.mark.asyncio
+async def test_a_killed_r_worker_says_so_through_its_wrapper(tmp_path):
+    """The wrapper exits like a shell, 128 and the signal; a Python worker's 137 is its own."""
+    pool = _FakePool(_lines(b""), 128 + signal.SIGKILL)
+    pool.worker_command = ["Rscript", "pool_worker.R"]
+
+    result = await PooledCellExecutor.execute_with_pool(pool, tmp_path / "manifest.json", tmp_path)
+
+    assert "killed (SIGKILL), probably for running out of memory" in result["error"]
 
 
 @pytest.mark.asyncio

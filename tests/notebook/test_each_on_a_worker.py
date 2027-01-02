@@ -276,3 +276,5 @@ async def test_a_worker_that_answers_no_item_is_not_asked_for_all_of_them(tmp_pa
 
     assert asked == ["n=0", "n=1"]
     assert "so 7 more did not run" in result.error
+    # What the page marks the worker unavailable by.
+    assert (result.remote_worker, result.remote_error_code) == ("gpu", "REQUEST_FAILED")

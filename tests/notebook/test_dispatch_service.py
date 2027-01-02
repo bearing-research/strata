@@ -642,6 +642,11 @@ class TestDirect:
             ),
             (httpx.ReadTimeout("slow"), "TIMEOUT", "c timed out after 7.0"),
             (httpx.ConnectError("down"), "REQUEST_FAILED", "Could not reach worker 'w': down"),
+            (
+                httpx.RemoteProtocolError("gone"),
+                "REQUEST_FAILED",
+                "Lost the connection to worker 'w' while it had the cell: gone",
+            ),
             # Nothing is there, which is not a cell that ran too long.
             (httpx.ConnectTimeout(""), "REQUEST_FAILED", "no answer .ConnectTimeout."),
             (httpx.Response(402, json={"detail": "no credit"}), "WORKER_REFUSED", "no credit"),
@@ -976,10 +981,11 @@ class TestAwaitAcceptedJob:
     async def test_a_failed_poll_stops_the_job(self, http, clock):
         http.answers.append(httpx.ConnectError("down"))
 
-        with pytest.raises(RemoteExecutionError, match="status request failed: down") as raised:
+        with pytest.raises(RemoteExecutionError, match="while it had the cell: down") as raised:
             await self._await()
 
-        assert raised.value.remote_error_code == "JOB_STATUS_FAILED"
+        # As a worker not reached at all: the page marks it unavailable.
+        assert raised.value.remote_error_code == "REQUEST_FAILED"
         assert raised.value.remote_build_state == "failed"
         assert raised.value.cancelled == [True]
 

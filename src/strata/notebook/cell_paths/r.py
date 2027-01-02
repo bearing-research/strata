@@ -723,6 +723,16 @@ class _ConsoleFile:
             self._file.close()
 
 
+def console_so_far(run_dir: Path) -> dict[str, bytes]:
+    """What an R cell that ended without a result had printed, by stream."""
+    printed: dict[str, bytes] = {}
+    for stream, name in _CONSOLE_FILES.items():
+        file = _ConsoleFile(run_dir, name)
+        printed[stream] = file.read().encode()
+        file.close()
+    return printed
+
+
 @contextlib.asynccontextmanager
 async def _showing(
     host: ExecutorHost, cell_id: str, run_dir: Path

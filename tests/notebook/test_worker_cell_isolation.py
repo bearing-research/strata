@@ -183,7 +183,7 @@ class TestWhereTheServerPolls:
                 cell_id=None,
             )
 
-        assert raised.value.remote_error_code == "JOB_STATUS_FAILED"
+        assert raised.value.remote_error_code == "REQUEST_FAILED"
         assert cancelled == [True], "the machine was left running for a caller that gave up"
 
 

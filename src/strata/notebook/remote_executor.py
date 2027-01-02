@@ -532,7 +532,12 @@ async def _run_harness(
         # an error of this worker's would read as the machine having failed.
         wrapped = harness_path.suffix == ".R"
         returncode = child_returncode(proc.returncode) if wrapped else proc.returncode
-        result = died_result(returncode, stdout, stderr)
+        if wrapped:  # harness.R keeps what the cell prints in files
+            from strata.notebook.cell_paths.r import console_so_far
+
+            printed = console_so_far(manifest_path.parent)
+            stdout, stderr = printed["stdout"] + stdout, printed["stderr"] + stderr
+        result = died_result(returncode, stdout, stderr, holds_console=True)
         del result[HARNESS_DIED]
     else:
         with open(result_path, encoding="utf-8") as f:

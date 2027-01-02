@@ -126,6 +126,13 @@ def _answered(worker: str, status_code: int, detail: str) -> str:
     return f"Worker '{worker}' failed while it had the cell (HTTP {status_code}): {detail}"
 
 
+def _no_answer(worker: str, exc: httpx.HTTPError) -> str:
+    """What a cell says of a request to *worker* that *exc* ended."""
+    if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+        return f"Could not reach worker '{worker}': {_said(exc)}"
+    return f"Lost the connection to worker '{worker}' while it had the cell: {_said(exc)}"
+
+
 def ensure_worker_reachable(worker_spec: Any) -> None:
     """Refuse an SSH worker whose tunnel was last found not reaching it: what holds its
     local port now is not the worker, and would be sent the cell."""
@@ -695,7 +702,7 @@ async def dispatch_http(
         except httpx.HTTPError as exc:
             await cancel_remote_execution(executor_url, build_id, worker_token)
             raise RemoteExecutionError(
-                f"Could not reach worker '{worker_spec.name}': {_said(exc)}",
+                _no_answer(worker_spec.name, exc),
                 remote_error_code="REQUEST_FAILED",
             ) from exc
     finally:
@@ -1047,13 +1054,13 @@ async def dispatch_signed(
         ) from exc
     except httpx.HTTPError as exc:
         await _fail(
-            f"Could not reach worker '{worker_spec.name}': {_said(exc)}",
+            _no_answer(worker_spec.name, exc),
             "REQUEST_FAILED",
         )
         await _stop_worker()
         raise _with_console(
             RemoteExecutionError(
-                f"Could not reach worker '{worker_spec.name}': {_said(exc)}",
+                _no_answer(worker_spec.name, exc),
                 remote_build_state="failed",
                 remote_error_code="REQUEST_FAILED",
             )
@@ -1277,9 +1284,10 @@ async def await_accepted_job(
                 # on for a build already marked failed.
                 await cancel()
                 raise RemoteExecutionError(
-                    f"Remote executor '{worker_spec.name}' job status request failed: {_said(exc)}",
+                    f"Lost the connection to worker '{worker_spec.name}' while it had the cell: "
+                    f"{_said(exc)}",
                     remote_build_state="failed",
-                    remote_error_code="JOB_STATUS_FAILED",
+                    remote_error_code="REQUEST_FAILED",
                 ) from exc
             if reply.status_code != 200:
                 await cancel()

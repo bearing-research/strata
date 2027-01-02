@@ -23,7 +23,7 @@ from strata.notebook.harness_user import (
     resolve_harness_user,
     spawn_kwargs,
 )
-from strata.notebook.lifeline import lifeline_command, lifeline_handoff
+from strata.notebook.lifeline import child_returncode, lifeline_command, lifeline_handoff
 from strata.notebook.local_runs import RunFenced
 from strata.notebook.process_tree import (
     HARNESS_DIED,
@@ -309,11 +309,11 @@ class WarmProcessPool:
 _INTERRUPT_EXITS = {-signal.SIGINT, 128 + signal.SIGINT, 0xC000013A}
 
 
-async def _dead_worker_result(process: Any) -> dict[str, Any]:
+async def _dead_worker_result(process: Any, *, wrapped: bool) -> dict[str, Any]:
     """The result of a cell whose worker ended its protocol. It had the cell, so a cold run
     would run it twice: a training run the OOM killer ended would train, and be killed,
     again. The worker is exiting by then: the wait is past the cell's deadline only when it
-    was all but up."""
+    was all but up. *wrapped* says the process is R's lifeline wrapper."""
     try:
         returncode = await asyncio.wait_for(process.wait(), timeout=5)
     except TimeoutError:
@@ -323,7 +323,7 @@ async def _dead_worker_result(process: Any) -> dict[str, Any]:
     return {
         HARNESS_DIED: True,
         "success": False,
-        "error": ended_early_message(returncode),
+        "error": ended_early_message(child_returncode(returncode) if wrapped else returncode),
         "variables": {},
         "stdout": "",
         "stderr": "",
@@ -434,7 +434,9 @@ class PooledCellExecutor:
                 if not result_json:
                     # Wherever it ended (a torn line, the worker's own report).
                     logger.warning("Warm process ended before its result")
-                    return await _dead_worker_result(warm_proc.process)
+                    return await _dead_worker_result(
+                        warm_proc.process, wrapped=pool.worker_command is not None
+                    )
                 text = result_json.decode(errors="replace")
                 if not text.strip():
                     # The worker starts each line on its own, after any an interrupt tore.
