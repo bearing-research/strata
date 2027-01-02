@@ -1764,6 +1764,7 @@ class TestFanout:
             # Later ones end first.
             await asyncio.sleep(0.01 * (7 - item))
             busy.remove(item)
+            return None
 
         async def completed(frame):
             done.append(frame["index"])
@@ -1795,6 +1796,7 @@ class TestFanout:
             busy -= 1
             if item == 30:
                 machines = 4
+            return None
 
         assert await self._sweep(run, items=100) == [(item, None) for item in range(100)]
         assert most == 4
@@ -1833,6 +1835,7 @@ class TestFanout:
                 if printed:
                     console_relay._part.get().say("stdout", "began")
                 return "WORKER_REFUSED"
+            return None
 
         results = await self._sweep(run, items=3)
 
