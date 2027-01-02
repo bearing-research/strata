@@ -482,11 +482,20 @@ failed item writes nothing, since its missing rows would read as deletions. A so
 with no items refuses the run rather than delete every row. `append`, `merge` and
 `overwrite` are refused: one commit per item, or only the last item's rows.
 
-**Limits.** Python cells on the local worker, read by Python cells. Instances run one at a time, each in
+**On a worker.** With `# @worker`, each item is one job there. An item of a variable is
+sent with the job. An item of a bucket is downloaded by the worker, that file alone, so
+its `path` has none of the mount's other files beside it. A folder on the server's own
+machine is refused, since the worker cannot read it: use a bucket, or iterate over a dict
+that an earlier cell reads from the files. A file whose name has a `?` or a `#` is refused
+too. If the worker is gone, or will not take the cell, for two items in a row, the rest are
+not sent; a cell that raises, or runs past its `@timeout`, is one failed item and the others
+go on.
+
+**Limits.** Python cells, read by Python cells. Instances run one at a time, each in
 a process of its own. In the UI, `strata run` and MCP that is a warm process, started ahead
 with the notebook's dependencies imported, when one is ready: about a tenth of a second
 before the cell's own work, or about a fifth when no warm process is ready. Plan on that
-for a first run of thousands of items. An `@each` cell cannot also be a `@loop`, `@per_variant` or
+for a first run of thousands of items, and on a job's round trip for each on a worker. An `@each` cell cannot also be a `@loop`, `@per_variant` or
 `@variant` cell, or fan out over a sweep. Cell tests, branching from a release,
 `@dataset`, `strata artifact pull` and a publication bundle over its output are not
 supported yet and are refused; a cell that reads the output can do the last three.

@@ -4988,11 +4988,19 @@ item, the cached ones too, so a removed file's rows are deleted though nothing r
 failed item writes nothing, since its missing rows would read as deletions. A source
 with no items refuses the run rather than delete every row. <code>append</code>, <code>merge</code> and
 <code>overwrite</code> are refused: one commit per item, or only the last item's rows.</p>
-<p><strong>Limits.</strong> Python cells on the local worker, read by Python cells. Instances run one at a time, each in
+<p><strong>On a worker.</strong> With <code># @worker</code>, each item is one job there. An item of a variable is
+sent with the job. An item of a bucket is downloaded by the worker, that file alone, so
+its <code>path</code> has none of the mount's other files beside it. A folder on the server's own
+machine is refused, since the worker cannot read it: use a bucket, or iterate over a dict
+that an earlier cell reads from the files. A file whose name has a <code>?</code> or a <code>#</code> is refused
+too. If the worker is gone, or will not take the cell, for two items in a row, the rest are
+not sent; a cell that raises, or runs past its <code>@timeout</code>, is one failed item and the others
+go on.</p>
+<p><strong>Limits.</strong> Python cells, read by Python cells. Instances run one at a time, each in
 a process of its own. In the UI, <code>strata run</code> and MCP that is a warm process, started ahead
 with the notebook's dependencies imported, when one is ready: about a tenth of a second
 before the cell's own work, or about a fifth when no warm process is ready. Plan on that
-for a first run of thousands of items. An <code>@each</code> cell cannot also be a <code>@loop</code>, <code>@per_variant</code> or
+for a first run of thousands of items, and on a job's round trip for each on a worker. An <code>@each</code> cell cannot also be a <code>@loop</code>, <code>@per_variant</code> or
 <code>@variant</code> cell, or fan out over a sweep. Cell tests, branching from a release,
 <code>@dataset</code>, <code>strata artifact pull</code> and a publication bundle over its output are not
 supported yet and are refused; a cell that reads the output can do the last three.
